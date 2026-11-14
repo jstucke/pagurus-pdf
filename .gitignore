@@ -1,0 +1,4 @@
+target/
+poc/out/
+# Local test documents (third-party, large); tests use fixtures/ instead.
+sample-PDFs/

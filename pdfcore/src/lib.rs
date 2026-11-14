@@ -1,0 +1,119 @@
+//! The viewer's PDF backend. Everything PDF-specific (hayro today) stays behind this small
+//! interface, so the engine can change without touching the app:
+//!
+//! - [`Document::open`] parses a file's bytes,
+//! - [`Document::page_sizes`] gives every page's size in points (after rotation and crop box),
+//! - [`Document::render`] rasterises a page to RGBA,
+//! - [`Document::text`] builds a page's text layer for selection ([`text::TextPage`]).
+//!
+//! A `Document` isn't meant to be shared between threads: each render thread opens its own from
+//! the same shared bytes (parsing takes about a millisecond), and keeps a [`RenderCache`] for it.
+
+pub mod text;
+
+use std::fmt;
+use std::sync::Arc;
+
+use hayro::hayro_interpret::InterpreterSettings;
+use hayro::hayro_syntax::{LoadPdfError, Pdf};
+use hayro::vello_cpu::color::palette::css::WHITE;
+use hayro::{PixmapSettings, RenderSettings};
+
+pub use hayro::RenderCache;
+pub use hayro::kurbo::Point;
+pub use text::TextPage;
+
+/// A whole PDF file in memory, shared between the UI and render threads.
+pub type Bytes = Arc<Vec<u8>>;
+
+/// The largest pixel size of either side of a rendered page.
+pub const MAX_RENDER_SIDE: u32 = 8192;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenError {
+    /// Encrypted with a password we don't have (password entry isn't supported yet).
+    Encrypted,
+    /// Not a PDF, or too damaged to read.
+    Invalid,
+    /// A PDF without pages.
+    NoPages,
+}
+
+impl fmt::Display for OpenError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            OpenError::Encrypted => "This PDF is password-protected, which isn't supported yet.",
+            OpenError::Invalid => "This file isn't a PDF, or it is too damaged to open.",
+            OpenError::NoPages => "This PDF has no pages.",
+        })
+    }
+}
+
+impl std::error::Error for OpenError {}
+
+/// A rendered page: straight-alpha sRGB RGBA, `width * height * 4` bytes.
+pub struct Rendered {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+pub struct Document {
+    pdf: Pdf,
+    settings: InterpreterSettings,
+}
+
+impl Document {
+    pub fn open(bytes: Bytes) -> Result<Document, OpenError> {
+        let pdf = Pdf::new(bytes).map_err(|e| match e {
+            LoadPdfError::Decryption(_) => OpenError::Encrypted,
+            _ => OpenError::Invalid,
+        })?;
+        if pdf.pages().is_empty() {
+            return Err(OpenError::NoPages);
+        }
+        Ok(Document { pdf, settings: InterpreterSettings::default() })
+    }
+
+    pub fn page_count(&self) -> usize {
+        self.pdf.pages().len()
+    }
+
+    /// Every page's `[width, height]` in points, as it displays (rotation and crop box applied).
+    pub fn page_sizes(&self) -> Vec<[f32; 2]> {
+        self.pdf
+            .pages()
+            .iter()
+            .map(|p| {
+                let (w, h) = p.render_dimensions();
+                [w.max(1.0), h.max(1.0)]
+            })
+            .collect()
+    }
+
+    /// A cache of fonts and images to reuse across this document's renders.
+    pub fn render_cache(&self) -> RenderCache<'_> {
+        RenderCache::new()
+    }
+
+    /// Rasterise page `index` at `scale` pixels per point, on white. The scale is reduced if the
+    /// result would exceed [`MAX_RENDER_SIDE`] pixels on a side.
+    pub fn render<'a>(&'a self, cache: &RenderCache<'a>, index: usize, scale: f32) -> Rendered {
+        let page = &self.pdf.pages()[index];
+        let (w, h) = page.render_dimensions();
+        let scale = scale.min(MAX_RENDER_SIDE as f32 / w.max(h).max(1.0)).max(0.01);
+        let settings = PixmapSettings { x_scale: scale, y_scale: scale, bg_color: WHITE };
+        let pixmap = hayro::render(page, cache, &self.settings, &RenderSettings::default(), &settings);
+        // Rendered over opaque white, so premultiplied and straight alpha are the same bytes.
+        Rendered {
+            width: pixmap.width() as u32,
+            height: pixmap.height() as u32,
+            rgba: pixmap.data_as_u8_slice().to_vec(),
+        }
+    }
+
+    /// The text layer of page `index`.
+    pub fn text(&self, index: usize) -> TextPage {
+        text::extract(&self.pdf.pages()[index], &self.settings)
+    }
+}

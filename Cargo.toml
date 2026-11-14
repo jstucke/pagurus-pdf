@@ -1,0 +1,28 @@
+[workspace]
+resolver = "3"
+members = ["pdfcore", "viewer", "poc"]
+
+[workspace.package]
+edition = "2024"
+
+[workspace.dependencies]
+hayro = "0.9.0"
+# Rune is pre-release: pin a `dev` rev, and patch the same crates from the same rev (a dependency's
+# [patch] doesn't reach this workspace; see Rune's README, "Depending on Rune").
+rune = { git = "https://github.com/anomalyco/rune", rev = "65f8eb43f710e078f92cb82039212de50cb03113" }
+
+[patch.crates-io]
+winit = { git = "https://github.com/anomalyco/rune", rev = "65f8eb43f710e078f92cb82039212de50cb03113" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "65f8eb43f710e078f92cb82039212de50cb03113" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "65f8eb43f710e078f92cb82039212de50cb03113" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "65f8eb43f710e078f92cb82039212de50cb03113" }
+
+# Full debug info makes Rune builds very memory-hungry (Rune's own setting).
+[profile.dev]
+debug = "line-tables-only"
+opt-level = 1
+
+# PDF rendering is unusably slow unoptimised; dependencies build once, so optimise them.
+[profile.dev.package."*"]
+debug = false
+opt-level = 3

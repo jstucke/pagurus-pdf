@@ -1,0 +1,15 @@
+[package]
+name = "pdf-viewer"
+version = "0.1.0"
+edition.workspace = true
+publish = false
+
+[[bin]]
+name = "pdf-viewer"
+path = "src/main.rs"
+
+[dependencies]
+pdfcore = { path = "../pdfcore" }
+# native-file-dialog: the Open dialog (the XDG portal on Linux). tooling: headless --snap/--script
+# in release builds too, for checking the app without a window.
+rune = { workspace = true, features = ["native-file-dialog", "tooling"] }

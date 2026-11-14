@@ -1,0 +1,9 @@
+[package]
+name = "pdfcore"
+version = "0.1.0"
+edition.workspace = true
+publish = false
+description = "The viewer's PDF backend: open, page sizes, render, text layer. Everything PDF-specific stays behind this crate."
+
+[dependencies]
+hayro.workspace = true

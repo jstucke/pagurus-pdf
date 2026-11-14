@@ -1,0 +1,76 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [6 0 R 8 0 R 10 0 R] /Count 3 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 7 0 R >>
+endobj
+7 0 obj
+<< /Length 688 >>
+stream
+0.75 g 324 490 216 130 re f 0 g
+BT /F2 20 Tf 72 712 Td (Viewer Test Document) Tj ET
+BT /F3 11 Tf 72 660 Td (This is the first column of the test) Tj ET
+BT /F3 11 Tf 72 646 Td (document. It wraps over several lines so) Tj ET
+BT /F3 11 Tf 72 632 Td (that a drag can select across them.) Tj ET
+BT /F2 13 Tf 72 600 Td (1 Introduction) Tj ET
+BT /F3 11 Tf 72 582 Td (A word followed by punctuation: template.) Tj ET
+BT /F3 11 Tf 72 568 Td (The left column ends with this line.) Tj ET
+BT /F3 11 Tf 324 660 Td (The second column starts here and must) Tj ET
+BT /F3 11 Tf 324 646 Td (be read after the whole first column.) Tj ET
+BT /F3 9 Tf 324 470 Td (Figure 1: a grey box drawn as a path.) Tj ET
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 9 0 R >>
+endobj
+9 0 obj
+<< /Length 208 >>
+stream
+BT /F2 13 Tf 72 712 Td (2 Second Page) Tj ET
+BT /F3 11 Tf 72 690 Td (Selections can continue from the first page onto) Tj ET
+BT /F3 11 Tf 72 676 Td (this one, and copying keeps the order of the pages.) Tj ET
+endstream
+endobj
+10 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 792 612] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 11 0 R >>
+endobj
+11 0 obj
+<< /Length 190 >>
+stream
+BT /F2 13 Tf 72 540 Td (3 Conclusions) Tj ET
+BT /F3 11 Tf 72 518 Td (This page is landscape, wider than the others.) Tj ET
+BT /F3 11 Tf 72 504 Td (The last line ends here: 9813083220) Tj ET
+endstream
+endobj
+xref
+0 12
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000128 00000 n 
+0000000225 00000 n 
+0000000327 00000 n 
+0000000426 00000 n 
+0000000572 00000 n 
+0000001310 00000 n 
+0000001456 00000 n 
+0000001714 00000 n 
+0000001862 00000 n 
+trailer
+<< /Size 12 /Root 1 0 R >>
+startxref
+2103
+%%EOF
