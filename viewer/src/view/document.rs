@@ -19,7 +19,11 @@ pub(super) fn document(s: &State, doc: &Doc) -> El {
     let mut content = el()
         .key("doc")
         .size(lay.size[0], lay.size[1])
-        .cursor(Cursor::Text)
+        .cursor(match s.current_tool() {
+            Tool::Select => s.select_cursor(),
+            Tool::Hand => Cursor::Text,
+        })
+        .on_pointer_move_local(|s: &mut State, p, tx| s.pointer_moved(p.x, p.y, tx))
         .on_drag(|s: &mut State, d: &mut Drag, tx: &mut Tx| match s.current_tool() {
             Tool::Select => s.on_drag(d, tx),
             // A Hand drag leaves the selection alone.

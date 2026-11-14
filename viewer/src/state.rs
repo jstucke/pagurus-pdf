@@ -59,6 +59,8 @@ pub(crate) struct State {
     pub(crate) page: usize,
     pub(crate) sel: Option<Selection>,
     pub(crate) drag: DragMode,
+    /// The pointer is over a text line (in an extracted text layer), as of its last move.
+    pub(crate) over_text: bool,
     /// The tool the reader chose; [`State::current_tool`] is the one in use.
     pub(crate) tool: Tool,
     /// Space is held: the Hand tool is the current tool until it's released.
@@ -90,6 +92,7 @@ pub(crate) fn new_state(headless: bool) -> State {
         page: 0,
         sel: None,
         drag: DragMode::None,
+        over_text: false,
         tool: Tool::Select,
         space_held: false,
         title: None,

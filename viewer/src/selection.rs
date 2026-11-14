@@ -1,9 +1,10 @@
-//! Text selection: carets, the select drag (with double and triple click), select all and copy.
+//! Text selection: carets, the select drag (with double and triple click), select all and copy,
+//! and the Select tool's cursor.
 
 use std::time::Duration;
 
 use pdfcore::Point;
-use rune::{Drag, Phase, Tx};
+use rune::{Cursor, Drag, Phase, Tx};
 
 use crate::state::State;
 
@@ -108,6 +109,24 @@ impl State {
                 self.drag = DragMode::None;
             }
         }
+    }
+
+    /// The pointer moved to doc point (x, y): note whether it's over a text line.
+    pub(crate) fn pointer_moved(&mut self, x: f32, y: f32, tx: &mut Tx) {
+        let over = self.hit(x, y).is_some_and(|(page, p)| {
+            let text = self.doc.as_ref().and_then(|doc| doc.pages[page].text.as_ref());
+            text.is_some_and(|t| t.in_line(p))
+        });
+        if over == self.over_text {
+            tx.live_only();
+        }
+        self.over_text = over;
+    }
+
+    /// The Select tool's cursor: the I-beam over text lines and during a select drag, else
+    /// the arrow.
+    pub(crate) fn select_cursor(&self) -> Cursor {
+        if self.over_text || self.drag != DragMode::None { Cursor::Text } else { Cursor::Default }
     }
 
     pub(crate) fn select_all(&mut self) {

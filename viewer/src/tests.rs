@@ -6,7 +6,7 @@ use std::sync::Arc;
 use super::*;
 use crate::layout::PAD;
 use crate::navigation::MAX_FIT;
-use rune::{Env, Mods, Runtime, WheelEvent};
+use rune::{Cursor, Env, Mods, Runtime, WheelEvent};
 
 /// Made by `cargo run -p pdfcore --example make_fixture`.
 const SAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test.pdf");
@@ -445,4 +445,79 @@ fn with_the_hand_tool_a_drag_on_a_page_keeps_the_selection() {
 
     type_key(&mut rt, "v", Mods::default());
     assert_eq!(copied(&mut rt), "template", "and switching back keeps it too");
+}
+
+/// The cursor the window shows with the pointer moved to window point (x, y).
+fn cursor_at(rt: &mut Runtime<State>, (x, y): (f32, f32)) -> Cursor {
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.cursor()
+}
+
+/// Window point over page point (x, y) of `page` (origin top-left, in points).
+fn over_page(rt: &Runtime<State>, page: usize, x: f32, y: f32) -> (f32, f32) {
+    let [px, py, _, _] = drawn(rt, page);
+    (px + x * rt.state.zoom, py + y * rt.state.zoom)
+}
+
+#[test]
+fn with_the_select_tool_the_i_beam_shows_over_words_and_the_gaps_between_them() {
+    let mut rt = app();
+    let (first, _) = find(&rt, 0, "first column");
+    let word = over_glyph(&rt, 0, first + 1, 0.5);
+    assert_eq!(cursor_at(&mut rt, word), Cursor::Text, "over \"first\"");
+    // Between the "t" of "first" and the "c" of "column".
+    let (x0, y) = over_glyph(&rt, 0, first + 4, 1.0);
+    let (x1, _) = over_glyph(&rt, 0, first + 5, 0.0);
+    assert!(x1 - x0 > 1.0, "a gap to point at: {x0} .. {x1}");
+    let margin = over_page(&rt, 0, 36.0, 400.0);
+    assert_eq!(cursor_at(&mut rt, margin), Cursor::Default);
+    assert_eq!(cursor_at(&mut rt, ((x0 + x1) / 2.0, y)), Cursor::Text, "between two words");
+}
+
+#[test]
+fn with_the_select_tool_an_arrow_shows_where_there_is_no_text() {
+    let mut rt = app();
+    let (first, _) = find(&rt, 0, "This is the first column");
+    let word = over_glyph(&rt, 0, first, 0.5);
+    let places = [
+        ("the left margin", over_page(&rt, 0, 36.0, 400.0)),
+        // Figure 1, the grey box, spans page points (324, 172) to (540, 302).
+        ("the figure", over_page(&rt, 0, 432.0, 237.0)),
+        // Level with the column's first line, left of the page.
+        ("the grey background", (drawn(&rt, 0)[0] - PAD / 2.0, word.1)),
+    ];
+    for (name, at) in places {
+        assert_eq!(cursor_at(&mut rt, word), Cursor::Text, "over \"This\"");
+        assert_eq!(cursor_at(&mut rt, at), Cursor::Default, "over {name}");
+    }
+}
+
+#[test]
+fn with_the_select_tool_an_arrow_shows_over_a_page_without_text() {
+    let mut rt = app();
+    let (first, _) = find(&rt, 0, "first column");
+    let (x, y) = over_glyph(&rt, 0, first + 1, 0.5);
+    assert_eq!(cursor_at(&mut rt, (x, y)), Cursor::Text);
+    {
+        // Without text, as before extraction; failed, so the workers leave it alone.
+        let page = &mut rt.state.doc.as_mut().unwrap().pages[0];
+        page.text = None;
+        page.text_failed = true;
+    }
+    assert_eq!(cursor_at(&mut rt, (x + 1.0, y)), Cursor::Default, "over the same word");
+}
+
+#[test]
+fn the_i_beam_stays_during_a_select_drag_that_leaves_the_text() {
+    let mut rt = app();
+    let (first, _) = find(&rt, 0, "first column");
+    let word = over_glyph(&rt, 0, first + 1, 0.5);
+    let margin = over_page(&rt, 0, 36.0, 400.0);
+    rt.pointer_move(word.0, word.1);
+    rt.pointer_down(word.0, word.1);
+    assert_eq!(cursor_at(&mut rt, margin), Cursor::Text, "dragging over the margin");
+    rt.pointer_up(margin.0, margin.1);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.cursor(), Cursor::Default, "after the release");
 }

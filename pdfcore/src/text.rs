@@ -544,6 +544,12 @@ impl TextPage {
         self.nearest(p).map(|(i, _)| i)
     }
 
+    /// Whether `p` lies in the box of one of the page's lines, the gaps between its words
+    /// included: where a viewer shows the I-beam.
+    pub fn in_line(&self, p: Point) -> bool {
+        self.lines.iter().any(|l| l.bbox.contains(p))
+    }
+
     /// The glyph nearest to `p` in the nearest line, and whether `p` is past its middle.
     fn nearest(&self, p: Point) -> Option<(usize, bool)> {
         let line = self.lines.iter().min_by(|a, b| rect_distance(a.bbox, p).total_cmp(&rect_distance(b.bbox, p)))?;
