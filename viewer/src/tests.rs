@@ -567,6 +567,22 @@ fn a_drag_keeps_the_tool_it_started_with() {
 }
 
 #[test]
+fn with_the_hand_tool_the_open_hand_shows_below_a_document_shorter_than_the_view() {
+    let mut rt = app();
+    for _ in 0..10 {
+        command(&mut rt, '-');
+    }
+    settle(&mut rt);
+    type_key(&mut rt, "h", Mods::default());
+    let v = rect(&rt, "viewport");
+    let doc = rt.presented("doc").expect("doc drawn").0;
+    let last = drawn(&rt, rt.state.doc.as_ref().unwrap().pages.len() - 1);
+    assert!(last[1] + last[3] + PAD < v[1] + v[3] - 40.0, "the pages end above the view's bottom: {last:?} in {v:?}");
+    let below = (v[0] + v[2] / 2.0, v[1] + v[3] - 20.0);
+    assert_eq!(cursor_at(&mut rt, below), Cursor::Grab, "below the pages ({doc:?} in {v:?})");
+}
+
+#[test]
 fn a_hand_drag_on_the_grey_background_pans_too() {
     let mut rt = app();
     type_key(&mut rt, "h", Mods::default());

@@ -26,7 +26,8 @@ pub(super) fn document(s: &State, doc: &Doc) -> El {
     };
     let mut content = el()
         .key("doc")
-        .size(lay.size[0], lay.size[1])
+        // At least as tall as the viewport, so the cursor and drags reach below short documents.
+        .size(lay.size[0], lay.size[1].max(s.viewport[1]))
         .cursor(cursor)
         .on_pointer_move_local(|s: &mut State, p, tx| s.pointer_moved(p.x, p.y, tx))
         // Middle drags pan here instead of starting Rune's middle-click autoscroll.
