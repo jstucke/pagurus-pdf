@@ -701,6 +701,44 @@ fn the_i_beam_stays_during_a_select_drag_that_leaves_the_text() {
     assert_eq!(rt.cursor(), Cursor::Default, "after the release");
 }
 
+#[test]
+fn the_cursor_follows_the_content_that_moves_under_a_resting_pointer() {
+    let mut rt = app();
+    let (first, _) = find(&rt, 0, "The left column ends with this line.");
+    let p = over_glyph(&rt, 0, first + 1, 0.5);
+    assert_eq!(cursor_at(&mut rt, p), Cursor::Text, "over the left column's last line");
+    // The second page's text ends near its top: below that, the pointer rests on blank paper.
+    key(&mut rt, Key::Right);
+    settle(&mut rt);
+    assert_eq!(rt.state.page, 1);
+    assert_eq!(rt.cursor(), Cursor::Default, "after scrolling to the second page");
+    // Opening a document shows its first page, with the same line under the pointer.
+    rt.drop_files(vec![SAMPLE.into()], Some(p));
+    settle(&mut rt);
+    assert_eq!(rt.state.page, 0);
+    assert_eq!(rt.cursor(), Cursor::Text, "after opening the document again");
+}
+
+#[test]
+fn the_i_beam_shows_once_the_text_under_a_resting_pointer_arrives() {
+    let mut rt = app();
+    let (first, _) = find(&rt, 0, "first column");
+    let word = over_glyph(&rt, 0, first + 1, 0.5);
+    {
+        // Without text, as before extraction; failed for now, so the workers leave it alone.
+        let page = &mut rt.state.doc.as_mut().unwrap().pages[0];
+        page.text = None;
+        page.text_failed = true;
+    }
+    assert_eq!(cursor_at(&mut rt, word), Cursor::Default, "no text yet");
+    // Now the workers extract it, while the pointer rests.
+    rt.state.doc.as_mut().unwrap().pages[0].text_failed = false;
+    rt.state.submitted.clear();
+    settle(&mut rt);
+    assert!(rt.state.doc.as_ref().unwrap().pages[0].text.is_some(), "the text arrived");
+    assert_eq!(rt.cursor(), Cursor::Text);
+}
+
 fn space() -> KeyEvent {
     KeyEvent { key: Key::Text(" ".into()), mods: Mods::default() }
 }

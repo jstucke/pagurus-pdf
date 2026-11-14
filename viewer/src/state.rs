@@ -61,6 +61,8 @@ pub(crate) struct State {
     pub(crate) drag: DragMode,
     /// The pointer is over a text line (in an extracted text layer), as of its last move.
     pub(crate) over_text: bool,
+    /// Where the pointer last moved over the document, in viewport points.
+    pub(crate) pointer: Option<[f32; 2]>,
     /// The tool the reader chose; [`State::current_tool`] is the one in use.
     pub(crate) tool: Tool,
     /// Space is held: the Hand tool is the current tool until it's released.
@@ -95,6 +97,7 @@ pub(crate) fn new_state(headless: bool) -> State {
         sel: None,
         drag: DragMode::None,
         over_text: false,
+        pointer: None,
         tool: Tool::Select,
         space_held: false,
         pan_from: None,

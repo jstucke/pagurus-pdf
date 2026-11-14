@@ -84,6 +84,8 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if since < SETTLE {
         tx.wake_after(Duration::from_secs_f64(SETTLE - since + 0.01));
     }
+    // The content may have moved under a resting pointer.
+    changed |= s.update_over_text();
     let page = s.current_page();
     if page != s.page {
         s.page = page;

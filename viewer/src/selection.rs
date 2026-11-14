@@ -113,14 +113,25 @@ impl State {
 
     /// The pointer moved to doc point (x, y): note whether it's over a text line.
     pub(crate) fn pointer_moved(&mut self, x: f32, y: f32, tx: &mut Tx) {
-        let over = self.hit(x, y).is_some_and(|(page, p)| {
+        let [sx, sy] = self.scroll.get();
+        self.pointer = Some([x - sx, y - sy]);
+        if !self.update_over_text() {
+            tx.live_only();
+        }
+    }
+
+    /// Hit-tests the pointer's last position again, as the content may have moved or changed
+    /// under it (a scroll, a zoom, another document, a page's text arriving). True when
+    /// `over_text` changed.
+    pub(crate) fn update_over_text(&mut self) -> bool {
+        let [sx, sy] = self.scroll.get();
+        let over = self.pointer.and_then(|[x, y]| self.hit(x + sx, y + sy)).is_some_and(|(page, p)| {
             let text = self.doc.as_ref().and_then(|doc| doc.pages[page].text.as_ref());
             text.is_some_and(|t| t.in_line(p))
         });
-        if over == self.over_text {
-            tx.live_only();
-        }
+        let changed = over != self.over_text;
         self.over_text = over;
+        changed
     }
 
     /// The Select tool's cursor: the I-beam over text lines and during a select drag, else
