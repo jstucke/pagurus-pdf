@@ -23,8 +23,13 @@ _Avoid_: Page mode, page view
 What a drag on a page does: the Hand tool or the Select tool. Independent of the view mode.
 _Avoid_: Mode, cursor mode
 
+**Pan**:
+To move the view along with the pointer, as if pushing the page around. The Hand tool pans; so do
+a middle-button drag and a drag while Space is held, whatever the tool.
+_Avoid_: Grab, drag-scroll
+
 **Hand tool**:
-The tool with which a drag moves the view along with the pointer.
+The tool with which a drag pans. Holding Space makes it the tool until Space is released.
 _Avoid_: Drag mode, pan mode
 
 **Select tool**:
