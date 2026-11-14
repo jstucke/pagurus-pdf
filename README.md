@@ -3,6 +3,19 @@
 A native PDF viewer in Rust: [Rune](https://github.com/anomalyco/rune) for the UI,
 [hayro](https://github.com/LaurenzV/hayro) for rendering, and our own text layer for selection.
 
+## Goals
+
+**Rust only.** Everything we write is Rust, and every library we add is a Rust crate:
+- No C/C++ PDF engines or other C/C++ libraries built into or shipped with the app (no pdfium, MuPDF, poppler,
+  OpenSSL, …). Pure-Rust alternatives are preferred even when less mature.
+- Allowed: the operating system's own platform libraries reached through Rust crates (GPU
+  drivers, Wayland/X11, xkbcommon, fontconfig, D-Bus portals), and small C parts deep inside
+  established crates (today: `blake3`'s SIMD and `wayland-backend`, both via Rune).
+- Helper scripts (shell, Python) for development tasks are fine; nothing at runtime depends on
+  them.
+
+## Layout
+
 | Path | What |
 |---|---|
 | `viewer/` | The app (`cargo run --release -p pdf-viewer -- file.pdf`); see `viewer/README.md` |
