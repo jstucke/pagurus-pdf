@@ -2,6 +2,7 @@
 
 use rune::{Key, KeyEvent, Mods};
 
+use crate::selection::DragMode;
 use crate::state::State;
 
 /// The Hand tool pans; the Select tool selects text.
@@ -36,6 +37,18 @@ impl State {
     /// The tool a drag uses now: the Hand tool while Space is held, else the chosen one.
     pub(crate) fn current_tool(&self) -> Tool {
         if self.space_held { Tool::Hand } else { self.tool }
+    }
+
+    /// The tool of the drag under way, which it took at its press and keeps until its release;
+    /// with no drag under way, the current tool.
+    pub(crate) fn gesture_tool(&self) -> Tool {
+        if self.panning() {
+            Tool::Hand
+        } else if self.drag != DragMode::None {
+            Tool::Select
+        } else {
+            self.current_tool()
+        }
     }
 
     /// A key release, heard on the window's root: releasing Space ends the hold.

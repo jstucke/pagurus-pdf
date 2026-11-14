@@ -16,10 +16,13 @@ pub(super) fn document(s: &State, doc: &Doc) -> El {
     let lay = s.layout().expect("a document has a layout");
     let visible = s.visible().unwrap_or((0, 0));
     let sel = s.sel.filter(|x| !x.is_empty()).map(|x| x.ordered());
-    let cursor = match s.current_tool() {
-        _ if s.panning() => Cursor::Grabbing,
-        Tool::Hand => Cursor::Grab,
-        Tool::Select => s.select_cursor(),
+    let cursor = if s.panning() {
+        Cursor::Grabbing
+    } else {
+        match s.gesture_tool() {
+            Tool::Hand => Cursor::Grab,
+            Tool::Select => s.select_cursor(),
+        }
     };
     let mut content = el()
         .key("doc")

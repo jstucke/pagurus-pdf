@@ -560,6 +560,7 @@ fn a_drag_keeps_the_tool_it_started_with() {
     type_key(&mut rt, "h", Mods::default());
     rt.pointer_move(x1, y1);
     rt.frame(1.0 / 60.0);
+    assert_eq!(rt.cursor(), Cursor::Text, "the I-beam until the release");
     rt.pointer_up(x1, y1);
     rt.frame(1.0 / 60.0);
     assert_eq!(copied(&mut rt), "This is the first column of the test\ndocument.");
@@ -722,10 +723,13 @@ fn space_pressed_during_a_select_drag_lets_it_select_and_the_next_press_pans() {
     rt.pointer_down(x0, y0);
     rt.frame(1.0 / 60.0);
     space_down(&mut rt);
+    assert_eq!(rt.cursor(), Cursor::Text, "the I-beam stays during the select drag");
     rt.pointer_move(x1, y1);
     rt.frame(1.0 / 60.0);
+    assert_eq!(rt.cursor(), Cursor::Text, "still the I-beam");
     rt.pointer_up(x1, y1);
     rt.frame(1.0 / 60.0);
+    assert_eq!(rt.cursor(), Cursor::Grab, "the open hand once the drag ends");
     assert_eq!(copied(&mut rt), "This is the first column of the test\ndocument.");
 
     rt.frame(1.0); // a new click run
