@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
-use pdfcore::{Bytes, Document, TextPage};
+use pdfcore::{Bytes, Document, Renderer, TextPage};
 use rune::{Pixels, Waker};
 
 pub enum Job {
@@ -37,8 +37,8 @@ pub type TextDone = (u64, usize, Option<Arc<TextPage>>);
 struct Queue {
     doc: Option<(u64, Bytes)>,
     jobs: VecDeque<Job>,
-    /// Jobs a thread is working on now; a resubmission skips them.
-    running: Vec<(usize, bool)>,
+    /// Jobs a thread is working on now, with their document; a resubmission skips them.
+    running: Vec<(u64, (usize, bool))>,
     texts: Vec<TextDone>,
 }
 
@@ -85,16 +85,38 @@ impl Workers {
         q.doc = Some((id, bytes));
         q.jobs.clear();
         q.texts.clear();
-        q.running.clear();
+        // `running` keeps the old document's jobs until they finish: each removes only its own.
     }
 
-    /// Replace the jobs that haven't started with `jobs`, most urgent first.
-    pub fn submit(&self, jobs: Vec<Job>) {
+    /// Replace the jobs that haven't started with `jobs`, most urgent first. Jobs for a page
+    /// that is already being worked on (at any scale) are left out, so one page never renders
+    /// twice at once and an older render can't land over a newer one. Returns how many were left
+    /// out: the caller must submit those again once the running ones finish.
+    pub fn submit(&self, jobs: Vec<Job>) -> usize {
         let mut q = self.shared.lock();
-        let running = q.running.clone();
-        q.jobs = jobs.into_iter().filter(|j| !running.contains(&j.key())).collect();
+        let busy = running_keys(&q);
+        let total = jobs.len();
+        q.jobs = jobs.into_iter().filter(|j| !busy.contains(&j.key())).collect();
+        let skipped = total - q.jobs.len();
         drop(q);
         self.shared.ready.notify_all();
+        skipped
+    }
+
+    /// Tests: pretend a thread started rendering `page` of the current document.
+    #[cfg(test)]
+    pub fn start_render_for_test(&self, page: usize) {
+        let mut q = self.shared.lock();
+        let id = q.doc.as_ref().expect("a document").0;
+        q.running.push((id, (page, false)));
+    }
+
+    /// Tests: the pretend render of `page` finished.
+    #[cfg(test)]
+    pub fn finish_render_for_test(&self, page: usize) {
+        let mut q = self.shared.lock();
+        let id = q.doc.as_ref().expect("a document").0;
+        finish(&mut q, (id, (page, false)));
     }
 
     pub fn take_texts(&self) -> Vec<TextDone> {
@@ -112,9 +134,9 @@ impl Workers {
         };
         let Some((id, bytes)) = doc else { return };
         let Ok(doc) = Document::open(bytes) else { return };
-        let cache = doc.render_cache();
+        let renderer = doc.renderer();
         for job in jobs {
-            if let Some(done) = run(&doc, &cache, id, job) {
+            if let Some(done) = run(&doc, &renderer, id, job) {
                 self.shared.lock().texts.push(done);
             }
         }
@@ -138,7 +160,7 @@ fn worker(shared: &Shared) {
             shared.lock().jobs.clear();
             continue;
         };
-        let cache = doc.render_cache();
+        let renderer = doc.renderer();
         loop {
             let job = {
                 let mut q = shared.lock();
@@ -147,17 +169,17 @@ fn worker(shared: &Shared) {
                         break None; // another document: reopen
                     }
                     if let Some(job) = q.jobs.pop_front() {
-                        q.running.push(job.key());
+                        q.running.push((id, job.key()));
                         break Some(job);
                     }
                     q = shared.ready.wait(q).unwrap_or_else(|e| e.into_inner());
                 }
             };
             let Some(job) = job else { break };
-            let key = job.key();
-            let done = run(&doc, &cache, id, job);
+            let key = (id, job.key());
+            let done = run(&doc, &renderer, id, job);
             let mut q = shared.lock();
-            q.running.retain(|k| *k != key);
+            finish(&mut q, key);
             if let Some(done) = done
                 && q.doc.as_ref().map(|d| d.0) == Some(id)
             {
@@ -172,11 +194,11 @@ fn worker(shared: &Shared) {
 }
 
 /// Do one job. A render lands in its `Pixels`; a text layer is returned.
-fn run<'a>(doc: &'a Document, cache: &pdfcore::RenderCache<'a>, id: u64, job: Job) -> Option<TextDone> {
+fn run(doc: &Document, renderer: &Renderer<'_>, id: u64, job: Job) -> Option<TextDone> {
     match job {
         Job::Render { page, scale, pixels } => {
             // hayro is young: a page that makes it panic stays blank instead of killing the thread.
-            if let Ok(r) = catch_unwind(AssertUnwindSafe(|| doc.render(cache, page, scale))) {
+            if let Ok(r) = catch_unwind(AssertUnwindSafe(|| renderer.render(page, scale))) {
                 pixels.set(r.width, r.height, r.rgba);
             }
             None
@@ -185,5 +207,49 @@ fn run<'a>(doc: &'a Document, cache: &pdfcore::RenderCache<'a>, id: u64, job: Jo
             let text = catch_unwind(AssertUnwindSafe(|| doc.text(page))).ok().map(Arc::new);
             Some((id, page, text))
         }
+    }
+}
+
+/// Keys of the current document's jobs that are running.
+fn running_keys(q: &Queue) -> Vec<(usize, bool)> {
+    let doc = q.doc.as_ref().map(|d| d.0);
+    q.running.iter().filter(|(id, _)| Some(*id) == doc).map(|(_, key)| *key).collect()
+}
+
+/// A job finished: forget it (and only it: the same page of another document may be running).
+fn finish(q: &mut Queue, key: (u64, (usize, bool))) {
+    if let Some(i) = q.running.iter().position(|k| *k == key) {
+        q.running.swap_remove(i);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn queue(doc: u64) -> Queue {
+        Queue { doc: Some((doc, Arc::new(Vec::new()))), ..Queue::default() }
+    }
+
+    #[test]
+    fn a_page_being_rendered_is_skipped_and_reported() {
+        let w = Workers::sync(Arc::new(|| {}));
+        w.shared.lock().doc = Some((1, Arc::new(Vec::new())));
+        w.shared.lock().running.push((1, (0, false)));
+        let skipped = w.submit(vec![
+            Job::Render { page: 0, scale: 3.0, pixels: Pixels::new() },
+            Job::Render { page: 1, scale: 3.0, pixels: Pixels::new() },
+        ]);
+        assert_eq!(skipped, 1, "page 0 at the new scale waits for its running render");
+        assert_eq!(w.shared.lock().jobs.len(), 1);
+    }
+
+    #[test]
+    fn an_old_documents_job_finishing_leaves_the_new_ones_running_entry() {
+        let mut q = queue(2);
+        q.running.push((1, (0, false))); // document 1's page 0, started before the switch
+        q.running.push((2, (0, false))); // document 2's page 0
+        finish(&mut q, (1, (0, false)));
+        assert_eq!(running_keys(&q), vec![(0, false)], "document 2's page 0 still counts as running");
     }
 }

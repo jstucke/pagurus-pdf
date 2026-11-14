@@ -207,14 +207,17 @@ fn normalize(s: &str) -> String {
 /// Drop glyphs drawn twice at (almost) the same place: fake bold, drop shadows, and the stroke
 /// of text that is filled and stroked in separate operations.
 fn dedup(glyphs: Vec<Glyph>) -> Vec<Glyph> {
+    const CELL: f64 = 2.0;
     let mut seen: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
     let mut out: Vec<Glyph> = Vec::with_capacity(glyphs.len());
     'next: for g in glyphs {
         let tol = 0.15 * g.size;
-        let key = |p: Point| ((p.x / 2.0).floor() as i64, (p.y / 2.0).floor() as i64);
+        let key = |p: Point| ((p.x / CELL).floor() as i64, (p.y / CELL).floor() as i64);
         let (kx, ky) = key(g.origin);
-        for dx in -1..=1 {
-            for dy in -1..=1 {
+        // Search every cell a duplicate within `tol` can be in (large text has a wide tolerance).
+        let r = (tol / CELL).ceil() as i64;
+        for dx in -r..=r {
+            for dy in -r..=r {
                 for &i in seen.get(&(kx + dx, ky + dy)).into_iter().flatten() {
                     let o = &out[i];
                     if o.text == g.text && (o.origin - g.origin).hypot() < tol && o.dir.dot(g.dir) > 0.99 {
@@ -533,24 +536,28 @@ impl TextPage {
     /// The caret position (0..=glyphs.len()) nearest to `p`, as a click or drag would place it:
     /// the nearest line, then before or after the nearest glyph in it.
     pub fn caret_at(&self, p: Point) -> usize {
-        let Some(line) = self
-            .lines
-            .iter()
-            .min_by(|a, b| rect_distance(a.bbox, p).total_cmp(&rect_distance(b.bbox, p)))
-        else {
-            return 0;
-        };
-        let mut best = (f64::INFINITY, line.glyphs.start);
+        self.nearest(p).map_or(0, |(i, past_middle)| if past_middle { i + 1 } else { i })
+    }
+
+    /// The glyph nearest to `p` (what a double or triple click is on), if the page has text.
+    pub fn glyph_at(&self, p: Point) -> Option<usize> {
+        self.nearest(p).map(|(i, _)| i)
+    }
+
+    /// The glyph nearest to `p` in the nearest line, and whether `p` is past its middle.
+    fn nearest(&self, p: Point) -> Option<(usize, bool)> {
+        let line = self.lines.iter().min_by(|a, b| rect_distance(a.bbox, p).total_cmp(&rect_distance(b.bbox, p)))?;
+        let mut best = (f64::INFINITY, line.glyphs.start, false);
         for i in line.glyphs.clone() {
             let g = &self.glyphs[i];
             // Position along the baseline relative to the glyph's start, in points.
             let along = (p - g.origin).dot(g.dir);
             let dist = if along < 0.0 { -along } else if along > g.advance { along - g.advance } else { 0.0 };
             if dist < best.0 {
-                best = (dist, if along > g.advance / 2.0 { i + 1 } else { i });
+                best = (dist, i, along > g.advance / 2.0);
             }
         }
-        best.1
+        Some((best.1, best.2))
     }
 
     /// Everything between the carets nearest to `a` and `b`, whichever way round they are.
@@ -585,13 +592,13 @@ impl TextPage {
         quads
     }
 
-    /// The word around the glyph at caret `caret` (a double click): glyphs up to the nearest word
-    /// breaks on its line.
-    pub fn word_at(&self, caret: usize) -> Range<usize> {
+    /// The word around glyph `glyph` (a double click, with [`TextPage::glyph_at`]): glyphs up to
+    /// the nearest word breaks on its line.
+    pub fn word_at(&self, glyph: usize) -> Range<usize> {
         if self.is_empty() {
             return 0..0;
         }
-        let i = caret.min(self.len() - 1);
+        let i = glyph.min(self.len() - 1);
         // Letters and digits form words; punctuation next to them doesn't join in (as in a browser).
         let wordy = |k: usize| self.glyphs[k].text.chars().next().is_some_and(char::is_alphanumeric);
         let joined = |a: usize, b: usize| {
@@ -608,12 +615,12 @@ impl TextPage {
         start..end
     }
 
-    /// The line around the glyph at caret `caret` (a triple click).
-    pub fn line_at(&self, caret: usize) -> Range<usize> {
+    /// The line around glyph `glyph` (a triple click).
+    pub fn line_at(&self, glyph: usize) -> Range<usize> {
         if self.is_empty() {
             return 0..0;
         }
-        self.lines[self.line_of[caret.min(self.len() - 1)]].glyphs.clone()
+        self.lines[self.line_of[glyph.min(self.len() - 1)]].glyphs.clone()
     }
 }
 
@@ -629,4 +636,34 @@ fn bbox_of(points: &[Point]) -> Rect {
         r = r.union_pt(p);
     }
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn glyph(text: &str, x: f64, y: f64, size: f64) -> Glyph {
+        Glyph {
+            text: text.into(),
+            mapped: true,
+            invisible: false,
+            is_space: false,
+            origin: Point::new(x, y),
+            dir: Vec2::new(1.0, 0.0),
+            up: Vec2::new(0.0, -1.0),
+            size,
+            advance: size * 0.5,
+            space_before: false,
+        }
+    }
+
+    #[test]
+    fn dedup_drops_a_large_heading_drawn_twice_a_few_points_apart() {
+        // A 30 pt "T" drawn again 4.4 pt to the right (fake bold): inside 0.15 em (4.5 pt), two cells away.
+        let out = dedup(vec![glyph("T", 100.0, 100.0, 30.0), glyph("T", 104.4, 100.0, 30.0)]);
+        assert_eq!(out.len(), 1);
+        // A real second letter one advance further on stays.
+        let out = dedup(vec![glyph("T", 100.0, 100.0, 30.0), glyph("T", 115.0, 100.0, 30.0)]);
+        assert_eq!(out.len(), 2);
+    }
 }

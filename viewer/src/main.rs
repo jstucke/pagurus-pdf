@@ -10,7 +10,7 @@
 
 mod worker;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -128,6 +128,9 @@ fn layout(doc: &Doc, zoom: f32, viewport_w: f32) -> Layout {
     Layout { rects, size: [width, y - GAP + PAD] }
 }
 
+/// What a layout depends on: document id, zoom and viewport width (as bits).
+type LayoutKey = (u64, u32, u32);
+
 struct State {
     workers: Option<Workers>,
     doc: Option<Doc>,
@@ -149,6 +152,10 @@ struct State {
     title: Option<String>,
     /// Jobs last handed to the workers, to resubmit only when they change.
     submitted: Vec<(usize, bool, u32)>,
+    /// Ctrl+C waits for the text of selected pages that haven't been extracted yet.
+    copy_pending: bool,
+    /// The page layout for (document, zoom, viewport width), computed once per change.
+    layout_cache: RefCell<Option<(LayoutKey, Rc<Layout>)>>,
     headless: bool,
 }
 
@@ -180,6 +187,8 @@ fn new_state(headless: bool) -> State {
         drag: DragMode::None,
         title: None,
         submitted: Vec::new(),
+        copy_pending: false,
+        layout_cache: RefCell::new(None),
         headless,
     }
 }
@@ -226,6 +235,7 @@ impl State {
         self.doc = Some(Doc { id, name: name.clone(), bytes, pages, max_w });
         self.error = None;
         self.sel = None;
+        self.copy_pending = false;
         self.page = 0;
         self.submitted.clear();
         self.fit = true;
@@ -247,8 +257,18 @@ impl State {
 
     // -- Geometry ---------------------------------------------------------------------------------
 
-    fn layout(&self) -> Option<Layout> {
-        self.doc.as_ref().map(|d| layout(d, self.zoom, self.viewport[0]))
+    fn layout(&self) -> Option<Rc<Layout>> {
+        let doc = self.doc.as_ref()?;
+        let key = (doc.id, self.zoom.to_bits(), self.viewport[0].to_bits());
+        let mut cache = self.layout_cache.borrow_mut();
+        match &*cache {
+            Some((k, lay)) if *k == key => Some(lay.clone()),
+            _ => {
+                let lay = Rc::new(layout(doc, self.zoom, self.viewport[0]));
+                *cache = Some((key, lay.clone()));
+                Some(lay)
+            }
+        }
     }
 
     /// The page nearest to doc point (x, y), and that point in the page's own points.
@@ -327,10 +347,15 @@ impl State {
 
     // -- Navigation -------------------------------------------------------------------------------
 
+    /// Jump to `page`. Instant, so the next press counts from the page it landed on (a glide
+    /// would leave the page number behind until it arrives).
     fn go_to_page(&mut self, page: usize, tx: &mut Tx) {
         let Some(lay) = self.layout() else { return };
         let page = page.min(lay.rects.len() - 1);
-        tx.scroll_to("viewport", self.scroll.get()[0], lay.rects[page][1] - GAP / 2.0);
+        let [sx, _] = self.scroll.get();
+        let y = (lay.rects[page][1] - GAP / 2.0).max(0.0);
+        tx.scroll_to_instant("viewport", sx, y);
+        self.scroll.set([sx, y]);
         self.page = page;
     }
 
@@ -366,8 +391,8 @@ impl State {
                 };
                 if d.clicks >= 2 {
                     let text = self.doc.as_ref().and_then(|doc| doc.pages[page].text.clone());
-                    if let Some(text) = text {
-                        let r = if d.clicks == 2 { text.word_at(caret.idx) } else { text.line_at(caret.idx) };
+                    if let Some((text, glyph)) = text.and_then(|t| t.glyph_at(p).map(|g| (t, g))) {
+                        let r = if d.clicks == 2 { text.word_at(glyph) } else { text.line_at(glyph) };
                         self.sel = Some(Sel { anchor: Caret { page, idx: r.start }, focus: Caret { page, idx: r.end } });
                         self.drag = DragMode::Fixed;
                         return;
@@ -398,42 +423,41 @@ impl State {
         }
     }
 
-    /// The text layer of `page`, extracting it here if the workers haven't yet.
-    fn text_now(&mut self, page: usize) -> Option<Arc<TextPage>> {
-        let doc = self.doc.as_mut()?;
-        if doc.pages[page].text.is_none() && !doc.pages[page].text_failed {
-            let d = Document::open(doc.bytes.clone()).ok()?;
-            doc.pages[page].text = Some(Arc::new(d.text(page)));
-        }
-        doc.pages[page].text.clone()
-    }
-
     fn select_all(&mut self) {
         let Some(last) = self.doc.as_ref().map(|d| d.pages.len() - 1) else { return };
-        let len = self.text_now(last).map_or(0, |t| t.len());
-        self.sel = Some(Sel { anchor: Caret { page: 0, idx: 0 }, focus: Caret { page: last, idx: len } });
+        // `usize::MAX` is the end of the page, whatever its length: no need to extract it now.
+        self.sel = Some(Sel { anchor: Caret { page: 0, idx: 0 }, focus: Caret { page: last, idx: usize::MAX } });
     }
 
+    /// Pages of the selection whose text isn't extracted yet (and hasn't failed).
+    fn missing_text(&self) -> Vec<usize> {
+        let (Some(sel), Some(doc)) = (self.sel, &self.doc) else { return Vec::new() };
+        let (a, b) = sel.ordered();
+        (a.page..=b.page).filter(|&p| doc.pages[p].text.is_none() && !doc.pages[p].text_failed).collect()
+    }
+
+    /// Ctrl+C: copy now if every selected page's text is there, else have the workers extract the
+    /// rest and copy from `poll` when they're done (a select-all on a long document).
     fn copy(&mut self, tx: &mut Tx) {
-        let Some(sel) = self.sel.filter(|s| !s.is_empty()) else { return };
+        if self.sel.is_none_or(|s| s.is_empty()) {
+            return;
+        }
+        if self.missing_text().is_empty() {
+            self.copy_now(tx);
+        } else {
+            self.copy_pending = true;
+            self.submitted.clear();
+        }
+    }
+
+    /// Copy the selection, skipping pages whose text extraction failed.
+    fn copy_now(&mut self, tx: &mut Tx) {
+        self.copy_pending = false;
+        let (Some(sel), Some(doc)) = (self.sel, &self.doc) else { return };
         let (a, b) = sel.ordered();
         let mut out = String::new();
-        let mut opened: Option<Document> = None;
-        for page in a.page..=b.page {
-            let doc = self.doc.as_mut().expect("a selection implies a document");
-            let slot = &mut doc.pages[page];
-            if slot.text.is_none() {
-                // Pages never scrolled to (a select-all): extract them now.
-                let d = match &opened {
-                    Some(d) => d,
-                    None => match Document::open(doc.bytes.clone()) {
-                        Ok(d) => opened.insert(d),
-                        Err(_) => return,
-                    },
-                };
-                slot.text = Some(Arc::new(d.text(page)));
-            }
-            let text = slot.text.as_ref().expect("just set");
+        for (page, slot) in doc.pages.iter().enumerate().take(b.page + 1).skip(a.page) {
+            let Some(text) = &slot.text else { continue };
             let range = page_range(page, a, b, text.len());
             if range.is_empty() {
                 continue;
@@ -448,12 +472,28 @@ impl State {
         }
     }
 
+    /// Store text layers the workers finished. True when the view must re-run.
+    fn apply_texts(&mut self) -> bool {
+        let Some(w) = &self.workers else { return false };
+        let mut changed = false;
+        for (id, page, text) in w.take_texts() {
+            if let Some(doc) = self.doc.as_mut().filter(|d| d.id == id) {
+                let slot = &mut doc.pages[page];
+                slot.text_failed = text.is_none();
+                slot.text = text;
+                changed |= self.sel.is_some();
+            }
+        }
+        changed
+    }
+
     // -- Background work --------------------------------------------------------------------------
 
     /// Ask the workers for what the visible pages need, nearest first, and release images far
     /// from view. True when the view must re-run (an image was released).
     fn schedule(&mut self) -> bool {
         let Some((first, last)) = self.visible() else { return false };
+        let copying = if self.copy_pending { self.missing_text() } else { Vec::new() };
         let settled = self.now - self.zoom_at >= SETTLE;
         let device = self.scale.get().max(1.0);
         let zoom = self.zoom;
@@ -475,6 +515,11 @@ impl State {
                 sig.push((i, true, 0));
             }
         }
+        // A pending copy's pages come after what's on screen.
+        for &i in copying.iter().filter(|i| !order.contains(i)) {
+            jobs.push(Job::Text { page: i });
+            sig.push((i, true, 0));
+        }
         for &i in &order {
             let slot = &doc.pages[i];
             let want = (zoom * device).min(pdfcore::MAX_RENDER_SIDE as f32 / slot.size[0].max(slot.size[1]));
@@ -485,19 +530,26 @@ impl State {
             }
         }
         if sig != self.submitted {
-            if let Some(w) = &self.workers {
-                w.submit(jobs);
-            }
-            self.submitted = sig;
+            let skipped = self.workers.as_ref().map_or(0, |w| w.submit(jobs));
+            // Jobs for pages still being worked on were left out: forget this submission, so the
+            // next poll (woken when the running job finishes) submits them again.
+            self.submitted = if skipped > 0 { Vec::new() } else { sig };
         }
 
-        // Release images well away from the viewport.
+        // Release images and text layers well away from the viewport (text is kept while a
+        // copy waits for it).
         let keep = first.saturating_sub(2 * AHEAD)..=(last + 2 * AHEAD);
         let mut released = false;
         for (i, slot) in doc.pages.iter_mut().enumerate() {
-            if !keep.contains(&i) && slot.rendered_scale() > 0.0 {
+            if keep.contains(&i) {
+                continue;
+            }
+            if slot.rendered_scale() > 0.0 {
                 slot.pixels = Pixels::new();
                 released = true;
+            }
+            if !self.copy_pending {
+                slot.text = None;
             }
         }
         released
@@ -512,24 +564,19 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     if let Some(w) = &s.workers {
         w.run_pending();
-        for (id, page, text) in w.take_texts() {
-            if let Some(doc) = s.doc.as_mut().filter(|d| d.id == id) {
-                let slot = &mut doc.pages[page];
-                slot.text_failed = text.is_none();
-                slot.text = text;
-                changed |= s.sel.is_some();
-            }
-        }
     }
+    changed |= s.apply_texts();
     changed |= s.schedule();
-    if let Some(w) = s.workers.as_ref().filter(|_| s.headless) {
+    if s.headless {
         // Headless: finish this frame's work now so snapshots show it.
-        w.run_pending();
-        for (id, page, text) in w.take_texts() {
-            if let Some(doc) = s.doc.as_mut().filter(|d| d.id == id) {
-                doc.pages[page].text = text;
-            }
+        if let Some(w) = &s.workers {
+            w.run_pending();
         }
+        changed |= s.apply_texts();
+    }
+    if s.copy_pending && s.missing_text().is_empty() {
+        s.copy_now(tx);
+        changed = true;
     }
     // Wake again once a zoom has settled, to re-render sharp.
     let since = now - s.zoom_at;
@@ -625,6 +672,12 @@ fn toolbar(s: &State, t: &tok::Theme) -> El {
     let Some(doc) = &s.doc else { return bar };
     bar = bar
         .child(text(doc.name.clone()).key("name").font(type_::TITLE).color(t.text).truncate().grow(1.0).min_w(0.0).ml(space::S2))
+        .child(if s.copy_pending {
+            let left = s.missing_text().len();
+            text(format!("Copying… {left} pages to go")).key("copying").font(type_::BODY).color(t.text_secondary).mr(space::S3)
+        } else {
+            el()
+        })
         .child(button("‹", "prev", t).on_press_tx(|s: &mut State, tx| s.go_to_page(s.page.saturating_sub(1), tx)))
         .child(text(format!("{} / {}", s.page + 1, doc.pages.len())).key("pageno").font(type_::BODY).color(t.text_secondary))
         .child(button("›", "next", t).on_press_tx(|s: &mut State, tx| s.go_to_page(s.page + 1, tx)))
@@ -655,7 +708,7 @@ fn empty(s: &State, t: &tok::Theme) -> El {
 }
 
 fn document(s: &State, doc: &Doc) -> El {
-    let lay = layout(doc, s.zoom, s.viewport[0]);
+    let lay = s.layout().expect("a document has a layout");
     let visible = s.visible().unwrap_or((0, 0));
     let sel = s.sel.filter(|x| !x.is_empty()).map(|x| x.ordered());
     let mut content = el()
@@ -794,8 +847,27 @@ mod tests {
     fn copied(rt: &mut Runtime<State>) -> String {
         rt.copy_request = None;
         rt.key(KeyEvent { key: Key::Command('c'), mods: Mods { cmd: true, ctrl: true, ..Mods::default() } });
-        rt.frame(1.0 / 60.0);
+        // A copy that waits for text lands from poll a frame or two later.
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
         rt.copy_request.as_ref().map(|w| w.content().text().to_string()).unwrap_or_default()
+    }
+
+    fn key(rt: &mut Runtime<State>, key: Key) {
+        rt.key(KeyEvent { key, mods: Mods::default() });
+    }
+
+    fn command(rt: &mut Runtime<State>, c: char) {
+        rt.key(KeyEvent { key: Key::Command(c), mods: Mods { cmd: true, ctrl: true, ..Mods::default() } });
+    }
+
+    fn click(rt: &mut Runtime<State>, (x, y): (f32, f32), times: usize) {
+        for _ in 0..times {
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+        }
+        rt.frame(1.0 / 60.0);
     }
 
     #[test]
@@ -947,5 +1019,79 @@ mod tests {
             let moved = first.iter().zip(&last).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
             assert!(moved < 0.5, "the first frame after the zoom already shows the final layout: {first:?} then {last:?}");
         }
+    }
+
+    #[test]
+    fn double_and_triple_click_on_the_right_half_of_the_last_letter() {
+        let mut rt = app();
+        let (first, n) = find(&rt, 0, "template");
+        let at = over_glyph(&rt, 0, first + n - 1, 0.9);
+        click(&mut rt, at, 2);
+        assert_eq!(copied(&mut rt), "template", "double click on the right of the final 'e'");
+
+        let (first, n) = find(&rt, 0, "that a drag can select across them.");
+        rt.frame(1.0); // a new click run
+        let at = over_glyph(&rt, 0, first + n - 1, 0.9);
+        click(&mut rt, at, 3);
+        assert_eq!(copied(&mut rt), "that a drag can select across them.", "triple click at the line's end");
+    }
+
+    #[test]
+    fn copy_skips_a_page_whose_text_failed_instead_of_extracting_it_again() {
+        let mut rt = app();
+        {
+            let page = &mut rt.state.doc.as_mut().unwrap().pages[1];
+            page.text = None;
+            page.text_failed = true;
+        }
+        command(&mut rt, 'a');
+        rt.frame(1.0 / 60.0);
+        let all = copied(&mut rt);
+        assert!(all.contains("Viewer Test Document") && all.contains("3 Conclusions"), "{all:?}");
+        assert!(!all.contains("Second Page"), "the failed page is skipped: {all:?}");
+        assert!(rt.state.doc.as_ref().unwrap().pages[1].text.is_none(), "and not extracted again");
+    }
+
+    #[test]
+    fn next_page_twice_in_a_row_moves_two_pages() {
+        let mut rt = app();
+        key(&mut rt, Key::Right);
+        rt.frame(1.0 / 60.0);
+        key(&mut rt, Key::Right);
+        settle(&mut rt);
+        assert_eq!(rt.state.page, 2);
+        // The last page is short, so the view stops at the end with it in the upper part.
+        let top = drawn(&rt, 2)[1];
+        let v = rect(&rt, "viewport");
+        assert!(top >= v[1] && top < v[1] + v[3] / 3.0, "page 3 shows at the top: {top} in {v:?}");
+    }
+
+    #[test]
+    fn a_zoom_during_a_render_rerenders_once_that_render_finishes() {
+        let mut rt = app();
+        let page = rt.state.page;
+        rt.state.workers.as_ref().unwrap().start_render_for_test(page);
+        // Two steps (121% -> 150%): enough change to need a sharper render.
+        command(&mut rt, '=');
+        command(&mut rt, '=');
+        settle(&mut rt);
+        let want = rt.state.zoom * 2.0;
+        let have = |rt: &Runtime<State>| rt.state.doc.as_ref().unwrap().pages[page].rendered_scale();
+        assert!((have(&rt) - want).abs() / want > 0.15, "still busy with the old render");
+        rt.state.workers.as_ref().unwrap().finish_render_for_test(page);
+        settle(&mut rt);
+        assert!((have(&rt) - want).abs() / want < 0.15, "sharp after it finished: {} vs {want}", have(&rt));
+    }
+
+    #[test]
+    fn far_pages_release_their_text_unless_a_copy_waits_for_it() {
+        let mut rt = app();
+        // Shrink the view so that only page 1 counts as near.
+        rt.state.viewport = [WINDOW.0, 200.0];
+        rt.state.doc.as_mut().unwrap().pages.iter_mut().for_each(|p| p.text = None);
+        command(&mut rt, 'a');
+        rt.frame(1.0 / 60.0);
+        let all = copied(&mut rt);
+        assert!(all.ends_with("9813083220"), "the copy waited for every page: {all:?}");
     }
 }

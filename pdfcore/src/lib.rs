@@ -7,7 +7,10 @@
 //! - [`Document::text`] builds a page's text layer for selection ([`text::TextPage`]).
 //!
 //! A `Document` isn't meant to be shared between threads: each render thread opens its own from
-//! the same shared bytes (parsing takes about a millisecond), and keeps a [`RenderCache`] for it.
+//! the same shared bytes (parsing takes about a millisecond), and keeps a [`Renderer`] for it.
+//!
+//! Geometry in the text layer uses `kurbo` types (re-exported as [`Point`] and [`Rect`], and in [`text`]);
+//! nothing else of hayro is part of this interface.
 
 pub mod text;
 
@@ -17,10 +20,9 @@ use std::sync::Arc;
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::{LoadPdfError, Pdf};
 use hayro::vello_cpu::color::palette::css::WHITE;
-use hayro::{PixmapSettings, RenderSettings};
+use hayro::{PixmapSettings, RenderCache, RenderSettings};
 
-pub use hayro::RenderCache;
-pub use hayro::kurbo::Point;
+pub use hayro::kurbo::{Point, Rect};
 pub use text::TextPage;
 
 /// A whole PDF file in memory, shared between the UI and render threads.
@@ -91,29 +93,42 @@ impl Document {
             .collect()
     }
 
-    /// A cache of fonts and images to reuse across this document's renders.
-    pub fn render_cache(&self) -> RenderCache<'_> {
-        RenderCache::new()
+    /// A renderer for this document, keeping fonts and images cached across its renders.
+    pub fn renderer(&self) -> Renderer<'_> {
+        Renderer { doc: self, cache: RenderCache::new() }
     }
 
+    /// Rasterise page `index` once (see [`Document::renderer`] for several pages).
+    pub fn render(&self, index: usize, scale: f32) -> Rendered {
+        self.renderer().render(index, scale)
+    }
+
+    /// The text layer of page `index`.
+    pub fn text(&self, index: usize) -> TextPage {
+        text::extract(&self.pdf.pages()[index], &self.settings)
+    }
+}
+
+/// Renders pages of one [`Document`], reusing parsed fonts and images between them.
+pub struct Renderer<'a> {
+    doc: &'a Document,
+    cache: RenderCache<'a>,
+}
+
+impl Renderer<'_> {
     /// Rasterise page `index` at `scale` pixels per point, on white. The scale is reduced if the
     /// result would exceed [`MAX_RENDER_SIDE`] pixels on a side.
-    pub fn render<'a>(&'a self, cache: &RenderCache<'a>, index: usize, scale: f32) -> Rendered {
-        let page = &self.pdf.pages()[index];
+    pub fn render(&self, index: usize, scale: f32) -> Rendered {
+        let page = &self.doc.pdf.pages()[index];
         let (w, h) = page.render_dimensions();
         let scale = scale.min(MAX_RENDER_SIDE as f32 / w.max(h).max(1.0)).max(0.01);
         let settings = PixmapSettings { x_scale: scale, y_scale: scale, bg_color: WHITE };
-        let pixmap = hayro::render(page, cache, &self.settings, &RenderSettings::default(), &settings);
+        let pixmap = hayro::render(page, &self.cache, &self.doc.settings, &RenderSettings::default(), &settings);
         // Rendered over opaque white, so premultiplied and straight alpha are the same bytes.
         Rendered {
             width: pixmap.width() as u32,
             height: pixmap.height() as u32,
             rgba: pixmap.data_as_u8_slice().to_vec(),
         }
-    }
-
-    /// The text layer of page `index`.
-    pub fn text(&self, index: usize) -> TextPage {
-        text::extract(&self.pdf.pages()[index], &self.settings)
     }
 }
