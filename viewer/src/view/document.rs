@@ -3,7 +3,7 @@
 
 #[cfg(target_os = "macos")]
 use rune::MagnifyEvent;
-use rune::{Color, Cursor, Drag, El, ScrollPos, Shape, Tx, WheelEvent, canvas, el};
+use rune::{Color, Cursor, Drag, El, PointerButton, ScrollPos, Shape, Tx, WheelEvent, canvas, el};
 
 use crate::schedule::AHEAD;
 use crate::selection::page_range;
@@ -26,6 +26,8 @@ pub(super) fn document(s: &State, doc: &Doc) -> El {
         .size(lay.size[0], lay.size[1])
         .cursor(cursor)
         .on_pointer_move_local(|s: &mut State, p, tx| s.pointer_moved(p.x, p.y, tx))
+        // Middle drags pan here instead of starting Rune's middle-click autoscroll.
+        .pointer_buttons([PointerButton::Middle])
         .on_drag(|s: &mut State, d: &mut Drag, tx: &mut Tx| s.on_doc_drag(d, tx));
     for (i, slot) in doc.pages.iter().enumerate() {
         let [x, y, w, h] = lay.rects[i];
