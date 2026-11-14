@@ -8,33 +8,25 @@ use crate::TOOLBAR_H;
 use crate::state::State;
 use crate::tool::Tool;
 
+/// What every toolbar button shares: a rounded box 28 points high, lit on hover and press.
+fn button_base(key: &str, t: &tok::Theme) -> El {
+    el().key(key.to_string()).h(28.0).min_w(28.0).radius(radius::SM).center().hover(t.hover).press(t.press)
+}
+
 fn button(label: &str, key: &str, t: &tok::Theme) -> El {
-    el().key(key.to_string())
-        .h(28.0)
-        .min_w(28.0)
-        .px(space::S2)
-        .radius(radius::SM)
-        .center()
-        .hover(t.hover)
-        .press(t.press)
-        .child(text(label).font(type_::LABEL).color(t.text))
+    button_base(key, t).px(space::S2).child(text(label).font(type_::LABEL).color(t.text))
 }
 
 /// An icon button that chooses `tool`, drawn pressed while it's the current tool. `name` is its
 /// tooltip and accessible name.
 fn tool_button(s: &State, tool: Tool, icon_: &'static Icon, name: &'static str, key: &str, t: &tok::Theme) -> El {
     let on = s.current_tool() == tool;
-    let mut b = el()
-        .key(key.to_string())
+    let mut b = button_base(key, t)
+        .w(28.0)
         .role("button")
         .label_static(name)
         .help(name)
         .checked(on)
-        .size(28.0, 28.0)
-        .radius(radius::SM)
-        .center()
-        .hover(t.hover)
-        .press(t.press)
         .child(icon(icon_, 18.0).color(t.text))
         .on_press(move |s: &mut State| s.tool = tool);
     if on {
