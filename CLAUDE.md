@@ -12,3 +12,18 @@
 - Tests use `fixtures/viewer-test.pdf`; extend `pdfcore/examples/make_fixture.rs` for new cases.
   `sample-PDFs/` is local and untracked.
 - Roadmap and feature findings: `planned.md` (untracked).
+
+## Agent skills
+
+### Issue tracker
+
+Local markdown files under `.scratch/<feature>/`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five defaults (needs-triage, needs-info, ready-for-agent, ready-for-human, wontfix), as a
+`Status:` line in each issue file. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
