@@ -1,6 +1,7 @@
 //! The window's content: toolbar, then the document or the empty state.
 
 mod document;
+mod icons;
 mod toolbar;
 
 use rune::tok::{self, space, type_};

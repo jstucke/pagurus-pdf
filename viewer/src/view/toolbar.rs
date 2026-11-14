@@ -1,10 +1,12 @@
-//! The toolbar: open, file name, copy progress, page navigation, zoom.
+//! The toolbar: open, file name, copy progress, tools, page navigation, zoom.
 
 use rune::tok::{self, radius, space, type_};
-use rune::{El, el, row, text};
+use rune::{El, Icon, el, icon, row, text};
 
+use super::icons::{CURSOR_TEXT, HAND};
 use crate::TOOLBAR_H;
 use crate::state::State;
+use crate::tool::Tool;
 
 fn button(label: &str, key: &str, t: &tok::Theme) -> El {
     el().key(key.to_string())
@@ -16,6 +18,29 @@ fn button(label: &str, key: &str, t: &tok::Theme) -> El {
         .hover(t.hover)
         .press(t.press)
         .child(text(label).font(type_::LABEL).color(t.text))
+}
+
+/// An icon button that chooses `tool`, drawn pressed while it's the current tool. `name` is its
+/// tooltip and accessible name.
+fn tool_button(s: &State, tool: Tool, icon_: &'static Icon, name: &'static str, key: &str, t: &tok::Theme) -> El {
+    let on = s.current_tool() == tool;
+    let mut b = el()
+        .key(key.to_string())
+        .role("button")
+        .label_static(name)
+        .help(name)
+        .checked(on)
+        .size(28.0, 28.0)
+        .radius(radius::SM)
+        .center()
+        .hover(t.hover)
+        .press(t.press)
+        .child(icon(icon_, 18.0).color(t.text))
+        .on_press(move |s: &mut State| s.tool = tool);
+    if on {
+        b = b.fill(t.control_off);
+    }
+    b
 }
 
 pub(super) fn toolbar(s: &State, t: &tok::Theme) -> El {
@@ -37,6 +62,9 @@ pub(super) fn toolbar(s: &State, t: &tok::Theme) -> El {
         } else {
             el()
         })
+        .child(tool_button(s, Tool::Hand, &HAND, "Hand tool (H)", "hand", t))
+        .child(tool_button(s, Tool::Select, &CURSOR_TEXT, "Select tool (V)", "select", t))
+        .child(el().w(space::S3))
         .child(button("‹", "prev", t).on_press_tx(|s: &mut State, tx| s.go_to_page(s.page.saturating_sub(1), tx)))
         .child(text(format!("{} / {}", s.page + 1, doc.pages.len())).key("pageno").font(type_::BODY).color(t.text_secondary))
         .child(button("›", "next", t).on_press_tx(|s: &mut State, tx| s.go_to_page(s.page + 1, tx)))

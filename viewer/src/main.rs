@@ -15,6 +15,7 @@ mod selection;
 mod state;
 #[cfg(test)]
 mod tests;
+mod tool;
 mod view;
 mod worker;
 
@@ -25,6 +26,7 @@ use rune::{AppSpec, Key, KeyEvent, Tx, Waker};
 
 use schedule::SETTLE;
 use state::{State, new_state};
+use tool::Tool;
 use view::view;
 use worker::Workers;
 
@@ -105,6 +107,8 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     } else if e.is_command('0') {
         s.fit = true;
         s.fit_zoom();
+    } else if let Some(tool) = Tool::for_key(e) {
+        s.tool = tool;
     } else {
         match e.key {
             Key::Escape if s.sel.is_some() => s.sel = None,

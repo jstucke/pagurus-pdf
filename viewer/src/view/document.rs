@@ -8,6 +8,7 @@ use rune::{Color, Cursor, Drag, El, ScrollPos, Shape, Tx, WheelEvent, canvas, el
 use crate::schedule::AHEAD;
 use crate::selection::page_range;
 use crate::state::{Doc, State};
+use crate::tool::Tool;
 
 const HIGHLIGHT: Color = Color { r: 0.22, g: 0.47, b: 1.0, a: 0.32 };
 
@@ -19,7 +20,11 @@ pub(super) fn document(s: &State, doc: &Doc) -> El {
         .key("doc")
         .size(lay.size[0], lay.size[1])
         .cursor(Cursor::Text)
-        .on_drag(|s: &mut State, d: &mut Drag, tx: &mut Tx| s.on_drag(d, tx));
+        .on_drag(|s: &mut State, d: &mut Drag, tx: &mut Tx| match s.current_tool() {
+            Tool::Select => s.on_drag(d, tx),
+            // A Hand drag leaves the selection alone.
+            Tool::Hand => {}
+        });
     for (i, slot) in doc.pages.iter().enumerate() {
         let [x, y, w, h] = lay.rects[i];
         let mut page = el()

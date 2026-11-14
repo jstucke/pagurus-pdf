@@ -311,3 +311,138 @@ fn far_pages_release_their_text_unless_a_copy_waits_for_it() {
     let all = copied(&mut rt);
     assert!(all.ends_with("9813083220"), "the copy waited for every page: {all:?}");
 }
+
+/// Toolbar button `key` as assistive technology reads it: its name and whether it's pressed.
+fn tool_button(rt: &Runtime<State>, key: &str) -> Option<(String, bool)> {
+    let tree = rt.accessibility_tree();
+    let (_, n) = tree.nodes.iter().find(|(_, n)| n.author_id() == Some(key))?;
+    Some((n.label().unwrap_or_default().to_string(), n.toggled() == Some(rune::accesskit::Toggled::True)))
+}
+
+/// Which tool's button the toolbar shows pressed.
+fn pressed_tool(rt: &Runtime<State>) -> &'static str {
+    let hand = tool_button(rt, "hand").expect("hand tool button").1;
+    let select = tool_button(rt, "select").expect("select tool button").1;
+    match (hand, select) {
+        (true, false) => "hand",
+        (false, true) => "select",
+        other => panic!("exactly one tool button pressed: (hand, select) = {other:?}"),
+    }
+}
+
+#[test]
+fn the_viewer_starts_with_the_select_tool() {
+    let rt = app();
+    assert_eq!(pressed_tool(&rt), "select");
+    assert_eq!(tool_button(&rt, "hand").unwrap().0, "Hand tool (H)");
+    assert_eq!(tool_button(&rt, "select").unwrap().0, "Select tool (V)");
+}
+
+/// Clicks the middle of the element `key` where it's drawn.
+fn click_on(rt: &mut Runtime<State>, key: &str) {
+    let [x, y, w, h] = rt.presented(key).unwrap_or_else(|| panic!("{key} drawn")).0;
+    click(rt, (x + w / 2.0, y + h / 2.0), 1);
+}
+
+#[test]
+fn the_toolbar_buttons_choose_the_tool() {
+    let mut rt = app();
+    click_on(&mut rt, "hand");
+    assert_eq!(pressed_tool(&rt), "hand");
+    click_on(&mut rt, "select");
+    assert_eq!(pressed_tool(&rt), "select");
+}
+
+#[test]
+fn the_tool_buttons_have_tooltips_naming_the_tool_and_its_key() {
+    let mut rt = app();
+    for (key, tip) in [("hand", "Hand tool (H)"), ("select", "Select tool (V)")] {
+        let [x, y, w, h] = rt.presented(key).expect("drawn").0;
+        rt.pointer_move(x + w / 2.0, y + h / 2.0);
+        for _ in 0..60 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(rt.help_tooltip().map(|(text, _)| text), Some(tip), "resting on {key}");
+    }
+}
+
+fn type_key(rt: &mut Runtime<State>, text: &str, mods: Mods) {
+    rt.key(KeyEvent { key: Key::Text(text.into()), mods });
+    rt.frame(1.0 / 60.0);
+}
+
+#[test]
+fn h_and_v_choose_the_tool() {
+    let mut rt = app();
+    type_key(&mut rt, "h", Mods::default());
+    assert_eq!(pressed_tool(&rt), "hand");
+    type_key(&mut rt, "v", Mods::default());
+    assert_eq!(pressed_tool(&rt), "select");
+}
+
+#[test]
+fn h_and_v_with_a_modifier_leave_the_tool_alone() {
+    let mut rt = app();
+    type_key(&mut rt, "H", Mods { shift: true, ..Mods::default() });
+    type_key(&mut rt, "h", Mods { alt: true, ..Mods::default() });
+    assert_eq!(pressed_tool(&rt), "select");
+}
+
+/// The viewer with no document open.
+fn empty_app() -> Runtime<State> {
+    let mut rt = Runtime::new(new_state(true), view, WINDOW, Env { system_dark: true, scale: 2.0 });
+    rt.poll = Some(poll);
+    rt.on_key = Some(on_key);
+    setup(&mut rt.state, Arc::new(|| {}));
+    settle(&mut rt);
+    rt
+}
+
+/// Drops the test document onto the window, as from a file manager.
+fn drop_sample(rt: &mut Runtime<State>) {
+    rt.drop_files(vec![SAMPLE.into()], Some((WINDOW.0 / 2.0, WINDOW.1 / 2.0)));
+    settle(rt);
+    assert!(rt.state.doc.is_some(), "opened: {:?}", rt.state.error);
+}
+
+#[test]
+fn without_a_document_there_are_no_tool_buttons_and_h_does_nothing() {
+    let mut rt = empty_app();
+    assert!(tool_button(&rt, "hand").is_none() && tool_button(&rt, "select").is_none());
+    type_key(&mut rt, "h", Mods::default());
+    drop_sample(&mut rt);
+    assert_eq!(pressed_tool(&rt), "select");
+}
+
+#[test]
+fn the_tool_stays_when_another_document_is_opened() {
+    let mut rt = app();
+    type_key(&mut rt, "h", Mods::default());
+    drop_sample(&mut rt);
+    assert_eq!(pressed_tool(&rt), "hand");
+}
+
+#[test]
+fn with_the_hand_tool_a_drag_on_a_page_keeps_the_selection() {
+    let mut rt = app();
+    let (first, _) = find(&rt, 0, "template");
+    let word = over_glyph(&rt, 0, first + 2, 0.5);
+    click(&mut rt, word, 2);
+    type_key(&mut rt, "h", Mods::default());
+    assert_eq!(copied(&mut rt), "template", "switching tools keeps the selection");
+
+    let (first, n) = find(&rt, 0, "This is the first column of the test document.");
+    let (x0, y0) = over_glyph(&rt, 0, first, 0.1);
+    let (x1, y1) = over_glyph(&rt, 0, first + n - 1, 0.9);
+    rt.pointer_move(x0, y0);
+    rt.pointer_down(x0, y0);
+    rt.pointer_move(x1, y1);
+    rt.pointer_up(x1, y1);
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0); // a new click run
+    click(&mut rt, (x0, y0), 1);
+    assert_eq!(copied(&mut rt), "template", "neither the drag nor the click selected");
+
+    type_key(&mut rt, "v", Mods::default());
+    assert_eq!(copied(&mut rt), "template", "and switching back keeps it too");
+}

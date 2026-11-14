@@ -1,5 +1,5 @@
-//! The app's state: the open document and its pages, view settings and the selection; opening a
-//! file.
+//! The app's state: the open document and its pages, view settings, the selection and the tool;
+//! opening a file.
 
 use std::cell::{Cell, RefCell};
 use std::path::Path;
@@ -11,6 +11,7 @@ use rune::{FileDialogOptions, Pixels, Tx};
 
 use crate::layout::{Layout, LayoutKey};
 use crate::selection::{DragMode, Selection};
+use crate::tool::Tool;
 use crate::worker::Workers;
 use crate::{TOOLBAR_H, WINDOW};
 
@@ -58,6 +59,10 @@ pub(crate) struct State {
     pub(crate) page: usize,
     pub(crate) sel: Option<Selection>,
     pub(crate) drag: DragMode,
+    /// The tool the reader chose; [`State::current_tool`] is the one in use.
+    pub(crate) tool: Tool,
+    /// Space is held: the Hand tool is the current tool until it's released.
+    pub(crate) space_held: bool,
     pub(crate) title: Option<String>,
     /// Jobs last handed to the workers, to resubmit only when they change.
     pub(crate) submitted: Vec<(usize, bool, u32)>,
@@ -85,6 +90,8 @@ pub(crate) fn new_state(headless: bool) -> State {
         page: 0,
         sel: None,
         drag: DragMode::None,
+        tool: Tool::Select,
+        space_held: false,
         title: None,
         submitted: Vec::new(),
         copy_pending: false,
