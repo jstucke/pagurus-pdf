@@ -6,7 +6,7 @@ use std::sync::Arc;
 use super::*;
 use crate::layout::PAD;
 use crate::navigation::MAX_FIT;
-use rune::{Cursor, Env, Mods, Runtime, WheelEvent};
+use rune::{Cursor, Env, Mods, PointerButton, Runtime, WheelEvent};
 
 /// Made by `cargo run -p pdfcore --example make_fixture`.
 const SAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test.pdf");
@@ -682,4 +682,71 @@ fn the_i_beam_stays_during_a_select_drag_that_leaves_the_text() {
     rt.pointer_up(margin.0, margin.1);
     rt.frame(1.0 / 60.0);
     assert_eq!(rt.cursor(), Cursor::Default, "after the release");
+}
+
+/// A middle-button drag from `from` through `to`, a frame after each step.
+fn middle_drag(rt: &mut Runtime<State>, from: (f32, f32), to: &[(f32, f32)]) {
+    rt.pointer_move(from.0, from.1);
+    rt.button_down(from.0, from.1, PointerButton::Middle);
+    rt.frame(1.0 / 60.0);
+    for &(x, y) in to {
+        rt.pointer_move(x, y);
+        rt.frame(1.0 / 60.0);
+    }
+    let &(x, y) = to.last().unwrap_or(&from);
+    rt.button_up(x, y, PointerButton::Middle);
+    rt.frame(1.0 / 60.0);
+}
+
+#[test]
+fn with_the_select_tool_a_middle_drag_pans_and_keeps_the_selection() {
+    let mut rt = app();
+    let (first, _) = find(&rt, 0, "template");
+    let word = over_glyph(&rt, 0, first + 2, 0.5);
+    click(&mut rt, word, 2);
+    let before = drawn(&rt, 0);
+    // Across a line of text, which a select drag would select.
+    let (first, n) = find(&rt, 0, "This is the first column of the test document.");
+    let (x0, y0) = over_glyph(&rt, 0, first, 0.1);
+    let (x1, _) = over_glyph(&rt, 0, first + n - 1, 0.9);
+    middle_drag(&mut rt, (x0, y0), &[(x0, y0 - 60.0), (x1, y0 - 150.0)]);
+    let after = drawn(&rt, 0);
+    assert!((after[1] - (before[1] - 150.0)).abs() < 0.5, "page moved up with the pointer: {before:?} -> {after:?}");
+    assert_eq!(after[0], before[0], "and not sideways");
+    assert_eq!(copied(&mut rt), "template", "the selection stayed");
+}
+
+#[test]
+fn with_the_hand_tool_a_middle_drag_pans_the_same_way() {
+    let mut rt = app();
+    type_key(&mut rt, "h", Mods::default());
+    let before = drawn(&rt, 0);
+    let (x, y) = (before[0] + before[2] / 2.0, before[1] + before[3] / 2.0);
+    middle_drag(&mut rt, (x, y), &[(x, y - 50.0), (x, y - 230.0)]);
+    let after = drawn(&rt, 0);
+    assert!((after[1] - (before[1] - 230.0)).abs() < 0.5, "{before:?} -> {after:?}");
+}
+
+#[test]
+fn a_middle_pan_shows_the_closed_hand_and_a_primary_drag_still_selects_after_it() {
+    let mut rt = app();
+    let (first, n) = find(&rt, 0, "This is the first column of the test document.");
+    let (x0, y0) = over_glyph(&rt, 0, first, 0.1);
+    rt.pointer_move(x0, y0);
+    rt.button_down(x0, y0, PointerButton::Middle);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_move(x0, y0 - 40.0);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.cursor(), Cursor::Grabbing, "while panning");
+    rt.pointer_move(x0, y0);
+    rt.frame(1.0 / 60.0);
+    rt.button_up(x0, y0, PointerButton::Middle);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.cursor(), Cursor::Text, "back over the text after the pan");
+
+    rt.frame(1.0); // a new click run
+    let (x0, y0) = over_glyph(&rt, 0, first, 0.1);
+    let (x1, y1) = over_glyph(&rt, 0, first + n - 1, 0.9);
+    drag(&mut rt, (x0, y0), &[(x1, y1)]);
+    assert_eq!(copied(&mut rt), "This is the first column of the test\ndocument.");
 }

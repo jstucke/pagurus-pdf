@@ -1,18 +1,19 @@
 //! Panning: a drag that moves the view along with the pointer (see the glossary), and the
 //! document's drag handler that picks a pan or a select drag.
 
-use rune::{Drag, Phase, Tx};
+use rune::{Drag, Phase, PointerButton, Tx};
 
 use crate::state::State;
 use crate::tool::Tool;
 
 impl State {
-    /// A drag on the document. The gesture takes its tool at the press and keeps it until the
-    /// release, so Space pressed or released mid-drag only affects the next drag.
+    /// A drag on the document: a middle-button drag or one with the Hand tool pans, any other
+    /// selects. The gesture takes its tool at the press and keeps it until the release, so
+    /// Space pressed or released mid-drag only affects the next drag.
     pub(crate) fn on_doc_drag(&mut self, d: &mut Drag, tx: &mut Tx) {
         if d.phase == Phase::Down {
             self.pan_from = None;
-            if self.current_tool() == Tool::Hand {
+            if self.current_tool() == Tool::Hand || tx.button() == PointerButton::Middle {
                 self.start_pan();
             }
         }
