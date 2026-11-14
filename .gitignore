@@ -2,3 +2,4 @@ target/
 # Local test documents (third-party, large); tests use fixtures/ instead.
 sample-PDFs/
 planned.md
+CLAUDE.local.md
