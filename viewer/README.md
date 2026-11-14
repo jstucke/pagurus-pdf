@@ -18,7 +18,11 @@ cargo run --release -p pdf-viewer               # then Open… or drop a file on
 - **Zoom**: Ctrl+wheel or trackpad pinch (about the pointer), Ctrl+= / Ctrl+-, toolbar − / +,
   "Fit width" / Ctrl+0. Pages stretch during the gesture and re-render sharp once it stops.
 - **Navigate**: scroll, PageUp/PageDown, ↑/↓, ←/→ and ‹ › for previous/next page, Home/End.
-- **Select text**: drag (across columns and pages, auto-scrolling past the edge), double-click a
+- **Tools**: the Hand tool pans (the page follows the pointer, stopping at the document's edges);
+  the Select tool selects text. Choose with the toolbar's icon buttons or H / V; hold Space for
+  the Hand tool until it's released. A middle-button drag pans with either tool. The Select
+  tool shows the I-beam only over text lines.
+- **Select text** (Select tool): drag (across columns and pages, auto-scrolling past the edge), double-click a
   word, triple-click a line, Shift+click to extend, Ctrl+A for everything, Esc to clear.
 - **Copy**: Ctrl+C, in reading order; lines end with a newline, blocks and pages with a blank line.
 
@@ -30,10 +34,12 @@ cargo run --release -p pdf-viewer               # then Open… or drop a file on
 | `src/state.rs` | `State`, the open document and its pages; opening a file |
 | `src/layout.rs` | Page geometry: where pages sit, hit-testing, visible and current page |
 | `src/navigation.rs` | Zoom (fit width, steps, Ctrl+wheel) and moving through pages |
-| `src/selection.rs` | Carets, the select drag, select all, copy |
+| `src/tool.rs` | The Hand and Select tools: choosing one, holding Space, the drag's tool |
+| `src/pan.rs` | Panning, and the document's drag handler that picks a pan or a select drag |
+| `src/selection.rs` | Carets, the select drag, select all, copy, the Select tool's cursor |
 | `src/schedule.rs` | Which pages to render and extract; releasing far pages |
 | `src/worker.rs` | Render/text threads; the UI replaces the queue as the view moves |
-| `src/view/` | Toolbar, document (pages, highlights, scrolling viewport), empty state |
+| `src/view/` | Toolbar, document (pages, highlights, scrolling viewport, cursor), empty state; tool icons |
 | `src/tests.rs` | App tests driving the whole viewer headlessly |
 | `../pdfcore` | The only crate that knows about hayro: open, page sizes, render, text layer |
 
@@ -55,4 +61,3 @@ Headless runs render synchronously, so snapshots are deterministic.
   tiles).
 - Password-protected PDFs, scanned PDFs without OCR text, forms, links, outlines and annotations
   aren't supported yet.
-- The text cursor shows over the whole page, not only over text.
