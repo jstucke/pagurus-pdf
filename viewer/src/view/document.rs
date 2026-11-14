@@ -19,12 +19,13 @@ pub(super) fn document(s: &State, doc: &Doc) -> El {
     let cursor = match s.current_tool() {
         _ if s.panning() => Cursor::Grabbing,
         Tool::Hand => Cursor::Grab,
-        Tool::Select => Cursor::Text,
+        Tool::Select => s.select_cursor(),
     };
     let mut content = el()
         .key("doc")
         .size(lay.size[0], lay.size[1])
         .cursor(cursor)
+        .on_pointer_move_local(|s: &mut State, p, tx| s.pointer_moved(p.x, p.y, tx))
         .on_drag(|s: &mut State, d: &mut Drag, tx: &mut Tx| s.on_doc_drag(d, tx));
     for (i, slot) in doc.pages.iter().enumerate() {
         let [x, y, w, h] = lay.rects[i];
