@@ -147,6 +147,11 @@ impl State {
         }
     }
 
+    /// Page `page`'s text layer, if a document is open and the text is extracted.
+    pub(crate) fn page_text(&self, page: usize) -> Option<&Arc<TextPage>> {
+        self.doc.as_ref()?.pages[page].text.as_ref()
+    }
+
     pub(crate) fn ask_open(&mut self, tx: &mut Tx) {
         let options = FileDialogOptions { title: "Open PDF".into(), ..Default::default() }.filter("PDF documents", &["pdf"]);
         tx.open_file(options, |s: &mut State, result, tx| match result {

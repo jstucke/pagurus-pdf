@@ -50,8 +50,7 @@ pub(crate) enum DragMode {
 
 impl State {
     pub(crate) fn caret(&self, page: usize, p: Point) -> Option<Caret> {
-        let text = self.doc.as_ref()?.pages[page].text.as_ref()?;
-        Some(Caret { page, idx: text.caret_at(p) })
+        Some(Caret { page, idx: self.page_text(page)?.caret_at(p) })
     }
 
     pub(crate) fn on_drag(&mut self, d: &mut Drag, tx: &mut Tx) {
@@ -78,8 +77,7 @@ impl State {
                     return;
                 };
                 if d.clicks >= 2 {
-                    let text = self.doc.as_ref().and_then(|doc| doc.pages[page].text.clone());
-                    if let Some((text, glyph)) = text.and_then(|t| t.glyph_at(p).map(|g| (t, g))) {
+                    if let Some((text, glyph)) = self.page_text(page).and_then(|t| t.glyph_at(p).map(|g| (t, g))) {
                         let r = if d.clicks == 2 { text.word_at(glyph) } else { text.line_at(glyph) };
                         self.sel = Some(Selection { anchor: Caret { page, idx: r.start }, focus: Caret { page, idx: r.end } });
                         self.drag = DragMode::Fixed;
@@ -125,10 +123,8 @@ impl State {
     /// `over_text` changed.
     pub(crate) fn update_over_text(&mut self) -> bool {
         let [sx, sy] = self.scroll.get();
-        let over = self.pointer.and_then(|[x, y]| self.hit(x + sx, y + sy)).is_some_and(|(page, p)| {
-            let text = self.doc.as_ref().and_then(|doc| doc.pages[page].text.as_ref());
-            text.is_some_and(|t| t.in_line(p))
-        });
+        let hit = self.pointer.and_then(|[x, y]| self.hit(x + sx, y + sy));
+        let over = hit.is_some_and(|(page, p)| self.page_text(page).is_some_and(|t| t.in_line(p)));
         let changed = over != self.over_text;
         self.over_text = over;
         changed
