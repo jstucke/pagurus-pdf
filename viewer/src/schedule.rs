@@ -1,0 +1,95 @@
+//! Background work for the open document: which pages to render and extract, in what order,
+//! and which far-away images and text layers to release.
+
+use rune::Pixels;
+
+use crate::state::State;
+use crate::worker::Job;
+
+/// Pages this far beyond the visible ones are rendered ahead; twice as far, released.
+pub(crate) const AHEAD: usize = 2;
+/// How long the zoom must hold still before pages re-render at the new resolution.
+pub(crate) const SETTLE: f64 = 0.25;
+
+impl State {
+    /// Store text layers the workers finished. True when the view must re-run.
+    pub(crate) fn apply_texts(&mut self) -> bool {
+        let Some(w) = &self.workers else { return false };
+        let mut changed = false;
+        for (id, page, text) in w.take_texts() {
+            if let Some(doc) = self.doc.as_mut().filter(|d| d.id == id) {
+                let slot = &mut doc.pages[page];
+                slot.text_failed = text.is_none();
+                slot.text = text;
+                changed |= self.sel.is_some();
+            }
+        }
+        changed
+    }
+
+    /// Ask the workers for what the visible pages need, nearest first, and release images far
+    /// from view. True when the view must re-run (an image was released).
+    pub(crate) fn schedule(&mut self) -> bool {
+        let Some((first, last)) = self.visible() else { return false };
+        let copying = if self.copy_pending { self.missing_text() } else { Vec::new() };
+        let settled = self.now - self.zoom_at >= SETTLE;
+        let device = self.scale.get().max(1.0);
+        let zoom = self.zoom;
+        let Some(doc) = self.doc.as_mut() else { return false };
+        let n = doc.pages.len();
+
+        // Visible pages first, then the ones just past either end.
+        let mut order: Vec<usize> = (first..=last).collect();
+        for k in 1..=AHEAD {
+            order.extend(last.checked_add(k).filter(|&p| p < n));
+            order.extend(first.checked_sub(k));
+        }
+        let mut jobs = Vec::new();
+        let mut sig = Vec::new();
+        for &i in &order {
+            let slot = &doc.pages[i];
+            if slot.text.is_none() && !slot.text_failed {
+                jobs.push(Job::Text { page: i });
+                sig.push((i, true, 0));
+            }
+        }
+        // A pending copy's pages come after what's on screen.
+        for &i in copying.iter().filter(|i| !order.contains(i)) {
+            jobs.push(Job::Text { page: i });
+            sig.push((i, true, 0));
+        }
+        for &i in &order {
+            let slot = &doc.pages[i];
+            let want = (zoom * device).min(pdfcore::MAX_RENDER_SIDE as f32 / slot.size[0].max(slot.size[1]));
+            let have = slot.rendered_scale();
+            if have == 0.0 || (settled && (have - want).abs() / want > 0.15) {
+                jobs.push(Job::Render { page: i, scale: want, pixels: slot.pixels.clone() });
+                sig.push((i, false, (want * 100.0) as u32));
+            }
+        }
+        if sig != self.submitted {
+            let skipped = self.workers.as_ref().map_or(0, |w| w.submit(jobs));
+            // Jobs for pages still being worked on were left out: forget this submission, so the
+            // next poll (woken when the running job finishes) submits them again.
+            self.submitted = if skipped > 0 { Vec::new() } else { sig };
+        }
+
+        // Release images and text layers well away from the viewport (text is kept while a
+        // copy waits for it).
+        let keep = first.saturating_sub(2 * AHEAD)..=(last + 2 * AHEAD);
+        let mut released = false;
+        for (i, slot) in doc.pages.iter_mut().enumerate() {
+            if keep.contains(&i) {
+                continue;
+            }
+            if slot.rendered_scale() > 0.0 {
+                slot.pixels = Pixels::new();
+                released = true;
+            }
+            if !self.copy_pending {
+                slot.text = None;
+            }
+        }
+        released
+    }
+}

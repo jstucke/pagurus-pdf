@@ -1,0 +1,92 @@
+//! Zoom (fit width, steps, about a point) and moving through the pages.
+
+use std::time::Duration;
+
+use rune::{Tx, WheelEvent};
+
+use crate::layout::{GAP, PAD};
+use crate::schedule::SETTLE;
+use crate::state::State;
+
+pub(crate) const MIN_ZOOM: f32 = 0.1;
+pub(crate) const MAX_ZOOM: f32 = 8.0;
+/// Fit-width never zooms in past this.
+pub(crate) const MAX_FIT: f32 = 2.0;
+/// Zoom per point of Ctrl+wheel: exp(120 * this) = 1.2 per Linux mouse notch.
+pub(crate) const WHEEL_ZOOM: f32 = 0.00152;
+
+impl State {
+    // -- Zoom -------------------------------------------------------------------------------------
+
+    pub(crate) fn fit_zoom(&mut self) {
+        let (Some(doc), true) = (&self.doc, self.viewport[0] > 0.0) else { return };
+        let z = ((self.viewport[0] - 2.0 * PAD) / doc.max_w).clamp(MIN_ZOOM, MAX_FIT);
+        if (z - self.zoom).abs() > 1e-3 {
+            self.zoom = z;
+            self.zoom_at = self.now;
+        }
+    }
+
+    /// Zoom to `zoom`, keeping the document point under viewport point `at` (default: the
+    /// centre) where it is.
+    pub(crate) fn set_zoom(&mut self, zoom: f32, at: Option<[f32; 2]>, tx: &mut Tx) {
+        let zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
+        if (zoom - self.zoom).abs() < 1e-4 {
+            return;
+        }
+        let at = at.unwrap_or([self.viewport[0] / 2.0, self.viewport[1] / 2.0]);
+        let [sx, sy] = self.scroll.get();
+        let anchor = self.hit(sx + at[0], sy + at[1]);
+        self.zoom = zoom;
+        self.fit = false;
+        self.zoom_at = self.now;
+        if let (Some((page, p)), Some(lay)) = (anchor, self.layout()) {
+            let r = lay.rects[page];
+            let (x, y) = ((r[0] + p.x as f32 * zoom - at[0]).max(0.0), (r[1] + p.y as f32 * zoom - at[1]).max(0.0));
+            tx.scroll_to_instant("viewport", x, y);
+            // Several wheel events can arrive in one frame, before the viewport reports where it
+            // scrolled to: the next one must start from here, not from the last frame's offset.
+            self.scroll.set([x, y]);
+        }
+        tx.wake_after(Duration::from_secs_f64(SETTLE + 0.05));
+    }
+
+    /// Ctrl+wheel zooms about the pointer; a plain wheel is left to scroll (false).
+    pub(crate) fn wheel_zoom(&mut self, e: WheelEvent, tx: &mut Tx) -> bool {
+        if !e.mods.ctrl {
+            return false;
+        }
+        // Wheel up (positive dy) zooms in. A Linux mouse notch is 120 points: about 1.2x.
+        let dy = e.dy.clamp(-360.0, 360.0);
+        self.set_zoom(self.zoom * (dy * WHEEL_ZOOM).exp(), Some([e.x, e.y]), tx);
+        true
+    }
+
+    pub(crate) fn zoom_step(&mut self, up: bool, tx: &mut Tx) {
+        const STEPS: [f32; 14] = [0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 2.0, 3.0, 4.0, 8.0];
+        let z = self.zoom;
+        let next = if up { STEPS.iter().find(|&&s| s > z * 1.01) } else { STEPS.iter().rev().find(|&&s| s < z * 0.99) };
+        if let Some(&n) = next {
+            self.set_zoom(n, None, tx);
+        }
+    }
+
+    // -- Navigation -------------------------------------------------------------------------------
+
+    /// Jump to `page`. Instant, so the next press counts from the page it landed on (a glide
+    /// would leave the page number behind until it arrives).
+    pub(crate) fn go_to_page(&mut self, page: usize, tx: &mut Tx) {
+        let Some(lay) = self.layout() else { return };
+        let page = page.min(lay.rects.len() - 1);
+        let [sx, _] = self.scroll.get();
+        let y = (lay.rects[page][1] - GAP / 2.0).max(0.0);
+        tx.scroll_to_instant("viewport", sx, y);
+        self.scroll.set([sx, y]);
+        self.page = page;
+    }
+
+    pub(crate) fn scroll_by(&mut self, dy: f32, tx: &mut Tx) {
+        let [sx, sy] = self.scroll.get();
+        tx.scroll_to("viewport", sx, (sy + dy).max(0.0));
+    }
+}

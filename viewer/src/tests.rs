@@ -1,0 +1,313 @@
+//! App tests: the whole viewer driven through Rune's headless `Runtime` (pointer, keys,
+//! wheel), checked through its state, the copied text and where pages are drawn.
+
+use std::sync::Arc;
+
+use super::*;
+use crate::layout::PAD;
+use crate::navigation::MAX_FIT;
+use rune::{Env, Mods, Runtime, WheelEvent};
+
+/// Made by `cargo run -p pdfcore --example make_fixture`.
+const SAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test.pdf");
+
+/// The viewer on the test document, headless at 2x, settled.
+fn app() -> Runtime<State> {
+    let mut s = new_state(true);
+    s.open(Path::new(SAMPLE), None);
+    assert!(s.doc.is_some(), "{:?}", s.error);
+    let mut rt = Runtime::new(s, view, WINDOW, Env { system_dark: true, scale: 2.0 });
+    rt.poll = Some(poll);
+    rt.on_key = Some(on_key);
+    setup(&mut rt.state, Arc::new(|| {}));
+    settle(&mut rt);
+    rt
+}
+
+fn settle(rt: &mut Runtime<State>) {
+    for _ in 0..120 {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no {key}")).rect
+}
+
+/// Glyph index where `needle` (spaces ignored) starts on `page`, and the glyph count it spans.
+fn find(rt: &Runtime<State>, page: usize, needle: &str) -> (usize, usize) {
+    let text = rt.state.doc.as_ref().unwrap().pages[page].text.clone().expect("text layer");
+    let needle: String = needle.chars().filter(|c| !c.is_whitespace()).collect();
+    let mut starts = Vec::new();
+    let mut flat = String::new();
+    for g in &text.glyphs {
+        starts.push(flat.len());
+        flat.push_str(&g.text);
+    }
+    let at = flat.find(&needle).unwrap_or_else(|| panic!("{needle:?} not on page {page}"));
+    let first = starts.iter().position(|&s| s == at).expect("starts on a glyph");
+    let last = starts.iter().rposition(|&s| s < at + needle.len()).unwrap();
+    (first, last - first + 1)
+}
+
+/// Window point over glyph `i` of `page`: `t` along its advance, mid-height.
+fn over_glyph(rt: &Runtime<State>, page: usize, i: usize, t: f64) -> (f32, f32) {
+    let s = &rt.state;
+    let g = &s.doc.as_ref().unwrap().pages[page].text.as_ref().unwrap().glyphs[i];
+    let p = g.origin + g.dir * (g.advance * t) + g.up * (g.size * 0.3);
+    let r = s.layout().unwrap().rects[page];
+    let v = rect(rt, "viewport");
+    let [sx, sy] = s.scroll.get();
+    (v[0] + r[0] + p.x as f32 * s.zoom - sx, v[1] + r[1] + p.y as f32 * s.zoom - sy)
+}
+
+fn copied(rt: &mut Runtime<State>) -> String {
+    rt.copy_request = None;
+    rt.key(KeyEvent { key: Key::Command('c'), mods: Mods { cmd: true, ctrl: true, ..Mods::default() } });
+    // A copy that waits for text lands from poll a frame or two later.
+    for _ in 0..3 {
+        rt.frame(1.0 / 60.0);
+    }
+    rt.copy_request.as_ref().map(|w| w.content().text().to_string()).unwrap_or_default()
+}
+
+fn key(rt: &mut Runtime<State>, key: Key) {
+    rt.key(KeyEvent { key, mods: Mods::default() });
+}
+
+fn command(rt: &mut Runtime<State>, c: char) {
+    rt.key(KeyEvent { key: Key::Command(c), mods: Mods { cmd: true, ctrl: true, ..Mods::default() } });
+}
+
+fn click(rt: &mut Runtime<State>, (x, y): (f32, f32), times: usize) {
+    for _ in 0..times {
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+    }
+    rt.frame(1.0 / 60.0);
+}
+
+#[test]
+fn opens_at_fit_width_and_renders_the_visible_pages() {
+    let rt = app();
+    let s = &rt.state;
+    // The widest page (the landscape page 3) fills the width; the others are centred.
+    let wide = rect(&rt, "page2");
+    let v = rect(&rt, "viewport");
+    assert!((wide[2] - (v[2] - 2.0 * PAD)).abs() < 2.0, "fit width: page {wide:?} in {v:?}");
+    let narrow = rect(&rt, "page0");
+    assert!((narrow[0] + narrow[2] / 2.0 - (v[0] + v[2] / 2.0)).abs() < 1.0, "centred: {narrow:?} in {v:?}");
+    let slot = &s.doc.as_ref().unwrap().pages[0];
+    assert!((slot.rendered_scale() - s.zoom * 2.0).abs() < 0.05, "sharp at 2x: {}", slot.rendered_scale());
+    assert!(slot.text.is_some(), "text layer ready");
+}
+
+#[test]
+fn dragging_selects_and_ctrl_c_copies() {
+    let mut rt = app();
+    // From "This" to the end of "them." three lines down.
+    let (first, n) = find(&rt, 0, "This is the first column of the test document. It wraps over several lines so that a drag can select across them.");
+    let (x0, y0) = over_glyph(&rt, 0, first, 0.1);
+    let (x1, y1) = over_glyph(&rt, 0, first + n - 1, 0.9);
+    rt.pointer_move(x0, y0);
+    rt.pointer_down(x0, y0);
+    rt.pointer_move((x0 + x1) / 2.0, y1);
+    rt.pointer_move(x1, y1);
+    rt.pointer_up(x1, y1);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        copied(&mut rt),
+        "This is the first column of the test\ndocument. It wraps over several lines so\nthat a drag can select across them."
+    );
+}
+
+#[test]
+fn double_click_selects_a_word() {
+    let mut rt = app();
+    let (first, _) = find(&rt, 0, "template");
+    let (x, y) = over_glyph(&rt, 0, first + 2, 0.5);
+    for _ in 0..2 {
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+    }
+    rt.frame(1.0 / 60.0);
+    assert_eq!(copied(&mut rt), "template");
+}
+
+#[test]
+fn select_all_copies_every_page_in_reading_order() {
+    let mut rt = app();
+    rt.key(KeyEvent { key: Key::Command('a'), mods: Mods { cmd: true, ctrl: true, ..Mods::default() } });
+    rt.frame(1.0 / 60.0);
+    let all = copied(&mut rt);
+    let at = |needle: &str| all.find(needle).unwrap_or_else(|| panic!("{needle:?} in {all:?}"));
+    let order = [
+        at("Viewer Test Document"),
+        at("The left column ends with this line."),
+        at("The second column starts here"),
+        at("2 Second Page"),
+        at("3 Conclusions"),
+    ];
+    assert!(order.windows(2).all(|w| w[0] < w[1]), "columns, then pages, in order: {order:?}");
+    assert!(all.trim_end().ends_with("9813083220"), "ends with the last reference: {:?}", &all[all.len() - 80..]);
+}
+
+#[test]
+fn ctrl_plus_zooms_in_and_rerenders_sharp() {
+    let mut rt = app();
+    let before = rt.state.zoom;
+    rt.key(KeyEvent { key: Key::Command('='), mods: Mods { cmd: true, ctrl: true, ..Mods::default() } });
+    for _ in 0..60 {
+        rt.frame(1.0 / 60.0);
+    }
+    let s = &rt.state;
+    assert!(s.zoom > before && !s.fit, "{before} -> {}", s.zoom);
+    let slot = &s.doc.as_ref().unwrap().pages[s.page];
+    assert!((slot.rendered_scale() - s.zoom * 2.0).abs() / (s.zoom * 2.0) < 0.15, "re-rendered: {} vs {}", slot.rendered_scale(), s.zoom * 2.0);
+}
+
+fn ctrl_wheel(rt: &mut Runtime<State>, x: f32, y: f32, dy: f32) {
+    let ctrl = Mods { ctrl: true, cmd: true, ..Mods::default() };
+    rt.wheel_event(WheelEvent::new(0.0, dy).at(x, y).mods(ctrl));
+}
+
+#[test]
+fn ctrl_wheel_zooms_about_the_pointer_without_moving_the_page() {
+    let mut rt = app();
+    // Scroll down a bit first, so the anchor isn't at the top edge.
+    let v = rect(&rt, "viewport");
+    rt.wheel_event(WheelEvent::new(0.0, -100.0).at(v[0] + 300.0, v[1] + 300.0));
+    settle(&mut rt);
+    let (first, _) = find(&rt, 0, "template");
+    let (x, y) = over_glyph(&rt, 0, first, 0.0);
+    let before = rt.state.zoom;
+
+    // Three notches up in one frame, as a fast wheel delivers them.
+    for _ in 0..3 {
+        ctrl_wheel(&mut rt, x, y, 120.0);
+    }
+    settle(&mut rt);
+    let zoomed = rt.state.zoom;
+    assert!(zoomed > before * 1.6 && zoomed < before * 1.9, "wheel up zooms in ~1.2x a notch: {before} -> {zoomed}");
+    let (x2, y2) = over_glyph(&rt, 0, first, 0.0);
+    assert!((x2 - x).abs() < 1.5 && (y2 - y).abs() < 1.5, "the word stays under the pointer: ({x}, {y}) -> ({x2}, {y2})");
+
+    // And back down, one notch per frame.
+    for _ in 0..3 {
+        ctrl_wheel(&mut rt, x, y, -120.0);
+        rt.frame(1.0 / 60.0);
+    }
+    settle(&mut rt);
+    assert!((rt.state.zoom - before).abs() < 0.01, "back to {before}: {}", rt.state.zoom);
+    let (x3, y3) = over_glyph(&rt, 0, first, 0.0);
+    assert!((x3 - x).abs() < 1.5 && (y3 - y).abs() < 1.5, "still under the pointer: ({x}, {y}) -> ({x3}, {y3})");
+}
+
+#[test]
+fn a_plain_wheel_still_scrolls() {
+    let mut rt = app();
+    let v = rect(&rt, "viewport");
+    rt.wheel_event(WheelEvent::new(0.0, -200.0).at(v[0] + 300.0, v[1] + 300.0));
+    settle(&mut rt);
+    assert!(rt.state.scroll.get()[1] > 100.0, "scrolled: {:?}", rt.state.scroll.get());
+    assert_eq!(rt.state.zoom, rt.state.zoom.clamp(0.0, MAX_FIT));
+}
+
+/// Where page `i` is drawn, as of the last frame.
+fn drawn(rt: &Runtime<State>, i: usize) -> [f32; 4] {
+    rt.presented(&format!("page{i}")).expect("page drawn").0
+}
+
+#[test]
+fn zooming_lands_at_once_instead_of_jumping_and_gliding_back() {
+    let mut rt = app();
+    let v = rect(&rt, "viewport");
+    rt.wheel_event(WheelEvent::new(0.0, -300.0).at(v[0] + 300.0, v[1] + 300.0));
+    settle(&mut rt);
+    let (x, y) = (v[0] + 300.0, v[1] + 300.0);
+    for (dy, steps) in [(120.0, 2), (-120.0, 3), (120.0, 1)] {
+        for _ in 0..steps {
+            ctrl_wheel(&mut rt, x, y, dy);
+        }
+        rt.frame(1.0 / 60.0);
+        let first = drawn(&rt, 0);
+        settle(&mut rt);
+        let last = drawn(&rt, 0);
+        let moved = first.iter().zip(&last).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        assert!(moved < 0.5, "the first frame after the zoom already shows the final layout: {first:?} then {last:?}");
+    }
+}
+
+#[test]
+fn double_and_triple_click_on_the_right_half_of_the_last_letter() {
+    let mut rt = app();
+    let (first, n) = find(&rt, 0, "template");
+    let at = over_glyph(&rt, 0, first + n - 1, 0.9);
+    click(&mut rt, at, 2);
+    assert_eq!(copied(&mut rt), "template", "double click on the right of the final 'e'");
+
+    let (first, n) = find(&rt, 0, "that a drag can select across them.");
+    rt.frame(1.0); // a new click run
+    let at = over_glyph(&rt, 0, first + n - 1, 0.9);
+    click(&mut rt, at, 3);
+    assert_eq!(copied(&mut rt), "that a drag can select across them.", "triple click at the line's end");
+}
+
+#[test]
+fn copy_skips_a_page_whose_text_failed_instead_of_extracting_it_again() {
+    let mut rt = app();
+    {
+        let page = &mut rt.state.doc.as_mut().unwrap().pages[1];
+        page.text = None;
+        page.text_failed = true;
+    }
+    command(&mut rt, 'a');
+    rt.frame(1.0 / 60.0);
+    let all = copied(&mut rt);
+    assert!(all.contains("Viewer Test Document") && all.contains("3 Conclusions"), "{all:?}");
+    assert!(!all.contains("Second Page"), "the failed page is skipped: {all:?}");
+    assert!(rt.state.doc.as_ref().unwrap().pages[1].text.is_none(), "and not extracted again");
+}
+
+#[test]
+fn next_page_twice_in_a_row_moves_two_pages() {
+    let mut rt = app();
+    key(&mut rt, Key::Right);
+    rt.frame(1.0 / 60.0);
+    key(&mut rt, Key::Right);
+    settle(&mut rt);
+    assert_eq!(rt.state.page, 2);
+    // The last page is short, so the view stops at the end with it in the upper part.
+    let top = drawn(&rt, 2)[1];
+    let v = rect(&rt, "viewport");
+    assert!(top >= v[1] && top < v[1] + v[3] / 3.0, "page 3 shows at the top: {top} in {v:?}");
+}
+
+#[test]
+fn a_zoom_during_a_render_rerenders_once_that_render_finishes() {
+    let mut rt = app();
+    let page = rt.state.page;
+    rt.state.workers.as_ref().unwrap().start_render_for_test(page);
+    // Two steps (121% -> 150%): enough change to need a sharper render.
+    command(&mut rt, '=');
+    command(&mut rt, '=');
+    settle(&mut rt);
+    let want = rt.state.zoom * 2.0;
+    let have = |rt: &Runtime<State>| rt.state.doc.as_ref().unwrap().pages[page].rendered_scale();
+    assert!((have(&rt) - want).abs() / want > 0.15, "still busy with the old render");
+    rt.state.workers.as_ref().unwrap().finish_render_for_test(page);
+    settle(&mut rt);
+    assert!((have(&rt) - want).abs() / want < 0.15, "sharp after it finished: {} vs {want}", have(&rt));
+}
+
+#[test]
+fn far_pages_release_their_text_unless_a_copy_waits_for_it() {
+    let mut rt = app();
+    // Shrink the view so that only page 1 counts as near.
+    rt.state.viewport = [WINDOW.0, 200.0];
+    rt.state.doc.as_mut().unwrap().pages.iter_mut().for_each(|p| p.text = None);
+    command(&mut rt, 'a');
+    rt.frame(1.0 / 60.0);
+    let all = copied(&mut rt);
+    assert!(all.ends_with("9813083220"), "the copy waited for every page: {all:?}");
+}

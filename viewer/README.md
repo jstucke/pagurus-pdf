@@ -26,8 +26,15 @@ cargo run --release -p pdf-viewer               # then Open… or drop a file on
 
 | Path | What |
 |---|---|
-| `src/main.rs` | State, view, input: geometry (`layout`), selection, zoom, scheduling |
+| `src/main.rs` | App wiring: init and setup, `poll`, keyboard shortcuts |
+| `src/state.rs` | `State`, the open document and its pages; opening a file |
+| `src/layout.rs` | Page geometry: where pages sit, hit-testing, visible and current page |
+| `src/navigation.rs` | Zoom (fit width, steps, Ctrl+wheel) and moving through pages |
+| `src/selection.rs` | Carets, the select drag, select all, copy |
+| `src/schedule.rs` | Which pages to render and extract; releasing far pages |
 | `src/worker.rs` | Render/text threads; the UI replaces the queue as the view moves |
+| `src/view/` | Toolbar, document (pages, highlights, scrolling viewport), empty state |
+| `src/tests.rs` | App tests driving the whole viewer headlessly |
 | `../pdfcore` | The only crate that knows about hayro: open, page sizes, render, text layer |
 
 ## Checking it without a window

@@ -1,0 +1,48 @@
+# PDF Viewer
+
+A native desktop viewer for reading PDF documents, selecting and copying their text, and later
+working with their annotations, forms and signatures.
+
+## Language
+
+### Viewing
+
+**View mode**:
+How the pages of a document are laid out and scrolled: Continuous or Single page.
+_Avoid_: Mode, page mode, layout mode
+
+**Continuous**:
+The view mode where all pages sit one below the other and scrolling moves through them smoothly.
+_Avoid_: Scroll mode
+
+**Single page**:
+The view mode that shows one page at a time; scrolling past its edge goes to the previous or next page.
+_Avoid_: Page mode, page view
+
+**Tool**:
+What a drag on a page does: the Hand tool or the Select tool. Independent of the view mode.
+_Avoid_: Mode, cursor mode
+
+**Hand tool**:
+The tool with which a drag moves the view along with the pointer.
+_Avoid_: Drag mode, pan mode
+
+**Select tool**:
+The tool with which a drag selects text.
+_Avoid_: Text select mode, text tool
+
+### Text
+
+**Caret**:
+A position between two characters of a page's text.
+_Avoid_: Cursor, insertion point
+
+**Selection**:
+The text a reader has marked, from the caret where it started (the anchor) to the caret where it ends (the focus); it can span pages.
+_Avoid_: Highlight, marked text
+
+### Document content
+
+**Annotation**:
+Anything attached to a page on top of its content: highlights, notes, free text and drawings, but also links, form fields and signature fields.
+_Avoid_: Comment, markup

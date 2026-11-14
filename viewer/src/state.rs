@@ -1,0 +1,142 @@
+//! The app's state: the open document and its pages, view settings and the selection; opening a
+//! file.
+
+use std::cell::{Cell, RefCell};
+use std::path::Path;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use pdfcore::{Bytes, Document, TextPage};
+use rune::{FileDialogOptions, Pixels, Tx};
+
+use crate::layout::{Layout, LayoutKey};
+use crate::selection::{DragMode, Selection};
+use crate::worker::Workers;
+use crate::{TOOLBAR_H, WINDOW};
+
+/// The viewer's state for one page of the open document.
+pub(crate) struct Page {
+    /// Size in points.
+    pub(crate) size: [f32; 2],
+    pub(crate) pixels: Pixels,
+    pub(crate) text: Option<Arc<TextPage>>,
+    pub(crate) text_failed: bool,
+}
+
+impl Page {
+    /// Pixels per point of the image now in `pixels` (0 if none).
+    pub(crate) fn rendered_scale(&self) -> f32 {
+        self.pixels.size().0 as f32 / self.size[0]
+    }
+}
+
+/// The open document.
+pub(crate) struct Doc {
+    pub(crate) id: u64,
+    pub(crate) name: String,
+    pub(crate) bytes: Bytes,
+    pub(crate) pages: Vec<Page>,
+    /// Widest page, in points.
+    pub(crate) max_w: f32,
+}
+
+pub(crate) struct State {
+    pub(crate) workers: Option<Workers>,
+    pub(crate) doc: Option<Doc>,
+    pub(crate) next_id: u64,
+    pub(crate) error: Option<String>,
+    pub(crate) zoom: f32,
+    /// Zoom follows the window's width.
+    pub(crate) fit: bool,
+    /// Scroll offset, written by the viewport as it scrolls.
+    pub(crate) scroll: Rc<Cell<[f32; 2]>>,
+    pub(crate) viewport: [f32; 2],
+    /// Device pixels per point, read from the environment by the view.
+    pub(crate) scale: Cell<f32>,
+    pub(crate) now: f64,
+    pub(crate) zoom_at: f64,
+    pub(crate) page: usize,
+    pub(crate) sel: Option<Selection>,
+    pub(crate) drag: DragMode,
+    pub(crate) title: Option<String>,
+    /// Jobs last handed to the workers, to resubmit only when they change.
+    pub(crate) submitted: Vec<(usize, bool, u32)>,
+    /// Ctrl+C waits for the text of selected pages that haven't been extracted yet.
+    pub(crate) copy_pending: bool,
+    /// The page layout for (document, zoom, viewport width), computed once per change.
+    pub(crate) layout_cache: RefCell<Option<(LayoutKey, Rc<Layout>)>>,
+    pub(crate) headless: bool,
+}
+
+pub(crate) fn new_state(headless: bool) -> State {
+    State {
+        workers: None,
+        doc: None,
+        next_id: 1,
+        error: None,
+        zoom: 1.0,
+        fit: true,
+        scroll: Rc::new(Cell::new([0.0, 0.0])),
+        // The window's opening size less the toolbar, until the first layout reports the real one.
+        viewport: [WINDOW.0, WINDOW.1 - TOOLBAR_H],
+        scale: Cell::new(1.0),
+        now: 0.0,
+        zoom_at: 0.0,
+        page: 0,
+        sel: None,
+        drag: DragMode::None,
+        title: None,
+        submitted: Vec::new(),
+        copy_pending: false,
+        layout_cache: RefCell::new(None),
+        headless,
+    }
+}
+
+impl State {
+    pub(crate) fn open(&mut self, path: &Path, tx: Option<&mut Tx>) {
+        let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+        let bytes: Bytes = match std::fs::read(path) {
+            Ok(b) => Arc::new(b),
+            Err(e) => {
+                self.error = Some(format!("Couldn't read {name}: {e}"));
+                return;
+            }
+        };
+        let sizes = match Document::open(bytes.clone()) {
+            Ok(d) => d.page_sizes(),
+            Err(e) => {
+                self.error = Some(format!("{name}: {e}"));
+                return;
+            }
+        };
+        let id = self.next_id;
+        self.next_id += 1;
+        if let Some(w) = &self.workers {
+            w.set_document(id, bytes.clone());
+        }
+        let max_w = sizes.iter().map(|s| s[0]).fold(1.0, f32::max);
+        let pages = sizes.into_iter().map(|size| Page { size, pixels: Pixels::new(), text: None, text_failed: false }).collect();
+        self.doc = Some(Doc { id, name: name.clone(), bytes, pages, max_w });
+        self.error = None;
+        self.sel = None;
+        self.copy_pending = false;
+        self.page = 0;
+        self.submitted.clear();
+        self.fit = true;
+        self.fit_zoom();
+        self.title = Some(format!("{name} – PDF Viewer"));
+        if let Some(tx) = tx {
+            tx.scroll_to_instant("viewport", 0.0, 0.0);
+        }
+    }
+
+    pub(crate) fn ask_open(&mut self, tx: &mut Tx) {
+        let options = FileDialogOptions { title: "Open PDF".into(), ..Default::default() }.filter("PDF documents", &["pdf"]);
+        tx.open_file(options, |s: &mut State, result, tx| match result {
+            Ok(Some(path)) => s.open(&path, Some(tx)),
+            Ok(None) => {}
+            Err(e) => s.error = Some(format!("Couldn't show the Open dialog: {e}")),
+        });
+    }
+}
