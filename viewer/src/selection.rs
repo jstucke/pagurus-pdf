@@ -76,13 +76,13 @@ impl State {
                     self.drag = DragMode::Chars;
                     return;
                 };
-                if d.clicks >= 2 {
-                    if let Some((text, glyph)) = self.page_text(page).and_then(|t| t.glyph_at(p).map(|g| (t, g))) {
-                        let r = if d.clicks == 2 { text.word_at(glyph) } else { text.line_at(glyph) };
-                        self.sel = Some(Selection { anchor: Caret { page, idx: r.start }, focus: Caret { page, idx: r.end } });
-                        self.drag = DragMode::Fixed;
-                        return;
-                    }
+                if d.clicks >= 2
+                    && let Some((text, glyph)) = self.page_text(page).and_then(|t| t.glyph_at(p).map(|g| (t, g)))
+                {
+                    let r = if d.clicks == 2 { text.word_at(glyph) } else { text.line_at(glyph) };
+                    self.sel = Some(Selection { anchor: Caret { page, idx: r.start }, focus: Caret { page, idx: r.end } });
+                    self.drag = DragMode::Fixed;
+                    return;
                 }
                 self.sel = match self.sel {
                     Some(sel) if tx.mods().shift => Some(Selection { anchor: sel.anchor, focus: caret }),
