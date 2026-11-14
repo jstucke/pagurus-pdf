@@ -29,7 +29,7 @@ impl Tool {
 }
 
 /// Space, the key that makes the Hand tool current while it's held.
-pub(crate) fn is_space(e: &KeyEvent) -> bool {
+fn is_space(e: &KeyEvent) -> bool {
     matches!(&e.key, Key::Text(t) if t == " ")
 }
 
@@ -51,12 +51,30 @@ impl State {
         }
     }
 
-    /// A key release, heard on the window's root: releasing Space ends the hold.
-    pub(crate) fn on_key_up(&mut self, e: &KeyEvent) -> bool {
+    /// A key press: plain Space, with no modifier, holds the Hand tool until its release (repeats
+    /// keep the hold); it never scrolls. With a modifier (Ctrl+Space switches input methods) it's
+    /// left alone. True when handled.
+    pub(crate) fn space_down(&mut self, e: &KeyEvent) -> bool {
+        if !is_space(e) || e.mods != Mods::default() {
+            return false;
+        }
+        self.space_held = true;
+        true
+    }
+
+    /// A key release, heard on the window's root: releasing Space ends the hold, whatever
+    /// modifiers are down by then.
+    pub(crate) fn space_up(&mut self, e: &KeyEvent) -> bool {
         if !is_space(e) || !self.space_held {
             return false;
         }
         self.space_held = false;
         true
+    }
+
+    /// The window gained or lost focus. Space's release goes to another window then, so losing
+    /// focus ends the hold. A drag under way gets its release from Rune.
+    pub(crate) fn window_focus(&mut self, focused: bool) {
+        self.space_held &= focused;
     }
 }

@@ -899,6 +899,26 @@ fn space_after_clicking_a_tool_button_still_holds_the_hand_tool() {
 }
 
 #[test]
+fn space_with_a_modifier_leaves_the_tool_alone() {
+    let mut rt = app();
+    let page = drawn(&rt, 0);
+    let on_page = (page[0] + page[2] / 2.0, page[1] + page[3] / 2.0);
+    // Ctrl+Space switches input methods; none of these is a Space hold.
+    for mods in [
+        Mods { ctrl: true, ..Mods::default() },
+        Mods { alt: true, ..Mods::default() },
+        Mods { cmd: true, ..Mods::default() },
+        Mods { logo: true, ..Mods::default() },
+        Mods { shift: true, ..Mods::default() },
+    ] {
+        rt.key(KeyEvent { key: Key::Text(" ".into()), mods });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(pressed_tool(&rt), "select", "{mods:?}");
+        assert_ne!(cursor_at(&mut rt, on_page), Cursor::Grab, "{mods:?}");
+    }
+}
+
+#[test]
 fn without_a_document_space_does_nothing() {
     let mut rt = empty_app();
     space_down(&mut rt);

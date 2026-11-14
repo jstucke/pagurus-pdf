@@ -112,9 +112,8 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         s.fit_zoom();
     } else if let Some(tool) = Tool::for_key(e) {
         s.tool = tool;
-    } else if tool::is_space(e) {
-        // Held until its release reaches the root's key-up handler; never scrolls.
-        s.space_held = true;
+    } else if s.space_down(e) {
+        // Held until its release reaches the root's key-up handler.
     } else {
         match e.key {
             Key::Escape if s.sel.is_some() => s.sel = None,

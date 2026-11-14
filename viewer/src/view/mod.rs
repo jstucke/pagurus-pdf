@@ -24,10 +24,8 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         .fill(t.bg)
         .child(toolbar(s, &t))
         .child(body)
-        .on_key_up(|s: &mut State, e, _| s.on_key_up(e))
-        // Space's release goes to another window then, so the hold ends here. A drag under way
-        // gets its release from Rune.
-        .on_window_focus(|s: &mut State, focused, _| s.space_held &= focused)
+        .on_key_up(|s: &mut State, e, _| s.space_up(e))
+        .on_window_focus(|s: &mut State, focused, _| s.window_focus(focused))
         .accepts_extensions(&["pdf"])
         .on_drop_files(|s: &mut State, files, tx| {
             if let Some(f) = files.first() {
