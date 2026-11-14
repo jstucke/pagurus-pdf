@@ -1,11 +1,12 @@
-//! pdftext-poc: renders PDF pages with hayro and overlays the text layer from `text.rs`, so its
-//! quality can be judged by eye and against poppler's `pdftotext`.
+//! inspect: renders PDF pages and overlays the text layer (`pdfcore::text`), so its quality can be
+//! judged by eye and against poppler's `pdftotext`. The tool for checking text-layer changes.
 //!
 //! Usage:
-//!   pdftext-poc FILE.pdf [--pages 1-3,7] [--out DIR] [--scale 2] [--no-render] [--compare]
+//!   cargo run --release -p pdfcore --example inspect -- FILE.pdf [--pages 1-3,7] [--out DIR] [--scale 2] [--no-render] [--compare]
 //!                        [--select PAGE:X1,Y1:X2,Y2]...
 //!
-//! Per page it writes DIR/page-NNN.png (render + overlay) and DIR/page-NNN.txt (extracted text).
+//! Per page it writes DIR/page-NNN.png (render + overlay) and DIR/page-NNN.txt (extracted text);
+//! DIR defaults to target/inspect/FILE.
 //! Overlay: light blue = glyph boxes, red = glyphs with no Unicode mapping, green = invisible
 //! (OCR) text, thin blue = lines, orange = blocks with their reading-order number, magenta =
 //! reading-order path, yellow = selection.
@@ -14,12 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
-use hayro::hayro_interpret::InterpreterSettings;
-use pdfcore::text;
-use hayro::hayro_syntax::Pdf;
-use hayro::kurbo::Point;
-use hayro::vello_cpu::color::palette::css::WHITE;
-use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
+use pdfcore::{Document, Point, Rect, text};
 use image::{Rgba, RgbaImage};
 
 struct Args {
@@ -50,9 +46,9 @@ fn parse_args() -> Result<Args, String> {
             s => file = Some(PathBuf::from(s)),
         }
     }
-    a.file = file.ok_or("usage: pdftext-poc FILE.pdf [--pages 1-3,7] [--out DIR] [--scale 2] [--no-render] [--compare] [--select PAGE:X1,Y1:X2,Y2]")?;
+    a.file = file.ok_or("usage: inspect FILE.pdf [--pages 1-3,7] [--out DIR] [--scale 2] [--no-render] [--compare] [--select PAGE:X1,Y1:X2,Y2]")?;
     let stem = a.file.file_stem().map(|s| s.to_string_lossy().replace(' ', "_")).unwrap_or_default();
-    a.out = out.unwrap_or_else(|| PathBuf::from("out").join(stem));
+    a.out = out.unwrap_or_else(|| PathBuf::from("target/inspect").join(stem));
     Ok(a)
 }
 
@@ -91,15 +87,14 @@ fn main() {
     };
     let data = std::fs::read(&args.file).unwrap_or_else(|e| panic!("reading {}: {e}", args.file.display()));
     let t = Instant::now();
-    let pdf = Pdf::new(data).unwrap_or_else(|e| panic!("parsing {}: {e:?}", args.file.display()));
+    let doc = Document::open(std::sync::Arc::new(data)).unwrap_or_else(|e| panic!("{}: {e}", args.file.display()));
     let load_ms = t.elapsed().as_secs_f64() * 1000.0;
-    let n_pages = pdf.pages().len();
+    let n_pages = doc.page_count();
     std::fs::create_dir_all(&args.out).expect("creating output dir");
     println!("{}: {n_pages} pages, parsed in {load_ms:.1} ms -> {}", args.file.display(), args.out.display());
 
     let pages: Vec<usize> = args.pages.clone().unwrap_or_else(|| (1..=n_pages).collect());
-    let settings = InterpreterSettings::default();
-    let cache = RenderCache::new();
+    let renderer = doc.renderer();
     let has_pdftotext = args.compare && Command::new("pdftotext").arg("-v").output().is_ok();
 
     println!(
@@ -112,10 +107,8 @@ fn main() {
             eprintln!("page {p} out of range 1..={n_pages}");
             continue;
         }
-        let page = &pdf.pages()[p - 1];
-
         let t = Instant::now();
-        let tp = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| text::extract(page, &settings))) {
+        let tp = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| doc.text(p - 1))) {
             Ok(tp) => tp,
             Err(_) => {
                 println!("{p:>5} text extraction panicked");
@@ -131,14 +124,10 @@ fn main() {
         let mut img = None;
         if args.render {
             let t = Instant::now();
-            let ps = PixmapSettings { x_scale: args.scale, y_scale: args.scale, bg_color: WHITE };
-            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                render(page, &cache, &settings, &RenderSettings::default(), &ps)
-            })) {
-                Ok(pix) => {
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| renderer.render(p - 1, args.scale))) {
+                Ok(r) => {
                     render_ms = t.elapsed().as_secs_f64() * 1000.0;
-                    // Rendered on opaque white, so premultiplied == straight alpha.
-                    img = RgbaImage::from_raw(pix.width() as u32, pix.height() as u32, pix.data_as_u8_slice().to_vec());
+                    img = RgbaImage::from_raw(r.width, r.height, r.rgba);
                 }
                 Err(_) => {
                     println!("{p:>5} rendering panicked");
@@ -400,7 +389,7 @@ fn line(img: &mut RgbaImage, a: Point, b: Point, c: [u8; 4], w: i64) {
     }
 }
 
-fn stroke_rect(img: &mut RgbaImage, r: hayro::kurbo::Rect, c: [u8; 4], w: i64) {
+fn stroke_rect(img: &mut RgbaImage, r: Rect, c: [u8; 4], w: i64) {
     let (a, b, cc, d) = (Point::new(r.x0, r.y0), Point::new(r.x1, r.y0), Point::new(r.x1, r.y1), Point::new(r.x0, r.y1));
     for (p, q) in [(a, b), (b, cc), (cc, d), (d, a)] {
         line(img, p, q, c, w);

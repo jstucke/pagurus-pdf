@@ -2400,15 +2400,7 @@ name = "pdfcore"
 version = "0.1.0"
 dependencies = [
  "hayro",
-]
-
-[[package]]
-name = "pdftext-poc"
-version = "0.1.0"
-dependencies = [
- "hayro",
  "image",
- "pdfcore",
 ]
 
 [[package]]

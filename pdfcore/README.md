@@ -1,0 +1,42 @@
+# pdfcore
+
+The viewer's PDF backend: `Document` (open, page sizes, render via `Renderer`, text layer) and
+`text::TextPage` (glyph boxes → lines → blocks → reading order (XY-cut) → carets, words, lines,
+highlight quads, text). The only crate that depends on hayro.
+
+## Checking the text layer: `inspect`
+
+```sh
+cargo run --release -p pdfcore --example inspect -- FILE.pdf --compare
+cargo run --release -p pdfcore --example inspect -- FILE.pdf --pages 2 --select 2:150,575:560,580
+cargo run --release -p pdfcore --example inspect -- FILE.pdf --no-render --compare   # stats, all pages
+```
+
+Writes `target/inspect/<file>/page-NNN.png` (render + overlay) and `page-NNN.txt`. Overlay:
+light blue = glyph boxes, red = glyphs without Unicode, green = invisible OCR text, thin blue =
+lines, orange = numbered blocks, magenta = reading order, yellow = selection (`--select` takes
+page points, origin top-left).
+
+`--compare` scores each page against poppler's `pdftotext` (a reference, not ground truth):
+*words* = F1 of the word multisets, *order* = longest common word subsequence.
+
+## Results (2026-11-14, local sample PDFs)
+
+| Document | Pages | Unmapped glyphs | Words vs pdftotext | Order vs pdftotext | Text ms/page (median) |
+|---|---|---|---|---|---|
+| Prince paper, 2 columns | 3 | 0% | 99.9% | 86.5% | 3.3 |
+| LaTeX book | 353 | 0% | 99.8% | 98.3% | 2.9 |
+| InDesign manual, tables | 48 | 1.85% | 99.1% | 94.4% | 3.0 |
+| InDesign manual | 182 | 0.07% | 98.5% | 88.4% | 2.9 |
+| Flattened scan | 5 | – | no text layer (needs OCR) | | |
+
+No panics on 591 pages. Rendering at 2x: about 5–45 ms per page.
+
+## Known gaps
+
+- **Tables** are ordered by XY-cut, which splits a two-column table into columns. hayro also
+  reports the ruled lines (`draw_path`); using them as row separators should fix it.
+- **CFF fonts with a custom encoding and no ToUnicode** come out as U+FFFD; pdftotext recovers
+  some via glyph names. The fix belongs in hayro.
+- Monospace runs of several spaces collapse to one; letter-spaced headings may gain spaces.
+- Glyph boxes use a fixed em box (0.2 descent / 0.8 ascent), not the font's real metrics.
