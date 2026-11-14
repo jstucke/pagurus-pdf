@@ -10,6 +10,7 @@
 
 mod layout;
 mod navigation;
+mod pan;
 mod schedule;
 mod selection;
 mod state;

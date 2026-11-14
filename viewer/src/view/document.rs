@@ -16,15 +16,16 @@ pub(super) fn document(s: &State, doc: &Doc) -> El {
     let lay = s.layout().expect("a document has a layout");
     let visible = s.visible().unwrap_or((0, 0));
     let sel = s.sel.filter(|x| !x.is_empty()).map(|x| x.ordered());
+    let cursor = match s.current_tool() {
+        _ if s.panning() => Cursor::Grabbing,
+        Tool::Hand => Cursor::Grab,
+        Tool::Select => Cursor::Text,
+    };
     let mut content = el()
         .key("doc")
         .size(lay.size[0], lay.size[1])
-        .cursor(Cursor::Text)
-        .on_drag(|s: &mut State, d: &mut Drag, tx: &mut Tx| match s.current_tool() {
-            Tool::Select => s.on_drag(d, tx),
-            // A Hand drag leaves the selection alone.
-            Tool::Hand => {}
-        });
+        .cursor(cursor)
+        .on_drag(|s: &mut State, d: &mut Drag, tx: &mut Tx| s.on_doc_drag(d, tx));
     for (i, slot) in doc.pages.iter().enumerate() {
         let [x, y, w, h] = lay.rects[i];
         let mut page = el()

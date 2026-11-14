@@ -6,7 +6,7 @@ use std::sync::Arc;
 use super::*;
 use crate::layout::PAD;
 use crate::navigation::MAX_FIT;
-use rune::{Env, Mods, Runtime, WheelEvent};
+use rune::{Cursor, Env, Mods, Runtime, WheelEvent};
 
 /// Made by `cargo run -p pdfcore --example make_fixture`.
 const SAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test.pdf");
@@ -445,4 +445,166 @@ fn with_the_hand_tool_a_drag_on_a_page_keeps_the_selection() {
 
     type_key(&mut rt, "v", Mods::default());
     assert_eq!(copied(&mut rt), "template", "and switching back keeps it too");
+}
+
+/// A primary-button drag from `from` through `to`, a frame after each step.
+fn drag(rt: &mut Runtime<State>, from: (f32, f32), to: &[(f32, f32)]) {
+    rt.pointer_move(from.0, from.1);
+    rt.pointer_down(from.0, from.1);
+    rt.frame(1.0 / 60.0);
+    for &(x, y) in to {
+        rt.pointer_move(x, y);
+        rt.frame(1.0 / 60.0);
+    }
+    let &(x, y) = to.last().unwrap_or(&from);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+}
+
+#[test]
+fn a_hand_drag_moves_the_pages_with_the_pointer() {
+    let mut rt = app();
+    type_key(&mut rt, "h", Mods::default());
+    let v = rect(&rt, "viewport");
+    let before = drawn(&rt, 0);
+    let (x, y) = (v[0] + v[2] / 2.0, v[1] + v[3] - 100.0);
+    drag(&mut rt, (x, y), &[(x, y - 50.0), (x, y - 230.0)]);
+    let after = drawn(&rt, 0);
+    assert!((after[1] - (before[1] - 230.0)).abs() < 0.5, "page moved up with the pointer: {before:?} -> {after:?}");
+    assert_eq!(after[0], before[0], "and not sideways");
+}
+
+#[test]
+fn the_hand_tool_shows_an_open_hand_and_a_closed_one_while_panning() {
+    let mut rt = app();
+    type_key(&mut rt, "h", Mods::default());
+    let page = drawn(&rt, 0);
+    let on_page = (page[0] + page[2] / 2.0, page[1] + page[3] / 2.0);
+    let on_grey = (page[0] - 30.0, on_page.1);
+    for (x, y) in [on_page, on_grey] {
+        rt.pointer_move(x, y);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.cursor(), Cursor::Grab, "over ({x}, {y})");
+    }
+    let (x, y) = on_page;
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_move(x, y - 40.0);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.cursor(), Cursor::Grabbing, "while panning");
+    rt.pointer_up(x, y - 40.0);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.cursor(), Cursor::Grab, "after the pan");
+}
+
+#[test]
+fn with_the_hand_tool_double_and_triple_clicks_keep_the_selection() {
+    let mut rt = app();
+    let (first, _) = find(&rt, 0, "template");
+    let word = over_glyph(&rt, 0, first + 2, 0.5);
+    click(&mut rt, word, 2);
+    type_key(&mut rt, "h", Mods::default());
+    let (first, _) = find(&rt, 0, "that a drag can select across them.");
+    let other = over_glyph(&rt, 0, first + 2, 0.5);
+    for times in [2, 3] {
+        rt.frame(1.0); // a new click run
+        click(&mut rt, other, times);
+        assert_eq!(copied(&mut rt), "template", "after {times} clicks");
+    }
+}
+
+#[test]
+fn with_the_hand_tool_ctrl_a_ctrl_c_and_esc_work() {
+    let mut rt = app();
+    type_key(&mut rt, "h", Mods::default());
+    command(&mut rt, 'a');
+    rt.frame(1.0 / 60.0);
+    let all = copied(&mut rt);
+    assert!(all.starts_with("Viewer Test Document") && all.trim_end().ends_with("9813083220"), "{all:?}");
+    key(&mut rt, Key::Escape);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(copied(&mut rt), "", "Esc cleared the selection");
+}
+
+#[test]
+fn a_drag_keeps_the_tool_it_started_with() {
+    let mut rt = app();
+    // A pan that sees V mid-drag keeps panning and selects nothing.
+    type_key(&mut rt, "h", Mods::default());
+    let before = drawn(&rt, 0);
+    let (first, n) = find(&rt, 0, "This is the first column of the test document.");
+    let (x0, y0) = over_glyph(&rt, 0, first, 0.1);
+    let (x1, _) = over_glyph(&rt, 0, first + n - 1, 0.9);
+    rt.pointer_move(x0, y0);
+    rt.pointer_down(x0, y0);
+    rt.frame(1.0 / 60.0);
+    type_key(&mut rt, "v", Mods::default());
+    rt.pointer_move(x0, y0 - 100.0);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_move(x1, y0 - 100.0);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_up(x1, y0 - 100.0);
+    rt.frame(1.0 / 60.0);
+    let after = drawn(&rt, 0);
+    assert!((after[1] - (before[1] - 100.0)).abs() < 0.5, "kept panning: {before:?} -> {after:?}");
+    assert_eq!(copied(&mut rt), "", "and selected nothing");
+
+    // A select drag that sees H mid-drag keeps selecting.
+    rt.frame(1.0); // a new click run
+    let (x0, y0) = over_glyph(&rt, 0, first, 0.1);
+    let (x1, y1) = over_glyph(&rt, 0, first + n - 1, 0.9);
+    rt.pointer_move(x0, y0);
+    rt.pointer_down(x0, y0);
+    rt.frame(1.0 / 60.0);
+    type_key(&mut rt, "h", Mods::default());
+    rt.pointer_move(x1, y1);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_up(x1, y1);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(copied(&mut rt), "This is the first column of the test\ndocument.");
+}
+
+#[test]
+fn a_hand_drag_on_the_grey_background_pans_too() {
+    let mut rt = app();
+    type_key(&mut rt, "h", Mods::default());
+    let before = drawn(&rt, 0);
+    // Left of the first page, which is narrower than the widest one.
+    let (x, y) = (before[0] - 30.0, before[1] + before[3] / 2.0);
+    drag(&mut rt, (x, y), &[(x, y - 120.0)]);
+    let after = drawn(&rt, 0);
+    assert!((after[1] - (before[1] - 120.0)).abs() < 0.5, "{before:?} -> {after:?}");
+}
+
+#[test]
+fn a_hand_drag_pans_sideways_and_stops_at_the_documents_edges() {
+    let mut rt = app();
+    for _ in 0..3 {
+        command(&mut rt, '=');
+    }
+    settle(&mut rt);
+    type_key(&mut rt, "h", Mods::default());
+    let v = rect(&rt, "viewport");
+    let mid = (v[0] + v[2] / 2.0, v[1] + v[3] / 2.0);
+    let doc = |rt: &Runtime<State>| rt.presented("doc").expect("doc drawn").0;
+
+    let before = doc(&rt);
+    drag(&mut rt, mid, &[(mid.0 + 40.0, mid.1 + 30.0)]);
+    let after = doc(&rt);
+    assert!((after[0] - before[0] - 40.0).abs() < 0.5 && (after[1] - before[1] - 30.0).abs() < 0.5, "{before:?} -> {after:?}");
+
+    drag(&mut rt, mid, &[(mid.0 + 5000.0, mid.1 + 5000.0)]);
+    let start = doc(&rt);
+    assert!((start[0] - v[0]).abs() < 0.5 && (start[1] - v[1]).abs() < 0.5, "stops at the top left: {start:?} in {v:?}");
+    // Pushing on against the edge doesn't store up travel: dragging back moves at once.
+    drag(&mut rt, mid, &[(mid.0 + 100.0, mid.1 + 100.0)]);
+    drag(&mut rt, mid, &[(mid.0 - 40.0, mid.1 - 30.0)]);
+    let back = doc(&rt);
+    assert!((back[0] - start[0] + 40.0).abs() < 0.5 && (back[1] - start[1] + 30.0).abs() < 0.5, "{start:?} -> {back:?}");
+
+    drag(&mut rt, mid, &[(mid.0 - 50000.0, mid.1 - 50000.0)]);
+    let end = doc(&rt);
+    let (right, bottom) = (end[0] + end[2], end[1] + end[3]);
+    assert!((right - (v[0] + v[2])).abs() < 0.5 && (bottom - (v[1] + v[3])).abs() < 0.5, "stops at the bottom right: {end:?} in {v:?}");
 }

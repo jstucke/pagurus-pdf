@@ -63,6 +63,8 @@ pub(crate) struct State {
     pub(crate) tool: Tool,
     /// Space is held: the Hand tool is the current tool until it's released.
     pub(crate) space_held: bool,
+    /// The scroll offset where the pan under way started; `None` when not panning.
+    pub(crate) pan_from: Option<[f32; 2]>,
     pub(crate) title: Option<String>,
     /// Jobs last handed to the workers, to resubmit only when they change.
     pub(crate) submitted: Vec<(usize, bool, u32)>,
@@ -92,6 +94,7 @@ pub(crate) fn new_state(headless: bool) -> State {
         drag: DragMode::None,
         tool: Tool::Select,
         space_held: false,
+        pan_from: None,
         title: None,
         submitted: Vec::new(),
         copy_pending: false,
