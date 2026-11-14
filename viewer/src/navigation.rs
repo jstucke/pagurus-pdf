@@ -43,10 +43,7 @@ impl State {
         if let (Some((page, p)), Some(lay)) = (anchor, self.layout()) {
             let r = lay.rects[page];
             let (x, y) = ((r[0] + p.x as f32 * zoom - at[0]).max(0.0), (r[1] + p.y as f32 * zoom - at[1]).max(0.0));
-            tx.scroll_to_instant("viewport", x, y);
-            // Several wheel events can arrive in one frame, before the viewport reports where it
-            // scrolled to: the next one must start from here, not from the last frame's offset.
-            self.scroll.set([x, y]);
+            self.jump_to(x, y, tx);
         }
         tx.wake_after(Duration::from_secs_f64(SETTLE + 0.05));
     }
@@ -80,9 +77,16 @@ impl State {
         let page = page.min(lay.rects.len() - 1);
         let [sx, _] = self.scroll.get();
         let y = (lay.rects[page][1] - GAP / 2.0).max(0.0);
-        tx.scroll_to_instant("viewport", sx, y);
-        self.scroll.set([sx, y]);
+        self.jump_to(sx, y, tx);
         self.page = page;
+    }
+
+    /// Scroll the viewport to (x, y) at once. Several events (wheel steps, drag moves) can arrive
+    /// in one frame, before the viewport reports where it scrolled to: `scroll` takes the new
+    /// offset now, so the next one starts from here, not from the last frame's offset.
+    pub(crate) fn jump_to(&mut self, x: f32, y: f32, tx: &mut Tx) {
+        tx.scroll_to_instant("viewport", x, y);
+        self.scroll.set([x, y]);
     }
 
     pub(crate) fn scroll_by(&mut self, dy: f32, tx: &mut Tx) {

@@ -21,7 +21,7 @@ impl State {
     }
 
     /// Makes the drag now starting a pan, from the current scroll offset.
-    pub(crate) fn start_pan(&mut self) {
+    fn start_pan(&mut self) {
         self.pan_from = Some(self.scroll.get());
     }
 
@@ -32,7 +32,7 @@ impl State {
 
     /// Moves the view by the pointer's travel since the press, clamped to the document's edges.
     /// Never touches the selection.
-    pub(crate) fn pan(&mut self, d: &Drag, tx: &mut Tx) {
+    fn pan(&mut self, d: &Drag, tx: &mut Tx) {
         let (Some([sx, sy]), Some(lay)) = (self.pan_from, self.layout()) else { return };
         if d.phase == Phase::Up {
             self.pan_from = None;
@@ -40,7 +40,6 @@ impl State {
         }
         let max = [(lay.size[0] - self.viewport[0]).max(0.0), (lay.size[1] - self.viewport[1]).max(0.0)];
         let (x, y) = ((sx - d.dx).clamp(0.0, max[0]), (sy - d.dy).clamp(0.0, max[1]));
-        tx.scroll_to_instant("viewport", x, y);
-        self.scroll.set([x, y]);
+        self.jump_to(x, y, tx);
     }
 }
