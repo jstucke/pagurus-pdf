@@ -5,7 +5,8 @@
 //! deterministic and free to commit. It has what the tests exercise:
 //! - page 1: a title, two columns (reading order), a paragraph wrapping over three lines
 //!   (multi-line selection), a heading, a word followed by punctuation (double click), a
-//!   filled rectangle (vector graphics), and three links (see [`LINKS`]);
+//!   filled rectangle (vector graphics), and links: to pages and places, to named destinations
+//!   (one across two lines), and three the viewer doesn't follow (see [`LINKS`]);
 //! - page 2: a second page of text (selection across pages), with a crop box that doesn't
 //!   start at the media box's origin;
 //! - page 3: a landscape page that ends the document with a known line (select all): a portrait
@@ -42,6 +43,14 @@ fn page1() -> (Vec<Line>, String) {
         (BODY, 11.0, 72.0, 420.0, "Go to the second page."),
         (BODY, 11.0, 72.0, 406.0, "Jump to the last line."),
         (BODY, 11.0, 72.0, 392.0, "Selections continue here."),
+        (BODY, 11.0, 72.0, 378.0, "See the conclusions."),
+        // A paragraph spaced wider, so a gap shows between the lines of the link across them.
+        (BODY, 11.0, 72.0, 360.0, "Plain words first, then a link that runs over"),
+        (BODY, 11.0, 72.0, 342.0, "two lines, and plain words after it."),
+        // Links the viewer doesn't follow.
+        (BODY, 11.0, 72.0, 322.0, "A link to another file."),
+        (BODY, 11.0, 72.0, 308.0, "A link that starts a program."),
+        (BODY, 11.0, 72.0, 294.0, "A link to a place that isn't there."),
     ];
     // A filled rectangle in the right column: Figure 1.
     let graphics = "0.75 g 324 490 216 130 re f 0 g\n".to_string();
@@ -111,19 +120,45 @@ impl Placement {
 const PAGES: [([f32; 2], Placement); 3] =
     [([612.0, 792.0], Placement::Upright), ([612.0, 792.0], Placement::Cropped(50.0)), ([792.0, 612.0], Placement::Sideways)];
 
-/// The links, over the words drawn for them: their page, their `/Rect` as the page shows, and
-/// what they lead to, with `{p1}`, `{p2}` and `{p3}` standing for the pages' references.
+/// A link, over the words drawn for it: its page, its `/Rect` and `/QuadPoints` (one rectangle
+/// per line, none for the `/Rect` alone) as the page shows, and what it leads to, with `{p1}`,
+/// `{p2}` and `{p3}` standing for the pages' references.
+struct FixtureLink {
+    page: usize,
+    rect: [f32; 4],
+    quads: &'static [[f32; 4]],
+    action: &'static str,
+}
+
 /// Destinations are in their page's own space. On page 1: a link to a page (`/Fit`, no
 /// position), to an exact place (an `/XYZ` GoTo action to 72 points from page 3's left and 92
 /// from its top as it shows, above "The last line ends here"; turned sideways, its own x is the
-/// shown top), and to a height (`/FitH` 750: 92 points from page 2's top, as its crop box starts
-/// 50 points up). On page 3, turned sideways: a link back to page 1.
-const LINKS: [(usize, [f32; 4], &str); 4] = [
-    (0, [70.0, 416.0, 190.0, 431.0], "/Dest [{p2} /Fit]"),
-    (0, [70.0, 402.0, 190.0, 417.0], "/A << /S /GoTo /D [{p3} /XYZ 92 72 0] >>"),
-    (0, [70.0, 388.0, 190.0, 403.0], "/Dest [{p2} /FitH 750]"),
-    (2, [70.0, 566.0, 190.0, 581.0], "/Dest [{p1} /Fit]"),
+/// shown top), to a height (`/FitH` 750: 92 points from page 2's top, as its crop box starts
+/// 50 points up), to named destinations (see [`NAMES`]), one of them over the end of a line and
+/// the start of the next, and three the viewer doesn't follow: into another file, starting a
+/// program, and a name the document doesn't have. On page 3, turned sideways: a link back to
+/// page 1.
+const LINKS: [FixtureLink; 9] = [
+    FixtureLink { page: 0, rect: [70.0, 416.0, 190.0, 431.0], quads: &[], action: "/Dest [{p2} /Fit]" },
+    FixtureLink { page: 0, rect: [70.0, 402.0, 190.0, 417.0], quads: &[], action: "/A << /S /GoTo /D [{p3} /XYZ 92 72 0] >>" },
+    FixtureLink { page: 0, rect: [70.0, 388.0, 190.0, 403.0], quads: &[], action: "/Dest [{p2} /FitH 750]" },
+    FixtureLink { page: 0, rect: [70.0, 374.0, 190.0, 389.0], quads: &[], action: "/Dest (conclusions)" },
+    FixtureLink {
+        page: 0,
+        rect: [70.0, 339.0, 262.0, 370.0],
+        quads: &[[170.0, 357.0, 262.0, 370.0], [70.0, 339.0, 112.0, 352.0]],
+        action: "/A << /S /GoTo /D (second) >>",
+    },
+    FixtureLink { page: 0, rect: [70.0, 318.0, 190.0, 333.0], quads: &[], action: "/A << /S /GoToR /F (other.pdf) /D [0 /Fit] >>" },
+    FixtureLink { page: 0, rect: [70.0, 304.0, 190.0, 319.0], quads: &[], action: "/A << /S /Launch /F (program) >>" },
+    FixtureLink { page: 0, rect: [70.0, 290.0, 190.0, 305.0], quads: &[], action: "/Dest (missing)" },
+    FixtureLink { page: 2, rect: [70.0, 566.0, 190.0, 581.0], quads: &[], action: "/Dest [{p1} /Fit]" },
 ];
+
+/// The named destinations, in a name tree of a root and two leaves (keys sorted, as the tree
+/// needs): "conclusions" is page 3's title, 56 points from its top as it shows; "second" is page
+/// 2, as a dictionary with the destination as `/D`.
+const NAMES: [(&str, &str); 2] = [("conclusions", "[{p3} /XYZ 56 72 0]"), ("second", "<< /D [{p2} /Fit] >>")];
 
 /// A content stream drawing `lines` after `graphics`, on a page placed as `placement` that shows
 /// `h` points tall.
@@ -143,12 +178,14 @@ fn main() {
     let pages: Vec<String> =
         streams.iter().zip(PAGES).map(|((lines, graphics), (size, placement))| content(lines, graphics, placement, size[1])).collect();
 
-    // Objects: 1 catalog, 2 page tree, 3-5 fonts, then a page and its content per page, then
-    // the link annotations.
+    // Objects: 1 catalog, 2 page tree, 3-5 fonts, then a page and its content per page, the
+    // link annotations, and the name tree's root and leaves.
     let mut objects: Vec<String> = Vec::new();
     let kids: Vec<String> = (0..pages.len()).map(|i| format!("{} 0 R", 6 + 2 * i)).collect();
     let first_link = 6 + 2 * pages.len();
-    objects.push("<< /Type /Catalog /Pages 2 0 R >>".into());
+    let names = first_link + LINKS.len();
+    let pages_ref = |s: &str| s.replace("{p1}", &kids[0]).replace("{p2}", &kids[1]).replace("{p3}", &kids[2]);
+    objects.push(format!("<< /Type /Catalog /Pages 2 0 R /Names << /Dests {names} 0 R >> >>"));
     objects.push(format!("<< /Type /Pages /Kids [{}] /Count {} >>", kids.join(" "), pages.len()));
     for base in ["Helvetica", "Helvetica-Bold", "Times-Roman"] {
         objects.push(format!("<< /Type /Font /Subtype /Type1 /BaseFont /{base} /Encoding /WinAnsiEncoding >>"));
@@ -156,7 +193,7 @@ fn main() {
     for (i, (stream, (size, placement))) in pages.iter().zip(PAGES).enumerate() {
         let contents = 7 + 2 * i;
         let annots: Vec<String> =
-            LINKS.iter().enumerate().filter(|(_, l)| l.0 == i).map(|(k, _)| format!("{} 0 R", first_link + k)).collect();
+            LINKS.iter().enumerate().filter(|(_, l)| l.page == i).map(|(k, _)| format!("{} 0 R", first_link + k)).collect();
         let annots = if annots.is_empty() { String::new() } else { format!(" /Annots [{}]", annots.join(" ")) };
         objects.push(format!(
             "<< /Type /Page /Parent 2 0 R {} /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents {contents} 0 R{annots} >>",
@@ -164,11 +201,28 @@ fn main() {
         ));
         objects.push(format!("<< /Length {} >>\nstream\n{stream}endstream", stream.len()));
     }
-    for (page, rect, action) in LINKS {
-        let (size, placement) = PAGES[page];
-        let action = action.replace("{p1}", &kids[0]).replace("{p2}", &kids[1]).replace("{p3}", &kids[2]);
-        let [x0, y0, x1, y1] = placement.rect(rect, size[1]);
-        objects.push(format!("<< /Type /Annot /Subtype /Link /Rect [{x0} {y0} {x1} {y1}] /Border [0 0 0] {action} >>"));
+    for link in &LINKS {
+        let (size, placement) = PAGES[link.page];
+        let [x0, y0, x1, y1] = placement.rect(link.rect, size[1]);
+        // Each quad's corners as Acrobat writes them: top-left, top-right, bottom-left,
+        // bottom-right (of the page as it's drawn, which on these is as it shows).
+        let quads: Vec<String> = link
+            .quads
+            .iter()
+            .map(|&q| {
+                let [x0, y0, x1, y1] = placement.rect(q, size[1]);
+                format!("{x0} {y1} {x1} {y1} {x0} {y0} {x1} {y0}")
+            })
+            .collect();
+        let quads = if quads.is_empty() { String::new() } else { format!(" /QuadPoints [{}]", quads.join(" ")) };
+        let action = pages_ref(link.action);
+        objects.push(format!("<< /Type /Annot /Subtype /Link /Rect [{x0} {y0} {x1} {y1}]{quads} /Border [0 0 0] {action} >>"));
+    }
+    // The name tree: a root, and a leaf per name.
+    let leaves: Vec<String> = (0..NAMES.len()).map(|k| format!("{} 0 R", names + 1 + k)).collect();
+    objects.push(format!("<< /Kids [{}] >>", leaves.join(" ")));
+    for (name, dest) in NAMES {
+        objects.push(format!("<< /Limits [({name}) ({name})] /Names [({name}) {}] >>", pages_ref(dest)));
     }
 
     let mut pdf = String::from("%PDF-1.7\n");

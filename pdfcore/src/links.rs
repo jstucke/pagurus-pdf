@@ -27,84 +27,235 @@ pub enum Action {
     Jump(Destination),
 }
 
-/// A link on a page: the area that takes the click, in page points, and what it does.
+/// A link on a page: the area that takes the click, and what it does.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Link {
-    pub area: Rect,
+    /// The area, in page points: one quad per line its words take (the annotation's
+    /// `/QuadPoints`), or its `/Rect` as the only one.
+    pub quads: Vec<Quad>,
     pub action: Action,
 }
 
-/// Page `page`'s links that lead somewhere, in the order the page lists them.
-pub(crate) fn links(page: &Page<'_>, pages: &[Page<'_>], index_of: &HashMap<ObjectIdentifier, usize>) -> Vec<Link> {
-    let Some(annots) = page.raw().get::<Array<'_>>(b"Annots") else { return Vec::new() };
-    let to_page = page_transform(page);
-    let to_dest_page = |i: usize| page_transform(&pages[i]);
-    annots
-        .iter::<Dict<'_>>()
-        .filter(|a| a.get::<Name<'_>>(b"Subtype").is_some_and(|s| s.as_ref() == b"Link"))
-        .filter_map(|a| {
-            let area = a.get::<hayro::hayro_syntax::object::Rect>(b"Rect")?;
-            let area = to_page.transform_rect_bbox(Rect::new(area.x0, area.y0, area.x1, area.y1));
-            let action = action(&a, index_of, to_dest_page)?;
-            Some(Link { area, action })
-        })
-        .collect()
+impl Link {
+    /// Is page point `p` on the link?
+    pub fn contains(&self, p: Point) -> bool {
+        self.quads.iter().any(|q| q.contains(p))
+    }
+}
+
+/// A four-cornered part of a link's area, in page points: a rectangle around words, unless the
+/// text runs at an angle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Quad {
+    /// The corners, in order around the quad.
+    corners: [Point; 4],
+}
+
+impl Quad {
+    /// A quad with these corners, in whatever order: PDF writers don't agree on one.
+    fn new(mut corners: [Point; 4]) -> Quad {
+        let c = corners.iter().fold(Point::ZERO, |c, p| c + p.to_vec2() / 4.0);
+        corners.sort_by(|p, q| (*p - c).atan2().total_cmp(&(*q - c).atan2()));
+        Quad { corners }
+    }
+
+    fn from_rect(r: Rect) -> Quad {
+        Quad::new([Point::new(r.x0, r.y0), Point::new(r.x1, r.y0), Point::new(r.x1, r.y1), Point::new(r.x0, r.y1)])
+    }
+
+    /// The smallest rectangle around it.
+    pub fn bounds(&self) -> Rect {
+        let [a, rest @ ..] = self.corners;
+        rest.iter().fold(Rect::from_points(a, a), |r, p| r.union_pt(*p))
+    }
+
+    /// Is `p` inside (even-odd rule)?
+    pub fn contains(&self, p: Point) -> bool {
+        let mut inside = false;
+        for (i, a) in self.corners.iter().enumerate() {
+            let b = self.corners[(i + 1) % 4];
+            if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x) {
+                inside = !inside;
+            }
+        }
+        inside
+    }
+
+    /// Does it cover any area at all (the shoelace formula)?
+    fn has_area(&self) -> bool {
+        (0..4).map(|i| self.corners[i].to_vec2().cross(self.corners[(i + 1) % 4].to_vec2())).sum::<f64>() != 0.0
+    }
+}
+
+/// What destinations resolve against: the pages, each page's index by its object id (explicit
+/// destinations name their page by reference), and the catalog, with the named destinations.
+pub(crate) struct Resolver<'a> {
+    pub(crate) pages: &'a [Page<'a>],
+    pub(crate) index_of: &'a HashMap<ObjectIdentifier, usize>,
+    pub(crate) catalog: Option<Dict<'a>>,
+}
+
+/// How deep a name tree may go: real ones have two or three levels.
+const MAX_TREE_DEPTH: usize = 32;
+
+impl<'a> Resolver<'a> {
+    /// Page `page`'s links that lead somewhere, in the order the page lists them.
+    pub(crate) fn links(&self, page: usize) -> Vec<Link> {
+        let page = &self.pages[page];
+        let Some(annots) = page.raw().get::<Array<'_>>(b"Annots") else { return Vec::new() };
+        let to_page = page_transform(page);
+        annots
+            .iter::<Dict<'_>>()
+            .filter(|a| a.get::<Name<'_>>(b"Subtype").is_some_and(|s| s.as_ref() == b"Link"))
+            .filter_map(|a| {
+                let rect = a.get::<hayro::hayro_syntax::object::Rect>(b"Rect")?;
+                let rect = Rect::new(rect.x0, rect.y0, rect.x1, rect.y1).abs();
+                let action = self.action(&a)?;
+                let quads = quads(&a, rect).unwrap_or_else(|| vec![Quad::from_rect(rect)]);
+                let quads = quads.into_iter().map(|q| Quad::new(q.corners.map(|p| to_page * p))).collect();
+                Some(Link { quads, action })
+            })
+            .collect()
+    }
+
+    /// What link annotation `annot` does: its `/Dest`, or its `/A` GoTo action. None if it leads
+    /// nowhere the viewer follows.
+    fn action(&self, annot: &Dict<'a>) -> Option<Action> {
+        let dest = match annot.get::<Object<'a>>(b"Dest") {
+            Some(dest) => dest,
+            None => {
+                let a = annot.get::<Dict<'a>>(b"A")?;
+                if a.get::<Name<'_>>(b"S")?.as_ref() != b"GoTo" {
+                    return None;
+                }
+                a.get::<Object<'a>>(b"D")?
+            }
+        };
+        self.destination(dest).map(Action::Jump)
+    }
+
+    /// A destination: explicit (an array), or named (a name or a string).
+    fn destination(&self, dest: Object<'a>) -> Option<Destination> {
+        let explicit = match dest {
+            Object::Array(arr) => arr,
+            Object::Name(name) => self.named(name.as_ref())?,
+            Object::String(name) => self.named(name.as_bytes())?,
+            _ => return None,
+        };
+        self.explicit(&explicit)
+    }
+
+    /// The explicit destination named `name`, from the catalog's `/Names /Dests` name tree or
+    /// its old-style `/Dests` dictionary (whichever has it; names given as names and as strings
+    /// look in both). Its value is the array, or a dictionary with the array as `/D`.
+    fn named(&self, name: &[u8]) -> Option<Array<'a>> {
+        let catalog = self.catalog.as_ref()?;
+        let in_tree = || {
+            let root = catalog.get::<Dict<'a>>(b"Names")?.get::<Dict<'a>>(b"Dests")?;
+            tree_lookup(&root, name, 0, &mut Vec::new())
+        };
+        let value = in_tree().or_else(|| catalog.get::<Dict<'a>>(b"Dests")?.get::<Object<'a>>(name))?;
+        match value {
+            Object::Array(arr) => Some(arr),
+            Object::Dict(d) => d.get::<Array<'a>>(b"D"),
+            _ => None,
+        }
+    }
+
+    /// An explicit destination: `[page /Form numbers...]`, the page by reference. Every form is
+    /// reduced to a left and a top (zooms are ignored), then taken into its page's own points.
+    fn explicit(&self, arr: &Array<'_>) -> Option<Destination> {
+        let mut items = arr.raw_iter();
+        let MaybeRef::Ref(page) = items.next()? else { return None };
+        let page = *self.index_of.get(&page.into())?;
+        let MaybeRef::NotRef(Object::Name(form)) = items.next()? else { return None };
+        // The numbers after the form; `null` (or anything else) is None.
+        let nums: Vec<Option<f64>> = items
+            .map(|item| match item {
+                MaybeRef::NotRef(Object::Number(n)) => Some(n.as_f64()),
+                _ => None,
+            })
+            .collect();
+        let num = |i: usize| nums.get(i).copied().flatten();
+        // Left and top in PDF user space (y up).
+        let (left, top) = match form.as_ref() {
+            b"XYZ" => (num(0), num(1)),
+            b"Fit" | b"FitB" => (None, None),
+            b"FitH" | b"FitBH" => (None, num(0)),
+            b"FitV" | b"FitBV" => (num(0), None),
+            // left bottom right top, whichever way round the corners come.
+            b"FitR" => (min(num(0), num(2)), max(num(1), num(3))),
+            _ => return None,
+        };
+        // Through the page's transform. Pages turn by quarter turns only, so each of the page's
+        // axes comes from one of the PDF's: on a page turned sideways, the PDF's x gives the top.
+        let t = page_transform(&self.pages[page]);
+        let p = t * Point::new(left.unwrap_or(0.0), top.unwrap_or(0.0));
+        let [a, b, ..] = t.as_coeffs();
+        let sideways = b.abs() > a.abs();
+        let (left, top) = if sideways { (top.map(|_| p.x), left.map(|_| p.y)) } else { (left.map(|_| p.x), top.map(|_| p.y)) };
+        Some(Destination { page, left, top })
+    }
+}
+
+/// Link annotation `annot`'s `/QuadPoints`, in the PDF's user space: eight numbers per quad,
+/// every corner inside its `/Rect` (`rect`, give or take a point of rounding) and every quad with
+/// an area. None if it has none, or they aren't all so.
+fn quads(annot: &Dict<'_>, rect: Rect) -> Option<Vec<Quad>> {
+    let arr = annot.get::<Array<'_>>(b"QuadPoints")?;
+    // `iter` stops at the first item that isn't a number: count them all as well.
+    let nums = arr.iter::<f64>().collect::<Vec<_>>();
+    if nums.is_empty() || nums.len() != arr.raw_iter().count() || nums.len() % 8 != 0 {
+        return None;
+    }
+    let slack = rect.inflate(1.0, 1.0);
+    let quads: Vec<Quad> = nums
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|q| Quad::new([0, 2, 4, 6].map(|i| Point::new(q[i], q[i + 1]))))
+        .collect();
+    quads.iter().all(|q| q.has_area() && q.corners.iter().all(|p| slack.contains(*p))).then_some(quads)
+}
+
+/// The value for `key` in the name tree under `node`: a leaf's `/Names` pairs, or the `/Kids`
+/// whose `/Limits` take in `key`. `seen` holds the nodes already looked in, so a tree that
+/// loops ends.
+fn tree_lookup<'a>(node: &Dict<'a>, key: &[u8], depth: usize, seen: &mut Vec<ObjectIdentifier>) -> Option<Object<'a>> {
+    if depth > MAX_TREE_DEPTH {
+        return None;
+    }
+    if let Some(id) = node.obj_id() {
+        if seen.contains(&id) {
+            return None;
+        }
+        seen.push(id);
+    }
+    if let Some(names) = node.get::<Array<'a>>(b"Names") {
+        let mut pairs = names.iter::<Object<'a>>();
+        while let (Some(k), Some(v)) = (pairs.next(), pairs.next()) {
+            if matches!(k, Object::String(ref k) if k.as_bytes() == key) {
+                return Some(v);
+            }
+        }
+        return None;
+    }
+    node.get::<Array<'a>>(b"Kids")?.iter::<Dict<'a>>().find_map(|kid| {
+        if let Some(limits) = kid.get::<Array<'a>>(b"Limits") {
+            let mut ends = limits.iter::<hayro::hayro_syntax::object::String<'a>>();
+            if let (Some(first), Some(last)) = (ends.next(), ends.next())
+                && (key < first.as_bytes() || key > last.as_bytes())
+            {
+                return None;
+            }
+        }
+        tree_lookup(&kid, key, depth + 1, seen)
+    })
 }
 
 /// From the PDF's user space of `page` to its page points (y down, rotation and crop box applied).
 fn page_transform(page: &Page<'_>) -> Affine {
     page.initial_transform(true).to_kurbo()
-}
-
-/// What link annotation `annot` does: its `/Dest`, or its `/A` GoTo action. None if it leads
-/// nowhere the viewer follows.
-fn action(annot: &Dict<'_>, index_of: &HashMap<ObjectIdentifier, usize>, to_page: impl Fn(usize) -> Affine) -> Option<Action> {
-    let dest = match annot.get::<Array<'_>>(b"Dest") {
-        Some(dest) => dest,
-        None => {
-            let a = annot.get::<Dict<'_>>(b"A")?;
-            if a.get::<Name<'_>>(b"S")?.as_ref() != b"GoTo" {
-                return None;
-            }
-            a.get::<Array<'_>>(b"D")?
-        }
-    };
-    destination(&dest, index_of, to_page).map(Action::Jump)
-}
-
-/// An explicit destination: `[page /Form numbers...]`, the page by reference. Every form is
-/// reduced to a left and a top (zooms are ignored), then taken into its page's own points.
-fn destination(arr: &Array<'_>, index_of: &HashMap<ObjectIdentifier, usize>, to_page: impl Fn(usize) -> Affine) -> Option<Destination> {
-    let mut items = arr.raw_iter();
-    let MaybeRef::Ref(page) = items.next()? else { return None };
-    let page = *index_of.get(&page.into())?;
-    let MaybeRef::NotRef(Object::Name(form)) = items.next()? else { return None };
-    // The numbers after the form; `null` (or anything else) is None.
-    let nums: Vec<Option<f64>> = items
-        .map(|item| match item {
-            MaybeRef::NotRef(Object::Number(n)) => Some(n.as_f64()),
-            _ => None,
-        })
-        .collect();
-    let num = |i: usize| nums.get(i).copied().flatten();
-    // Left and top in PDF user space (y up).
-    let (left, top) = match form.as_ref() {
-        b"XYZ" => (num(0), num(1)),
-        b"Fit" | b"FitB" => (None, None),
-        b"FitH" | b"FitBH" => (None, num(0)),
-        b"FitV" | b"FitBV" => (num(0), None),
-        // left bottom right top, whichever way round the corners come.
-        b"FitR" => (min(num(0), num(2)), max(num(1), num(3))),
-        _ => return None,
-    };
-    // Through the page's transform. Pages turn by quarter turns only, so each of the page's axes
-    // comes from one of the PDF's: on a page turned sideways, the PDF's x gives the top.
-    let t = to_page(page);
-    let p = t * Point::new(left.unwrap_or(0.0), top.unwrap_or(0.0));
-    let [a, b, ..] = t.as_coeffs();
-    let sideways = b.abs() > a.abs();
-    let (left, top) = if sideways { (top.map(|_| p.x), left.map(|_| p.y)) } else { (left.map(|_| p.x), top.map(|_| p.y)) };
-    Some(Destination { page, left, top })
 }
 
 fn min(a: Option<f64>, b: Option<f64>) -> Option<f64> {
@@ -133,20 +284,42 @@ mod tests {
     }
 
     #[test]
+    fn the_fixtures_link_across_two_lines_takes_only_its_words() {
+        let doc = fixture();
+        let link = &doc.links(0)[4];
+        assert_eq!(bounds(link), [Rect::new(170.0, 422.0, 262.0, 435.0), Rect::new(70.0, 440.0, 112.0, 453.0)]);
+        assert_eq!(words_on(link, &doc.text(0)), "alinkthatrunsovertwolines");
+    }
+
+    /// The glyphs of `text` whose middles are on `link`, run together.
+    fn words_on(link: &Link, text: &crate::TextPage) -> String {
+        text.glyphs.iter().filter(|g| link.contains(g.bbox().center())).map(|g| g.text.as_str()).collect()
+    }
+
+    /// The bounds of each of `link`'s quads.
+    fn bounds(link: &Link) -> Vec<Rect> {
+        link.quads.iter().map(Quad::bounds).collect()
+    }
+
+    #[test]
     fn the_fixtures_links_lead_to_their_pages_and_places_in_page_points() {
         let links = fixture().links(0);
         let goto = |l: &Link| match &l.action {
             Action::Jump(d) => *d,
         };
-        assert_eq!(links.len(), 3, "{links:?}");
+        // Five: the GoToR, the Launch and the missing name make none.
+        assert_eq!(links.len(), 5, "{links:?}");
         // Page 1 is 792 points tall: /Rect [70 416 190 431] spans y 361..376 from the top.
-        assert_eq!(links[0].area, Rect::new(70.0, 361.0, 190.0, 376.0));
+        assert_eq!(bounds(&links[0]), [Rect::new(70.0, 361.0, 190.0, 376.0)]);
         assert_eq!(goto(&links[0]), Destination { page: 1, left: None, top: None }, "/Fit: the page");
         // Page 3 is a portrait page turned by /Rotate 90: /XYZ 92 72 is 72 points from its
         // left and 92 from its top as it shows.
         assert_eq!(goto(&links[1]), Destination { page: 2, left: Some(72.0), top: Some(92.0) }, "/XYZ through a GoTo action");
         // Page 2's crop box starts 50 points up: /FitH 750 is 92 points from its top.
         assert_eq!(goto(&links[2]), Destination { page: 1, left: None, top: Some(92.0) }, "/FitH");
+        // Named destinations from the name tree: page 3's title, and page 2.
+        assert_eq!(goto(&links[3]), Destination { page: 2, left: Some(72.0), top: Some(56.0) }, "(conclusions)");
+        assert_eq!(goto(&links[4]), Destination { page: 1, left: None, top: None }, "(second)");
         assert!(fixture().links(1).is_empty());
     }
 
@@ -156,65 +329,72 @@ mod tests {
         let links = doc.links(2);
         assert_eq!(links.len(), 1, "{links:?}");
         // /Rect [31 70 46 190] on the portrait page: across the top of the page as it shows.
-        assert_eq!(links[0].area, Rect::new(70.0, 31.0, 190.0, 46.0));
+        assert_eq!(bounds(&links[0]), [Rect::new(70.0, 31.0, 190.0, 46.0)]);
         assert_eq!(links[0].action, Action::Jump(Destination { page: 0, left: None, top: None }));
         // And over the words drawn for it.
-        let text = doc.text(2);
-        let words = text.glyphs.iter().filter(|g| links[0].area.contains(g.bbox().center())).map(|g| g.text.as_str()).collect::<String>();
-        assert_eq!(words, "Backtothefirstpage.");
+        assert_eq!(words_on(&links[0], &doc.text(2)), "Backtothefirstpage.");
     }
 
-    /// A two-page PDF, both pages 612 x 792 points, the second turned by `rotate` degrees;
-    /// page 1 has one link per entry of `dests`, each leading to `dests[k]` with `{p2}` standing
-    /// for the second page's reference (`6 0 R`).
-    fn pdf_with_links(dests: &[&str], rotate: u32) -> Document {
-        let first = 7;
-        let annots: Vec<String> = (0..dests.len()).map(|k| format!("{} 0 R", first + k)).collect();
-        let mut objects = vec![
-            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+    /// A two-page PDF, both pages 612 x 792 points and turned by `rotate` degrees.
+    /// `catalog` adds entries to the catalog, and `objects` are objects 7, 8, ... Page 1 has one
+    /// link annotation per entry of `links`, each `/Rect [72 700 200 715]` (unless it gives its
+    /// own) plus that entry's text. In all three, `{p2}` stands for the second page's reference.
+    fn pdf_with(catalog: &str, objects: &[&str], links: &[impl AsRef<str>], rotate: u32) -> Document {
+        let first = 7 + objects.len();
+        let annots: Vec<String> = (0..links.len()).map(|k| format!("{} 0 R", first + k)).collect();
+        let mut all = vec![
+            format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>"),
             "<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>".into(),
-            format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Annots [{}] >>", annots.join(" ")),
+            format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Rotate {rotate} /Contents 4 0 R /Annots [{}] >>", annots.join(" ")),
             "<< /Length 0 >>\nstream\nendstream".into(),
             "<< /Length 0 >>\nstream\nendstream".into(),
             format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Rotate {rotate} /Contents 5 0 R >>"),
         ];
-        for d in dests {
-            objects.push(format!("<< /Type /Annot /Subtype /Link /Rect [72 700 200 715] /Dest {} >>", d.replace("{p2}", "6 0 R")));
+        all.extend(objects.iter().map(|o| o.to_string()));
+        for l in links.iter().map(AsRef::as_ref) {
+            let rect = if l.contains("/Rect") { "" } else { "/Rect [72 700 200 715] " };
+            all.push(format!("<< /Type /Annot /Subtype /Link {rect}{l} >>"));
         }
         let mut pdf = String::from("%PDF-1.7\n");
         let mut offsets = Vec::new();
-        for (i, body) in objects.iter().enumerate() {
+        for (i, body) in all.iter().enumerate() {
             offsets.push(pdf.len());
-            pdf.push_str(&format!("{} 0 obj\n{body}\nendobj\n", i + 1));
+            pdf.push_str(&format!("{} 0 obj\n{}\nendobj\n", i + 1, body.replace("{p2}", "6 0 R")));
         }
         let xref = pdf.len();
-        pdf.push_str(&format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1));
+        pdf.push_str(&format!("xref\n0 {}\n0000000000 65535 f \n", all.len() + 1));
         for off in offsets {
             pdf.push_str(&format!("{off:010} 00000 n \n"));
         }
-        pdf.push_str(&format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1));
+        pdf.push_str(&format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", all.len() + 1));
         Document::open(std::sync::Arc::new(pdf.into_bytes())).expect("a valid PDF")
     }
 
-    /// Where each destination in `dests` leads on the second page, turned by `rotate` degrees,
-    /// as (left, top); `None` for one that makes no link.
-    fn lands(dests: &[&str], rotate: u32) -> Vec<Option<(Option<f64>, Option<f64>)>> {
-        let doc = pdf_with_links(dests, rotate);
-        let links = doc.links(0);
-        dests
+    /// [`pdf_with`] page 1 linking to each of `dests` (`/Dest` values).
+    fn pdf_with_links(dests: &[&str], rotate: u32) -> Document {
+        let links: Vec<String> = dests.iter().map(|d| format!("/Dest {d}")).collect();
+        pdf_with("", &[], &links, rotate)
+    }
+
+    /// Where each of page 1's links leads on page 2, as (left, top).
+    fn jumps(doc: &Document) -> Vec<(Option<f64>, Option<f64>)> {
+        doc.links(0)
             .iter()
-            .enumerate()
-            .map(|(k, _)| {
-                // Links that lead nowhere are left out; the others keep their order, and each
-                // test passes either only good or only bad destinations.
-                links.get(k).map(|l| match l.action {
-                    Action::Jump(d) => {
-                        assert_eq!(d.page, 1);
-                        (d.left, d.top)
-                    }
-                })
+            .map(|l| match l.action {
+                Action::Jump(d) => {
+                    assert_eq!(d.page, 1);
+                    (d.left, d.top)
+                }
             })
             .collect()
+    }
+
+    /// Where each destination in `dests` leads on the second page, turned by `rotate` degrees,
+    /// as (left, top); each must make a link.
+    fn lands(dests: &[&str], rotate: u32) -> Vec<(Option<f64>, Option<f64>)> {
+        let got = jumps(&pdf_with_links(dests, rotate));
+        assert_eq!(got.len(), dests.len(), "every destination makes a link: {got:?}");
+        got
     }
 
     #[test]
@@ -236,7 +416,7 @@ mod tests {
         ];
         let dests: Vec<&str> = forms.iter().map(|f| f.0).collect();
         for ((src, want), got) in forms.iter().zip(lands(&dests, 0)) {
-            assert_eq!(got, Some(*want), "{src}");
+            assert_eq!(got, *want, "{src}");
         }
     }
 
@@ -245,9 +425,9 @@ mod tests {
         // /Rotate 90 turns the page clockwise: the PDF's left edge becomes the top, and its
         // bottom edge the left.
         let got = lands(&["[{p2} /XYZ 10 20 0]", "[{p2} /FitH 20]", "[{p2} /FitV 10]"], 90);
-        assert_eq!(got[0], Some((Some(20.0), Some(10.0))));
-        assert_eq!(got[1], Some((Some(20.0), None)), "a height becomes a left");
-        assert_eq!(got[2], Some((None, Some(10.0))), "a left becomes a top");
+        assert_eq!(got[0], (Some(20.0), Some(10.0)));
+        assert_eq!(got[1], (Some(20.0), None), "a height becomes a left");
+        assert_eq!(got[2], (None, Some(10.0)), "a left becomes a top");
     }
 
     #[test]
@@ -256,5 +436,124 @@ mod tests {
         // Not a page; a page number (only links into other files give one); an unknown form;
         // no form; nothing.
         assert!(pdf_with_links(&dead, 0).links(0).is_empty(), "{:?}", pdf_with_links(&dead, 0).links(0));
+    }
+
+    #[test]
+    fn named_destinations_come_from_the_name_tree_and_the_old_dests_dictionary() {
+        // The name tree: a root with two leaves, the second's values in a dictionary's /D.
+        let tree = [
+            "<< /Kids [8 0 R 9 0 R] >>",
+            "<< /Limits [(alpha) (beta)] /Names [(alpha) [{p2} /XYZ 72 700 0] (beta) [{p2} /FitH 600]] >>",
+            "<< /Limits [(gamma) (zeta)] /Names [(gamma) << /D [{p2} /FitV 30] >> (zeta) [{p2} /Fit]] >>",
+        ];
+        let catalog = "/Names << /Dests 7 0 R >> /Dests << /old [{p2} /FitH 500] >>";
+        let links = [
+            "/Dest (alpha)",
+            "/A << /S /GoTo /D (beta) >>",
+            "/Dest (gamma)",
+            "/Dest (zeta)",
+            // Names (as PDF 1.1 gives them) and strings both look in both places.
+            "/Dest /old",
+            "/Dest (old)",
+            "/A << /S /GoTo /D /alpha >>",
+        ];
+        let got = jumps(&pdf_with(catalog, &tree, &links, 0));
+        let want = [
+            (Some(72.0), Some(92.0)),
+            (None, Some(192.0)),
+            (Some(30.0), None),
+            (None, None),
+            (None, Some(292.0)),
+            (None, Some(292.0)),
+            (Some(72.0), Some(92.0)),
+        ];
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn names_that_arent_there_make_no_link() {
+        let tree = ["<< /Kids [8 0 R] >>", "<< /Limits [(a) (b)] /Names [(a) [{p2} /Fit] (b) [7 0 R /Fit]] >>", "<< /Kids [9 0 R] >>"];
+        // Missing; outside the leaf's limits; leading to something that isn't a page; no tree at all.
+        let doc = pdf_with("/Names << /Dests 7 0 R >>", &tree, &["/Dest (missing)", "/Dest (c)", "/Dest (b)"], 0);
+        assert!(doc.links(0).is_empty(), "{:?}", doc.links(0));
+        assert!(pdf_with("", &[], &["/Dest (a)", "/Dest /a"], 0).links(0).is_empty());
+        // A tree whose node is its own kid ends.
+        let looping = pdf_with("/Names << /Dests 9 0 R >>", &tree, &["/Dest (a)"], 0);
+        assert!(looping.links(0).is_empty());
+    }
+
+    #[test]
+    fn a_link_with_quads_takes_clicks_only_on_them() {
+        // Two lines' worth: the end of one line (x 200..300, y 702..715) and the start of the
+        // next (x 72..150, y 680..693), inside a /Rect around both lines. Page points are y down
+        // from 792. Acrobat writes each quad's corners top-left, top-right, bottom-left,
+        // bottom-right; the standard says counterclockwise. Both mean the same.
+        let rect = "/Rect [72 680 300 715]";
+        let z_order = "[200 715 300 715 200 702 300 702 72 693 150 693 72 680 150 680]";
+        let counterclockwise = "[200 702 300 702 300 715 200 715 72 680 150 680 150 693 72 693]";
+        let links = [format!("{rect} /QuadPoints {z_order} /Dest [{{p2}} /Fit]"), format!("{rect} /QuadPoints {counterclockwise} /Dest [{{p2}} /Fit]")];
+        let doc = pdf_with("", &[], &links, 0);
+        let links = doc.links(0);
+        assert_eq!(links.len(), 2);
+        for link in &links {
+            assert_eq!(bounds(link), [Rect::new(200.0, 77.0, 300.0, 90.0), Rect::new(72.0, 99.0, 150.0, 112.0)]);
+            assert!(link.contains(Point::new(250.0, 83.0)), "the first line's link words");
+            assert!(link.contains(Point::new(100.0, 105.0)), "the second line's");
+            assert!(!link.contains(Point::new(100.0, 83.0)), "the first line before the link");
+            assert!(!link.contains(Point::new(250.0, 95.0)), "the gap between the lines");
+            assert!(!link.contains(Point::new(250.0, 105.0)), "the second line after the link");
+        }
+    }
+
+    #[test]
+    fn quads_on_a_page_turned_sideways_cover_their_words_as_they_show() {
+        // As in the test above, on a page turned clockwise: shown, its own x runs down and its
+        // own y right.
+        let link = "/Rect [72 680 300 715] /QuadPoints [200 715 300 715 200 702 300 702 72 693 150 693 72 680 150 680] /Dest [{p2} /Fit]";
+        let doc = pdf_with("", &[], &[link], 90);
+        let link = &doc.links(0)[0];
+        assert_eq!(bounds(link), [Rect::new(702.0, 200.0, 715.0, 300.0), Rect::new(680.0, 72.0, 693.0, 150.0)]);
+        assert!(link.contains(Point::new(708.0, 250.0)), "the first line's link words");
+        assert!(!link.contains(Point::new(708.0, 100.0)), "the first line before them");
+        assert!(!link.contains(Point::new(698.0, 250.0)), "between the lines");
+    }
+
+    #[test]
+    fn quads_are_polygons() {
+        // A diamond: its middle is on the link, the corners of its bounding box aren't.
+        let doc = pdf_with("", &[], &["/Rect [100 600 200 700] /QuadPoints [150 700 200 650 150 600 100 650] /Dest [{p2} /Fit]"], 0);
+        let link = &doc.links(0)[0];
+        assert!(link.contains(Point::new(150.0, 142.0)));
+        assert!(link.contains(Point::new(190.0, 142.0)));
+        assert!(!link.contains(Point::new(105.0, 97.0)));
+        assert!(!link.contains(Point::new(195.0, 187.0)));
+    }
+
+    #[test]
+    fn quads_that_dont_fit_the_rect_give_way_to_it() {
+        // Too few numbers; a point outside the /Rect; not numbers; none at all; a quad of no area.
+        let bad = ["[72 700 200 700 72 715]", "[72 700 400 700 72 715 400 715]", "[(a) (b) (c) (d) (e) (f) (g) (h)]", "[]", "[72 700 72 700 72 700 72 700]"];
+        let links: Vec<String> = bad.iter().map(|q| format!("/QuadPoints {q} /Dest [{{p2}} /Fit]")).collect();
+        let doc = pdf_with("", &[], &links, 0);
+        let links = doc.links(0);
+        assert_eq!(links.len(), bad.len());
+        for (link, q) in links.iter().zip(bad) {
+            assert_eq!(bounds(link), [Rect::new(72.0, 77.0, 200.0, 92.0)], "{q}");
+            assert!(link.contains(Point::new(80.0, 80.0)), "{q}");
+        }
+    }
+
+    #[test]
+    fn actions_the_viewer_doesnt_follow_make_no_link() {
+        let dead = [
+            "/A << /S /GoToR /F (other.pdf) /D [0 /Fit] >>",
+            "/A << /S /Launch /F (program) >>",
+            "/A << /S /Named /N /NextPage >>",
+            "/A << /S /JavaScript /JS (app.alert\\(1\\)) >>",
+            "/A << /S /GoTo >>",
+            "/A << /D [{p2} /Fit] >>",
+        ];
+        let doc = pdf_with("", &[], &dead, 0);
+        assert!(doc.links(0).is_empty(), "{:?}", doc.links(0));
     }
 }

@@ -68,7 +68,9 @@ pub(super) fn document(s: &State, doc: &Doc) -> El {
         for (index, link) in slot.links.iter().enumerate() {
             let id = LinkId { page: i, index };
             if near || pressed == Some(id) {
-                page = page.child(link_el(s, id, link));
+                for quad in 0..link.quads.len() {
+                    page = page.child(link_el(s, id, link, quad));
+                }
             }
         }
         content = content.child(page);
@@ -99,25 +101,28 @@ pub(super) fn document(s: &State, doc: &Doc) -> El {
     viewport.child(content)
 }
 
-/// Link `id` (`link`) over its page: it takes presses and drags on its area, which go to
-/// [`State::on_link_drag`] in doc points, and carries the link's tooltip and accessible name.
-fn link_el(s: &State, id: LinkId, link: &Link) -> El {
-    let a = link.area;
+/// Link `id`'s quad `quad` (`link`) over its page: it takes presses and drags there, which go
+/// to [`State::on_link_drag`] in doc points, and carries the link's tooltip. The first quad
+/// also stands for the link in the accessibility tree; the others would only repeat it. The
+/// element is the quad's bounds: a quad at an angle (rare) shows the tooltip in their corners,
+/// though a press there is the page's (see [`State::on_link_drag`]).
+fn link_el(s: &State, id: LinkId, link: &Link, quad: usize) -> El {
+    let a = link.quads[quad].bounds();
     let z = s.zoom;
     let page = match link.action {
         Action::Jump(dest) => dest.page + 1,
     };
-    el().key(format!("link{}-{}", id.page, id.index))
+    let e = el()
+        .key(format!("link{}-{}-{quad}", id.page, id.index))
         .absolute(a.x0 as f32 * z, a.y0 as f32 * z)
-        .size((a.x1 - a.x0) as f32 * z, (a.y1 - a.y0) as f32 * z)
-        .role("link")
-        .label(format!("Link to page {page}"))
-        .help(format!("Page {page}"))
+        .size((a.x1 - a.x0) as f32 * z, (a.y1 - a.y0) as f32 * z);
+    let e = if quad == 0 { e.role("link").label(format!("Link to page {page}")) } else { e.a11y_hidden() };
+    e.help(format!("Page {page}"))
         .pointer_buttons([PointerButton::Middle])
         .on_background_press_tx(move |s: &mut State, tx| s.press_link(id, tx))
         .on_drag(move |s: &mut State, d: &mut Drag, tx: &mut Tx| {
             let inside = (0.0..=d.w).contains(&d.x) && (0.0..=d.h).contains(&d.y);
-            if let Some([x, y]) = s.link_origin(id) {
+            if let Some([x, y]) = s.link_origin(id, quad) {
                 (d.x, d.y, d.start_x, d.start_y) = (d.x + x, d.y + y, d.start_x + x, d.start_y + y);
             }
             s.on_link_drag(id, d, inside, tx);

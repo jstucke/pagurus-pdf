@@ -2048,10 +2048,20 @@ fn in_single_page_ctrl_wheel_zooms_about_the_pointer_without_moving_the_page() {
 const TO_PAGE_2: usize = 0;
 const TO_LAST_LINE: usize = 1;
 const TO_PAGE_2_AT_92: usize = 2;
+/// To a named destination: page 3's title, 56 points down it.
+const TO_CONCLUSIONS: usize = 3;
+/// To page 2, by name, over the end of one line and the start of the next.
+const ACROSS_TWO_LINES: usize = 4;
 
-/// Window point over link `k` of page 1, `t` across its area (0 left, 1 right), mid-height.
+/// The bounds of quad `q` of page 1's link `k`, in page points.
+fn link_quad(rt: &Runtime<State>, k: usize, q: usize) -> pdfcore::Rect {
+    rt.state.doc.as_ref().unwrap().pages[0].links[k].quads[q].bounds()
+}
+
+/// Window point over link `k` of page 1, `t` across its (first) quad (0 left, 1 right),
+/// mid-height.
 fn over_link(rt: &Runtime<State>, k: usize, t: f64) -> (f32, f32) {
-    let area = rt.state.doc.as_ref().unwrap().pages[0].links[k].area;
+    let area = link_quad(rt, k, 0);
     let x = area.x0 + (area.x1 - area.x0) * t;
     over_page(rt, 0, x as f32, ((area.y0 + area.y1) / 2.0) as f32)
 }
@@ -2123,6 +2133,73 @@ fn a_link_to_a_place_off_to_the_side_moves_the_view_just_to_its_left_edge() {
     let left = drawn(&rt, 2)[0] + 72.0 * rt.state.zoom - rect(&rt, "viewport")[0];
     assert!(left.abs() < 1.0, "the place's left edge at the view's left: {left}");
     assert!(below_view_top(&rt, 2, 92.0).abs() < 1.0);
+}
+
+#[test]
+fn a_link_to_a_named_destination_lands_where_the_name_leads() {
+    let mut rt = zoomed_with_the_links_in_view(0.0);
+    click_link(&mut rt, TO_CONCLUSIONS);
+    assert!(below_view_top(&rt, 2, 56.0).abs() < 1.0, "56 points down page 3 at the view's top: {}", below_view_top(&rt, 2, 56.0));
+    assert_eq!(shown_text(&rt, "pageno"), "3 / 3");
+}
+
+/// The tooltip showing after the pointer rests at window point `at`.
+fn tooltip_at(rt: &mut Runtime<State>, at: (f32, f32)) -> Option<String> {
+    rt.pointer_move(at.0, at.1);
+    for _ in 0..60 {
+        rt.frame(1.0 / 60.0);
+    }
+    rt.help_tooltip().map(|(text, _)| text.to_string())
+}
+
+#[test]
+fn a_link_across_two_lines_is_a_link_only_on_its_words() {
+    let mut rt = app();
+    let (first, _) = find(&rt, 0, "a link that runs over");
+    let line1 = over_glyph(&rt, 0, first + 2, 0.5);
+    let (first, _) = find(&rt, 0, "two lines");
+    let line2 = over_glyph(&rt, 0, first + 1, 0.5);
+    let (first, _) = find(&rt, 0, "Plain words first");
+    let before = over_glyph(&rt, 0, first + 1, 0.5);
+    // Under the first line's link words, above the second line's plain ones: page 1's link
+    // quads end 435 points down and start again at 440.
+    let line1_x = link_quad(&rt, ACROSS_TWO_LINES, 0).center().x;
+    let gap = over_page(&rt, 0, line1_x as f32, 437.5);
+
+    assert_eq!(cursor_at(&mut rt, line1), Cursor::Pointer, "the first line's link words");
+    assert_eq!(cursor_at(&mut rt, line2), Cursor::Pointer, "the second line's");
+    assert_eq!(cursor_at(&mut rt, before), Cursor::Text, "the first line's words before the link");
+    assert_eq!(cursor_at(&mut rt, gap), Cursor::Default, "between the lines: the arrow, as off text and links");
+    assert_eq!(tooltip_at(&mut rt, gap), None, "no tooltip between the lines");
+    assert_eq!(tooltip_at(&mut rt, line2).as_deref(), Some("Page 2"), "the second line's tooltip");
+
+    let scroll = rt.state.scroll.get();
+    for at in [gap, before] {
+        click(&mut rt, at, 1);
+        settle(&mut rt);
+        assert_eq!(rt.state.scroll.get(), scroll, "a click off the words follows nothing");
+    }
+    rt.pointer_move(line2.0, line2.1);
+    rt.frame(1.0 / 60.0);
+    click(&mut rt, line2, 1);
+    settle(&mut rt);
+    assert!(below_view_top(&rt, 1, 0.0).abs() < 1.0, "the second line follows it: {}", below_view_top(&rt, 1, 0.0));
+}
+
+#[test]
+fn links_the_viewer_doesnt_follow_look_and_act_like_plain_page() {
+    // Into another file, starting a program, and to a name the document doesn't have.
+    let mut rt = app();
+    for words in ["A link to another file.", "A link that starts a program.", "A link to a place that isn't there."] {
+        let (first, _) = find(&rt, 0, words);
+        let at = over_glyph(&rt, 0, first + 3, 0.5);
+        assert_eq!(cursor_at(&mut rt, at), Cursor::Text, "{words}: the I-beam, as over other words");
+        assert_eq!(tooltip_at(&mut rt, at), None, "{words}: no tooltip");
+        let scroll = rt.state.scroll.get();
+        click(&mut rt, at, 1);
+        settle(&mut rt);
+        assert_eq!(rt.state.scroll.get(), scroll, "{words}: a click goes nowhere");
+    }
 }
 
 #[test]
@@ -2278,8 +2355,10 @@ fn assistive_tech_sees_links_named_by_their_page_and_can_follow_them() {
         .filter(|(_, n)| n.role() == rune::accesskit::Role::Link)
         .map(|(_, n)| n.label().unwrap_or_default().to_string())
         .collect();
-    assert_eq!(links, ["Link to page 2", "Link to page 3", "Link to page 2", "Link to page 1"], "page 1's, then page 3's");
-    assert!(rt.accessibility_action("link0-0", rune::accesskit::Action::Click, None));
+    // The link across two lines once; the links the viewer doesn't follow not at all.
+    let want = ["Link to page 2", "Link to page 3", "Link to page 2", "Link to page 3", "Link to page 2", "Link to page 1"];
+    assert_eq!(links, want, "page 1's, then page 3's");
+    assert!(rt.accessibility_action("link0-0-0", rune::accesskit::Action::Click, None));
     settle(&mut rt);
     assert!(below_view_top(&rt, 1, 0.0).abs() < 1.0, "followed: {}", below_view_top(&rt, 1, 0.0));
 }
@@ -2297,7 +2376,7 @@ fn a_press_on_a_link_cancelled_with_esc_follows_nothing_and_assistive_tech_still
     rt.pointer_up(at.0, at.1);
     settle(&mut rt);
     assert_eq!(rt.state.scroll.get(), scroll, "cancelled: no jump");
-    assert!(rt.accessibility_action("link0-0", rune::accesskit::Action::Click, None));
+    assert!(rt.accessibility_action("link0-0-0", rune::accesskit::Action::Click, None));
     settle(&mut rt);
     assert!(below_view_top(&rt, 1, 0.0).abs() < 1.0, "assistive tech follows it: {}", below_view_top(&rt, 1, 0.0));
 }

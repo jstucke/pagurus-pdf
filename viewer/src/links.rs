@@ -52,13 +52,19 @@ impl State {
     /// The link under doc point (x, y), if any.
     pub(crate) fn link_at(&self, x: f32, y: f32) -> Option<LinkId> {
         let (page, p) = self.hit(x, y)?;
-        let index = self.doc.as_ref()?.pages[page].links.iter().position(|l| l.area.contains(p))?;
+        let index = self.doc.as_ref()?.pages[page].links.iter().position(|l| l.contains(p))?;
         Some(LinkId { page, index })
     }
 
-    /// Where link `id`'s area starts in the doc element, in doc points.
-    pub(crate) fn link_origin(&self, id: LinkId) -> Option<[f32; 2]> {
-        let area = self.link(id)?.area;
+    /// Is doc point (x, y) on link `id`?
+    fn on_link(&self, id: LinkId, x: f32, y: f32) -> bool {
+        self.hit(x, y).is_some_and(|(page, p)| page == id.page && self.link(id).is_some_and(|l| l.contains(p)))
+    }
+
+    /// Where link `id`'s quad `quad` starts (its bounds' top-left) in the doc element, in doc
+    /// points.
+    pub(crate) fn link_origin(&self, id: LinkId, quad: usize) -> Option<[f32; 2]> {
+        let area = self.link(id)?.quads.get(quad)?.bounds();
         let r = self.layout()?.rects[id.page];
         Some([r[0] + area.x0 as f32 * self.zoom, r[1] + area.y0 as f32 * self.zoom])
     }
@@ -74,6 +80,9 @@ impl State {
     /// A drag on link `id`, in doc points; `inside` when the pointer is over the link's element.
     pub(crate) fn on_link_drag(&mut self, id: LinkId, d: &mut Drag, inside: bool, tx: &mut Tx) {
         match (d.phase, self.link_gesture) {
+            // On a quad's element but off the quad (one at an angle doesn't fill its bounds):
+            // the page's drag.
+            (Phase::Down, _) if !self.on_link(id, d.x, d.y) => self.link_gesture = None,
             (Phase::Down, _) => {
                 // Middle drags pan at once, as anywhere on the page.
                 if tx.button() == PointerButton::Primary {

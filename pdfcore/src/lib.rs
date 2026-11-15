@@ -28,7 +28,7 @@ use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
 
 pub use hayro::kurbo::{Point, Rect};
-pub use links::{Action, Destination, Link};
+pub use links::{Action, Destination, Link, Quad};
 pub use text::TextPage;
 
 /// A whole PDF file in memory, shared between the UI and render threads.
@@ -122,7 +122,8 @@ impl Document {
         let page_index = self.page_index.get_or_init(|| {
             pages.iter().enumerate().filter_map(|(i, p)| Some((p.raw().obj_id()?, i))).collect()
         });
-        links::links(&pages[index], pages, page_index)
+        let xref = self.pdf.xref();
+        links::Resolver { pages, index_of: page_index, catalog: xref.get(xref.root_id()) }.links(index)
     }
 }
 

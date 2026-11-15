@@ -28,11 +28,13 @@ cargo run --release -p pdf-viewer               # then Open… or drop a file on
   "Fit width" / Ctrl+0 and "Fit height" (both follow the window; drawn pressed while on). Pages
   stretch during the gesture and re-render sharp once it stops.
 - **Navigate**: scroll, PageUp/PageDown, ↑/↓, ←/→ and ‹ › for previous/next page, Home/End.
-- **Links**: a click on a link to a page of the document (with either tool, Ctrl or not) jumps
-  there at once: the place's top at the window's top, the zoom unchanged, sideways only if its
-  left edge is out of view; Single page turns to its page. A drag that starts on a link still
-  selects or pans, and a click on one keeps the selection. Over a link the pointer is a pointing
-  hand and a tooltip says "Page N"; assistive tech reads "Link to page N".
+- **Links**: a click on a link to a place in the document, given directly or by name (with either
+  tool, Ctrl or not) jumps there at once: the place's top at the window's top, the zoom
+  unchanged, sideways only if its left edge is out of view; Single page turns to its page. A drag
+  that starts on a link still selects or pans, and a click on one keeps the selection. Over a
+  link the pointer is a pointing hand and a tooltip says "Page N"; assistive tech reads "Link to
+  page N". A link across lines takes clicks only on its words. Links into other files, to
+  programs or to places the document doesn't have look like plain page.
 - **Tools**: the Hand tool pans (the page follows the pointer, stopping at the document's edges);
   the Select tool selects text. Choose with the toolbar's icon buttons or H / V; hold Space for
   the Hand tool until it's released. A middle-button drag pans with either tool. The Select
@@ -78,5 +80,5 @@ Headless runs render synchronously, so snapshots are deterministic.
   Rune's virtual rows if so).
 - One image per page, capped at 8192 px a side: very high zoom on a large page gets soft (needs
   tiles).
-- Password-protected PDFs, scanned PDFs without OCR text, forms, links, outlines and annotations
-  aren't supported yet.
+- Password-protected PDFs, scanned PDFs without OCR text, forms, web links, outlines and
+  annotations aren't supported yet.
