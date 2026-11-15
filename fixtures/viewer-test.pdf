@@ -1,6 +1,6 @@
 %PDF-1.7
 1 0 obj
-<< /Type /Catalog /Pages 2 0 R /Names << /Dests 21 0 R >> >>
+<< /Type /Catalog /Pages 2 0 R /Names << /Dests 24 0 R >> >>
 endobj
 2 0 obj
 << /Type /Pages /Kids [6 0 R 8 0 R 10 0 R] /Count 3 >>
@@ -15,10 +15,10 @@ endobj
 << /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>
 endobj
 6 0 obj
-<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 7 0 R /Annots [12 0 R 13 0 R 14 0 R 15 0 R 16 0 R 17 0 R 18 0 R 19 0 R] >>
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 7 0 R /Annots [12 0 R 13 0 R 14 0 R 15 0 R 16 0 R 17 0 R 18 0 R 19 0 R 20 0 R 21 0 R 22 0 R] >>
 endobj
 7 0 obj
-<< /Length 1385 >>
+<< /Length 1596 >>
 stream
 0.75 g 324 490 216 130 re f 0 g
 BT /F2 20 Tf 1 0 0 1 72 712 Tm (Viewer Test Document) Tj ET
@@ -40,6 +40,9 @@ BT /F3 11 Tf 1 0 0 1 72 342 Tm (two lines, and plain words after it.) Tj ET
 BT /F3 11 Tf 1 0 0 1 72 322 Tm (A link to another file.) Tj ET
 BT /F3 11 Tf 1 0 0 1 72 308 Tm (A link that starts a program.) Tj ET
 BT /F3 11 Tf 1 0 0 1 72 294 Tm (A link to a place that isn't there.) Tj ET
+BT /F3 11 Tf 1 0 0 1 72 274 Tm (Read more on the example website.) Tj ET
+BT /F3 11 Tf 1 0 0 1 72 260 Tm (Write to someone at example.com.) Tj ET
+BT /F3 11 Tf 1 0 0 1 72 246 Tm (A link that runs a script.) Tj ET
 endstream
 endobj
 8 0 obj
@@ -54,7 +57,7 @@ BT /F3 11 Tf 1 0 0 1 122 726 Tm (this one, and copying keeps the order of the pa
 endstream
 endobj
 10 0 obj
-<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Rotate 90 /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 11 0 R /Annots [20 0 R] >>
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Rotate 90 /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 11 0 R /Annots [23 0 R] >>
 endobj
 11 0 obj
 << /Length 278 >>
@@ -90,19 +93,28 @@ endobj
 << /Type /Annot /Subtype /Link /Rect [70 290 190 305] /Border [0 0 0] /Dest (missing) >>
 endobj
 20 0 obj
-<< /Type /Annot /Subtype /Link /Rect [31 70 46 190] /Border [0 0 0] /Dest [6 0 R /Fit] >>
+<< /Type /Annot /Subtype /Link /Rect [70 270 240 285] /Border [0 0 0] /A << /S /URI /URI (https://example.com/pagurus-pdf/viewer-test/links?from=fixture&page=1#web-links) >> >>
 endobj
 21 0 obj
-<< /Kids [22 0 R 23 0 R] >>
+<< /Type /Annot /Subtype /Link /Rect [70 256 240 271] /Border [0 0 0] /A << /S /URI /URI (mailto:someone@example.com) >> >>
 endobj
 22 0 obj
-<< /Limits [(conclusions) (conclusions)] /Names [(conclusions) [10 0 R /XYZ 56 72 0]] >>
+<< /Type /Annot /Subtype /Link /Rect [70 242 190 257] /Border [0 0 0] /A << /S /URI /URI (javascript:app.alert\(1\)) >> >>
 endobj
 23 0 obj
+<< /Type /Annot /Subtype /Link /Rect [31 70 46 190] /Border [0 0 0] /Dest [6 0 R /Fit] >>
+endobj
+24 0 obj
+<< /Kids [25 0 R 26 0 R] >>
+endobj
+25 0 obj
+<< /Limits [(conclusions) (conclusions)] /Names [(conclusions) [10 0 R /XYZ 56 72 0]] >>
+endobj
+26 0 obj
 << /Limits [(second) (second)] /Names [(second) << /D [8 0 R /Fit] >>] >>
 endobj
 xref
-0 24
+0 27
 0000000000 65535 f 
 0000000009 00000 n 
 0000000085 00000 n 
@@ -110,25 +122,28 @@ xref
 0000000252 00000 n 
 0000000354 00000 n 
 0000000453 00000 n 
-0000000665 00000 n 
-0000002101 00000 n 
-0000002272 00000 n 
-0000002557 00000 n 
-0000002733 00000 n 
-0000003062 00000 n 
-0000003170 00000 n 
-0000003302 00000 n 
-0000003415 00000 n 
-0000003524 00000 n 
-0000003719 00000 n 
-0000003854 00000 n 
-0000003976 00000 n 
-0000004081 00000 n 
-0000004187 00000 n 
-0000004231 00000 n 
-0000004336 00000 n 
+0000000686 00000 n 
+0000002333 00000 n 
+0000002504 00000 n 
+0000002789 00000 n 
+0000002965 00000 n 
+0000003294 00000 n 
+0000003402 00000 n 
+0000003534 00000 n 
+0000003647 00000 n 
+0000003756 00000 n 
+0000003951 00000 n 
+0000004086 00000 n 
+0000004208 00000 n 
+0000004313 00000 n 
+0000004506 00000 n 
+0000004646 00000 n 
+0000004785 00000 n 
+0000004891 00000 n 
+0000004935 00000 n 
+0000005040 00000 n 
 trailer
-<< /Size 24 /Root 1 0 R >>
+<< /Size 27 /Root 1 0 R >>
 startxref
-4426
+5130
 %%EOF

@@ -6,13 +6,14 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use pdfcore::{Bytes, Document, Link, TextPage};
+use pdfcore::{Bytes, Document, Link, TextPage, WebAddress};
 use rune::{FileDialogOptions, Pixels, Tx};
 
 use crate::history::History;
 use crate::layout::{Layout, LayoutKey};
 use crate::links::LinkGesture;
 use crate::navigation::Fit;
+use crate::opener::{HeadlessOpener, Opener, SystemOpener};
 use crate::selection::{DragMode, Selection};
 use crate::tool::Tool;
 use crate::view_mode::ViewMode;
@@ -90,6 +91,10 @@ pub(crate) struct State {
     pub(crate) link_gesture: Option<LinkGesture>,
     /// Where Back and Forward go (see `history`).
     pub(crate) history: History,
+    /// The web address the "Open link?" dialog asks about; None while it's closed.
+    pub(crate) asking_to_open: Option<WebAddress>,
+    /// Opens web addresses (see `opener`).
+    pub(crate) opener: Box<dyn Opener>,
     pub(crate) title: Option<String>,
     /// Jobs last handed to the workers, to resubmit only when they change.
     pub(crate) submitted: Vec<(usize, bool, u32)>,
@@ -128,6 +133,8 @@ pub(crate) fn new_state(headless: bool) -> State {
         pan_from: None,
         link_gesture: None,
         history: History::default(),
+        asking_to_open: None,
+        opener: if headless { Box::new(HeadlessOpener) } else { Box::new(SystemOpener) },
         title: None,
         submitted: Vec::new(),
         copy_pending: false,
@@ -165,6 +172,7 @@ impl State {
         self.error = None;
         self.sel = None;
         self.history = History::default();
+        self.asking_to_open = None;
         self.copy_pending = false;
         self.page = 0;
         self.submitted.clear();

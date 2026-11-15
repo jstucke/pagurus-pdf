@@ -1,13 +1,16 @@
 //! App tests: the whole viewer driven through Rune's headless `Runtime` (pointer, keys,
 //! wheel), checked through its state, the copied text and where pages are drawn.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use super::*;
+use crate::opener::Opener;
 use crate::layout::{GAP, PAD};
 use crate::navigation::MAX_FIT;
 use crate::position::Position;
-use pdfcore::Point;
+use pdfcore::{Point, WebAddress};
 use rune::{Cursor, Env, Mods, PointerButton, Runtime, WheelEvent};
 
 /// Made by `cargo run -p pdfcore --example make_fixture`.
@@ -2171,7 +2174,8 @@ fn tooltip_at(rt: &mut Runtime<State>, at: (f32, f32)) -> Option<String> {
     for _ in 0..60 {
         rt.frame(1.0 / 60.0);
     }
-    rt.help_tooltip().map(|(text, _)| text.to_string())
+    // Rune parts a tooltip's rows with a control character: show them as lines.
+    rt.help_tooltip().map(|(text, _)| text.replace('\u{1e}', "\n"))
 }
 
 #[test]
@@ -2377,8 +2381,18 @@ fn assistive_tech_sees_links_named_by_their_page_and_can_follow_them() {
         .filter(|(_, n)| n.role() == rune::accesskit::Role::Link)
         .map(|(_, n)| n.label().unwrap_or_default().to_string())
         .collect();
-    // The link across two lines once; the links the viewer doesn't follow not at all.
-    let want = ["Link to page 2", "Link to page 3", "Link to page 2", "Link to page 3", "Link to page 2", "Link to page 1"];
+    // The link across two lines once; the links the viewer doesn't follow not at all; web
+    // links by their address.
+    let want = [
+        "Link to page 2",
+        "Link to page 3",
+        "Link to page 2",
+        "Link to page 3",
+        "Link to page 2",
+        WEB_ADDRESS,
+        "mailto:someone@example.com",
+        "Link to page 1",
+    ];
     assert_eq!(links, want, "page 1's, then page 3's");
     assert!(rt.accessibility_action("link0-0-0", rune::accesskit::Action::Click, None));
     settle(&mut rt);
@@ -2439,6 +2453,176 @@ fn on_a_page_turned_sideways_a_double_click_selects_a_word() {
     let word = over_glyph(&rt, 2, first + 3, 0.5);
     click(&mut rt, word, 2);
     assert_eq!(copied(&mut rt), "Conclusions");
+}
+
+// -- Web links ------------------------------------------------------------------------------------
+
+/// Page 1's link to a web address, and to an email address (see `make_fixture.rs`).
+const TO_THE_WEB: usize = 5;
+const TO_AN_EMAIL_ADDRESS: usize = 6;
+const WEB_ADDRESS: &str = "https://example.com/pagurus-pdf/viewer-test/links?from=fixture&page=1#web-links";
+
+/// Records the web addresses it's asked to open, instead of opening them.
+struct Recorder(Rc<RefCell<Vec<String>>>);
+
+impl Opener for Recorder {
+    fn open(&self, address: &WebAddress) {
+        self.0.borrow_mut().push(address.as_str().to_string());
+    }
+}
+
+/// The viewer on the test document, with an opener that records what it's asked to open.
+fn app_recording() -> (Runtime<State>, Rc<RefCell<Vec<String>>>) {
+    let mut rt = app();
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    rt.state.opener = Box::new(Recorder(opened.clone()));
+    (rt, opened)
+}
+
+/// Is the "Open link?" dialog showing (and not on its way out)?
+fn dialog_open(rt: &Runtime<State>) -> bool {
+    rt.elements().iter().any(|e| e.key.as_deref() == Some("openlink-dialog") && !e.exiting)
+}
+
+/// The texts the dialog shows, in order.
+fn dialog_texts(rt: &Runtime<State>) -> Vec<String> {
+    let elements = rt.elements();
+    let panel = elements.iter().find(|e| e.key.as_deref() == Some("openlink-dialog") && !e.exiting).expect("the dialog");
+    let inside = format!("{}/", panel.path);
+    elements.iter().filter(|e| e.path.starts_with(&inside) && !e.exiting).filter_map(|e| e.text.clone()).collect()
+}
+
+/// Holds Ctrl (the primary modifier) for `f`.
+fn with_ctrl(rt: &mut Runtime<State>, f: impl FnOnce(&mut Runtime<State>)) {
+    rt.physical_input(rune::PhysicalInput::Modifiers(Mods { cmd: true, ctrl: true, ..Mods::default() }));
+    f(rt);
+    rt.physical_input(rune::PhysicalInput::Modifiers(Mods::default()));
+}
+
+#[test]
+fn resting_on_a_web_link_shows_its_full_address_and_how_to_open_it_at_once() {
+    let mut rt = app();
+    let at = over_link(&rt, TO_THE_WEB, 0.5);
+    assert_eq!(cursor_at(&mut rt, at), Cursor::Pointer);
+    assert_eq!(tooltip_at(&mut rt, at), Some(format!("{WEB_ADDRESS}\nCtrl+click to open")));
+    let at = over_link(&rt, TO_AN_EMAIL_ADDRESS, 0.5);
+    assert_eq!(tooltip_at(&mut rt, at).as_deref(), Some("mailto:someone@example.com\nCtrl+click to open"));
+}
+
+#[test]
+fn a_click_on_a_web_link_asks_before_opening_it_showing_the_whole_address() {
+    let (mut rt, opened) = app_recording();
+    let scroll = rt.state.scroll.get();
+    click_link(&mut rt, TO_THE_WEB);
+    assert!(dialog_open(&rt), "the dialog asks");
+    assert_eq!(dialog_texts(&rt), ["Open link?", WEB_ADDRESS, "Ctrl+click opens links without asking.", "Cancel", "Open"]);
+    assert!(opened.borrow().is_empty(), "nothing opens before the reader says so");
+    assert_eq!(rt.state.scroll.get(), scroll, "the view stays");
+    // The address is too long for one line: it wraps inside the dialog rather than being cut.
+    let panel = rt.presented("openlink-dialog").expect("the dialog drawn").0;
+    let address = rt.presented("openlink-address").expect("the address drawn").0;
+    assert!(address[3] > 30.0, "on more than one line: {address:?}");
+    assert!(address[0] >= panel[0] && address[0] + address[2] <= panel[0] + panel[2], "inside the dialog: {address:?} in {panel:?}");
+    assert!(panel[3] < 368.0, "the dialog is as tall as its content: {panel:?}");
+}
+
+#[test]
+fn enter_or_open_in_the_dialog_opens_the_web_link() {
+    let (mut rt, opened) = app_recording();
+    click_link(&mut rt, TO_THE_WEB);
+    key(&mut rt, Key::Enter);
+    settle(&mut rt);
+    assert!(!dialog_open(&rt));
+    assert_eq!(*opened.borrow(), [WEB_ADDRESS], "Open is the default");
+
+    click_link(&mut rt, TO_THE_WEB);
+    click_on(&mut rt, "openlink-open");
+    settle(&mut rt);
+    assert!(!dialog_open(&rt));
+    assert_eq!(*opened.borrow(), [WEB_ADDRESS, WEB_ADDRESS]);
+}
+
+#[test]
+fn esc_cancel_the_close_button_and_a_click_outside_the_dialog_open_nothing() {
+    let (mut rt, opened) = app_recording();
+    let outside = over_link(&rt, TO_PAGE_2, 0.5);
+    for way in ["Esc", "Cancel", "the close button", "a click outside"] {
+        click_link(&mut rt, TO_THE_WEB);
+        assert!(dialog_open(&rt), "{way}");
+        let scroll = rt.state.scroll.get();
+        match way {
+            "Esc" => key(&mut rt, Key::Escape),
+            "Cancel" => click_on(&mut rt, "openlink-cancel"),
+            "the close button" => click_on(&mut rt, "close"),
+            // Over a link behind the dialog, which mustn't take the click.
+            _ => click(&mut rt, outside, 1),
+        }
+        settle(&mut rt);
+        assert!(!dialog_open(&rt), "{way} closes the dialog");
+        assert_eq!(rt.state.scroll.get(), scroll, "{way}: the view stays");
+    }
+    assert!(opened.borrow().is_empty(), "{:?}", opened.borrow());
+}
+
+#[test]
+fn while_the_dialog_asks_the_document_takes_no_keys() {
+    let (mut rt, _) = app_recording();
+    click_link(&mut rt, TO_THE_WEB);
+    let (scroll, tool) = (rt.state.scroll.get(), rt.state.tool);
+    for k in [Key::Right, Key::End, Key::PageDown] {
+        key(&mut rt, k);
+    }
+    type_key(&mut rt, "h", Mods::default());
+    settle(&mut rt);
+    assert_eq!((rt.state.scroll.get(), rt.state.tool), (scroll, tool));
+    assert!(dialog_open(&rt));
+}
+
+#[test]
+fn ctrl_click_opens_a_web_link_without_asking() {
+    let (mut rt, opened) = app_recording();
+    with_ctrl(&mut rt, |rt| click_link(rt, TO_THE_WEB));
+    assert!(!dialog_open(&rt));
+    assert_eq!(*opened.borrow(), [WEB_ADDRESS]);
+}
+
+#[test]
+fn an_email_link_asks_the_same_way_and_then_opens_the_address() {
+    let (mut rt, opened) = app_recording();
+    click_link(&mut rt, TO_AN_EMAIL_ADDRESS);
+    assert_eq!(dialog_texts(&rt), ["Open link?", "mailto:someone@example.com", "Ctrl+click opens links without asking.", "Cancel", "Open"]);
+    key(&mut rt, Key::Enter);
+    settle(&mut rt);
+    assert_eq!(*opened.borrow(), ["mailto:someone@example.com"]);
+}
+
+#[test]
+fn a_link_that_runs_a_script_is_plain_page_and_opens_nothing() {
+    let (mut rt, opened) = app_recording();
+    let (first, _) = find(&rt, 0, "A link that runs a script.");
+    let at = over_glyph(&rt, 0, first + 3, 0.5);
+    assert_eq!(cursor_at(&mut rt, at), Cursor::Text, "the I-beam, as over other words");
+    assert_eq!(tooltip_at(&mut rt, at), None);
+    click(&mut rt, at, 1);
+    settle(&mut rt);
+    with_ctrl(&mut rt, |rt| click(rt, at, 1));
+    settle(&mut rt);
+    assert!(!dialog_open(&rt));
+    assert!(opened.borrow().is_empty(), "{:?}", opened.borrow());
+}
+
+#[test]
+fn assistive_tech_activating_a_web_link_gets_the_dialog_too() {
+    let (mut rt, opened) = app_recording();
+    let key = format!("link0-{TO_THE_WEB}-0");
+    // Even with Ctrl held: activation is a plain click.
+    with_ctrl(&mut rt, |rt| assert!(rt.accessibility_action(&key, rune::accesskit::Action::Click, None)));
+    settle(&mut rt);
+    assert!(dialog_open(&rt));
+    assert!(opened.borrow().is_empty());
+    let tree = rt.accessibility_tree();
+    let (_, panel) = tree.nodes.iter().find(|(_, n)| n.author_id() == Some("openlink-dialog")).expect("the dialog in the tree");
+    assert_eq!((panel.role(), panel.label()), (rune::accesskit::Role::Dialog, Some("Open link?")));
 }
 
 // -- History: Back and Forward -------------------------------------------------------------------

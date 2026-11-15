@@ -11,7 +11,6 @@ use rune_kit::{Kit, Radius, Type};
 /// come from our type and radius tokens: our body text (13 points) for its UI and body sizes, our
 /// label (12 points, medium) for its smallest medium text, and our three corner sizes with a
 /// step below and above them.
-#[cfg_attr(not(test), expect(dead_code, reason = "the outline sidebar, link dialog and toasts use it (tickets 06-08)"))]
 pub(crate) fn kit(dark: bool) -> Kit {
     let k = Kit::neutral(dark);
     let medium = |s: TextStyle| TextStyle { weight: type_::LABEL.weight, ..s };

@@ -7,9 +7,11 @@
 use std::collections::HashMap;
 
 use hayro::hayro_interpret::util::TransformExt;
-use hayro::hayro_syntax::object::{Array, Dict, MaybeRef, Name, Object, ObjectIdentifier};
+use hayro::hayro_syntax::object::{Array, Dict, MaybeRef, Name, Object, ObjectIdentifier, String as PdfString};
 use hayro::hayro_syntax::page::Page;
 use hayro::kurbo::{Affine, Point, Rect};
+
+use crate::text_string::text_string;
 
 /// A place in the document: page `page` (0-based) and, where the document gives them, the left
 /// edge and the top of the place on it, in the page's own points (y down).
@@ -25,6 +27,31 @@ pub struct Destination {
 pub enum Action {
     /// Jump to a place in the document (a GoTo action or a `/Dest`).
     Jump(Destination),
+    /// Open a web address outside the viewer (a URI action).
+    Open(WebAddress),
+}
+
+/// A web address a link opens: an http, https or mailto address, as the document gives it.
+/// Nothing else (`javascript:`, `file:`, ...) is one, so a document can't use a link to run
+/// something on the reader's computer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WebAddress(String);
+
+impl WebAddress {
+    /// `address`, less the spaces and line breaks around it, if it's one: its scheme is http,
+    /// https or mailto (in any case), and it has no control characters, which could hide part
+    /// of it.
+    pub fn new(address: &str) -> Option<WebAddress> {
+        let address = address.trim();
+        let (scheme, _) = address.split_once(':')?;
+        let known = ["http", "https", "mailto"].iter().any(|s| scheme.eq_ignore_ascii_case(s));
+        (known && !address.chars().any(char::is_control)).then(|| WebAddress(address.to_string()))
+    }
+
+    /// The address, as the document gives it (less the spaces around it).
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 /// A link on a page: the area that takes the click, and what it does.
@@ -118,17 +145,21 @@ impl<'a> Resolver<'a> {
             .collect()
     }
 
-    /// What link annotation `annot` does: its `/Dest`, or its `/A` GoTo action. None if it leads
-    /// nowhere the viewer follows.
+    /// What link annotation `annot` does: its `/Dest`, or its `/A` GoTo or URI action. None if
+    /// it leads nowhere the viewer follows.
     fn action(&self, annot: &Dict<'a>) -> Option<Action> {
         let dest = match annot.get::<Object<'a>>(b"Dest") {
             Some(dest) => dest,
             None => {
                 let a = annot.get::<Dict<'a>>(b"A")?;
-                if a.get::<Name<'_>>(b"S")?.as_ref() != b"GoTo" {
-                    return None;
+                match a.get::<Name<'_>>(b"S")?.as_ref() {
+                    b"GoTo" => a.get::<Object<'a>>(b"D")?,
+                    b"URI" => {
+                        let uri = a.get::<PdfString<'_>>(b"URI")?;
+                        return WebAddress::new(&text_string(uri.as_bytes())).map(Action::Open);
+                    }
+                    _ => return None,
                 }
-                a.get::<Object<'a>>(b"D")?
             }
         };
         self.destination(dest).map(Action::Jump)
@@ -242,7 +273,7 @@ fn tree_lookup<'a>(node: &Dict<'a>, key: &[u8], depth: usize, seen: &mut Vec<Obj
     }
     node.get::<Array<'a>>(b"Kids")?.iter::<Dict<'a>>().find_map(|kid| {
         if let Some(limits) = kid.get::<Array<'a>>(b"Limits") {
-            let mut ends = limits.iter::<hayro::hayro_syntax::object::String<'a>>();
+            let mut ends = limits.iter::<PdfString<'a>>();
             if let (Some(first), Some(last)) = (ends.next(), ends.next())
                 && (key < first.as_bytes() || key > last.as_bytes())
             {
@@ -306,9 +337,10 @@ mod tests {
         let links = fixture().links(0);
         let goto = |l: &Link| match &l.action {
             Action::Jump(d) => *d,
+            other => panic!("not a jump: {other:?}"),
         };
-        // Five: the GoToR, the Launch and the missing name make none.
-        assert_eq!(links.len(), 5, "{links:?}");
+        // Seven: the GoToR, the Launch, the missing name and the script make none.
+        assert_eq!(links.len(), 7, "{links:?}");
         // Page 1 is 792 points tall: /Rect [70 416 190 431] spans y 361..376 from the top.
         assert_eq!(bounds(&links[0]), [Rect::new(70.0, 361.0, 190.0, 376.0)]);
         assert_eq!(goto(&links[0]), Destination { page: 1, left: None, top: None }, "/Fit: the page");
@@ -320,6 +352,8 @@ mod tests {
         // Named destinations from the name tree: page 3's title, and page 2.
         assert_eq!(goto(&links[3]), Destination { page: 2, left: Some(72.0), top: Some(56.0) }, "(conclusions)");
         assert_eq!(goto(&links[4]), Destination { page: 1, left: None, top: None }, "(second)");
+        assert_eq!(address(&links[5]), "https://example.com/pagurus-pdf/viewer-test/links?from=fixture&page=1#web-links");
+        assert_eq!(address(&links[6]), "mailto:someone@example.com");
         assert!(fixture().links(1).is_empty());
     }
 
@@ -380,11 +414,12 @@ mod tests {
     fn jumps(doc: &Document) -> Vec<(Option<f64>, Option<f64>)> {
         doc.links(0)
             .iter()
-            .map(|l| match l.action {
+            .map(|l| match &l.action {
                 Action::Jump(d) => {
                     assert_eq!(d.page, 1);
                     (d.left, d.top)
                 }
+                other => panic!("not a jump: {other:?}"),
             })
             .collect()
     }
@@ -541,6 +576,85 @@ mod tests {
             assert_eq!(bounds(link), [Rect::new(72.0, 77.0, 200.0, 92.0)], "{q}");
             assert!(link.contains(Point::new(80.0, 80.0)), "{q}");
         }
+    }
+
+    /// The web address `link` opens.
+    fn address(link: &Link) -> String {
+        match &link.action {
+            Action::Open(a) => a.as_str().to_string(),
+            other => panic!("not a web link: {other:?}"),
+        }
+    }
+
+    /// The web address each of page 1's links in `doc` opens.
+    fn addresses(doc: &Document) -> Vec<String> {
+        doc.links(0).iter().map(address).collect()
+    }
+
+    /// A [`pdf_with`] whose page 1 has a URI action for each of `uris` (PDF strings).
+    fn pdf_with_uris(uris: &[&str]) -> Document {
+        let links: Vec<String> = uris.iter().map(|u| format!("/A << /S /URI /URI {u} >>")).collect();
+        pdf_with("", &[], &links, 0)
+    }
+
+    #[test]
+    fn web_links_open_http_https_and_mailto_addresses_whatever_their_case() {
+        let doc = pdf_with_uris(&["(https://example.com/a?b=1#c)", "(HTTP://EXAMPLE.COM)", "(mailto:someone@example.com)", "(MailTo:x@example.com)"]);
+        assert_eq!(addresses(&doc), ["https://example.com/a?b=1#c", "HTTP://EXAMPLE.COM", "mailto:someone@example.com", "MailTo:x@example.com"]);
+    }
+
+    #[test]
+    fn web_links_to_other_kinds_of_address_make_no_link() {
+        let dead = [
+            "(javascript:app.alert\\(1\\))",
+            "(JavaScript:void 0)",
+            "(file:///etc/passwd)",
+            "(ftp://example.com/)",
+            "(data:text/html,hi)",
+            // No scheme: a relative address, a bare host, nothing.
+            "(www.example.com)",
+            "(/docs/index.html)",
+            "()",
+            // A scheme that only starts like one.
+            "(https-evil:x)",
+            "(xhttps://example.com)",
+            // Control characters, which could hide part of the address in the dialog.
+            "(https://example.com/\\naway)",
+            "<68747470733A2F2F6578616D706C652E636F6D2F00>",
+        ];
+        let doc = pdf_with_uris(&dead);
+        assert!(doc.links(0).is_empty(), "{:?}", doc.links(0));
+        // A URI action without its address, or with a number for it.
+        let doc = pdf_with("", &[], &["/A << /S /URI >>", "/A << /S /URI /URI 12 >>"], 0);
+        assert!(doc.links(0).is_empty(), "{:?}", doc.links(0));
+    }
+
+    /// `s` as a PDF hex string in UTF-16BE with its byte order mark.
+    fn utf16(s: &str) -> String {
+        let units: String = s.encode_utf16().map(|u| format!("{u:04X}")).collect();
+        format!("<FEFF{units}>")
+    }
+
+    #[test]
+    fn web_addresses_are_read_as_the_documents_text_strings() {
+        let uris = [
+            utf16("https://example.com/straße"),
+            // UTF-8 with its byte order mark: "https://example.com/é".
+            "<EFBBBF68747470733A2F2F6578616D706C652E636F6D2FC3A9>".to_string(),
+            // PDFDocEncoding: 0xA0 is the euro sign, 0x80 a bullet, 0xE9 é as in Latin-1.
+            "(https://example.com/\\240\\200\\351)".to_string(),
+            // Spaces and line breaks around the address are dropped.
+            "( https://example.com/x\\n)".to_string(),
+        ];
+        let uris: Vec<&str> = uris.iter().map(String::as_str).collect();
+        let doc = pdf_with_uris(&uris);
+        assert_eq!(addresses(&doc), ["https://example.com/straße", "https://example.com/é", "https://example.com/€•é", "https://example.com/x"]);
+    }
+
+    #[test]
+    fn a_link_with_a_destination_and_a_web_address_jumps() {
+        let doc = pdf_with("", &[], &["/Dest [{p2} /Fit] /A << /S /URI /URI (https://example.com) >>"], 0);
+        assert_eq!(doc.links(0)[0].action, Action::Jump(Destination { page: 1, left: None, top: None }));
     }
 
     #[test]

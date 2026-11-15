@@ -1,8 +1,10 @@
-//! The window's content: toolbar, then the document or the empty state.
+//! The window's content: toolbar, then the document or the empty state; over them, the
+//! "Open link?" dialog while it asks.
 
 mod document;
 mod icons;
 mod kit;
+mod link_dialog;
 mod toolbar;
 
 use rune::tok::{self, space, type_};
@@ -10,6 +12,8 @@ use rune::{Color, Cx, El, PointerButton, col, text};
 
 use crate::state::State;
 use document::document;
+use kit::kit;
+use link_dialog::link_dialog;
 use toolbar::toolbar;
 
 pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -19,13 +23,18 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         Some(doc) => document(s, doc),
         None => empty(s, &t),
     };
-    col()
+    // Overlays go in a layer over the content, which stays the same element whether one shows
+    // or not, so its scroll position and focus stay too.
+    let mut layer = Vec::new();
+    if let Some(address) = &s.asking_to_open {
+        link_dialog(address, &kit(cx.system_dark()), &mut layer);
+    }
+    let content = col()
         .w_full()
         .h_full()
         .fill(t.bg)
         .child(toolbar(s, &t))
         .child(body)
-        .on_key_up(|s: &mut State, e, _| s.space_up(e))
         // The mouse's back and forward buttons, anywhere: nothing else takes them.
         .pointer_buttons([PointerButton::Back, PointerButton::Forward])
         .on_background_press_tx(|s: &mut State, tx| match tx.button() {
@@ -33,13 +42,16 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
             PointerButton::Forward => s.go_forward(tx),
             _ => {}
         })
-        .on_window_focus(|s: &mut State, focused, _| s.window_focus(focused))
         .accepts_extensions(&["pdf"])
         .on_drop_files(|s: &mut State, files, tx| {
             if let Some(f) = files.first() {
                 s.open(f, Some(tx));
             }
-        })
+        });
+    // Window-wide handlers go on the window's root, which Rune gives the window's focus.
+    rune_kit::root(content, layer)
+        .on_key_up(|s: &mut State, e, _| s.space_up(e))
+        .on_window_focus(|s: &mut State, focused, _| s.window_focus(focused))
 }
 
 fn empty(s: &State, t: &tok::Theme) -> El {

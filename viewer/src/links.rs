@@ -5,6 +5,8 @@
 //! here in doc points. A press on a link waits: released before it moves past Rune's drag
 //! threshold, it follows the link and leaves the selection alone; moved further, it becomes the
 //! tool's drag from where it was pressed.
+//!
+//! A link to a web address asks first, in the "Open link?" dialog; Ctrl+click opens it at once.
 
 use rune::drag_out::DRAG_THRESHOLD;
 use rune::{Drag, Phase, PointerButton, Tx};
@@ -69,12 +71,26 @@ impl State {
         Some([r[0] + area.x0 as f32 * self.zoom, r[1] + area.y0 as f32 * self.zoom])
     }
 
-    /// Does what link `id` does.
-    pub(crate) fn follow_link(&mut self, id: LinkId, tx: &mut Tx) {
+    /// Does what link `id` does. A web address asks first, unless `ask` is false (a Ctrl+click).
+    fn follow_link(&mut self, id: LinkId, ask: bool, tx: &mut Tx) {
         let Some(link) = self.link(id) else { return };
-        match link.action {
-            Action::Jump(dest) => self.jump(dest, tx),
+        match &link.action {
+            Action::Jump(dest) => self.jump(*dest, tx),
+            Action::Open(address) if ask => self.asking_to_open = Some(address.clone()),
+            Action::Open(address) => self.opener.open(address),
         }
+    }
+
+    /// The "Open link?" dialog's Open: opens the address it asked about.
+    pub(crate) fn open_asked_link(&mut self) {
+        if let Some(address) = self.asking_to_open.take() {
+            self.opener.open(&address);
+        }
+    }
+
+    /// The "Open link?" dialog's Cancel (or Esc, or a click outside it).
+    pub(crate) fn cancel_asked_link(&mut self) {
+        self.asking_to_open = None;
     }
 
     /// A drag on link `id`, in doc points; `inside` when the pointer is over the link's element.
@@ -105,7 +121,7 @@ impl State {
                 self.link_gesture = released.then_some(LinkGesture::Released);
                 if let Some(LinkGesture::Pressed { .. }) = gesture {
                     if released {
-                        self.follow_link(id, tx);
+                        self.follow_link(id, !tx.mods().primary(), tx);
                     }
                     return;
                 }
@@ -115,12 +131,13 @@ impl State {
         self.on_doc_drag(d, tx);
     }
 
-    /// A press on link `id`'s element: from assistive tech, which follows it, or right after a
-    /// pointer release, which [`State::on_link_drag`] has handled.
+    /// A press on link `id`'s element: from assistive tech, which follows it as a plain click
+    /// does (a web address asks), or right after a pointer release, which
+    /// [`State::on_link_drag`] has handled.
     pub(crate) fn press_link(&mut self, id: LinkId, tx: &mut Tx) {
         if let Some(LinkGesture::Released) = self.link_gesture.take() {
             return;
         }
-        self.follow_link(id, tx);
+        self.follow_link(id, true, tx);
     }
 }

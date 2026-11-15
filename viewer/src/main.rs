@@ -12,6 +12,7 @@ mod history;
 mod layout;
 mod links;
 mod navigation;
+mod opener;
 mod pan;
 mod position;
 mod schedule;
@@ -104,6 +105,10 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 }
 
 fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
+    // The "Open link?" dialog takes the keys it uses; the document behind it takes none.
+    if s.asking_to_open.is_some() {
+        return false;
+    }
     if e.is_command('o') {
         s.ask_open(tx);
     } else if s.doc.is_none() {

@@ -5,7 +5,8 @@
 //! - [`Document::page_sizes`] gives every page's size in points (after rotation and crop box),
 //! - [`Document::render`] rasterises a page to RGBA,
 //! - [`Document::text`] builds a page's text layer for selection ([`text::TextPage`]),
-//! - [`Document::links`] reads a page's links and where they lead ([`links::Link`]).
+//! - [`Document::links`] reads a page's links and where they lead ([`links::Link`]): places in
+//!   the document, or web addresses.
 //!
 //! A `Document` isn't meant to be shared between threads: each render thread opens its own from
 //! the same shared bytes (parsing takes about a millisecond), and keeps a [`Renderer`] for it.
@@ -14,6 +15,7 @@
 //! nothing else of hayro is part of this interface.
 
 pub mod links;
+mod text_string;
 pub mod text;
 
 use std::cell::OnceCell;
@@ -28,7 +30,7 @@ use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
 
 pub use hayro::kurbo::{Point, Rect};
-pub use links::{Action, Destination, Link, Quad};
+pub use links::{Action, Destination, Link, Quad, WebAddress};
 pub use text::TextPage;
 
 /// A whole PDF file in memory, shared between the UI and render threads.

@@ -39,6 +39,13 @@ cargo run --release -p pdf-viewer               # then Open… or drop a file on
   link the pointer is a pointing hand and a tooltip says "Page N"; assistive tech reads "Link to
   page N". A link across lines takes clicks only on its words. Links into other files, to
   programs or to places the document doesn't have look like plain page.
+- **Web links**: a click on a link to an http, https or mailto address asks first, in an "Open
+  link?" dialog that shows the whole address: Open (Enter) opens it in the system's browser or
+  email app (`xdg-open`; Linux only so far), Cancel, Esc or a click outside back out. Ctrl+click
+  opens it without asking. Over one, the tooltip shows the address and "Ctrl+click to open";
+  assistive tech reads the address, and activating it asks too. Other kinds of address
+  (`javascript:`, `file:`, relative ones) make no link. Headless runs only print what they would
+  open.
 - **Tools**: the Hand tool pans (the page follows the pointer, stopping at the document's edges);
   the Select tool selects text. Choose with the toolbar's icon buttons or H / V; hold Space for
   the Hand tool until it's released. A middle-button drag pans with either tool. The Select
@@ -61,11 +68,12 @@ cargo run --release -p pdf-viewer               # then Open… or drop a file on
 | `src/tool.rs` | The Hand and Select tools: choosing one, holding Space, the drag's tool |
 | `src/pan.rs` | Panning, and the document's drag handler that picks a pan or a select drag |
 | `src/selection.rs` | Carets, the select drag, select all, copy, the Select tool's cursor |
-| `src/links.rs` | Links: the one under a point, click vs drag on one, following one |
+| `src/links.rs` | Links: the one under a point, click vs drag on one, following one (a web link asks first) |
+| `src/opener.rs` | Opening web addresses: `xdg-open` on a background thread, behind a trait tests replace |
 | `src/position.rs` | Positions as page points: reading the one under a point, scrolling to one |
 | `src/schedule.rs` | Which pages to render and extract; releasing far pages |
 | `src/worker.rs` | Render/text threads; the UI replaces the queue as the view moves |
-| `src/view/` | Toolbar, document (pages, highlights, scrolling viewport, cursor), empty state; tool, view mode, Back and Forward icons |
+| `src/view/` | Toolbar, document (pages, highlights, scrolling viewport, cursor), empty state, the "Open link?" dialog (rune-kit, themed in `kit.rs`); tool, view mode, Back and Forward icons |
 | `src/tests.rs` | App tests driving the whole viewer headlessly |
 | `../pdfcore` | The only crate that knows about hayro: open, page sizes, render, text layer, links |
 
@@ -85,5 +93,5 @@ Headless runs render synchronously, so snapshots are deterministic.
   Rune's virtual rows if so).
 - One image per page, capped at 8192 px a side: very high zoom on a large page gets soft (needs
   tiles).
-- Password-protected PDFs, scanned PDFs without OCR text, forms, web links, outlines and
-  annotations aren't supported yet.
+- Password-protected PDFs, scanned PDFs without OCR text, forms, outlines and annotations
+  aren't supported yet. A web link that fails to open says nothing yet.

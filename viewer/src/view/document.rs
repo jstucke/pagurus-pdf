@@ -109,16 +109,19 @@ pub(super) fn document(s: &State, doc: &Doc) -> El {
 fn link_el(s: &State, id: LinkId, link: &Link, quad: usize) -> El {
     let a = link.quads[quad].bounds();
     let z = s.zoom;
-    let page = match link.action {
-        Action::Jump(dest) => dest.page + 1,
+    // Named by where it leads; the tooltip says so too, and how to open a web address at once.
+    let (label, help, row) = match &link.action {
+        Action::Jump(dest) => (format!("Link to page {}", dest.page + 1), format!("Page {}", dest.page + 1), None),
+        Action::Open(address) => (address.as_str().to_string(), address.as_str().to_string(), Some("Ctrl+click to open")),
     };
     let e = el()
         .key(format!("link{}-{}-{quad}", id.page, id.index))
         .absolute(a.x0 as f32 * z, a.y0 as f32 * z)
         .size((a.x1 - a.x0) as f32 * z, (a.y1 - a.y0) as f32 * z);
-    let e = if quad == 0 { e.role("link").label(format!("Link to page {page}")) } else { e.a11y_hidden() };
-    e.help(format!("Page {page}"))
-        .pointer_buttons([PointerButton::Middle])
+    let e = if quad == 0 { e.role("link").label(label) } else { e.a11y_hidden() };
+    let e = e.help(help);
+    let e = if let Some(row) = row { e.help_row(row) } else { e };
+    e.pointer_buttons([PointerButton::Middle])
         .on_background_press_tx(move |s: &mut State, tx| s.press_link(id, tx))
         .on_drag(move |s: &mut State, d: &mut Drag, tx: &mut Tx| {
             let inside = (0.0..=d.w).contains(&d.x) && (0.0..=d.h).contains(&d.y);

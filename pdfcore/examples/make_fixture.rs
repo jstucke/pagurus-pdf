@@ -6,7 +6,8 @@
 //! - page 1: a title, two columns (reading order), a paragraph wrapping over three lines
 //!   (multi-line selection), a heading, a word followed by punctuation (double click), a
 //!   filled rectangle (vector graphics), and links: to pages and places, to named destinations
-//!   (one across two lines), and three the viewer doesn't follow (see [`LINKS`]);
+//!   (one across two lines), to a web address and an email address, and four the viewer
+//!   doesn't follow (see [`LINKS`]);
 //! - page 2: a second page of text (selection across pages), with a crop box that doesn't
 //!   start at the media box's origin;
 //! - page 3: a landscape page that ends the document with a known line (select all): a portrait
@@ -51,6 +52,10 @@ fn page1() -> (Vec<Line>, String) {
         (BODY, 11.0, 72.0, 322.0, "A link to another file."),
         (BODY, 11.0, 72.0, 308.0, "A link that starts a program."),
         (BODY, 11.0, 72.0, 294.0, "A link to a place that isn't there."),
+        // Web links, and one the viewer doesn't follow.
+        (BODY, 11.0, 72.0, 274.0, "Read more on the example website."),
+        (BODY, 11.0, 72.0, 260.0, "Write to someone at example.com."),
+        (BODY, 11.0, 72.0, 246.0, "A link that runs a script."),
     ];
     // A filled rectangle in the right column: Figure 1.
     let graphics = "0.75 g 324 490 216 130 re f 0 g\n".to_string();
@@ -135,10 +140,11 @@ struct FixtureLink {
 /// from its top as it shows, above "The last line ends here"; turned sideways, its own x is the
 /// shown top), to a height (`/FitH` 750: 92 points from page 2's top, as its crop box starts
 /// 50 points up), to named destinations (see [`NAMES`]), one of them over the end of a line and
-/// the start of the next, and three the viewer doesn't follow: into another file, starting a
-/// program, and a name the document doesn't have. On page 3, turned sideways: a link back to
-/// page 1.
-const LINKS: [FixtureLink; 9] = [
+/// the start of the next, three the viewer doesn't follow (into another file, starting a
+/// program, and a name the document doesn't have), a web address (long enough to wrap in the
+/// viewer's dialog), an email address, and a script, which the viewer doesn't follow either. On
+/// page 3, turned sideways: a link back to page 1.
+const LINKS: [FixtureLink; 12] = [
     FixtureLink { page: 0, rect: [70.0, 416.0, 190.0, 431.0], quads: &[], action: "/Dest [{p2} /Fit]" },
     FixtureLink { page: 0, rect: [70.0, 402.0, 190.0, 417.0], quads: &[], action: "/A << /S /GoTo /D [{p3} /XYZ 92 72 0] >>" },
     FixtureLink { page: 0, rect: [70.0, 388.0, 190.0, 403.0], quads: &[], action: "/Dest [{p2} /FitH 750]" },
@@ -152,8 +158,14 @@ const LINKS: [FixtureLink; 9] = [
     FixtureLink { page: 0, rect: [70.0, 318.0, 190.0, 333.0], quads: &[], action: "/A << /S /GoToR /F (other.pdf) /D [0 /Fit] >>" },
     FixtureLink { page: 0, rect: [70.0, 304.0, 190.0, 319.0], quads: &[], action: "/A << /S /Launch /F (program) >>" },
     FixtureLink { page: 0, rect: [70.0, 290.0, 190.0, 305.0], quads: &[], action: "/Dest (missing)" },
+    FixtureLink { page: 0, rect: [70.0, 270.0, 240.0, 285.0], quads: &[], action: WEB_LINK },
+    FixtureLink { page: 0, rect: [70.0, 256.0, 240.0, 271.0], quads: &[], action: "/A << /S /URI /URI (mailto:someone@example.com) >>" },
+    FixtureLink { page: 0, rect: [70.0, 242.0, 190.0, 257.0], quads: &[], action: "/A << /S /URI /URI (javascript:app.alert\\(1\\)) >>" },
     FixtureLink { page: 2, rect: [70.0, 566.0, 190.0, 581.0], quads: &[], action: "/Dest [{p1} /Fit]" },
 ];
+
+/// The web link's action (see [`LINKS`]).
+const WEB_LINK: &str = "/A << /S /URI /URI (https://example.com/pagurus-pdf/viewer-test/links?from=fixture&page=1#web-links) >>";
 
 /// The named destinations, in a name tree of a root and two leaves (keys sorted, as the tree
 /// needs): "conclusions" is page 3's title, 56 points from its top as it shows; "second" is page
