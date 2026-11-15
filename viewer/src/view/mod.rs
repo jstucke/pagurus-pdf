@@ -1,10 +1,11 @@
-//! The window's content: toolbar, then the document or the empty state; over them, the
-//! "Open link?" dialog while it asks.
+//! The window's content: toolbar, then the document or the empty state; over them, the toast
+//! about a link that didn't open, and the "Open link?" dialog while it asks.
 
 mod document;
 mod icons;
 mod kit;
 mod link_dialog;
+mod link_toast;
 mod toolbar;
 
 use rune::tok::{self, space, type_};
@@ -14,6 +15,7 @@ use crate::state::State;
 use document::document;
 use kit::kit;
 use link_dialog::link_dialog;
+use link_toast::link_toast;
 use toolbar::toolbar;
 
 pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -26,8 +28,13 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
     // Overlays go in a layer over the content, which stays the same element whether one shows
     // or not, so its scroll position and focus stay too.
     let mut layer = Vec::new();
+    let k = kit(cx.system_dark());
+    if let Some(toast) = &s.failure_toast {
+        link_toast(&toast.failed, &k, &mut layer);
+    }
+    // Over the toast: the dialog is modal.
     if let Some(address) = &s.asking_to_open {
-        link_dialog(address, &kit(cx.system_dark()), &mut layer);
+        link_dialog(address, &k, &mut layer);
     }
     let content = col()
         .w_full()

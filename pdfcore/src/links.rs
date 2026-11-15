@@ -52,6 +52,11 @@ impl WebAddress {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// Is it an email address (mailto), rather than a web page?
+    pub fn is_email(&self) -> bool {
+        self.0.split_once(':').is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("mailto"))
+    }
 }
 
 /// A link on a page: the area that takes the click, and what it does.
@@ -601,6 +606,20 @@ mod tests {
     fn web_links_open_http_https_and_mailto_addresses_whatever_their_case() {
         let doc = pdf_with_uris(&["(https://example.com/a?b=1#c)", "(HTTP://EXAMPLE.COM)", "(mailto:someone@example.com)", "(MailTo:x@example.com)"]);
         assert_eq!(addresses(&doc), ["https://example.com/a?b=1#c", "HTTP://EXAMPLE.COM", "mailto:someone@example.com", "MailTo:x@example.com"]);
+    }
+
+    #[test]
+    fn mailto_addresses_are_email_addresses_whatever_their_case() {
+        let doc = pdf_with_uris(&["(mailto:someone@example.com)", "(MailTo:x@example.com)", "(https://example.com/mailto:x)", "(http://mailto.example.com)"]);
+        let email: Vec<bool> = doc
+            .links(0)
+            .iter()
+            .map(|l| match &l.action {
+                Action::Open(a) => a.is_email(),
+                other => panic!("not a web link: {other:?}"),
+            })
+            .collect();
+        assert_eq!(email, [true, true, false, false]);
     }
 
     #[test]

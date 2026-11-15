@@ -46,6 +46,9 @@ cargo run --release -p pdf-viewer               # then Open… or drop a file on
   assistive tech reads the address, and activating it asks too. Other kinds of address
   (`javascript:`, `file:`, relative ones) make no link. Headless runs only print what they would
   open.
+- **A web link that doesn't open**: a toast at the bottom right says why and how to fix it
+  (install xdg-utils, choose a default web browser or email app), with Copy link to paste the
+  address into a browser by hand and a close button; it goes after 10 s.
 - **Tools**: the Hand tool pans (the page follows the pointer, stopping at the document's edges);
   the Select tool selects text. Choose with the toolbar's icon buttons or H / V; hold Space for
   the Hand tool until it's released. A middle-button drag pans with either tool. The Select
@@ -69,11 +72,12 @@ cargo run --release -p pdf-viewer               # then Open… or drop a file on
 | `src/pan.rs` | Panning, and the document's drag handler that picks a pan or a select drag |
 | `src/selection.rs` | Carets, the select drag, select all, copy, the Select tool's cursor |
 | `src/links.rs` | Links: the one under a point, click vs drag on one, following one (a web link asks first) |
-| `src/opener.rs` | Opening web addresses: `xdg-open` on a background thread, behind a trait tests replace |
+| `src/opener.rs` | Opening web addresses: `xdg-open` on a background thread, behind a trait tests replace, which reports failures |
+| `src/failure_toast.rs` | The toast about a web address that didn't open: the last failure, its 10 s, Copy link |
 | `src/position.rs` | Positions as page points: reading the one under a point, scrolling to one |
 | `src/schedule.rs` | Which pages to render and extract; releasing far pages |
 | `src/worker.rs` | Render/text threads; the UI replaces the queue as the view moves |
-| `src/view/` | Toolbar, document (pages, highlights, scrolling viewport, cursor), empty state, the "Open link?" dialog (rune-kit, themed in `kit.rs`); tool, view mode, Back and Forward icons |
+| `src/view/` | Toolbar, document (pages, highlights, scrolling viewport, cursor), empty state, the "Open link?" dialog and the toast about a link that didn't open (rune-kit, themed in `kit.rs`); tool, view mode, Back and Forward icons |
 | `src/tests.rs` | App tests driving the whole viewer headlessly |
 | `../pdfcore` | The only crate that knows about hayro: open, page sizes, render, text layer, links |
 
@@ -94,4 +98,4 @@ Headless runs render synchronously, so snapshots are deterministic.
 - One image per page, capped at 8192 px a side: very high zoom on a large page gets soft (needs
   tiles).
 - Password-protected PDFs, scanned PDFs without OCR text, forms, outlines and annotations
-  aren't supported yet. A web link that fails to open says nothing yet.
+  aren't supported yet. Web links open only on Linux; elsewhere the toast says so.

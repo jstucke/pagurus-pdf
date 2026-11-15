@@ -77,14 +77,14 @@ impl State {
         match &link.action {
             Action::Jump(dest) => self.jump(*dest, tx),
             Action::Open(address) if ask => self.asking_to_open = Some(address.clone()),
-            Action::Open(address) => self.opener.open(address),
+            Action::Open(address) => self.open_address(address),
         }
     }
 
     /// The "Open link?" dialog's Open: opens the address it asked about.
     pub(crate) fn open_asked_link(&mut self) {
         if let Some(address) = self.asking_to_open.take() {
-            self.opener.open(&address);
+            self.open_address(&address);
         }
     }
 

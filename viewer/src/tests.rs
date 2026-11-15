@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use super::*;
-use crate::opener::Opener;
+use crate::opener::{OpenFailure, Opener, Report};
 use crate::layout::{GAP, PAD};
 use crate::navigation::MAX_FIT;
 use crate::position::Position;
@@ -2462,12 +2462,19 @@ const TO_THE_WEB: usize = 5;
 const TO_AN_EMAIL_ADDRESS: usize = 6;
 const WEB_ADDRESS: &str = "https://example.com/pagurus-pdf/viewer-test/links?from=fixture&page=1#web-links";
 
-/// Records the web addresses it's asked to open, instead of opening them.
-struct Recorder(Rc<RefCell<Vec<String>>>);
+/// Records the web addresses it's asked to open, instead of opening them, and reports each as
+/// failed with `failure`, if it's given one.
+struct Recorder {
+    opened: Rc<RefCell<Vec<String>>>,
+    failure: Option<OpenFailure>,
+}
 
 impl Opener for Recorder {
-    fn open(&self, address: &WebAddress) {
-        self.0.borrow_mut().push(address.as_str().to_string());
+    fn open(&self, address: &WebAddress, report: &Report) {
+        self.opened.borrow_mut().push(address.as_str().to_string());
+        if let Some(failure) = &self.failure {
+            report.failed(address.clone(), failure.clone());
+        }
     }
 }
 
@@ -2475,21 +2482,34 @@ impl Opener for Recorder {
 fn app_recording() -> (Runtime<State>, Rc<RefCell<Vec<String>>>) {
     let mut rt = app();
     let opened = Rc::new(RefCell::new(Vec::new()));
-    rt.state.opener = Box::new(Recorder(opened.clone()));
+    rt.state.opener = Box::new(Recorder { opened: opened.clone(), failure: None });
     (rt, opened)
 }
 
-/// Is the "Open link?" dialog showing (and not on its way out)?
+/// The overlay keyed `key` (the dialog or the toast), if it shows (and isn't on its way out),
+/// and the elements inside it.
+fn overlay(rt: &Runtime<State>, key: &str) -> Option<(rune::ElementInfo, Vec<rune::ElementInfo>)> {
+    let elements = rt.elements();
+    let panel = elements.iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting)?.clone();
+    let inside = format!("{}/", panel.path);
+    let children = elements.into_iter().filter(|e| e.path.starts_with(&inside) && !e.exiting).collect();
+    Some((panel, children))
+}
+
+/// The texts the overlay keyed `key` shows, in order.
+fn overlay_texts(rt: &Runtime<State>, key: &str) -> Vec<String> {
+    let (_, inside) = overlay(rt, key).unwrap_or_else(|| panic!("no {key}"));
+    inside.into_iter().filter_map(|e| e.text).collect()
+}
+
+/// Is the "Open link?" dialog showing?
 fn dialog_open(rt: &Runtime<State>) -> bool {
-    rt.elements().iter().any(|e| e.key.as_deref() == Some("openlink-dialog") && !e.exiting)
+    overlay(rt, "openlink-dialog").is_some()
 }
 
 /// The texts the dialog shows, in order.
 fn dialog_texts(rt: &Runtime<State>) -> Vec<String> {
-    let elements = rt.elements();
-    let panel = elements.iter().find(|e| e.key.as_deref() == Some("openlink-dialog") && !e.exiting).expect("the dialog");
-    let inside = format!("{}/", panel.path);
-    elements.iter().filter(|e| e.path.starts_with(&inside) && !e.exiting).filter_map(|e| e.text.clone()).collect()
+    overlay_texts(rt, "openlink-dialog")
 }
 
 /// Holds Ctrl (the primary modifier) for `f`.
@@ -2623,6 +2643,181 @@ fn assistive_tech_activating_a_web_link_gets_the_dialog_too() {
     let tree = rt.accessibility_tree();
     let (_, panel) = tree.nodes.iter().find(|(_, n)| n.author_id() == Some("openlink-dialog")).expect("the dialog in the tree");
     assert_eq!((panel.role(), panel.label()), (rune::accesskit::Role::Dialog, Some("Open link?")));
+}
+
+// -- Failed web links -----------------------------------------------------------------------------
+
+/// The viewer on the test document, with an opener that fails with `failure`.
+fn app_failing(failure: OpenFailure) -> Runtime<State> {
+    let mut rt = app();
+    rt.state.opener = Box::new(Recorder { opened: Rc::default(), failure: Some(failure) });
+    rt
+}
+
+/// Is the toast about a link that didn't open showing?
+fn toast_open(rt: &Runtime<State>) -> bool {
+    overlay(rt, "linkfailed").is_some()
+}
+
+/// The texts the toast shows, in order.
+fn toast_texts(rt: &Runtime<State>) -> Vec<String> {
+    overlay_texts(rt, "linkfailed")
+}
+
+/// Clicks the toast's button labelled `label`.
+fn click_in_toast(rt: &mut Runtime<State>, label: &str) {
+    let (toast, inside) = overlay(rt, "linkfailed").expect("the toast");
+    let button = inside.into_iter().find(|e| e.role == "button" && e.label.as_deref() == Some(label)).unwrap_or_else(|| panic!("no {label} button in the toast"));
+    // The kit's toast buttons have no key to ask `presented` for, so this goes by the layout's
+    // rect: it's where they're drawn once the toast has moved in, which is where it's drawn.
+    assert_eq!(rt.presented("linkfailed").expect("the toast drawn").0, toast.rect, "the toast has settled");
+    let [x, y, w, h] = button.rect;
+    click(rt, (x + w / 2.0, y + h / 2.0), 1);
+}
+
+#[test]
+fn a_web_link_that_fails_to_open_says_why_and_how_to_fix_it() {
+    let link = "Couldn't open the link";
+    let cases = [
+        (OpenFailure::NoOpener, TO_THE_WEB, link, "xdg-open is missing. Install the xdg-utils package with your system's package manager."),
+        (
+            OpenFailure::NoApp,
+            TO_THE_WEB,
+            link,
+            "No default web browser is set. Choose one in your system settings under Default Applications.",
+        ),
+        (
+            OpenFailure::NoApp,
+            TO_AN_EMAIL_ADDRESS,
+            "Couldn't open the email address",
+            "No default email app is set. Choose one in your system settings under Default Applications.",
+        ),
+        (OpenFailure::Other("exit code 4".into()), TO_THE_WEB, link, "xdg-open: exit code 4."),
+        (OpenFailure::Other("exit code 4".into()), TO_AN_EMAIL_ADDRESS, link, "xdg-open: exit code 4."),
+        (OpenFailure::Unsupported, TO_THE_WEB, link, "Opening links isn't supported on this system yet."),
+    ];
+    for (failure, k, title, why) in cases {
+        let mut rt = app_failing(failure.clone());
+        assert!(!toast_open(&rt));
+        with_ctrl(&mut rt, |rt| click_link(rt, k));
+        assert!(toast_open(&rt), "{failure:?}");
+        assert_eq!(toast_texts(&rt), [title, why, "Copy link"], "{failure:?}");
+    }
+}
+
+#[test]
+fn the_toast_shows_at_the_window_s_bottom_right_over_the_document() {
+    let mut rt = app_failing(OpenFailure::NoApp);
+    with_ctrl(&mut rt, |rt| click_link(rt, TO_THE_WEB));
+    let [x, y, w, h] = rt.presented("linkfailed").expect("the toast drawn").0;
+    assert!(x > WINDOW.0 / 2.0 && x + w <= WINDOW.0, "on the right: {x} {w}");
+    assert!(y > WINDOW.1 / 2.0 && y + h <= WINDOW.1, "at the bottom: {y} {h}");
+}
+
+#[test]
+fn a_link_opened_from_the_dialog_that_fails_says_so_too() {
+    let mut rt = app_failing(OpenFailure::NoOpener);
+    click_link(&mut rt, TO_THE_WEB);
+    assert!(!toast_open(&rt), "nothing tried yet");
+    key(&mut rt, Key::Enter);
+    settle(&mut rt);
+    assert!(!dialog_open(&rt));
+    assert!(toast_open(&rt));
+}
+
+#[test]
+fn copy_link_in_the_toast_copies_the_whole_address_and_closes_it() {
+    let mut rt = app_failing(OpenFailure::NoApp);
+    with_ctrl(&mut rt, |rt| click_link(rt, TO_THE_WEB));
+    rt.copy_request = None;
+    click_in_toast(&mut rt, "Copy link");
+    settle(&mut rt);
+    assert_eq!(rt.copy_request.as_ref().map(|w| w.content().text().to_string()).as_deref(), Some(WEB_ADDRESS));
+    assert!(!toast_open(&rt));
+}
+
+#[test]
+fn the_toast_s_close_button_closes_it() {
+    let mut rt = app_failing(OpenFailure::NoApp);
+    with_ctrl(&mut rt, |rt| click_link(rt, TO_THE_WEB));
+    rt.copy_request = None;
+    click_in_toast(&mut rt, "Close");
+    settle(&mut rt);
+    assert!(!toast_open(&rt));
+    assert!(rt.copy_request.is_none(), "nothing copied");
+}
+
+#[test]
+fn the_toast_goes_after_about_ten_seconds() {
+    let mut rt = app_failing(OpenFailure::NoApp);
+    with_ctrl(&mut rt, |rt| click_link(rt, TO_THE_WEB));
+    // click_link let two seconds pass already.
+    for _ in 0..7 {
+        rt.frame(1.0);
+    }
+    assert!(toast_open(&rt), "still there after 9 s");
+    rt.frame(1.0);
+    rt.frame(0.1);
+    assert!(!toast_open(&rt), "gone after 10 s");
+}
+
+#[test]
+fn another_failure_replaces_the_toast_and_starts_its_time_again() {
+    let mut rt = app_failing(OpenFailure::NoApp);
+    with_ctrl(&mut rt, |rt| click_link(rt, TO_THE_WEB));
+    for _ in 0..6 {
+        rt.frame(1.0);
+    }
+    with_ctrl(&mut rt, |rt| click_link(rt, TO_AN_EMAIL_ADDRESS));
+    let toasts = rt.elements().into_iter().filter(|e| e.key.as_deref() == Some("linkfailed") && !e.exiting).count();
+    assert_eq!(toasts, 1);
+    assert_eq!(toast_texts(&rt)[0], "Couldn't open the email address");
+    for _ in 0..7 {
+        rt.frame(1.0);
+    }
+    assert!(toast_open(&rt), "9 s after the second failure");
+}
+
+#[test]
+fn presses_on_the_toast_stay_with_it() {
+    let mut rt = app_failing(OpenFailure::NoApp);
+    rt.state.sel = None;
+    with_ctrl(&mut rt, |rt| click_link(rt, TO_THE_WEB));
+    let [x, y, w, _] = rt.presented("linkfailed").expect("the toast drawn").0;
+    // On the toast's own surface, beside its title: a drag selects nothing behind it.
+    let at = (x + w * 0.75, y + 22.0);
+    rt.pointer_move(at.0, at.1);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_down(at.0, at.1);
+    rt.pointer_move(at.0 - 300.0, at.1 - 200.0);
+    rt.pointer_up(at.0 - 300.0, at.1 - 200.0);
+    settle(&mut rt);
+    assert!(rt.state.sel.is_none(), "no selection behind the toast");
+    assert!(toast_open(&rt));
+}
+
+#[test]
+fn assistive_tech_reads_the_toast_as_a_status_with_its_reason() {
+    let mut rt = app_failing(OpenFailure::NoApp);
+    with_ctrl(&mut rt, |rt| click_link(rt, TO_THE_WEB));
+    let tree = rt.accessibility_tree();
+    let (_, toast) = tree.nodes.iter().find(|(_, n)| n.author_id() == Some("linkfailed")).expect("the toast in the tree");
+    assert_eq!(
+        (toast.role(), toast.label(), toast.description()),
+        (
+            rune::accesskit::Role::Status,
+            Some("Couldn't open the link"),
+            Some("No default web browser is set. Choose one in your system settings under Default Applications.")
+        )
+    );
+}
+
+#[test]
+fn a_web_link_that_opens_shows_no_toast() {
+    let (mut rt, opened) = app_recording();
+    with_ctrl(&mut rt, |rt| click_link(rt, TO_THE_WEB));
+    assert_eq!(opened.borrow().len(), 1);
+    assert!(!toast_open(&rt));
 }
 
 // -- History: Back and Forward -------------------------------------------------------------------

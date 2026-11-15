@@ -8,6 +8,7 @@
 //! [`layout`]). Pages render on background threads at the zoom times the screen's scale; while a
 //! zoom gesture runs, the old images stretch, and sharp ones replace them once it settles.
 
+mod failure_toast;
 mod history;
 mod layout;
 mod links;
@@ -53,6 +54,7 @@ fn init() -> State {
 }
 
 fn setup(s: &mut State, waker: Waker) {
+    s.failed_opens = opener::FailedOpens::new(waker.clone());
     let workers = if s.headless {
         Workers::sync(waker)
     } else {
@@ -75,6 +77,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         w.run_pending();
     }
     changed |= s.apply_texts();
+    changed |= s.take_failed_opens(tx);
     changed |= s.schedule();
     if s.headless {
         // Headless: finish this frame's work now so snapshots show it.

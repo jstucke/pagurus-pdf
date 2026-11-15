@@ -9,11 +9,12 @@ use std::sync::Arc;
 use pdfcore::{Bytes, Document, Link, TextPage, WebAddress};
 use rune::{FileDialogOptions, Pixels, Tx};
 
+use crate::failure_toast::FailureToast;
 use crate::history::History;
 use crate::layout::{Layout, LayoutKey};
 use crate::links::LinkGesture;
 use crate::navigation::Fit;
-use crate::opener::{HeadlessOpener, Opener, SystemOpener};
+use crate::opener::{FailedOpens, HeadlessOpener, Opener, SystemOpener};
 use crate::selection::{DragMode, Selection};
 use crate::tool::Tool;
 use crate::view_mode::ViewMode;
@@ -95,6 +96,10 @@ pub(crate) struct State {
     pub(crate) asking_to_open: Option<WebAddress>,
     /// Opens web addresses (see `opener`).
     pub(crate) opener: Box<dyn Opener>,
+    /// The web addresses that didn't open, as the opener reports them.
+    pub(crate) failed_opens: FailedOpens,
+    /// The toast saying a web address didn't open; None while it doesn't show.
+    pub(crate) failure_toast: Option<FailureToast>,
     pub(crate) title: Option<String>,
     /// Jobs last handed to the workers, to resubmit only when they change.
     pub(crate) submitted: Vec<(usize, bool, u32)>,
@@ -134,7 +139,10 @@ pub(crate) fn new_state(headless: bool) -> State {
         link_gesture: None,
         history: History::default(),
         asking_to_open: None,
-        opener: if headless { Box::new(HeadlessOpener) } else { Box::new(SystemOpener) },
+        opener: if headless { Box::new(HeadlessOpener) } else { Box::new(SystemOpener::new()) },
+        // Wakes nothing until `setup` has the window's waker.
+        failed_opens: FailedOpens::new(Arc::new(|| {})),
+        failure_toast: None,
         title: None,
         submitted: Vec::new(),
         copy_pending: false,
