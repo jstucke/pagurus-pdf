@@ -1707,6 +1707,24 @@ fn in_single_page_a_wheel_notch_turns_a_page_that_fits_the_window() {
 }
 
 #[test]
+fn in_single_page_a_fast_spin_turns_a_page_that_fits_the_window_once_per_notch() {
+    // No pause after a turn: with nothing to scroll on the new page, each notch turns.
+    let mut rt = single_page();
+    for _ in 0..2 {
+        wheel(&mut rt, WheelEvent::new(0.0, -NOTCH));
+        rt.frame(0.02);
+        rt.frame(0.02);
+    }
+    settle(&mut rt);
+    assert_eq!(shown_page(&rt), 2, "two notches 40 ms apart");
+    wheel(&mut rt, WheelEvent::new(0.0, NOTCH));
+    rt.frame(0.02);
+    wheel(&mut rt, WheelEvent::new(0.0, NOTCH));
+    settle(&mut rt);
+    assert_eq!(shown_page(&rt), 0, "and back");
+}
+
+#[test]
 fn in_single_page_a_mouse_wheel_notch_of_any_size_turns_the_page_at_its_edge() {
     let mut rt = single_page();
     // A notch is 40 points on macOS and 100 on Windows.
@@ -1787,25 +1805,29 @@ fn in_single_page_the_wheel_scrolls_a_zoomed_page_then_turns_it_after_a_notch_at
 }
 
 #[test]
-fn in_single_page_a_fast_spin_turns_the_page_once_per_200_ms() {
-    let mut rt = single_page();
-    // Three notches in one frame, as a fast wheel delivers them.
+fn in_single_page_a_fast_spin_turns_a_zoomed_page_once_per_200_ms() {
+    let mut rt = zoomed_single_page();
+    for _ in 0..8 {
+        wheel_settled(&mut rt, -NOTCH);
+    }
+    assert_eq!((shown_page(&rt), page_margins(&rt).1), (0, PAD), "at the bottom");
+    // Three notches in one frame, as a fast wheel delivers them: one turn, to the page's top.
     for _ in 0..3 {
         wheel(&mut rt, WheelEvent::new(0.0, -NOTCH));
     }
     rt.frame(1.0 / 60.0);
-    assert_eq!(shown_page(&rt), 1);
+    assert_eq!((shown_page(&rt), page_margins(&rt).0), (1, PAD));
     // More notches about 40 ms apart: dropped until 200 ms after the turn.
     for _ in 0..4 {
         rt.frame(0.025);
         wheel(&mut rt, WheelEvent::new(0.0, -NOTCH));
         rt.frame(1.0 / 60.0);
-        assert_eq!(shown_page(&rt), 1);
+        assert_eq!((shown_page(&rt), page_margins(&rt).0), (1, PAD));
     }
     rt.frame(0.05);
     wheel(&mut rt, WheelEvent::new(0.0, -NOTCH));
-    rt.frame(1.0 / 60.0);
-    assert_eq!(shown_page(&rt), 2, "200 ms after the turn");
+    settle(&mut rt);
+    assert_eq!((shown_page(&rt), page_margins(&rt).0), (1, PAD - NOTCH), "200 ms after the turn, it scrolls");
 }
 
 #[test]

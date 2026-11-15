@@ -11,8 +11,9 @@ use crate::view_mode::ViewMode;
 /// Linux mouse notch. A mouse wheel's notch turns it at once, whatever its size (40 points on
 /// macOS, 100 on Windows).
 const NOTCH: f32 = 120.0;
-/// Seconds after a wheel page turn during which wheel events are dropped, so that a fast spin
-/// turns one page per pause.
+/// Seconds after a wheel page turn during which wheel events are dropped, on a page taller than
+/// the window: a fast spin turns one page per pause instead of scrolling on through the new page.
+/// A page that fits the window's height has nothing to scroll, so there each notch turns it.
 const TURN_PAUSE: f64 = 0.2;
 
 /// Single page: wheel travel past the shown page's edge, toward a page turn.
@@ -45,11 +46,11 @@ impl State {
         if self.page_count() == 0 {
             return false;
         }
-        if self.now - self.wheel_turned_at < TURN_PAUSE {
+        let max = self.max_scroll();
+        if max[1] > 0.0 && self.now - self.wheel_turned_at < TURN_PAUSE {
             return true;
         }
         let direction = if e.dy < 0.0 { Direction::Forward } else { Direction::Back };
-        let max = self.max_scroll();
         let [sx, sy] = self.scroll.get();
         // Scroll within the page as Rune would (1:1, at once), sideways too. Not left to Rune:
         // once this handler has taken a wheel gesture's delta, Rune drops the ones it declines.
