@@ -2,6 +2,7 @@
 
 mod document;
 mod icons;
+mod kit;
 mod toolbar;
 
 use rune::tok::{self, space, type_};

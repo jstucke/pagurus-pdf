@@ -1,7 +1,7 @@
 //! The toolbar: open, file name, copy progress, tools, view modes, page navigation, zoom.
 
 use rune::tok::{self, radius, space, type_};
-use rune::{El, Icon, el, icon, row, text};
+use rune::{El, Icon, Tx, el, icon, row, text};
 
 use super::icons::{CURSOR_TEXT, FILE, HAND, ROWS};
 use crate::TOOLBAR_H;
@@ -10,9 +10,17 @@ use crate::state::State;
 use crate::tool::Tool;
 use crate::view_mode::ViewMode;
 
-/// What every toolbar button shares: a rounded box 28 points high, lit on hover and press.
+/// How opaque a disabled button is drawn, as rune-kit draws its disabled controls.
+const DISABLED_OPACITY: f32 = 0.5;
+
+/// What every toolbar button shares: a rounded box 28 points high.
+fn button_shape(key: &str) -> El {
+    el().key(key.to_string()).h(28.0).min_w(28.0).radius(radius::SM).center()
+}
+
+/// A toolbar button that can be used: lit on hover and press.
 fn button_base(key: &str, t: &tok::Theme) -> El {
-    el().key(key.to_string()).h(28.0).min_w(28.0).radius(radius::SM).center().hover(t.hover).press(t.press)
+    button_shape(key).hover(t.hover).press(t.press)
 }
 
 fn button(label: &str, key: &str, t: &tok::Theme) -> El {
@@ -31,9 +39,33 @@ fn toggle(b: El, on: bool, t: &tok::Theme) -> El {
     if on { b.fill(t.control_off) } else { b }
 }
 
+/// Button `b` showing `icon_`, with `name` as its tooltip and accessible name.
+fn with_icon(b: El, icon_: &'static Icon, name: &'static str, t: &tok::Theme) -> El {
+    b.w(28.0).label_static(name).help(name).child(icon(icon_, 18.0).color(t.text))
+}
+
 /// An icon button, drawn pressed while `on`. `name` is its tooltip and accessible name.
 fn icon_button(icon_: &'static Icon, name: &'static str, key: &str, on: bool, t: &tok::Theme) -> El {
-    toggle(button_base(key, t).w(28.0).label_static(name).help(name).child(icon(icon_, 18.0).color(t.text)), on, t)
+    toggle(with_icon(button_base(key, t), icon_, name, t), on, t)
+}
+
+/// An icon button that runs `press`. While `enabled` is false it's dimmed, doesn't light up on
+/// hover or press, ignores presses, and assistive technology reads it as disabled. `name` is its
+/// tooltip and accessible name.
+#[cfg_attr(not(test), expect(dead_code, reason = "Back, Forward and the sidebar button use it (tickets 05 and 08)"))]
+fn action_icon_button(
+    icon_: &'static Icon,
+    name: &'static str,
+    key: &str,
+    enabled: bool,
+    t: &tok::Theme,
+    press: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    if enabled {
+        with_icon(button_base(key, t), icon_, name, t).on_press_tx(press)
+    } else {
+        with_icon(button_shape(key), icon_, name, t).role("button").disabled(true).layer_opacity(DISABLED_OPACITY)
+    }
 }
 
 /// An icon button that chooses `tool`, drawn pressed while it's the current tool.
@@ -86,4 +118,74 @@ pub(super) fn toolbar(s: &State, t: &tok::Theme) -> El {
         .child(fit_button(s, Fit::Width, "Fit width", "fitwidth", t))
         .child(fit_button(s, Fit::Height, "Fit height", "fitheight", t));
     bar
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::accesskit::Node;
+    use rune::{Cx, Env, Runtime};
+
+    use super::*;
+    use crate::state::new_state;
+
+    /// Two action icon buttons: "on" (enabled) chooses the Hand tool, "off" (disabled) would
+    /// choose it too.
+    fn buttons(_: &State, cx: &mut Cx<State>) -> El {
+        let t = tok::theme(cx.system_dark());
+        let hand = |s: &mut State, _: &mut rune::Tx| s.tool = Tool::Hand;
+        row()
+            .child(action_icon_button(&HAND, "Enabled", "on", true, &t, hand))
+            .child(action_icon_button(&HAND, "Disabled", "off", false, &t, hand))
+    }
+
+    fn rt() -> Runtime<State> {
+        let mut rt = Runtime::new(new_state(true), buttons, (200.0, 100.0), Env { system_dark: true, scale: 2.0 });
+        rt.frame(1.0 / 60.0);
+        rt
+    }
+
+    fn middle(rt: &Runtime<State>, key: &str) -> (f32, f32) {
+        let [x, y, w, h] = rt.presented(key).unwrap_or_else(|| panic!("{key} drawn")).0;
+        (x + w / 2.0, y + h / 2.0)
+    }
+
+    fn press(rt: &mut Runtime<State>, key: &str) {
+        let (x, y) = middle(rt, key);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+    }
+
+    fn node(rt: &Runtime<State>, key: &str) -> Node {
+        let tree = rt.accessibility_tree();
+        tree.nodes.into_iter().find(|(_, n)| n.author_id() == Some(key)).unwrap_or_else(|| panic!("{key} in the tree")).1
+    }
+
+    fn hover(rt: &mut Runtime<State>, key: &str) -> f32 {
+        let (x, y) = middle(rt, key);
+        rt.pointer_move(x, y);
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).expect("element").hover
+    }
+
+    #[test]
+    fn a_disabled_icon_button_ignores_a_press_and_says_it_is_disabled() {
+        let mut rt = rt();
+        press(&mut rt, "off");
+        assert_eq!(rt.state.tool, Tool::Select, "the disabled button did nothing");
+        assert!(node(&rt, "off").is_disabled());
+        assert_eq!(node(&rt, "off").label(), Some("Disabled"));
+        press(&mut rt, "on");
+        assert_eq!(rt.state.tool, Tool::Hand, "the enabled one works");
+        assert!(!node(&rt, "on").is_disabled());
+    }
+
+    #[test]
+    fn a_disabled_icon_button_doesnt_light_up_under_the_pointer() {
+        let mut rt = rt();
+        assert!(hover(&mut rt, "on") > 0.0, "an enabled button lights up");
+        assert_eq!(hover(&mut rt, "off"), 0.0);
+    }
 }
