@@ -19,10 +19,15 @@ fn button(label: &str, key: &str, t: &tok::Theme) -> El {
     button_base(key, t).px(space::S2).child(text(label).font(type_::LABEL).color(t.text))
 }
 
+/// Button `b` that toggles: drawn pressed, and checked for assistive tech, while `on`.
+fn toggle(b: El, on: bool, t: &tok::Theme) -> El {
+    let b = b.role("button").checked(on);
+    if on { b.fill(t.control_off) } else { b }
+}
+
 /// An icon button, drawn pressed while `on`. `name` is its tooltip and accessible name.
 fn icon_button(icon_: &'static Icon, name: &'static str, key: &str, on: bool, t: &tok::Theme) -> El {
-    let b = button_base(key, t).w(28.0).role("button").label_static(name).help(name).checked(on).child(icon(icon_, 18.0).color(t.text));
-    if on { b.fill(t.control_off) } else { b }
+    toggle(button_base(key, t).w(28.0).label_static(name).help(name).child(icon(icon_, 18.0).color(t.text)), on, t)
 }
 
 /// An icon button that chooses `tool`, drawn pressed while it's the current tool.
@@ -37,12 +42,7 @@ fn view_mode_button(s: &State, view_mode: ViewMode, icon_: &'static Icon, name: 
 
 /// A text button that turns on the automatic zoom `fit`, drawn pressed while it's on.
 fn fit_button(s: &State, fit: Fit, label: &'static str, key: &str, t: &tok::Theme) -> El {
-    let on = s.fit == Some(fit);
-    let mut b = button(label, key, t).role("button").label_static(label).checked(on).on_press(move |s: &mut State| s.set_fit(fit));
-    if on {
-        b = b.fill(t.control_off);
-    }
-    b
+    toggle(button(label, key, t).label_static(label), s.fit == Some(fit), t).on_press(move |s: &mut State| s.set_fit(fit))
 }
 
 pub(super) fn toolbar(s: &State, t: &tok::Theme) -> El {
