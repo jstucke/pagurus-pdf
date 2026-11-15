@@ -142,10 +142,26 @@ mod tests {
         // Page 1 is 792 points tall: /Rect [70 416 190 431] spans y 361..376 from the top.
         assert_eq!(links[0].area, Rect::new(70.0, 361.0, 190.0, 376.0));
         assert_eq!(goto(&links[0]), Destination { page: 1, left: None, top: None }, "/Fit: the page");
-        // Page 3 is landscape, 612 points tall: /XYZ 72 520 is 92 points from its top.
+        // Page 3 is a portrait page turned by /Rotate 90: /XYZ 92 72 is 72 points from its
+        // left and 92 from its top as it shows.
         assert_eq!(goto(&links[1]), Destination { page: 2, left: Some(72.0), top: Some(92.0) }, "/XYZ through a GoTo action");
-        assert_eq!(goto(&links[2]), Destination { page: 1, left: None, top: Some(92.0) }, "/FitH 700");
-        assert!(fixture().links(1).is_empty() && fixture().links(2).is_empty());
+        // Page 2's crop box starts 50 points up: /FitH 750 is 92 points from its top.
+        assert_eq!(goto(&links[2]), Destination { page: 1, left: None, top: Some(92.0) }, "/FitH");
+        assert!(fixture().links(1).is_empty());
+    }
+
+    #[test]
+    fn a_link_on_a_page_turned_sideways_covers_its_words_as_they_show() {
+        let doc = fixture();
+        let links = doc.links(2);
+        assert_eq!(links.len(), 1, "{links:?}");
+        // /Rect [31 70 46 190] on the portrait page: across the top of the page as it shows.
+        assert_eq!(links[0].area, Rect::new(70.0, 31.0, 190.0, 46.0));
+        assert_eq!(links[0].action, Action::Jump(Destination { page: 0, left: None, top: None }));
+        // And over the words drawn for it.
+        let text = doc.text(2);
+        let words = text.glyphs.iter().filter(|g| links[0].area.contains(g.bbox().center())).map(|g| g.text.as_str()).collect::<String>();
+        assert_eq!(words, "Backtothefirstpage.");
     }
 
     /// A two-page PDF, both pages 612 x 792 points, the second turned by `rotate` degrees;

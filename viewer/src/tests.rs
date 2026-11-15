@@ -2278,7 +2278,7 @@ fn assistive_tech_sees_links_named_by_their_page_and_can_follow_them() {
         .filter(|(_, n)| n.role() == rune::accesskit::Role::Link)
         .map(|(_, n)| n.label().unwrap_or_default().to_string())
         .collect();
-    assert_eq!(links, ["Link to page 2", "Link to page 3", "Link to page 2"]);
+    assert_eq!(links, ["Link to page 2", "Link to page 3", "Link to page 2", "Link to page 1"], "page 1's, then page 3's");
     assert!(rt.accessibility_action("link0-0", rune::accesskit::Action::Click, None));
     settle(&mut rt);
     assert!(below_view_top(&rt, 1, 0.0).abs() < 1.0, "followed: {}", below_view_top(&rt, 1, 0.0));
@@ -2313,4 +2313,29 @@ fn in_single_page_a_drag_from_a_link_selects_and_the_pointing_hand_shows_over_it
     settle(&mut rt);
     assert_eq!(shown_page(&rt), 0, "no page turn");
     assert_eq!(copied(&mut rt), "Go to the second page.");
+}
+
+#[test]
+fn a_link_on_a_page_turned_sideways_lands_on_its_page() {
+    let mut rt = app();
+    key(&mut rt, Key::End);
+    settle(&mut rt);
+    let (first, _) = find(&rt, 2, "Back to the first page.");
+    let at = over_glyph(&rt, 2, first + 2, 0.5);
+    assert_eq!(cursor_at(&mut rt, at), Cursor::Pointer);
+    click(&mut rt, at, 1);
+    settle(&mut rt);
+    assert!(below_view_top(&rt, 0, 0.0).abs() < 1.0, "page 1's top at the view's top: {}", below_view_top(&rt, 0, 0.0));
+    assert_eq!(shown_text(&rt, "pageno"), "1 / 3");
+}
+
+#[test]
+fn on_a_page_turned_sideways_a_double_click_selects_a_word() {
+    let mut rt = app();
+    key(&mut rt, Key::End);
+    settle(&mut rt);
+    let (first, _) = find(&rt, 2, "Conclusions");
+    let word = over_glyph(&rt, 2, first + 3, 0.5);
+    click(&mut rt, word, 2);
+    assert_eq!(copied(&mut rt), "Conclusions");
 }
