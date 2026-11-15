@@ -211,6 +211,33 @@ impl State {
         self.jump_to(self.scroll.get()[0].min(max[0]), y, tx);
     }
 
+    /// Page turn to the next (`forward`) or previous page, landing as `landing` says. Nothing
+    /// happens past the first or last page.
+    pub(crate) fn turn_to_neighbour(&mut self, forward: bool, landing: Landing, tx: &mut Tx) {
+        let Some(n) = self.doc.as_ref().map(|d| d.pages.len()) else { return };
+        let page = if forward { self.page + 1 } else { self.page.wrapping_sub(1) };
+        if page < n {
+            self.turn_page(page, landing, tx);
+        }
+    }
+
+    /// Single page: Down (positive `dy`) or Up scrolls `dy` within the page; pressed at the
+    /// page's bottom or top edge, it turns the page (Down lands at the next page's top, Up at the
+    /// previous page's bottom). Instant, so each press acts on its own from where the last one
+    /// left the view: no build-up, and no pause while a glide reaches the edge.
+    pub(crate) fn scroll_or_turn(&mut self, dy: f32, tx: &mut Tx) {
+        let Some(lay) = self.layout() else { return };
+        let max = (lay.size[1] - self.viewport[1]).max(0.0);
+        let [sx, sy] = self.scroll.get();
+        let edge = if dy > 0.0 { max } else { 0.0 };
+        if (sy - edge).abs() < 0.5 {
+            let landing = if dy > 0.0 { Landing::Top } else { Landing::Bottom };
+            self.turn_to_neighbour(dy > 0.0, landing, tx);
+        } else {
+            self.jump_to(sx, (sy + dy).clamp(0.0, max), tx);
+        }
+    }
+
     /// Scroll the viewport to (x, y) at once. Several events (wheel steps, drag moves) can arrive
     /// in one frame, before the viewport reports where it scrolled to: `scroll` takes the new
     /// offset now, so the next one starts from here, not from the last frame's offset.
