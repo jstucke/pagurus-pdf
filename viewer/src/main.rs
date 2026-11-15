@@ -8,6 +8,7 @@
 //! [`layout`]). Pages render on background threads at the zoom times the screen's scale; while a
 //! zoom gesture runs, the old images stretch, and sharp ones replace them once it settles.
 
+mod history;
 mod layout;
 mod links;
 mod navigation;
@@ -125,8 +126,11 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         let single = s.view_mode == ViewMode::SinglePage;
         match e.key {
             Key::Escape if s.sel.is_some() => s.sel = None,
-            Key::Home => s.go_to_page(0, tx),
-            Key::End => s.go_to_page(usize::MAX, tx),
+            // Checked before the plain Left and Right page keys.
+            Key::Left if e.mods.alt => s.go_back(tx),
+            Key::Right if e.mods.alt => s.go_forward(tx),
+            Key::Home => s.remember_jump(tx, |s, tx| s.go_to_page(0, tx)),
+            Key::End => s.remember_jump(tx, |s, tx| s.go_to_page(usize::MAX, tx)),
             Key::PageDown if single => {
                 s.turn_to_neighbour(Direction::Forward, Landing::Top, tx);
             }

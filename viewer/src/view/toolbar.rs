@@ -1,9 +1,10 @@
-//! The toolbar: open, file name, copy progress, tools, view modes, page navigation, zoom.
+//! The toolbar: open, file name, copy progress, tools, view modes, Back and Forward, page
+//! navigation, zoom.
 
 use rune::tok::{self, radius, space, type_};
 use rune::{El, Icon, Tx, el, icon, row, text};
 
-use super::icons::{CURSOR_TEXT, FILE, HAND, ROWS};
+use super::icons::{ARROW_LEFT, ARROW_RIGHT, CURSOR_TEXT, FILE, HAND, ROWS};
 use crate::TOOLBAR_H;
 use crate::navigation::Fit;
 use crate::state::State;
@@ -52,7 +53,6 @@ fn icon_button(icon_: &'static Icon, name: &'static str, key: &str, on: bool, t:
 /// An icon button that runs `press`. While `enabled` is false it's dimmed, doesn't light up on
 /// hover or press, ignores presses, and assistive technology reads it as disabled. `name` is its
 /// tooltip and accessible name.
-#[cfg_attr(not(test), expect(dead_code, reason = "Back, Forward and the sidebar button use it (tickets 05 and 08)"))]
 fn action_icon_button(
     icon_: &'static Icon,
     name: &'static str,
@@ -107,6 +107,9 @@ pub(super) fn toolbar(s: &State, t: &tok::Theme) -> El {
         .child(el().w(space::S3))
         .child(view_mode_button(s, ViewMode::Continuous, &ROWS, "Continuous", "continuous", t))
         .child(view_mode_button(s, ViewMode::SinglePage, &FILE, "Single page", "singlepage", t))
+        .child(el().w(space::S3))
+        .child(action_icon_button(&ARROW_LEFT, "Back (Alt+Left)", "back", s.history.can_go_back(), t, |s, tx| s.go_back(tx)))
+        .child(action_icon_button(&ARROW_RIGHT, "Forward (Alt+Right)", "forward", s.history.can_go_forward(), t, |s, tx| s.go_forward(tx)))
         .child(el().w(space::S3))
         .child(glyph_button("‹", "Previous page", "prev", t).on_press_tx(|s: &mut State, tx| s.go_to_page(s.page.saturating_sub(1), tx)))
         .child(text(format!("{} / {}", s.page + 1, doc.pages.len())).key("pageno").font(type_::BODY).color(t.text_secondary))

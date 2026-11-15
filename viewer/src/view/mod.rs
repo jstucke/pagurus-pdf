@@ -6,7 +6,7 @@ mod kit;
 mod toolbar;
 
 use rune::tok::{self, space, type_};
-use rune::{Color, Cx, El, col, text};
+use rune::{Color, Cx, El, PointerButton, col, text};
 
 use crate::state::State;
 use document::document;
@@ -26,6 +26,13 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(toolbar(s, &t))
         .child(body)
         .on_key_up(|s: &mut State, e, _| s.space_up(e))
+        // The mouse's back and forward buttons, anywhere: nothing else takes them.
+        .pointer_buttons([PointerButton::Back, PointerButton::Forward])
+        .on_background_press_tx(|s: &mut State, tx| match tx.button() {
+            PointerButton::Back => s.go_back(tx),
+            PointerButton::Forward => s.go_forward(tx),
+            _ => {}
+        })
         .on_window_focus(|s: &mut State, focused, _| s.window_focus(focused))
         .accepts_extensions(&["pdf"])
         .on_drop_files(|s: &mut State, files, tx| {

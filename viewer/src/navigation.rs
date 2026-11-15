@@ -126,8 +126,14 @@ impl State {
 
     /// Jump to `dest` (see the glossary): its top (the page's top, if it has none) at the
     /// viewport's top, turning to its page in Single page; sideways only if its left edge is out
-    /// of view, to put that at the viewport's left. Instant, with the zoom unchanged.
+    /// of view, to put that at the viewport's left. Instant, with the zoom unchanged; remembered
+    /// for Back.
     pub(crate) fn jump(&mut self, dest: Destination, tx: &mut Tx) {
+        self.remember_jump(tx, |s, tx| s.show_destination(dest, tx));
+    }
+
+    /// [`State::jump`]'s move, not remembered.
+    fn show_destination(&mut self, dest: Destination, tx: &mut Tx) {
         let pos = Position { page: dest.page, point: Point::new(dest.left.unwrap_or(0.0), dest.top.unwrap_or(0.0)) };
         let Some([to_left, y]) = self.scroll_for(pos, [0.0, 0.0]) else { return };
         let left_in_view = self.viewport_point(pos).is_some_and(|[x, _]| (0.0..=self.viewport[0]).contains(&x));

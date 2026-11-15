@@ -28,6 +28,10 @@ cargo run --release -p pdf-viewer               # then Open… or drop a file on
   "Fit width" / Ctrl+0 and "Fit height" (both follow the window; drawn pressed while on). Pages
   stretch during the gesture and re-render sharp once it stops.
 - **Navigate**: scroll, PageUp/PageDown, ↑/↓, ←/→ and ‹ › for previous/next page, Home/End.
+- **Back and Forward**: after a jump (a link, Home, End), Alt+Left, the mouse's back button or
+  the toolbar's ← go back to exactly where the view was, even after a zoom or view-mode change;
+  Alt+Right, the forward button or → go forward again. Scrolling and page turns aren't
+  remembered. Up to 100 places; a new document starts afresh.
 - **Links**: a click on a link to a place in the document, given directly or by name (with either
   tool, Ctrl or not) jumps there at once: the place's top at the window's top, the zoom
   unchanged, sideways only if its left edge is out of view; Single page turns to its page. A drag
@@ -49,6 +53,7 @@ cargo run --release -p pdf-viewer               # then Open… or drop a file on
 |---|---|
 | `src/main.rs` | App wiring: init and setup, `poll`, keyboard shortcuts |
 | `src/state.rs` | `State`, the open document and its pages; opening a file |
+| `src/history.rs` | Back and Forward: the places jumps left, recorded around each jump |
 | `src/layout.rs` | Page geometry (per view mode): where pages sit, hit-testing, visible and current page |
 | `src/view_mode.rs` | View modes (Continuous, Single page) and switching between them |
 | `src/navigation.rs` | Zoom (Fit width, Fit height, Fit page, steps, Ctrl+wheel), jumps, moving through pages, page turns |
@@ -60,7 +65,7 @@ cargo run --release -p pdf-viewer               # then Open… or drop a file on
 | `src/position.rs` | Positions as page points: reading the one under a point, scrolling to one |
 | `src/schedule.rs` | Which pages to render and extract; releasing far pages |
 | `src/worker.rs` | Render/text threads; the UI replaces the queue as the view moves |
-| `src/view/` | Toolbar, document (pages, highlights, scrolling viewport, cursor), empty state; tool and view mode icons |
+| `src/view/` | Toolbar, document (pages, highlights, scrolling viewport, cursor), empty state; tool, view mode, Back and Forward icons |
 | `src/tests.rs` | App tests driving the whole viewer headlessly |
 | `../pdfcore` | The only crate that knows about hayro: open, page sizes, render, text layer, links |
 

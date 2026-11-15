@@ -12,3 +12,9 @@ pub(super) static ROWS: Icon = Icon { name: "phosphor-rows", view: 256.0, body: 
 
 /// Single page.
 pub(super) static FILE: Icon = Icon { name: "phosphor-file", view: 256.0, body: r#"<path d="M213.66,82.34l-56-56A8,8,0,0,0,152,24H56A16,16,0,0,0,40,40V216a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V88A8,8,0,0,0,213.66,82.34ZM160,51.31,188.69,80H160ZM200,216H56V40h88V88a8,8,0,0,0,8,8h48V216Z" fill="currentColor"/>"# };
+
+/// Back.
+pub(super) static ARROW_LEFT: Icon = Icon { name: "phosphor-arrow-left", view: 256.0, body: r#"<path d="M224,128a8,8,0,0,1-8,8H59.31l58.35,58.34a8,8,0,0,1-11.32,11.32l-72-72a8,8,0,0,1,0-11.32l72-72a8,8,0,0,1,11.32,11.32L59.31,120H216A8,8,0,0,1,224,128Z" fill="currentColor"/>"# };
+
+/// Forward.
+pub(super) static ARROW_RIGHT: Icon = Icon { name: "phosphor-arrow-right", view: 256.0, body: r#"<path d="M221.66,133.66l-72,72a8,8,0,0,1-11.32-11.32L196.69,136H40a8,8,0,0,1,0-16H196.69L138.34,61.66a8,8,0,0,1,11.32-11.32l72,72A8,8,0,0,1,221.66,133.66Z" fill="currentColor"/>"# };

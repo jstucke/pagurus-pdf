@@ -9,6 +9,7 @@ use std::sync::Arc;
 use pdfcore::{Bytes, Document, Link, TextPage};
 use rune::{FileDialogOptions, Pixels, Tx};
 
+use crate::history::History;
 use crate::layout::{Layout, LayoutKey};
 use crate::links::LinkGesture;
 use crate::navigation::Fit;
@@ -87,6 +88,8 @@ pub(crate) struct State {
     pub(crate) pan_from: Option<[f32; 2]>,
     /// A pointer gesture that started on a link (see `links`).
     pub(crate) link_gesture: Option<LinkGesture>,
+    /// Where Back and Forward go (see `history`).
+    pub(crate) history: History,
     pub(crate) title: Option<String>,
     /// Jobs last handed to the workers, to resubmit only when they change.
     pub(crate) submitted: Vec<(usize, bool, u32)>,
@@ -124,6 +127,7 @@ pub(crate) fn new_state(headless: bool) -> State {
         space_held: false,
         pan_from: None,
         link_gesture: None,
+        history: History::default(),
         title: None,
         submitted: Vec::new(),
         copy_pending: false,
@@ -160,6 +164,7 @@ impl State {
         self.doc = Some(Doc { id, name: name.clone(), bytes, pages, max_w, max_h });
         self.error = None;
         self.sel = None;
+        self.history = History::default();
         self.copy_pending = false;
         self.page = 0;
         self.submitted.clear();
