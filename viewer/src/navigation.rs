@@ -1,4 +1,4 @@
-//! Zoom (fit width, steps, about a point) and moving through the pages.
+//! Zoom (Fit width, Fit height, steps, about a point) and moving through the pages.
 
 use std::time::Duration;
 
@@ -10,17 +10,47 @@ use crate::state::State;
 
 pub(crate) const MIN_ZOOM: f32 = 0.1;
 pub(crate) const MAX_ZOOM: f32 = 8.0;
-/// Fit-width never zooms in past this.
+/// Fit width and Fit height never zoom in past this.
 pub(crate) const MAX_FIT: f32 = 2.0;
 /// Zoom per point of Ctrl+wheel: exp(120 * this) = 1.2 per Linux mouse notch.
 pub(crate) const WHEEL_ZOOM: f32 = 0.00152;
 
+/// An automatic zoom: one that follows the window as it's resized (see the glossary).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Fit {
+    /// The widest page fills the window's width.
+    Width,
+    /// The tallest page fills the window's height.
+    Height,
+    /// Every page fits both ways: the lower of Fit width and Fit height.
+    #[expect(dead_code, reason = "Single page applies it (view-modes ticket 02)")]
+    Page,
+}
+
 impl State {
     // -- Zoom -------------------------------------------------------------------------------------
 
-    pub(crate) fn fit_zoom(&mut self) {
-        let (Some(doc), true) = (&self.doc, self.viewport[0] > 0.0) else { return };
-        let z = ((self.viewport[0] - 2.0 * PAD) / doc.max_w).clamp(MIN_ZOOM, MAX_FIT);
+    /// Turn on the automatic zoom `fit` and apply it.
+    pub(crate) fn set_fit(&mut self, fit: Fit) {
+        self.fit = Some(fit);
+        self.refit();
+    }
+
+    /// Recompute the automatic zoom that's on, if any, for the viewport's size.
+    pub(crate) fn refit(&mut self) {
+        let (Some(fit), Some(doc)) = (self.fit, &self.doc) else { return };
+        let [vw, vh] = self.viewport;
+        if vw <= 0.0 || vh <= 0.0 {
+            return;
+        }
+        let width = (vw - 2.0 * PAD) / doc.max_w;
+        let height = (vh - 2.0 * PAD) / doc.max_h;
+        let z = match fit {
+            Fit::Width => width,
+            Fit::Height => height,
+            Fit::Page => width.min(height),
+        }
+        .clamp(MIN_ZOOM, MAX_FIT);
         if (z - self.zoom).abs() > 1e-3 {
             self.zoom = z;
             self.zoom_at = self.now;
@@ -38,7 +68,7 @@ impl State {
         let [sx, sy] = self.scroll.get();
         let anchor = self.hit(sx + at[0], sy + at[1]);
         self.zoom = zoom;
-        self.fit = false;
+        self.fit = None;
         self.zoom_at = self.now;
         if let (Some((page, p)), Some(lay)) = (anchor, self.layout()) {
             let r = lay.rects[page];

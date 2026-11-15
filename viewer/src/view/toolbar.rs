@@ -5,6 +5,7 @@ use rune::{El, Icon, el, icon, row, text};
 
 use super::icons::{CURSOR_TEXT, HAND};
 use crate::TOOLBAR_H;
+use crate::navigation::Fit;
 use crate::state::State;
 use crate::tool::Tool;
 
@@ -29,6 +30,16 @@ fn tool_button(s: &State, tool: Tool, icon_: &'static Icon, name: &'static str, 
         .checked(on)
         .child(icon(icon_, 18.0).color(t.text))
         .on_press(move |s: &mut State| s.tool = tool);
+    if on {
+        b = b.fill(t.control_off);
+    }
+    b
+}
+
+/// A text button that turns on the automatic zoom `fit`, drawn pressed while it's on.
+fn fit_button(s: &State, fit: Fit, label: &'static str, key: &str, t: &tok::Theme) -> El {
+    let on = s.fit == Some(fit);
+    let mut b = button(label, key, t).role("button").label_static(label).checked(on).on_press(move |s: &mut State| s.set_fit(fit));
     if on {
         b = b.fill(t.control_off);
     }
@@ -64,9 +75,7 @@ pub(super) fn toolbar(s: &State, t: &tok::Theme) -> El {
         .child(button("−", "zoomout", t).on_press_tx(|s: &mut State, tx| s.zoom_step(false, tx)))
         .child(text(format!("{:.0} %", s.zoom * 100.0)).key("zoom").font(type_::BODY).color(t.text_secondary).min_w(48.0).align(rune::Align::Center))
         .child(button("+", "zoomin", t).on_press_tx(|s: &mut State, tx| s.zoom_step(true, tx)))
-        .child(button("Fit width", "fit", t).on_press(|s: &mut State| {
-            s.fit = true;
-            s.fit_zoom();
-        }));
+        .child(fit_button(s, Fit::Width, "Fit width", "fitwidth", t))
+        .child(fit_button(s, Fit::Height, "Fit height", "fitheight", t));
     bar
 }

@@ -10,6 +10,7 @@ use pdfcore::{Bytes, Document, TextPage};
 use rune::{FileDialogOptions, Pixels, Tx};
 
 use crate::layout::{Layout, LayoutKey};
+use crate::navigation::Fit;
 use crate::selection::{DragMode, Selection};
 use crate::tool::Tool;
 use crate::worker::Workers;
@@ -39,6 +40,8 @@ pub(crate) struct Doc {
     pub(crate) pages: Vec<Page>,
     /// Widest page, in points.
     pub(crate) max_w: f32,
+    /// Tallest page, in points.
+    pub(crate) max_h: f32,
 }
 
 pub(crate) struct State {
@@ -47,8 +50,8 @@ pub(crate) struct State {
     pub(crate) next_id: u64,
     pub(crate) error: Option<String>,
     pub(crate) zoom: f32,
-    /// Zoom follows the window's width.
-    pub(crate) fit: bool,
+    /// The automatic zoom that's on; `None` for a zoom chosen by hand.
+    pub(crate) fit: Option<Fit>,
     /// Scroll offset, written by the viewport as it scrolls.
     pub(crate) scroll: Rc<Cell<[f32; 2]>>,
     pub(crate) viewport: [f32; 2],
@@ -86,7 +89,7 @@ pub(crate) fn new_state(headless: bool) -> State {
         next_id: 1,
         error: None,
         zoom: 1.0,
-        fit: true,
+        fit: Some(Fit::Width),
         scroll: Rc::new(Cell::new([0.0, 0.0])),
         // The window's opening size less the toolbar, until the first layout reports the real one.
         viewport: [WINDOW.0, WINDOW.1 - TOOLBAR_H],
@@ -132,15 +135,15 @@ impl State {
             w.set_document(id, bytes.clone());
         }
         let max_w = sizes.iter().map(|s| s[0]).fold(1.0, f32::max);
+        let max_h = sizes.iter().map(|s| s[1]).fold(1.0, f32::max);
         let pages = sizes.into_iter().map(|size| Page { size, pixels: Pixels::new(), text: None, text_failed: false }).collect();
-        self.doc = Some(Doc { id, name: name.clone(), bytes, pages, max_w });
+        self.doc = Some(Doc { id, name: name.clone(), bytes, pages, max_w, max_h });
         self.error = None;
         self.sel = None;
         self.copy_pending = false;
         self.page = 0;
         self.submitted.clear();
-        self.fit = true;
-        self.fit_zoom();
+        self.set_fit(Fit::Width);
         self.title = Some(format!("{name} – PDF Viewer"));
         if let Some(tx) = tx {
             tx.scroll_to_instant("viewport", 0.0, 0.0);

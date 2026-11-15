@@ -69,9 +69,7 @@ pub(super) fn document(s: &State, doc: &Doc) -> El {
         .scroll_xy()
         .on_layout(|s: &mut State, r| {
             s.viewport = [r[2], r[3]];
-            if s.fit {
-                s.fit_zoom();
-            }
+            s.refit();
         })
         .on_scroll_offset(move |p: ScrollPos| scroll.set(p.offset))
         .on_wheel(|s: &mut State, e: WheelEvent, tx| s.wheel_zoom(e, tx));

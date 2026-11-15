@@ -25,6 +25,7 @@ use std::time::Duration;
 
 use rune::{AppSpec, Key, KeyEvent, Tx, Waker};
 
+use navigation::Fit;
 use schedule::SETTLE;
 use state::{State, new_state};
 use tool::Tool;
@@ -108,8 +109,7 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     } else if e.is_command('-') {
         s.zoom_step(false, tx);
     } else if e.is_command('0') {
-        s.fit = true;
-        s.fit_zoom();
+        s.set_fit(Fit::Width);
     } else if let Some(tool) = Tool::for_key(e) {
         s.tool = tool;
     } else if s.space_down(e) {
