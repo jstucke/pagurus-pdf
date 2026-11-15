@@ -1315,6 +1315,139 @@ fn in_single_page_the_arrows_the_page_buttons_and_home_end_turn_the_page_landing
     }
 }
 
+/// Single page at 200 %, wider and taller than the view, with the Hand tool on and the view
+/// scrolled 100 points right and 300 down into the first page.
+fn single_page_zoomed_in() -> Runtime<State> {
+    let mut rt = app();
+    click_on(&mut rt, "singlepage");
+    for _ in 0..5 {
+        command(&mut rt, '=');
+    }
+    settle(&mut rt);
+    assert_eq!(rt.state.zoom, 2.0);
+    type_key(&mut rt, "h", Mods::default());
+    let v = rect(&rt, "viewport");
+    let mid = (v[0] + v[2] / 2.0, v[1] + v[3] / 2.0);
+    drag(&mut rt, mid, &[(mid.0 + 5000.0, mid.1 + 5000.0)]);
+    drag(&mut rt, mid, &[(mid.0 - 100.0, mid.1 - 300.0)]);
+    assert_eq!(rt.state.scroll.get(), [100.0, 300.0]);
+    rt
+}
+
+/// Asserts that the reader sees only page `page`, drawn with its top `top` points below the
+/// viewport's top, and the view scrolled `x` points right.
+#[track_caller]
+fn assert_shows(rt: &Runtime<State>, page: usize, top: f32, x: f32, what: &str) {
+    assert_eq!(drawn_pages(rt), [page], "{what}");
+    assert_eq!(shown_text(rt, "pageno"), format!("{} / 3", page + 1), "{what}");
+    let (d, v) = (drawn(rt, page), rect(rt, "viewport"));
+    assert!((d[1] - (v[1] + top)).abs() < 0.5, "{what}: page top at {top} below the view's: {d:?} in {v:?}");
+    assert_eq!(rt.state.scroll.get()[0], x, "{what} keeps the horizontal offset");
+}
+
+/// How far below the viewport's top page `page`'s top is drawn when the view is at its bottom.
+fn top_at_bottom(rt: &Runtime<State>, page: usize) -> f32 {
+    let (d, v) = (drawn(rt, page), rect(rt, "viewport"));
+    v[3] - PAD - d[3]
+}
+
+#[test]
+fn in_single_page_page_down_and_page_up_turn_the_page_landing_at_its_top_even_zoomed_in() {
+    let mut rt = single_page_zoomed_in();
+    for (k, page) in [(Key::PageDown, 1), (Key::PageDown, 2), (Key::PageUp, 1), (Key::PageUp, 0)] {
+        let what = format!("{k:?} to page {}", page + 1);
+        key(&mut rt, k);
+        rt.frame(1.0 / 60.0);
+        assert_shows(&rt, page, PAD, 100.0, &what);
+    }
+    // A page that fits the window turns the same way.
+    click_on(&mut rt, "singlepage");
+    settle(&mut rt);
+    key(&mut rt, Key::PageDown);
+    rt.frame(1.0 / 60.0);
+    assert_eq!((drawn_pages(&rt), shown_text(&rt, "pageno")), (vec![1], "2 / 3".into()));
+}
+
+fn press(rt: &mut Runtime<State>, k: Key, times: usize) {
+    for _ in 0..times {
+        key(rt, k.clone());
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+#[test]
+fn in_single_page_down_and_up_scroll_60_points_within_the_page_and_turn_it_at_its_edges() {
+    let mut rt = single_page_zoomed_in();
+    press(&mut rt, Key::Down, 1);
+    assert_shows(&rt, 0, PAD - 360.0, 100.0, "Down scrolls");
+    press(&mut rt, Key::Up, 6);
+    assert_shows(&rt, 0, PAD, 100.0, "Up scrolls to the top");
+    press(&mut rt, Key::Up, 1);
+    assert_shows(&rt, 0, PAD, 100.0, "Up at the top of the first page");
+
+    // (1584 + 2 * 20 - 776) / 60: 14 presses and a short one to the bottom.
+    press(&mut rt, Key::Down, 14);
+    assert_shows(&rt, 0, PAD - 840.0, 100.0, "Down scrolls to near the bottom");
+    press(&mut rt, Key::Down, 1);
+    let bottom = top_at_bottom(&rt, 0);
+    assert_shows(&rt, 0, bottom, 100.0, "Down stops at the bottom");
+    press(&mut rt, Key::Down, 1);
+    assert_shows(&rt, 1, PAD, 100.0, "Down at the bottom turns to the next page's top");
+    press(&mut rt, Key::Up, 1);
+    assert_shows(&rt, 0, bottom, 100.0, "Up at the top turns to the previous page's bottom");
+
+    key(&mut rt, Key::End);
+    press(&mut rt, Key::Down, 20);
+    let bottom = top_at_bottom(&rt, 2);
+    assert_shows(&rt, 2, bottom, 100.0, "Down at the bottom of the last page");
+}
+
+#[test]
+fn in_single_page_each_key_press_acts_on_its_own() {
+    let mut rt = single_page_zoomed_in();
+    for _ in 0..3 {
+        key(&mut rt, Key::Down);
+    }
+    rt.frame(1.0 / 60.0);
+    assert_shows(&rt, 0, PAD - 480.0, 100.0, "three Downs in one frame");
+
+    // Pages that fit the window: each press is a turn, without waiting for the last one.
+    click_on(&mut rt, "singlepage");
+    settle(&mut rt);
+    for k in [Key::Down, Key::Down, Key::Up] {
+        key(&mut rt, k);
+    }
+    rt.frame(1.0 / 60.0);
+    assert_eq!((drawn_pages(&rt), shown_text(&rt, "pageno")), (vec![1], "2 / 3".into()));
+}
+
+#[test]
+fn in_continuous_page_down_page_up_down_and_up_scroll_as_before() {
+    let mut rt = app();
+    let v = rect(&rt, "viewport");
+    for (k, y) in [(Key::PageDown, 0.9 * v[3]), (Key::Down, 0.9 * v[3] + 60.0), (Key::Up, 0.9 * v[3]), (Key::PageUp, 0.0)] {
+        let what = format!("{k:?}");
+        key(&mut rt, k);
+        settle(&mut rt);
+        assert!((rt.state.scroll.get()[1] - y).abs() < 0.5, "{what} scrolls to {y}: {:?}", rt.state.scroll.get());
+    }
+}
+
+#[test]
+fn in_single_page_page_up_and_page_down_do_nothing_past_the_first_and_last_page() {
+    let mut rt = single_page_zoomed_in();
+    key(&mut rt, Key::PageUp);
+    rt.frame(1.0 / 60.0);
+    assert_shows(&rt, 0, PAD - 300.0, 100.0, "PageUp on the first page");
+    key(&mut rt, Key::End);
+    key(&mut rt, Key::Down);
+    settle(&mut rt);
+    let top = drawn(&rt, 2)[1] - rect(&rt, "viewport")[1];
+    key(&mut rt, Key::PageDown);
+    rt.frame(1.0 / 60.0);
+    assert_shows(&rt, 2, top, 100.0, "PageDown on the last page");
+}
+
 #[test]
 fn switching_view_mode_keeps_the_selection() {
     let mut rt = app();

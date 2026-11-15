@@ -26,11 +26,12 @@ use std::time::Duration;
 
 use rune::{AppSpec, Key, KeyEvent, Tx, Waker};
 
-use navigation::Fit;
+use navigation::{Fit, Landing};
 use schedule::SETTLE;
 use state::{State, new_state};
 use tool::Tool;
 use view::view;
+use view_mode::ViewMode;
 use worker::Workers;
 
 /// The window's size when it opens, in points.
@@ -116,10 +117,15 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     } else if s.space_down(e) {
         // Held until its release reaches the root's key-up handler.
     } else {
+        let single = s.view_mode == ViewMode::SinglePage;
         match e.key {
             Key::Escape if s.sel.is_some() => s.sel = None,
             Key::Home => s.go_to_page(0, tx),
             Key::End => s.go_to_page(usize::MAX, tx),
+            Key::PageDown if single => s.turn_to_neighbour(true, Landing::Top, tx),
+            Key::PageUp if single => s.turn_to_neighbour(false, Landing::Top, tx),
+            Key::Down if single => s.scroll_or_turn(60.0, tx),
+            Key::Up if single => s.scroll_or_turn(-60.0, tx),
             Key::PageDown => s.scroll_by(s.viewport[1] * 0.9, tx),
             Key::PageUp => s.scroll_by(-s.viewport[1] * 0.9, tx),
             Key::Down => s.scroll_by(60.0, tx),

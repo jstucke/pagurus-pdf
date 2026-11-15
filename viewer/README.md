@@ -17,8 +17,9 @@ cargo run --release -p pdf-viewer               # then Open… or drop a file on
   resolution, only around the visible pages (images far away are released).
 - **View modes**: the toolbar's Continuous and Single page icon buttons (after the tool buttons;
   the current one drawn pressed). Single page shows one page, centred, and applies Fit page (the
-  whole page fits; choosing Single page again gets back to it); ←/→, ‹ › and Home/End turn the
-  page. Leaving it turns Fit page into Fit width and keeps any other zoom. Switching keeps the
+  whole page fits; choosing Single page again gets back to it); ←/→, ‹ ›, PageUp/PageDown and
+  Home/End turn the page, ↑/↓ scroll within it and turn it at its edge (↑ lands at the previous
+  page's bottom). Leaving it turns Fit page into Fit width and keeps any other zoom. Switching keeps the
   page, the spot at the top of the window and the selection.
 - **Zoom**: Ctrl+wheel or trackpad pinch (about the pointer), Ctrl+= / Ctrl+-, toolbar − / +,
   "Fit width" / Ctrl+0 and "Fit height" (both follow the window; drawn pressed while on). Pages
