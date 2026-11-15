@@ -42,6 +42,26 @@ pub(crate) enum Landing {
     Bottom,
 }
 
+/// Which way through the document a page turn, or a scroll toward one, goes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Direction {
+    /// Toward the end: down, the next page.
+    Forward,
+    /// Toward the start: up, the previous page.
+    Back,
+}
+
+impl Direction {
+    /// Where a page turn by scrolling past the page's edge lands: going forward at the next
+    /// page's top, going back at the previous page's bottom.
+    pub(crate) fn scroll_landing(self) -> Landing {
+        match self {
+            Direction::Forward => Landing::Top,
+            Direction::Back => Landing::Bottom,
+        }
+    }
+}
+
 /// Single page: wheel travel past the shown page's edge, toward a page turn.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct WheelBuild {
@@ -127,19 +147,20 @@ impl State {
     /// Single page: a mouse wheel notch past the shown page's edge turns the page; precise
     /// (touchpad) travel there builds up and turns it once it reaches a notch.
     fn wheel_turn(&mut self, e: WheelEvent, tx: &mut Tx) -> bool {
-        let (Some(n), Some(lay)) = (self.doc.as_ref().map(|d| d.pages.len()), self.layout()) else { return false };
+        if self.page_count() == 0 {
+            return false;
+        }
         if self.now - self.wheel_turned_at < TURN_PAUSE {
             return true;
         }
-        let forward = e.dy < 0.0;
-        let max = [0, 1].map(|i| (lay.size[i] - self.viewport[i]).max(0.0));
+        let direction = if e.dy < 0.0 { Direction::Forward } else { Direction::Back };
+        let max = self.max_scroll();
         let [sx, sy] = self.scroll.get();
         // Scroll within the page as Rune would (1:1, at once), sideways too. Not left to Rune:
         // once this handler has taken a wheel gesture's delta, Rune drops the ones it declines.
         let x = (sx - e.dx).clamp(0.0, max[0]);
         // Only a mostly vertical wheel turns the page.
-        let at_edge = e.dy.abs() > e.dx.abs() && if forward { sy >= max[1] - 0.5 } else { sy <= 0.5 };
-        if !at_edge {
+        if e.dy.abs() <= e.dx.abs() || !self.at_page_edge(direction) {
             self.wheel_build = None;
             self.jump_to(x, (sy - e.dy).clamp(0.0, max[1]), tx);
             return true;
@@ -149,8 +170,8 @@ impl State {
         if x != sx {
             self.jump_to(x, sy, tx);
         }
-        // Coasting (macOS momentum) never builds up, nor does travel past the first or last page.
-        if e.momentum || (forward && self.page + 1 >= n) || (!forward && self.page == 0) {
+        // Coasting (macOS momentum) never builds up.
+        if e.momentum {
             return true;
         }
         let travel = match self.wheel_build {
@@ -160,11 +181,8 @@ impl State {
         self.wheel_build = Some(WheelBuild { travel, page: self.page, scroll: self.scroll.get() });
         if !e.precise || travel.abs() >= NOTCH {
             self.wheel_build = None;
-            self.wheel_turned_at = self.now;
-            if forward {
-                self.turn_page(self.page + 1, Landing::Top, tx);
-            } else {
-                self.turn_page(self.page - 1, Landing::Bottom, tx);
+            if self.turn_to_neighbour(direction, direction.scroll_landing(), tx) {
+                self.wheel_turned_at = self.now;
             }
         }
         true
@@ -207,10 +225,12 @@ impl State {
     /// bottom and keeping the horizontal offset where the new page's scroll range allows.
     /// Instant, like [`State::go_to_page`].
     pub(crate) fn turn_page(&mut self, page: usize, landing: Landing, tx: &mut Tx) {
-        let Some(n) = self.doc.as_ref().map(|d| d.pages.len()) else { return };
+        let n = self.page_count();
+        if n == 0 {
+            return;
+        }
         self.page = page.min(n - 1);
-        let Some(lay) = self.layout() else { return };
-        let max = [0, 1].map(|i| (lay.size[i] - self.viewport[i]).max(0.0));
+        let max = self.max_scroll();
         let y = match landing {
             Landing::Top => 0.0,
             Landing::Bottom => max[1],
@@ -218,13 +238,27 @@ impl State {
         self.jump_to(self.scroll.get()[0].min(max[0]), y, tx);
     }
 
-    /// Page turn to the next (`forward`) or previous page, landing as `landing` says. Nothing
-    /// happens past the first or last page.
-    pub(crate) fn turn_to_neighbour(&mut self, forward: bool, landing: Landing, tx: &mut Tx) {
-        let Some(n) = self.doc.as_ref().map(|d| d.pages.len()) else { return };
-        let page = if forward { self.page + 1 } else { self.page.wrapping_sub(1) };
-        if page < n {
+    /// Page turn to the next or previous page (`direction`), landing as `landing` says.
+    /// Nothing happens past the first or last page (false).
+    pub(crate) fn turn_to_neighbour(&mut self, direction: Direction, landing: Landing, tx: &mut Tx) -> bool {
+        let page = match direction {
+            Direction::Forward => self.page + 1,
+            Direction::Back => self.page.wrapping_sub(1),
+        };
+        let turns = page < self.page_count();
+        if turns {
             self.turn_page(page, landing, tx);
+        }
+        turns
+    }
+
+    /// Single page: the view is at the shown page's edge in `direction` (its bottom going
+    /// forward, its top going back), where scrolling on turns the page.
+    pub(crate) fn at_page_edge(&self, direction: Direction) -> bool {
+        let sy = self.scroll.get()[1];
+        match direction {
+            Direction::Forward => sy >= self.max_scroll()[1] - 0.5,
+            Direction::Back => sy <= 0.5,
         }
     }
 
@@ -233,15 +267,12 @@ impl State {
     /// previous page's bottom). Instant, so each press acts on its own from where the last one
     /// left the view: no build-up, and no pause while a glide reaches the edge.
     pub(crate) fn scroll_or_turn(&mut self, dy: f32, tx: &mut Tx) {
-        let Some(lay) = self.layout() else { return };
-        let max = (lay.size[1] - self.viewport[1]).max(0.0);
-        let [sx, sy] = self.scroll.get();
-        let edge = if dy > 0.0 { max } else { 0.0 };
-        if (sy - edge).abs() < 0.5 {
-            let landing = if dy > 0.0 { Landing::Top } else { Landing::Bottom };
-            self.turn_to_neighbour(dy > 0.0, landing, tx);
+        let direction = if dy > 0.0 { Direction::Forward } else { Direction::Back };
+        if self.at_page_edge(direction) {
+            self.turn_to_neighbour(direction, direction.scroll_landing(), tx);
         } else {
-            self.jump_to(sx, (sy + dy).clamp(0.0, max), tx);
+            let [sx, sy] = self.scroll.get();
+            self.jump_to(sx, (sy + dy).clamp(0.0, self.max_scroll()[1]), tx);
         }
     }
 

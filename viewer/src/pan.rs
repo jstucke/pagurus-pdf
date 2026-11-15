@@ -33,12 +33,12 @@ impl State {
     /// Moves the view by the pointer's travel since the press, clamped to the document's edges.
     /// Never touches the selection.
     fn pan(&mut self, d: &Drag, tx: &mut Tx) {
-        let (Some([sx, sy]), Some(lay)) = (self.pan_from, self.layout()) else { return };
+        let Some([sx, sy]) = self.pan_from else { return };
         if d.phase == Phase::Up {
             self.pan_from = None;
             return;
         }
-        let max = [(lay.size[0] - self.viewport[0]).max(0.0), (lay.size[1] - self.viewport[1]).max(0.0)];
+        let max = self.max_scroll();
         let (x, y) = ((sx - d.dx).clamp(0.0, max[0]), (sy - d.dy).clamp(0.0, max[1]));
         self.jump_to(x, y, tx);
     }

@@ -43,7 +43,7 @@ impl State {
 
         let Some(lay) = self.layout() else { return };
         let r = lay.rects[page];
-        let max = [0, 1].map(|i| (lay.size[i] - self.viewport[i]).max(0.0));
+        let max = self.max_scroll();
         let [x, y] = [0, 1].map(|i| (r[i] + at[i] * self.zoom).clamp(0.0, max[i]));
         self.jump_to(x, y, tx);
     }

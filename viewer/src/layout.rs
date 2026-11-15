@@ -79,6 +79,12 @@ impl State {
         }
     }
 
+    /// The furthest the viewport scrolls, right and down: [0, 0] without a document.
+    pub(crate) fn max_scroll(&self) -> [f32; 2] {
+        let Some(lay) = self.layout() else { return [0.0, 0.0] };
+        [0, 1].map(|i| (lay.size[i] - self.viewport[i]).max(0.0))
+    }
+
     /// The shown page nearest to doc point (x, y), and that point in the page's own points.
     pub(crate) fn hit(&self, x: f32, y: f32) -> Option<(usize, Point)> {
         let lay = self.layout()?;

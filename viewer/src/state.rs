@@ -163,6 +163,11 @@ impl State {
         }
     }
 
+    /// How many pages the open document has (0 without one).
+    pub(crate) fn page_count(&self) -> usize {
+        self.doc.as_ref().map_or(0, |d| d.pages.len())
+    }
+
     /// Page `page`'s text layer, if a document is open and the text is extracted.
     pub(crate) fn page_text(&self, page: usize) -> Option<&Arc<TextPage>> {
         self.doc.as_ref()?.pages[page].text.as_ref()

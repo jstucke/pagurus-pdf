@@ -26,7 +26,7 @@ use std::time::Duration;
 
 use rune::{AppSpec, Key, KeyEvent, Tx, Waker};
 
-use navigation::{Fit, Landing};
+use navigation::{Direction, Fit, Landing};
 use schedule::SETTLE;
 use state::{State, new_state};
 use tool::Tool;
@@ -124,8 +124,12 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
             Key::Escape if s.sel.is_some() => s.sel = None,
             Key::Home => s.go_to_page(0, tx),
             Key::End => s.go_to_page(usize::MAX, tx),
-            Key::PageDown if single => s.turn_to_neighbour(true, Landing::Top, tx),
-            Key::PageUp if single => s.turn_to_neighbour(false, Landing::Top, tx),
+            Key::PageDown if single => {
+                s.turn_to_neighbour(Direction::Forward, Landing::Top, tx);
+            }
+            Key::PageUp if single => {
+                s.turn_to_neighbour(Direction::Back, Landing::Top, tx);
+            }
             Key::Down if single => s.scroll_or_turn(60.0, tx),
             Key::Up if single => s.scroll_or_turn(-60.0, tx),
             Key::PageDown => s.scroll_by(s.viewport[1] * 0.9, tx),
