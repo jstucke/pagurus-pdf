@@ -1,0 +1,40 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R /PageMode /UseOutlines >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F2 5 0 R >> >> /Contents 4 0 R >>
+endobj
+4 0 obj
+<< /Length 62 >>
+stream
+BT /F2 20 Tf 1 0 0 1 72 712 Tm (Opens with its outline) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+6 0 obj
+<< /Type /Outlines /First 7 0 R /Last 7 0 R /Count 1 >>
+endobj
+7 0 obj
+<< /Title (Opens with its outline) /Parent 6 0 R /Dest [3 0 R /Fit] >>
+endobj
+xref
+0 8
+0000000000 65535 f 
+0000000009 00000 n 
+0000000097 00000 n 
+0000000154 00000 n 
+0000000280 00000 n 
+0000000391 00000 n 
+0000000493 00000 n 
+0000000564 00000 n 
+trailer
+<< /Size 8 /Root 1 0 R >>
+startxref
+650
+%%EOF

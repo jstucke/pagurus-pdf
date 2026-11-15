@@ -18,3 +18,6 @@ pub(super) static ARROW_LEFT: Icon = Icon { name: "phosphor-arrow-left", view: 2
 
 /// Forward.
 pub(super) static ARROW_RIGHT: Icon = Icon { name: "phosphor-arrow-right", view: 256.0, body: r#"<path d="M221.66,133.66l-72,72a8,8,0,0,1-11.32-11.32L196.69,136H40a8,8,0,0,1,0-16H196.69L138.34,61.66a8,8,0,0,1,11.32-11.32l72,72A8,8,0,0,1,221.66,133.66Z" fill="currentColor"/>"# };
+
+/// The sidebar.
+pub(super) static SIDEBAR: Icon = Icon { name: "phosphor-sidebar-simple", view: 256.0, body: r#"<path d="M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM40,56H80V200H40ZM216,200H96V56H216V200Z" fill="currentColor"/>"# };

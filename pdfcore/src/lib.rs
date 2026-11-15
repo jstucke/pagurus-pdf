@@ -6,7 +6,9 @@
 //! - [`Document::render`] rasterises a page to RGBA,
 //! - [`Document::text`] builds a page's text layer for selection ([`text::TextPage`]),
 //! - [`Document::links`] reads a page's links and where they lead ([`links::Link`]): places in
-//!   the document, or web addresses.
+//!   the document, or web addresses,
+//! - [`Document::outline`] reads the outline ([`outline::OutlineEntry`]), and
+//!   [`Document::opens_with_outline`] whether the document asks to show it.
 //!
 //! A `Document` isn't meant to be shared between threads: each render thread opens its own from
 //! the same shared bytes (parsing takes about a millisecond), and keeps a [`Renderer`] for it.
@@ -15,6 +17,7 @@
 //! nothing else of hayro is part of this interface.
 
 pub mod links;
+pub mod outline;
 mod text_string;
 pub mod text;
 
@@ -24,13 +27,14 @@ use std::fmt;
 use std::sync::Arc;
 
 use hayro::hayro_interpret::InterpreterSettings;
-use hayro::hayro_syntax::object::ObjectIdentifier;
+use hayro::hayro_syntax::object::{Name, ObjectIdentifier};
 use hayro::hayro_syntax::{LoadPdfError, Pdf};
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
 
 pub use hayro::kurbo::{Point, Rect};
 pub use links::{Action, Destination, Link, Quad, WebAddress};
+pub use outline::OutlineEntry;
 pub use text::TextPage;
 
 /// A whole PDF file in memory, shared between the UI and render threads.
@@ -120,12 +124,28 @@ impl Document {
 
     /// The links of page `index` that lead somewhere, in the page's own points.
     pub fn links(&self, index: usize) -> Vec<Link> {
+        self.resolver().links(index)
+    }
+
+    /// The outline's top-level entries, in order (empty if the document has none).
+    pub fn outline(&self) -> Vec<OutlineEntry> {
+        outline::read(&self.resolver())
+    }
+
+    /// Does the document ask to open with its outline shown (`/PageMode /UseOutlines`)?
+    pub fn opens_with_outline(&self) -> bool {
+        let catalog = self.resolver().catalog;
+        catalog.and_then(|c| c.get::<Name<'_>>(b"PageMode")).is_some_and(|m| m.as_ref() == b"UseOutlines")
+    }
+
+    /// What turns destinations into places in this document.
+    fn resolver(&self) -> links::Resolver<'_> {
         let pages = self.pdf.pages();
         let page_index = self.page_index.get_or_init(|| {
             pages.iter().enumerate().filter_map(|(i, p)| Some((p.raw().obj_id()?, i))).collect()
         });
         let xref = self.pdf.xref();
-        links::Resolver { pages, index_of: page_index, catalog: xref.get(xref.root_id()) }.links(index)
+        links::Resolver { pages, index_of: page_index, catalog: xref.get(xref.root_id()) }
     }
 }
 

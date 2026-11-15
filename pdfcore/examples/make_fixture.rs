@@ -11,7 +11,11 @@
 //! - page 2: a second page of text (selection across pages), with a crop box that doesn't
 //!   start at the media box's origin;
 //! - page 3: a landscape page that ends the document with a known line (select all): a portrait
-//!   page turned by `/Rotate 90`, its text drawn sideways, and a link back to page 1.
+//!   page turned by `/Rotate 90`, its text drawn sideways, and a link back to page 1;
+//! - an outline of two levels (see [`OUTLINE`]).
+//!
+//! It also writes `fixtures/viewer-test-outline-open.pdf`, a one-page document with a one-entry
+//! outline that asks to open with its outline shown (`/PageMode /UseOutlines`).
 //!
 //! Pages 2 and 3 show exactly as if they were plain 612 x 792 and 792 x 612 pages: the lines and
 //! links below are given as they show (PDF points, origin bottom-left), and [`Placement`]
@@ -172,6 +176,82 @@ const WEB_LINK: &str = "/A << /S /URI /URI (https://example.com/pagurus-pdf/view
 /// 2, as a dictionary with the destination as `/D`.
 const NAMES: [(&str, &str); 2] = [("conclusions", "[{p3} /XYZ 56 72 0]"), ("second", "<< /D [{p2} /Fit] >>")];
 
+/// An outline entry: its title, its destination (`{p1}`... as in [`LINKS`]; None for a heading
+/// that leads nowhere), whether its entries show when the document opens, and its entries.
+struct Entry {
+    title: &'static str,
+    dest: Option<&'static str>,
+    open: bool,
+    children: &'static [Entry],
+}
+
+const fn entry(title: &'static str, dest: Option<&'static str>, open: bool, children: &'static [Entry]) -> Entry {
+    Entry { title, dest, open, children }
+}
+
+/// The outline: the title (page 1's top) with the introduction's heading under it (16 points
+/// above its baseline), page 2's heading, which starts closed, with a place lower on that page
+/// under it (the crop box starts 50 points up: 92 and 112 points from its top), and a heading
+/// that leads nowhere, with the conclusions (by name) under it.
+const OUTLINE: &[Entry] = &[
+    entry("Viewer Test Document", Some("[{p1} /Fit]"), true, &[entry("1 Introduction", Some("[{p1} /XYZ 72 616 0]"), false, &[])]),
+    entry("2 Second Page", Some("[{p2} /FitH 750]"), false, &[entry("Copying across pages keeps the order the pages come in", Some("[{p2} /FitH 730]"), false, &[])]),
+    entry("Appendix", None, true, &[entry("3 Conclusions", Some("(conclusions)"), false, &[])]),
+];
+
+/// How many of `entries` show: each, and the ones under the open ones that show.
+fn shown(entries: &[Entry]) -> usize {
+    entries.iter().map(|e| 1 + if e.open { shown(e.children) } else { 0 }).sum()
+}
+
+fn count(entries: &[Entry]) -> usize {
+    entries.iter().map(|e| 1 + count(e.children)).sum()
+}
+
+/// The outline items for `entries`, under `parent`, as objects numbered from `ids` up (siblings
+/// first, then each one's entries), pushed onto `objects` in that order. `dest` writes a
+/// destination. Returns the first and last of `entries`.
+fn outline_items(entries: &[Entry], parent: usize, ids: &mut usize, objects: &mut Vec<String>, dest: &dyn Fn(&str) -> String) -> (usize, usize) {
+    let first = *ids;
+    *ids += entries.len();
+    let mut items = Vec::new();
+    for (k, e) in entries.iter().enumerate() {
+        let id = first + k;
+        let mut item = format!("<< /Title ({}) /Parent {parent} 0 R", e.title);
+        if k > 0 {
+            write!(item, " /Prev {} 0 R", id - 1).unwrap();
+        }
+        if k + 1 < entries.len() {
+            write!(item, " /Next {} 0 R", id + 1).unwrap();
+        }
+        if let Some(d) = e.dest {
+            write!(item, " /Dest {}", dest(d)).unwrap();
+        }
+        let mut below = Vec::new();
+        if !e.children.is_empty() {
+            let (f, l) = outline_items(e.children, id, ids, &mut below, dest);
+            // The count's sign says whether it starts open.
+            let n = shown(e.children) as i64;
+            write!(item, " /First {f} 0 R /Last {l} 0 R /Count {}", if e.open { n } else { -n }).unwrap();
+        }
+        item.push_str(" >>");
+        items.push((item, below));
+    }
+    let (mine, below): (Vec<String>, Vec<Vec<String>>) = items.into_iter().unzip();
+    objects.extend(mine);
+    objects.extend(below.into_iter().flatten());
+    (first, first + entries.len() - 1)
+}
+
+/// An outline root at object `root` and its items after it, with the outline's top-level count.
+fn outline_objects(entries: &[Entry], root: usize, dest: &dyn Fn(&str) -> String) -> Vec<String> {
+    let mut items = Vec::new();
+    let (first, last) = outline_items(entries, root, &mut (root + 1), &mut items, dest);
+    let mut objects = vec![format!("<< /Type /Outlines /First {first} 0 R /Last {last} 0 R /Count {} >>", shown(entries))];
+    objects.extend(items);
+    objects
+}
+
 /// A content stream drawing `lines` after `graphics`, on a page placed as `placement` that shows
 /// `h` points tall.
 fn content(lines: &[Line], graphics: &str, placement: Placement, h: f32) -> String {
@@ -191,13 +271,14 @@ fn main() {
         streams.iter().zip(PAGES).map(|((lines, graphics), (size, placement))| content(lines, graphics, placement, size[1])).collect();
 
     // Objects: 1 catalog, 2 page tree, 3-5 fonts, then a page and its content per page, the
-    // link annotations, and the name tree's root and leaves.
+    // link annotations, the name tree's root and leaves, and the outline's root and items.
     let mut objects: Vec<String> = Vec::new();
     let kids: Vec<String> = (0..pages.len()).map(|i| format!("{} 0 R", 6 + 2 * i)).collect();
     let first_link = 6 + 2 * pages.len();
     let names = first_link + LINKS.len();
     let pages_ref = |s: &str| s.replace("{p1}", &kids[0]).replace("{p2}", &kids[1]).replace("{p3}", &kids[2]);
-    objects.push(format!("<< /Type /Catalog /Pages 2 0 R /Names << /Dests {names} 0 R >> >>"));
+    let outline = names + 1 + NAMES.len();
+    objects.push(format!("<< /Type /Catalog /Pages 2 0 R /Names << /Dests {names} 0 R >> /Outlines {outline} 0 R >>"));
     objects.push(format!("<< /Type /Pages /Kids [{}] /Count {} >>", kids.join(" "), pages.len()));
     for base in ["Helvetica", "Helvetica-Bold", "Times-Roman"] {
         objects.push(format!("<< /Type /Font /Subtype /Type1 /BaseFont /{base} /Encoding /WinAnsiEncoding >>"));
@@ -236,7 +317,30 @@ fn main() {
     for (name, dest) in NAMES {
         objects.push(format!("<< /Limits [({name}) ({name})] /Names [({name}) {}] >>", pages_ref(dest)));
     }
+    assert_eq!(objects.len() + 1, outline);
+    objects.extend(outline_objects(OUTLINE, outline, &pages_ref));
+    assert_eq!(objects.len(), outline + count(OUTLINE));
+    write_pdf(&objects, "viewer-test.pdf");
 
+    write_pdf(&outline_open(), "viewer-test-outline-open.pdf");
+}
+
+/// A one-page document whose one-entry outline it asks to show when it opens.
+fn outline_open() -> Vec<String> {
+    let stream = content(&[(TITLE, 20.0, 72.0, 712.0, "Opens with its outline")], "", Placement::Upright, 792.0);
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R /PageMode /UseOutlines >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F2 5 0 R >> >> /Contents 4 0 R >>".to_string(),
+        format!("<< /Length {} >>\nstream\n{stream}endstream", stream.len()),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>".to_string(),
+    ];
+    objects.extend(outline_objects(&[entry("Opens with its outline", Some("[3 0 R /Fit]"), false, &[])], 6, &|d: &str| d.to_string()));
+    objects
+}
+
+/// Writes `objects` (object 1 the catalog) as `fixtures/{name}`.
+fn write_pdf(objects: &[String], name: &str) {
     let mut pdf = String::from("%PDF-1.7\n");
     let mut offsets = Vec::new();
     for (i, body) in objects.iter().enumerate() {
@@ -250,7 +354,7 @@ fn main() {
     }
     write!(pdf, "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).unwrap();
 
-    let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/viewer-test.pdf");
+    let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures").join(name);
     std::fs::create_dir_all(out.parent().unwrap()).unwrap();
     std::fs::write(&out, pdf).unwrap();
     println!("wrote {}", out.display());

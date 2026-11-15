@@ -150,9 +150,9 @@ impl<'a> Resolver<'a> {
             .collect()
     }
 
-    /// What link annotation `annot` does: its `/Dest`, or its `/A` GoTo or URI action. None if
-    /// it leads nowhere the viewer follows.
-    fn action(&self, annot: &Dict<'a>) -> Option<Action> {
+    /// What link annotation or outline item `annot` does: its `/Dest`, or its `/A` GoTo or URI
+    /// action. None if it leads nowhere the viewer follows.
+    pub(crate) fn action(&self, annot: &Dict<'a>) -> Option<Action> {
         let dest = match annot.get::<Object<'a>>(b"Dest") {
             Some(dest) => dest,
             None => {
@@ -309,7 +309,7 @@ fn max(a: Option<f64>, b: Option<f64>) -> Option<f64> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::Document;
 
@@ -378,7 +378,7 @@ mod tests {
     /// `catalog` adds entries to the catalog, and `objects` are objects 7, 8, ... Page 1 has one
     /// link annotation per entry of `links`, each `/Rect [72 700 200 715]` (unless it gives its
     /// own) plus that entry's text. In all three, `{p2}` stands for the second page's reference.
-    fn pdf_with(catalog: &str, objects: &[&str], links: &[impl AsRef<str>], rotate: u32) -> Document {
+    pub(crate) fn pdf_with(catalog: &str, objects: &[&str], links: &[impl AsRef<str>], rotate: u32) -> Document {
         let first = 7 + objects.len();
         let annots: Vec<String> = (0..links.len()).map(|k| format!("{} 0 R", first + k)).collect();
         let mut all = vec![
@@ -649,7 +649,7 @@ mod tests {
     }
 
     /// `s` as a PDF hex string in UTF-16BE with its byte order mark.
-    fn utf16(s: &str) -> String {
+    pub(crate) fn utf16(s: &str) -> String {
         let units: String = s.encode_utf16().map(|u| format!("{u:04X}")).collect();
         format!("<FEFF{units}>")
     }

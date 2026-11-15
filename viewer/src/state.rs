@@ -7,6 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use pdfcore::{Bytes, Document, Link, TextPage, WebAddress};
+use rune_kit::TreeModel;
 use rune::{FileDialogOptions, Pixels, Tx};
 
 use crate::failure_toast::FailureToast;
@@ -15,6 +16,7 @@ use crate::layout::{Layout, LayoutKey};
 use crate::links::LinkGesture;
 use crate::navigation::Fit;
 use crate::opener::{FailedOpens, HeadlessOpener, Opener, SystemOpener};
+use crate::outline::{self, Entry};
 use crate::selection::{DragMode, Selection};
 use crate::tool::Tool;
 use crate::view_mode::ViewMode;
@@ -92,6 +94,12 @@ pub(crate) struct State {
     pub(crate) link_gesture: Option<LinkGesture>,
     /// Where Back and Forward go (see `history`).
     pub(crate) history: History,
+    /// The sidebar is open (it shows only with an outline); kept when another document opens.
+    pub(crate) sidebar_open: bool,
+    /// The open document's outline, as the sidebar's tree shows it (empty without one).
+    pub(crate) outline: TreeModel<Entry>,
+    /// How many of the tree's rows a PageUp or PageDown moves by: a screen of them.
+    pub(crate) outline_page_rows: usize,
     /// The web address the "Open link?" dialog asks about; None while it's closed.
     pub(crate) asking_to_open: Option<WebAddress>,
     /// Opens web addresses (see `opener`).
@@ -138,6 +146,9 @@ pub(crate) fn new_state(headless: bool) -> State {
         pan_from: None,
         link_gesture: None,
         history: History::default(),
+        sidebar_open: false,
+        outline: outline::tree(Vec::new()),
+        outline_page_rows: 1,
         asking_to_open: None,
         opener: if headless { Box::new(HeadlessOpener) } else { Box::new(SystemOpener::new()) },
         // Wakes nothing until `setup` has the window's waker.
@@ -161,8 +172,8 @@ impl State {
                 return;
             }
         };
-        let sizes = match Document::open(bytes.clone()) {
-            Ok(d) => d.page_sizes(),
+        let (sizes, entries, asks_for_outline) = match Document::open(bytes.clone()) {
+            Ok(d) => (d.page_sizes(), d.outline(), d.opens_with_outline()),
             Err(e) => {
                 self.error = Some(format!("{name}: {e}"));
                 return;
@@ -180,6 +191,10 @@ impl State {
         self.error = None;
         self.sel = None;
         self.history = History::default();
+        self.outline = outline::tree(entries);
+        if asks_for_outline && !self.outline.is_empty() {
+            self.sidebar_open = true;
+        }
         self.asking_to_open = None;
         self.copy_pending = false;
         self.page = 0;

@@ -23,4 +23,8 @@ its own toolbar and title-bar layout, so the sidebar's resize grip is our own.
   rows and one font for the whole tree, so per-entry bold or italic isn't possible. If that
   matters later: copy its view (about 470 lines) into our crate on top of its `TreeModel`, extend
   rune-kit upstream, or replace the tree. Each widget's use stays in one module
-  (`view/outline.rs` for the tree) so it can be swapped.
+  (`view/outline.rs` for the tree) so it can be swapped. The tree's model is the exception: its
+  `TreeModel` lives in the state, with the tree's keys, in `outline.rs`.
+- The outline's tree is our own view on rune-kit's `TreeModel` and `TreeItem` rows (ticket 08):
+  rune-kit's `Tree` opens or closes an entry on any click on its row, and the outline jumps on a
+  click on a title, opening or closing only from the triangle.

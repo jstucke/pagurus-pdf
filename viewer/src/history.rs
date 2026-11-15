@@ -2,7 +2,10 @@
 //! left, to go Forward to again, as in a browser. A place is a [`Position`], the page point at
 //! the viewport's top-left, so a zoom or a view-mode change in between doesn't move it.
 //!
-//! Jumps (links, Home, End) are recorded; scrolling and page turns aren't.
+//! Jumps (links, outline entries, Home, End) are recorded; scrolling and page turns aren't. A
+//! run of jumps from the outline tree, with nothing else moving the view in between, is one
+//! jump: only the place before the first is recorded, so one Back undoes a browse through the
+//! tree.
 
 use rune::Tx;
 
@@ -22,6 +25,10 @@ pub(crate) struct History {
     back: Vec<Position>,
     /// Where Forward goes, the most recent last.
     forward: Vec<Position>,
+    /// Where the last jump from the outline tree landed, while a run of them goes on: the next
+    /// tree jump from there records nothing. None when the place before the run wasn't recorded
+    /// (that jump stayed where it was), so the next one records it.
+    tree_run: Option<Position>,
 }
 
 impl History {
@@ -68,13 +75,30 @@ impl State {
     /// Jumps as `go` does, and remembers the place it left for Back, unless it landed there
     /// again. A new jump drops the places Forward would have gone to.
     pub(crate) fn remember_jump(&mut self, tx: &mut Tx, go: impl FnOnce(&mut State, &mut Tx)) {
+        self.history.tree_run = None;
+        self.jump_and_record(tx, go);
+    }
+
+    /// [`State::remember_jump`]'s jump and record. True if it remembered the place it left.
+    fn jump_and_record(&mut self, tx: &mut Tx, go: impl FnOnce(&mut State, &mut Tx)) -> bool {
         let from = self.here();
         go(self, tx);
         if let (Some(from), Some(landed)) = (from, self.here())
             && !same_place(from, landed)
         {
             self.history.record(from);
+            return true;
         }
+        false
+    }
+
+    /// A jump from the outline tree, as `go` does: remembered as [`State::remember_jump`] does,
+    /// unless it carries on a run of tree jumps (the view is still where the last one landed).
+    pub(crate) fn remember_tree_jump(&mut self, tx: &mut Tx, go: impl FnOnce(&mut State, &mut Tx)) {
+        let carries_on = self.history.tree_run.zip(self.here()).is_some_and(|(landed, here)| same_place(landed, here));
+        // The run's first place is remembered: by this jump, or by the run's first.
+        let first_remembered = if carries_on { go(self, tx); true } else { self.jump_and_record(tx, go) };
+        self.history.tree_run = if first_remembered { self.here() } else { None };
     }
 
     /// Back to the place the last jump left; this place becomes Forward's.
@@ -88,6 +112,7 @@ impl State {
     }
 
     fn step(&mut self, direction: Direction, tx: &mut Tx) {
+        self.history.tree_run = None;
         let Some(here) = self.here() else { return };
         if let Some(place) = self.history.take(direction, here) {
             self.scroll_to_position(place, [0.0, 0.0], tx);

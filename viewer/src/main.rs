@@ -14,6 +14,7 @@ mod layout;
 mod links;
 mod navigation;
 mod opener;
+mod outline;
 mod pan;
 mod position;
 mod schedule;
@@ -116,6 +117,8 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         s.ask_open(tx);
     } else if s.doc.is_none() {
         return false;
+    } else if e.key == Key::Function(9) {
+        s.toggle_sidebar();
     } else if e.is_command('c') {
         s.copy(tx);
     } else if e.is_command('a') {

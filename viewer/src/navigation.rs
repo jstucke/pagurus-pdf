@@ -133,7 +133,7 @@ impl State {
     }
 
     /// [`State::jump`]'s move, not remembered.
-    fn show_destination(&mut self, dest: Destination, tx: &mut Tx) {
+    pub(crate) fn show_destination(&mut self, dest: Destination, tx: &mut Tx) {
         let pos = Position { page: dest.page, point: Point::new(dest.left.unwrap_or(0.0), dest.top.unwrap_or(0.0)) };
         let Some([to_left, y]) = self.scroll_for(pos, [0.0, 0.0]) else { return };
         let left_in_view = self.viewport_point(pos).is_some_and(|[x, _]| (0.0..=self.viewport[0]).contains(&x));

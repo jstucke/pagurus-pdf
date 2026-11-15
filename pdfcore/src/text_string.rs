@@ -1,5 +1,5 @@
-//! Text strings: the strings a PDF gives for people to read (web addresses, and later outline
-//! titles), which hayro-syntax hands over as bytes. They are UTF-16BE with a byte order mark,
+//! Text strings: the strings a PDF gives for people to read (web addresses, outline titles),
+//! which hayro-syntax hands over as bytes. They are UTF-16BE with a byte order mark,
 //! UTF-8 with one (PDF 2.0), or else PDFDocEncoding.
 
 /// `bytes` as text. Bytes that don't decode become U+FFFD.

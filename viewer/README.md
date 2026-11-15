@@ -28,10 +28,20 @@ cargo run --release -p pdf-viewer               # then Open… or drop a file on
   "Fit width" / Ctrl+0 and "Fit height" (both follow the window; drawn pressed while on). Pages
   stretch during the gesture and re-render sharp once it stops.
 - **Navigate**: scroll, PageUp/PageDown, ↑/↓, ←/→ and ‹ › for previous/next page, Home/End.
-- **Back and Forward**: after a jump (a link, Home, End), Alt+Left, the mouse's back button or
+- **Back and Forward**: after a jump (a link, an outline entry, Home, End), Alt+Left, the mouse's back button or
   the toolbar's ← go back to exactly where the view was, even after a zoom or view-mode change;
   Alt+Right, the forward button or → go forward again. Scrolling and page turns aren't
-  remembered. Up to 100 places; a new document starts afresh.
+  remembered. Browsing the outline is one jump: one Back returns to before it. Up to 100
+  places; a new document starts afresh.
+- **Outline**: the sidebar button (first in the toolbar) or F9 shows the document's outline on
+  the left, 240 points wide; the pages take the rest, and the fits follow. Hidden when a
+  document opens, unless it asks to show its outline; open or closed stays as another document
+  opens; disabled for a document without one. Entries start open or closed as the document
+  says; their triangles open and close them, and a click on a title jumps there. In the tree,
+  Up/Down move and jump, Right/Left open and close, Home/End and PageUp/PageDown move far, and
+  typing jumps to a title; the tree keeps the keys (H, V and Space too) until Esc or a click on
+  a page, but F9, Alt+Left/Right and Ctrl+C still work. Titles too long end in "…", with the
+  whole title as a tooltip; entries that lead nowhere are dimmed.
 - **Links**: a click on a link to a place in the document, given directly or by name (with either
   tool, Ctrl or not) jumps there at once: the place's top at the window's top, the zoom
   unchanged, sideways only if its left edge is out of view; Single page turns to its page. A drag
@@ -63,7 +73,8 @@ cargo run --release -p pdf-viewer               # then Open… or drop a file on
 |---|---|
 | `src/main.rs` | App wiring: init and setup, `poll`, keyboard shortcuts |
 | `src/state.rs` | `State`, the open document and its pages; opening a file |
-| `src/history.rs` | Back and Forward: the places jumps left, recorded around each jump |
+| `src/history.rs` | Back and Forward: the places jumps left, recorded around each jump; a run of outline jumps as one |
+| `src/outline.rs` | The outline in the sidebar: its tree from the document's, showing the sidebar, choosing an entry, the tree's keys |
 | `src/layout.rs` | Page geometry (per view mode): where pages sit, hit-testing, visible and current page |
 | `src/view_mode.rs` | View modes (Continuous, Single page) and switching between them |
 | `src/navigation.rs` | Zoom (Fit width, Fit height, Fit page, steps, Ctrl+wheel), jumps, moving through pages, page turns |
@@ -77,9 +88,9 @@ cargo run --release -p pdf-viewer               # then Open… or drop a file on
 | `src/position.rs` | Positions as page points: reading the one under a point, scrolling to one |
 | `src/schedule.rs` | Which pages to render and extract; releasing far pages |
 | `src/worker.rs` | Render/text threads; the UI replaces the queue as the view moves |
-| `src/view/` | Toolbar, document (pages, highlights, scrolling viewport, cursor), empty state, the "Open link?" dialog and the toast about a link that didn't open (rune-kit, themed in `kit.rs`); tool, view mode, Back and Forward icons |
+| `src/view/` | Toolbar, document (pages, highlights, scrolling viewport, cursor), empty state, the sidebar with the outline's tree (`outline.rs`), the "Open link?" dialog and the toast about a link that didn't open (rune-kit, themed in `kit.rs`); sidebar, tool, view mode, Back and Forward icons |
 | `src/tests.rs` | App tests driving the whole viewer headlessly |
-| `../pdfcore` | The only crate that knows about hayro: open, page sizes, render, text layer, links |
+| `../pdfcore` | The only crate that knows about hayro: open, page sizes, render, text layer, links, outline |
 
 ## Checking it without a window
 
@@ -97,5 +108,5 @@ Headless runs render synchronously, so snapshots are deterministic.
   Rune's virtual rows if so).
 - One image per page, capped at 8192 px a side: very high zoom on a large page gets soft (needs
   tiles).
-- Password-protected PDFs, scanned PDFs without OCR text, forms, outlines and annotations
-  aren't supported yet. Web links open only on Linux; elsewhere the toast says so.
+- Password-protected PDFs, scanned PDFs without OCR text, forms and annotations aren't
+  supported yet. Outline entries that lead to web addresses do nothing yet. Web links open only on Linux; elsewhere the toast says so.

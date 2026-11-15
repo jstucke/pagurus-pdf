@@ -1,7 +1,8 @@
 # pdfcore
 
 The viewer's PDF backend: `Document` (open, page sizes, render via `Renderer`, text layer, links
-and where they lead in `links`: destinations, or http, https and mailto web addresses) and `text::TextPage` (glyph boxes → lines → blocks → reading
+and where they lead in `links`: destinations, or http, https and mailto web addresses; the
+outline in `outline`, and whether the document asks to show it) and `text::TextPage` (glyph boxes → lines → blocks → reading
 order (XY-cut) → carets, words, lines, highlight quads, text). The only crate that depends on hayro.
 
 ## Checking the text layer: `inspect`

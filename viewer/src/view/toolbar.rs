@@ -1,10 +1,10 @@
-//! The toolbar: open, file name, copy progress, tools, view modes, Back and Forward, page
-//! navigation, zoom.
+//! The toolbar: the sidebar, open, file name, copy progress, tools, view modes, Back and
+//! Forward, page navigation, zoom.
 
 use rune::tok::{self, radius, space, type_};
 use rune::{El, Icon, Tx, el, icon, row, text};
 
-use super::icons::{ARROW_LEFT, ARROW_RIGHT, CURSOR_TEXT, FILE, HAND, ROWS};
+use super::icons::{ARROW_LEFT, ARROW_RIGHT, CURSOR_TEXT, FILE, HAND, ROWS, SIDEBAR};
 use crate::TOOLBAR_H;
 use crate::navigation::Fit;
 use crate::state::State;
@@ -91,8 +91,13 @@ pub(super) fn toolbar(s: &State, t: &tok::Theme) -> El {
         .gap(space::S1)
         .center_y()
         .fill(t.card)
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.separator)
-        .child(button("Open…", "open", t).on_press_tx(|s: &mut State, tx| s.ask_open(tx)));
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.separator);
+    if s.doc.is_some() {
+        // Pressed while the sidebar shows; disabled without an outline to show.
+        let sidebar = action_icon_button(&SIDEBAR, "Sidebar (F9)", "sidebar", s.has_outline(), t, |s, _| s.toggle_sidebar());
+        bar = bar.child(toggle(sidebar, s.sidebar_shown(), t)).child(el().w(space::S2));
+    }
+    bar = bar.child(button("Open…", "open", t).on_press_tx(|s: &mut State, tx| s.ask_open(tx)));
     let Some(doc) = &s.doc else { return bar };
     bar = bar
         .child(text(doc.name.clone()).key("name").font(type_::TITLE).color(t.text).truncate().grow(1.0).min_w(0.0).ml(space::S2))
