@@ -67,3 +67,33 @@ _Avoid_: Highlight, marked text
 **Annotation**:
 Anything attached to a page on top of its content: highlights, notes, free text and drawings, but also links, form fields and signature fields.
 _Avoid_: Comment, markup
+
+**Link**:
+An area of a page that leads to a destination in the same document or to a web address when clicked.
+_Avoid_: Hyperlink, hotspot
+
+**Destination**:
+A place in a document: a page and a position on it. A named destination is one the document gives a name, so links can refer to it by that name.
+_Avoid_: Target, anchor
+
+**Outline**:
+The document's own table of contents: a tree of titled entries, each leading to a destination.
+_Avoid_: Bookmarks, table of contents, TOC
+
+**Outline entry**:
+One titled item of the outline; it can hold further entries and starts open or closed as the document says.
+_Avoid_: Bookmark, chapter, node
+
+### Navigation
+
+**Jump**:
+Moving the view straight to a destination or a chosen page rather than scrolling or turning to it, as when following a link or an outline entry.
+_Avoid_: Navigate, go to
+
+**History**:
+The places a reader left by jumping in the open document; Back returns to the one before, Forward undoes a Back.
+_Avoid_: Navigation stack, back stack
+
+**Sidebar**:
+The panel beside the pages, to their left; it shows the outline.
+_Avoid_: Panel, drawer, outline view

@@ -3,3 +3,5 @@ target/
 sample-PDFs/
 planned.md
 CLAUDE.local.md
+# Specs and tickets (local issue tracker), kept out of git.
+.scratch/
