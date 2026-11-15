@@ -35,24 +35,17 @@ impl State {
         if view_mode == ViewMode::Continuous && self.view_mode == view_mode {
             return;
         }
-        let Some(lay) = self.layout() else { return };
         let page = self.current_page();
-        let [sx, sy] = self.scroll.get();
-        let r = lay.rects[page];
+        let Some(mut top) = self.position_on(page, [0.0, 0.0]) else { return };
         // Not above the page: a centred page has grey margin there, which the new zoom would
         // scale (and could make Continuous report the page before).
-        let at = [(sx - r[0]) / self.zoom, ((sy - r[1]) / self.zoom).max(0.0)];
+        top.point.y = top.point.y.max(0.0);
 
         self.view_mode = view_mode;
         self.page = page;
         if view_mode == ViewMode::SinglePage || self.fit == Some(Fit::Page) {
             self.set_fit(view_mode.fit());
         }
-
-        let Some(lay) = self.layout() else { return };
-        let r = lay.rects[page];
-        let max = self.max_scroll();
-        let [x, y] = [0, 1].map(|i| (r[i] + at[i] * self.zoom).clamp(0.0, max[i]));
-        self.jump_to(x, y, tx);
+        self.scroll_to_position(top, [0.0, 0.0], tx);
     }
 }

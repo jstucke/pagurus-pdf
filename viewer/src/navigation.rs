@@ -93,15 +93,12 @@ impl State {
             return;
         }
         let at = at.unwrap_or([self.viewport[0] / 2.0, self.viewport[1] / 2.0]);
-        let [sx, sy] = self.scroll.get();
-        let anchor = self.hit(sx + at[0], sy + at[1]);
+        let anchor = self.position_at(at);
         self.zoom = zoom;
         self.fit = None;
         self.zoom_at = self.now;
-        if let (Some((page, p)), Some(lay)) = (anchor, self.layout()) {
-            let r = lay.rects[page];
-            let (x, y) = ((r[0] + p.x as f32 * zoom - at[0]).max(0.0), (r[1] + p.y as f32 * zoom - at[1]).max(0.0));
-            self.jump_to(x, y, tx);
+        if let Some(anchor) = anchor {
+            self.scroll_to_position(anchor, at, tx);
         }
         tx.wake_after(Duration::from_secs_f64(SETTLE + 0.05));
     }

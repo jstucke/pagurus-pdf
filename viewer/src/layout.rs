@@ -23,6 +23,19 @@ pub(crate) struct Layout {
     pub(crate) size: [f32; 2],
 }
 
+impl Layout {
+    /// The furthest a viewport of size `viewport` scrolls over this layout, right and down.
+    pub(crate) fn max_scroll(&self, viewport: [f32; 2]) -> [f32; 2] {
+        [0, 1].map(|i| (self.size[i] - viewport[i]).max(0.0))
+    }
+
+    /// Doc point `at` in page `page`'s own points, at `zoom`.
+    pub(crate) fn page_point(&self, page: usize, at: [f32; 2], zoom: f32) -> Point {
+        let r = self.rects[page];
+        Point::new(((at[0] - r[0]) / zoom) as f64, ((at[1] - r[1]) / zoom) as f64)
+    }
+}
+
 /// Where every page sits at `zoom` in a viewport of size `viewport`, in view mode `view_mode`.
 /// Continuous: centred, one under the other. Single page (showing page `page`): that page alone,
 /// centred in a doc element at least the viewport's size, with PAD around it where it's larger.
@@ -88,16 +101,14 @@ impl State {
 
     /// The furthest the viewport scrolls, right and down: [0, 0] without a document.
     pub(crate) fn max_scroll(&self) -> [f32; 2] {
-        let Some(lay) = self.layout() else { return [0.0, 0.0] };
-        [0, 1].map(|i| (lay.size[i] - self.viewport[i]).max(0.0))
+        self.layout().map_or([0.0, 0.0], |lay| lay.max_scroll(self.viewport))
     }
 
     /// The shown page nearest to doc point (x, y), and that point in the page's own points.
     pub(crate) fn hit(&self, x: f32, y: f32) -> Option<(usize, Point)> {
         let lay = self.layout()?;
         let i = lay.shown.clone().find(|&i| y < lay.rects[i][1] + lay.rects[i][3] + GAP / 2.0).unwrap_or(*lay.shown.end());
-        let r = lay.rects[i];
-        Some((i, Point::new(((x - r[0]) / self.zoom) as f64, ((y - r[1]) / self.zoom) as f64)))
+        Some((i, lay.page_point(i, [x, y], self.zoom)))
     }
 
     /// Shown pages that show in the viewport (first, last).

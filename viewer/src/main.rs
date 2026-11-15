@@ -11,6 +11,7 @@
 mod layout;
 mod navigation;
 mod pan;
+mod position;
 mod schedule;
 mod selection;
 mod state;
