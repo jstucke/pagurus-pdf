@@ -19,6 +19,7 @@ mod pan;
 mod position;
 mod schedule;
 mod selection;
+mod sidebar;
 mod state;
 #[cfg(test)]
 mod tests;

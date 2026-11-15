@@ -17,9 +17,6 @@ use rune_kit::{TreeKey, TreeModel};
 use crate::navigation::Direction;
 use crate::state::State;
 
-/// The sidebar's width, in points.
-pub(crate) const SIDEBAR_W: f32 = 240.0;
-
 /// The tree's key: its element's, and the scroll area its rows are brought into view in.
 pub(crate) const TREE: &str = "outline";
 

@@ -1,5 +1,5 @@
-//! The sidebar and the outline's tree in it: the tree's view is all here, so it can be swapped
-//! (see docs/adr/0001); its model and keys are in `crate::outline`.
+//! The outline's tree in the sidebar: its view is all here, so it can be swapped (see
+//! docs/adr/0001); its model and keys are in `crate::outline`.
 //!
 //! The rows are rune-kit's (`TreeItem`: indent, disclosure triangle, a one-line title ending in
 //! "…" with the whole title as its tooltip), over its `TreeModel`, which keeps the open entries,
@@ -10,27 +10,14 @@
 use std::borrow::Cow;
 use std::rc::Rc;
 
-use rune::tok::{self, space};
 use rune::{El, GrowthSpec, ScrollSpec, col, el};
 use rune_kit::{Kit, TreeItem, TreeStyle};
 
-use crate::outline::{SIDEBAR_W, TREE};
+use crate::outline::TREE;
 use crate::state::State;
 
-/// The sidebar, with the outline.
-pub(super) fn sidebar(s: &State, k: &Kit, t: &tok::Theme) -> El {
-    col()
-        // Not "sidebar": that's the toolbar button's.
-        .key("sidebar-pane")
-        .w(SIDEBAR_W)
-        .h_full()
-        .padding(space::S1)
-        .fill(t.card)
-        .border_sides([0.0, 1.0, 0.0, 0.0], t.separator)
-        .child(tree(s, k))
-}
-
-fn tree(s: &State, k: &Kit) -> El {
+/// The outline's tree.
+pub(super) fn tree(s: &State, k: &Kit) -> El {
     let style = TreeStyle::from_kit(k);
     let kit = Rc::new(k.clone());
     let dimmed = k.c.text_muted;

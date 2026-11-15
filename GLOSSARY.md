@@ -95,5 +95,6 @@ The places a reader left by jumping in the open document; Back returns to the on
 _Avoid_: Navigation stack, back stack
 
 **Sidebar**:
-The panel beside the pages, to their left; it shows the outline.
+The panel beside the pages, to their left; it shows the outline. The reader drags its edge to
+make it wider or narrower.
 _Avoid_: Panel, drawer, outline view

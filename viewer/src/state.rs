@@ -18,6 +18,7 @@ use crate::navigation::Fit;
 use crate::opener::{FailedOpens, HeadlessOpener, Opener, SystemOpener};
 use crate::outline::{self, Entry};
 use crate::selection::{DragMode, Selection};
+use crate::sidebar::SidebarWidth;
 use crate::tool::Tool;
 use crate::view_mode::ViewMode;
 use crate::wheel::WheelBuild;
@@ -96,6 +97,8 @@ pub(crate) struct State {
     pub(crate) history: History,
     /// The sidebar is open (it shows only with an outline); kept when another document opens.
     pub(crate) sidebar_open: bool,
+    /// The sidebar's width (see `sidebar`); kept when another document opens.
+    pub(crate) sidebar_width: SidebarWidth,
     /// The open document's outline, as the sidebar's tree shows it (empty without one).
     pub(crate) outline: TreeModel<Entry>,
     /// How many of the tree's rows a PageUp or PageDown moves by: a screen of them.
@@ -147,6 +150,7 @@ pub(crate) fn new_state(headless: bool) -> State {
         link_gesture: None,
         history: History::default(),
         sidebar_open: false,
+        sidebar_width: SidebarWidth::default(),
         outline: outline::tree(Vec::new()),
         outline_page_rows: 1,
         asking_to_open: None,

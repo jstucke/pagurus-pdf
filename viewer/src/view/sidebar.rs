@@ -1,0 +1,56 @@
+//! The sidebar: the outline's tree (`outline.rs`), and the grip at its right edge that drags it
+//! wider or narrower (its width is in `crate::sidebar`).
+
+use rune::tok::{self, space};
+use rune::{Cursor, Drag, El, Phase, col, el};
+use rune_kit::Kit;
+
+use super::outline::tree;
+use crate::sidebar::{MAX_W, MIN_W, STEP};
+use crate::state::State;
+
+/// The grip's width: it sits inside the sidebar's edge, as rune-kit's does.
+const GRIP: f32 = 6.0;
+
+/// The sidebar, in a window `window_w` points wide.
+pub(super) fn sidebar(s: &State, window_w: f32, k: &Kit, t: &tok::Theme) -> El {
+    let shown = s.sidebar_width.shown(window_w);
+    col()
+        // Not "sidebar": that's the toolbar button's.
+        .key("sidebar-pane")
+        .w(shown)
+        .h_full()
+        .padding(space::S1)
+        // Keeps the tree out from under the grip.
+        .pr(GRIP)
+        .fill(t.card)
+        .border_sides([0.0, 1.0, 0.0, 0.0], t.separator)
+        .child(tree(s, k))
+        .child(grip(shown, window_w))
+}
+
+/// The grip, with the sidebar `shown` points wide; to assistive technology a separator whose
+/// value is that width, which it can step.
+fn grip(shown: f32, window_w: f32) -> El {
+    // What it can be in this window.
+    let (min, max) = (MIN_W.min(shown), MAX_W.min(window_w / 2.0).max(shown));
+    el().key("sidebar-grip")
+        .role("separator")
+        .label("Resize sidebar")
+        .range_value(f64::from(shown), f64::from(min), f64::from(max))
+        .range_step(f64::from(STEP))
+        .pin(None, Some(0.0), Some(0.0), Some(0.0))
+        .w(GRIP)
+        .cursor(Cursor::ResizeColumn)
+        .on_drag(move |s: &mut State, d: &mut Drag, tx| match d.phase {
+            Phase::Down => s.sidebar_width.press(window_w),
+            Phase::Move => {
+                tx.instant();
+                s.sidebar_width.drag(d.dx);
+            }
+            Phase::Up => s.sidebar_width.release(d.cancelled()),
+        })
+        .on_step(move |s: &mut State, steps, _| s.sidebar_width.step(steps, window_w))
+        // Not a Tab stop, as rune-kit's isn't.
+        .focusable(false)
+}

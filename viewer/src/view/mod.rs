@@ -8,6 +8,7 @@ mod kit;
 mod link_dialog;
 mod link_toast;
 mod outline;
+mod sidebar;
 mod toolbar;
 
 use rune::tok::{self, space, type_};
@@ -18,7 +19,7 @@ use document::document;
 use kit::kit;
 use link_dialog::link_dialog;
 use link_toast::link_toast;
-use outline::sidebar;
+use sidebar::sidebar;
 use toolbar::toolbar;
 
 pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -31,7 +32,9 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
             // the fits follow.
             let mut main = row().key("main").w_full().grow(1.0).min_h(0.0);
             if s.sidebar_shown() {
-                main = main.child(sidebar(s, &k, &t));
+                // The row is the window's width.
+                let window_w = cx.layout_size("main").map_or(f32::INFINITY, |[w, _]| w);
+                main = main.child(sidebar(s, window_w, &k, &t));
             }
             main.child(col().key("docarea").grow(1.0).min_w(0.0).h_full().child(document(s, doc)))
         }
