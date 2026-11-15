@@ -15,6 +15,11 @@ cargo run --release -p pdf-viewer               # then Open… or drop a file on
   window, or pass a path on the command line.
 - **Read**: pages one under the other, centred; rendered on background threads at the screen's
   resolution, only around the visible pages (images far away are released).
+- **View modes**: the toolbar's Continuous and Single page icon buttons (after the tool buttons;
+  the current one drawn pressed). Single page shows one page, centred, and applies Fit page (the
+  whole page fits; choosing Single page again gets back to it); ←/→, ‹ › and Home/End turn the
+  page. Leaving it turns Fit page into Fit width and keeps any other zoom. Switching keeps the
+  page, the spot at the top of the window and the selection.
 - **Zoom**: Ctrl+wheel or trackpad pinch (about the pointer), Ctrl+= / Ctrl+-, toolbar − / +,
   "Fit width" / Ctrl+0 and "Fit height" (both follow the window; drawn pressed while on). Pages
   stretch during the gesture and re-render sharp once it stops.
@@ -33,21 +38,22 @@ cargo run --release -p pdf-viewer               # then Open… or drop a file on
 |---|---|
 | `src/main.rs` | App wiring: init and setup, `poll`, keyboard shortcuts |
 | `src/state.rs` | `State`, the open document and its pages; opening a file |
-| `src/layout.rs` | Page geometry: where pages sit, hit-testing, visible and current page |
-| `src/navigation.rs` | Zoom (Fit width, Fit height, steps, Ctrl+wheel) and moving through pages |
+| `src/layout.rs` | Page geometry (per view mode): where pages sit, hit-testing, visible and current page |
+| `src/view_mode.rs` | View modes (Continuous, Single page) and switching between them |
+| `src/navigation.rs` | Zoom (Fit width, Fit height, Fit page, steps, Ctrl+wheel), moving through pages, page turn |
 | `src/tool.rs` | The Hand and Select tools: choosing one, holding Space, the drag's tool |
 | `src/pan.rs` | Panning, and the document's drag handler that picks a pan or a select drag |
 | `src/selection.rs` | Carets, the select drag, select all, copy, the Select tool's cursor |
 | `src/schedule.rs` | Which pages to render and extract; releasing far pages |
 | `src/worker.rs` | Render/text threads; the UI replaces the queue as the view moves |
-| `src/view/` | Toolbar, document (pages, highlights, scrolling viewport, cursor), empty state; tool icons |
+| `src/view/` | Toolbar, document (pages, highlights, scrolling viewport, cursor), empty state; tool and view mode icons |
 | `src/tests.rs` | App tests driving the whole viewer headlessly |
 | `../pdfcore` | The only crate that knows about hayro: open, page sizes, render, text layer |
 
 ## Checking it without a window
 
 ```sh
-cargo test -p pdf-viewer       # selection, copy, zoom, fit, on fixtures/viewer-test.pdf
+cargo test -p pdf-viewer       # selection, copy, zoom, fit, view modes, on fixtures/viewer-test.pdf
 target/debug/pdf-viewer file.pdf --snap out.png --at 1          # screenshot after 1 s
 target/debug/pdf-viewer file.pdf --script s.json --snap out.png --at 2
 ```

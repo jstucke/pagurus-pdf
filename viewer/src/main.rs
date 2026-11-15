@@ -18,6 +18,7 @@ mod state;
 mod tests;
 mod tool;
 mod view;
+mod view_mode;
 mod worker;
 
 use std::path::Path;

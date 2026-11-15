@@ -7,6 +7,7 @@ use rune::{Tx, WheelEvent};
 use crate::layout::{GAP, PAD};
 use crate::schedule::SETTLE;
 use crate::state::State;
+use crate::view_mode::ViewMode;
 
 pub(crate) const MIN_ZOOM: f32 = 0.1;
 pub(crate) const MAX_ZOOM: f32 = 8.0;
@@ -23,8 +24,15 @@ pub(crate) enum Fit {
     /// The tallest page fills the window's height.
     Height,
     /// Every page fits both ways: the lower of Fit width and Fit height.
-    #[expect(dead_code, reason = "Single page applies it (view-modes ticket 02)")]
     Page,
+}
+
+/// Where a page turn lands on the new page.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Landing {
+    Top,
+    #[expect(dead_code, reason = "Up at a page's top and the wheel turn back to the bottom (view-modes tickets 03, 04)")]
+    Bottom,
 }
 
 impl State {
@@ -100,15 +108,34 @@ impl State {
 
     // -- Navigation -------------------------------------------------------------------------------
 
-    /// Jump to `page`. Instant, so the next press counts from the page it landed on (a glide
-    /// would leave the page number behind until it arrives).
+    /// Jump to `page` (in Single page, turn to it, landing at its top). Instant, so the next
+    /// press counts from the page it landed on (a glide would leave the page number behind
+    /// until it arrives).
     pub(crate) fn go_to_page(&mut self, page: usize, tx: &mut Tx) {
+        if self.view_mode == ViewMode::SinglePage {
+            return self.turn_page(page, Landing::Top, tx);
+        }
         let Some(lay) = self.layout() else { return };
         let page = page.min(lay.rects.len() - 1);
         let [sx, _] = self.scroll.get();
         let y = (lay.rects[page][1] - GAP / 2.0).max(0.0);
         self.jump_to(sx, y, tx);
         self.page = page;
+    }
+
+    /// Page turn (Single page): show `page` (the last one if past it), landing at its top or
+    /// bottom and keeping the horizontal offset where the new page's scroll range allows.
+    /// Instant, like [`State::go_to_page`].
+    pub(crate) fn turn_page(&mut self, page: usize, landing: Landing, tx: &mut Tx) {
+        let Some(n) = self.doc.as_ref().map(|d| d.pages.len()) else { return };
+        self.page = page.min(n - 1);
+        let Some(lay) = self.layout() else { return };
+        let max = [0, 1].map(|i| (lay.size[i] - self.viewport[i]).max(0.0));
+        let y = match landing {
+            Landing::Top => 0.0,
+            Landing::Bottom => max[1],
+        };
+        self.jump_to(self.scroll.get()[0].min(max[0]), y, tx);
     }
 
     /// Scroll the viewport to (x, y) at once. Several events (wheel steps, drag moves) can arrive

@@ -1,13 +1,14 @@
-//! The toolbar: open, file name, copy progress, tools, page navigation, zoom.
+//! The toolbar: open, file name, copy progress, tools, view modes, page navigation, zoom.
 
 use rune::tok::{self, radius, space, type_};
 use rune::{El, Icon, el, icon, row, text};
 
-use super::icons::{CURSOR_TEXT, HAND};
+use super::icons::{CURSOR_TEXT, FILE, HAND, ROWS};
 use crate::TOOLBAR_H;
 use crate::navigation::Fit;
 use crate::state::State;
 use crate::tool::Tool;
+use crate::view_mode::ViewMode;
 
 /// What every toolbar button shares: a rounded box 28 points high, lit on hover and press.
 fn button_base(key: &str, t: &tok::Theme) -> El {
@@ -18,22 +19,20 @@ fn button(label: &str, key: &str, t: &tok::Theme) -> El {
     button_base(key, t).px(space::S2).child(text(label).font(type_::LABEL).color(t.text))
 }
 
-/// An icon button that chooses `tool`, drawn pressed while it's the current tool. `name` is its
-/// tooltip and accessible name.
+/// An icon button, drawn pressed while `on`. `name` is its tooltip and accessible name.
+fn icon_button(icon_: &'static Icon, name: &'static str, key: &str, on: bool, t: &tok::Theme) -> El {
+    let b = button_base(key, t).w(28.0).role("button").label_static(name).help(name).checked(on).child(icon(icon_, 18.0).color(t.text));
+    if on { b.fill(t.control_off) } else { b }
+}
+
+/// An icon button that chooses `tool`, drawn pressed while it's the current tool.
 fn tool_button(s: &State, tool: Tool, icon_: &'static Icon, name: &'static str, key: &str, t: &tok::Theme) -> El {
-    let on = s.current_tool() == tool;
-    let mut b = button_base(key, t)
-        .w(28.0)
-        .role("button")
-        .label_static(name)
-        .help(name)
-        .checked(on)
-        .child(icon(icon_, 18.0).color(t.text))
-        .on_press(move |s: &mut State| s.tool = tool);
-    if on {
-        b = b.fill(t.control_off);
-    }
-    b
+    icon_button(icon_, name, key, s.current_tool() == tool, t).on_press(move |s: &mut State| s.tool = tool)
+}
+
+/// An icon button that chooses view mode `mode`, drawn pressed while it's the view mode.
+fn view_mode_button(s: &State, mode: ViewMode, icon_: &'static Icon, name: &'static str, key: &str, t: &tok::Theme) -> El {
+    icon_button(icon_, name, key, s.view_mode == mode, t).on_press_tx(move |s: &mut State, tx| s.set_view_mode(mode, tx))
 }
 
 /// A text button that turns on the automatic zoom `fit`, drawn pressed while it's on.
@@ -67,6 +66,9 @@ pub(super) fn toolbar(s: &State, t: &tok::Theme) -> El {
         })
         .child(tool_button(s, Tool::Hand, &HAND, "Hand tool (H)", "hand", t))
         .child(tool_button(s, Tool::Select, &CURSOR_TEXT, "Select tool (V)", "select", t))
+        .child(el().w(space::S3))
+        .child(view_mode_button(s, ViewMode::Continuous, &ROWS, "Continuous", "continuous", t))
+        .child(view_mode_button(s, ViewMode::SinglePage, &FILE, "Single page", "singlepage", t))
         .child(el().w(space::S3))
         .child(button("‹", "prev", t).on_press_tx(|s: &mut State, tx| s.go_to_page(s.page.saturating_sub(1), tx)))
         .child(text(format!("{} / {}", s.page + 1, doc.pages.len())).key("pageno").font(type_::BODY).color(t.text_secondary))

@@ -13,6 +13,7 @@ use crate::layout::{Layout, LayoutKey};
 use crate::navigation::Fit;
 use crate::selection::{DragMode, Selection};
 use crate::tool::Tool;
+use crate::view_mode::ViewMode;
 use crate::worker::Workers;
 use crate::{TOOLBAR_H, WINDOW};
 
@@ -49,6 +50,8 @@ pub(crate) struct State {
     pub(crate) doc: Option<Doc>,
     pub(crate) next_id: u64,
     pub(crate) error: Option<String>,
+    /// Kept when another document opens.
+    pub(crate) view_mode: ViewMode,
     pub(crate) zoom: f32,
     /// The automatic zoom that's on; `None` for a zoom chosen by hand.
     pub(crate) fit: Option<Fit>,
@@ -88,6 +91,7 @@ pub(crate) fn new_state(headless: bool) -> State {
         doc: None,
         next_id: 1,
         error: None,
+        view_mode: ViewMode::Continuous,
         zoom: 1.0,
         fit: Some(Fit::Width),
         scroll: Rc::new(Cell::new([0.0, 0.0])),
@@ -143,7 +147,10 @@ impl State {
         self.copy_pending = false;
         self.page = 0;
         self.submitted.clear();
-        self.set_fit(Fit::Width);
+        self.set_fit(match self.view_mode {
+            ViewMode::Continuous => Fit::Width,
+            ViewMode::SinglePage => Fit::Page,
+        });
         self.title = Some(format!("{name} – PDF Viewer"));
         if let Some(tx) = tx {
             tx.scroll_to_instant("viewport", 0.0, 0.0);

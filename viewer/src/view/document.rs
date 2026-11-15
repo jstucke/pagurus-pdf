@@ -33,7 +33,8 @@ pub(super) fn document(s: &State, doc: &Doc) -> El {
         // Middle drags pan here instead of starting Rune's middle-click autoscroll.
         .pointer_buttons([PointerButton::Middle])
         .on_drag(|s: &mut State, d: &mut Drag, tx: &mut Tx| s.on_doc_drag(d, tx));
-    for (i, slot) in doc.pages.iter().enumerate() {
+    for i in lay.shown.clone() {
+        let slot = &doc.pages[i];
         let [x, y, w, h] = lay.rects[i];
         let mut page = el()
             .key(format!("page{i}"))
