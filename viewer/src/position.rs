@@ -59,6 +59,15 @@ impl State {
         Some([0, 1].map(|i| (r[i] + p[i] * self.zoom - at[i]).clamp(0.0, max[i])))
     }
 
+    /// Where `pos` shows in the viewport at the current scroll offset; in Single page, as if its
+    /// page were the one shown. None without a document.
+    pub(crate) fn viewport_point(&self, pos: Position) -> Option<[f32; 2]> {
+        let lay = self.layout_showing(pos.page)?;
+        let r = lay.rects[pos.page.min(lay.rects.len() - 1)];
+        let (p, scroll) = ([pos.point.x as f32, pos.point.y as f32], self.scroll.get());
+        Some([0, 1].map(|i| r[i] + p[i] * self.zoom - scroll[i]))
+    }
+
     /// The layout with page `page` shown: today's in Continuous, or in Single page if `page` is
     /// the shown one; otherwise Single page's with `page` shown instead.
     fn layout_showing(&self, page: usize) -> Option<Rc<Layout>> {

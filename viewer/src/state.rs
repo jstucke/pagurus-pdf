@@ -6,10 +6,11 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use pdfcore::{Bytes, Document, TextPage};
+use pdfcore::{Bytes, Document, Link, TextPage};
 use rune::{FileDialogOptions, Pixels, Tx};
 
 use crate::layout::{Layout, LayoutKey};
+use crate::links::LinkGesture;
 use crate::navigation::Fit;
 use crate::selection::{DragMode, Selection};
 use crate::tool::Tool;
@@ -25,6 +26,8 @@ pub(crate) struct Page {
     pub(crate) pixels: Pixels,
     pub(crate) text: Option<Arc<TextPage>>,
     pub(crate) text_failed: bool,
+    /// The page's links, read with its text (and kept: they're small).
+    pub(crate) links: Vec<Link>,
 }
 
 impl Page {
@@ -72,6 +75,8 @@ pub(crate) struct State {
     pub(crate) drag: DragMode,
     /// The pointer is over a text line (in an extracted text layer), as of its last move.
     pub(crate) over_text: bool,
+    /// The pointer is over a link, as of its last move.
+    pub(crate) over_link: bool,
     /// Where the pointer last moved over the document, in viewport points.
     pub(crate) pointer: Option<[f32; 2]>,
     /// The tool the reader chose; [`State::current_tool`] is the one in use.
@@ -80,6 +85,8 @@ pub(crate) struct State {
     pub(crate) space_held: bool,
     /// The scroll offset where the pan under way started; `None` when not panning.
     pub(crate) pan_from: Option<[f32; 2]>,
+    /// A pointer gesture that started on a link (see `links`).
+    pub(crate) link_gesture: Option<LinkGesture>,
     pub(crate) title: Option<String>,
     /// Jobs last handed to the workers, to resubmit only when they change.
     pub(crate) submitted: Vec<(usize, bool, u32)>,
@@ -111,10 +118,12 @@ pub(crate) fn new_state(headless: bool) -> State {
         sel: None,
         drag: DragMode::None,
         over_text: false,
+        over_link: false,
         pointer: None,
         tool: Tool::Select,
         space_held: false,
         pan_from: None,
+        link_gesture: None,
         title: None,
         submitted: Vec::new(),
         copy_pending: false,
@@ -147,7 +156,7 @@ impl State {
         }
         let max_w = sizes.iter().map(|s| s[0]).fold(1.0, f32::max);
         let max_h = sizes.iter().map(|s| s[1]).fold(1.0, f32::max);
-        let pages = sizes.into_iter().map(|size| Page { size, pixels: Pixels::new(), text: None, text_failed: false }).collect();
+        let pages = sizes.into_iter().map(|size| Page { size, pixels: Pixels::new(), text: None, text_failed: false, links: Vec::new() }).collect();
         self.doc = Some(Doc { id, name: name.clone(), bytes, pages, max_w, max_h });
         self.error = None;
         self.sel = None;

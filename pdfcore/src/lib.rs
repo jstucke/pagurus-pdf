@@ -4,7 +4,8 @@
 //! - [`Document::open`] parses a file's bytes,
 //! - [`Document::page_sizes`] gives every page's size in points (after rotation and crop box),
 //! - [`Document::render`] rasterises a page to RGBA,
-//! - [`Document::text`] builds a page's text layer for selection ([`text::TextPage`]).
+//! - [`Document::text`] builds a page's text layer for selection ([`text::TextPage`]),
+//! - [`Document::links`] reads a page's links and where they lead ([`links::Link`]).
 //!
 //! A `Document` isn't meant to be shared between threads: each render thread opens its own from
 //! the same shared bytes (parsing takes about a millisecond), and keeps a [`Renderer`] for it.
@@ -12,17 +13,22 @@
 //! Geometry in the text layer uses `kurbo` types (re-exported as [`Point`] and [`Rect`], and in [`text`]);
 //! nothing else of hayro is part of this interface.
 
+pub mod links;
 pub mod text;
 
+use std::cell::OnceCell;
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
 use hayro::hayro_interpret::InterpreterSettings;
+use hayro::hayro_syntax::object::ObjectIdentifier;
 use hayro::hayro_syntax::{LoadPdfError, Pdf};
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
 
 pub use hayro::kurbo::{Point, Rect};
+pub use links::{Action, Destination, Link};
 pub use text::TextPage;
 
 /// A whole PDF file in memory, shared between the UI and render threads.
@@ -63,6 +69,8 @@ pub struct Rendered {
 pub struct Document {
     pdf: Pdf,
     settings: InterpreterSettings,
+    /// Each page's index by its object id, as destinations name pages; built when first needed.
+    page_index: OnceCell<HashMap<ObjectIdentifier, usize>>,
 }
 
 impl Document {
@@ -74,7 +82,7 @@ impl Document {
         if pdf.pages().is_empty() {
             return Err(OpenError::NoPages);
         }
-        Ok(Document { pdf, settings: InterpreterSettings::default() })
+        Ok(Document { pdf, settings: InterpreterSettings::default(), page_index: OnceCell::new() })
     }
 
     pub fn page_count(&self) -> usize {
@@ -106,6 +114,15 @@ impl Document {
     /// The text layer of page `index`.
     pub fn text(&self, index: usize) -> TextPage {
         text::extract(&self.pdf.pages()[index], &self.settings)
+    }
+
+    /// The links of page `index` that lead somewhere, in the page's own points.
+    pub fn links(&self, index: usize) -> Vec<Link> {
+        let pages = self.pdf.pages();
+        let page_index = self.page_index.get_or_init(|| {
+            pages.iter().enumerate().filter_map(|(i, p)| Some((p.raw().obj_id()?, i))).collect()
+        });
+        links::links(&pages[index], pages, page_index)
     }
 }
 

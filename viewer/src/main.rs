@@ -9,6 +9,7 @@
 //! zoom gesture runs, the old images stretch, and sharp ones replace them once it settles.
 
 mod layout;
+mod links;
 mod navigation;
 mod pan;
 mod position;
@@ -90,7 +91,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         tx.wake_after(Duration::from_secs_f64(SETTLE - since + 0.01));
     }
     // The content may have moved under a resting pointer.
-    changed |= s.update_over_text();
+    changed |= s.update_hover();
     let page = s.current_page();
     if page != s.page {
         s.page = page;

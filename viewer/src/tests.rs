@@ -2039,3 +2039,278 @@ fn in_single_page_ctrl_wheel_zooms_about_the_pointer_without_moving_the_page() {
         assert!((x2 - x).abs() < 1.5 && (y2 - y).abs() < 1.5, "the word stays under the pointer at zoom {}: ({x}, {y}) -> ({x2}, {y2})", rt.state.zoom);
     }
 }
+
+// -- Links ----------------------------------------------------------------------------------------
+
+/// The fixture's links on page 1 (see `make_fixture.rs`): to the second page (`/Fit`), to the
+/// third page 92 points from its top and 72 from its left (`/XYZ`), and to the second page 92
+/// points from its top (`/FitH`).
+const TO_PAGE_2: usize = 0;
+const TO_LAST_LINE: usize = 1;
+const TO_PAGE_2_AT_92: usize = 2;
+
+/// Window point over link `k` of page 1, `t` across its area (0 left, 1 right), mid-height.
+fn over_link(rt: &Runtime<State>, k: usize, t: f64) -> (f32, f32) {
+    let area = rt.state.doc.as_ref().unwrap().pages[0].links[k].area;
+    let x = area.x0 + (area.x1 - area.x0) * t;
+    over_page(rt, 0, x as f32, ((area.y0 + area.y1) / 2.0) as f32)
+}
+
+/// Clicks link `k` of page 1 in its middle, and lets the view settle.
+fn click_link(rt: &mut Runtime<State>, k: usize) {
+    let at = over_link(rt, k, 0.5);
+    rt.pointer_move(at.0, at.1);
+    rt.frame(1.0 / 60.0);
+    click(rt, at, 1);
+    settle(rt);
+}
+
+/// Where page `page`'s point `y` (in page points) is drawn, less the viewport's top: 0 when it's
+/// at the top of the view.
+fn below_view_top(rt: &Runtime<State>, page: usize, y: f32) -> f32 {
+    drawn(rt, page)[1] + y * rt.state.zoom - rect(rt, "viewport")[1]
+}
+
+#[test]
+fn a_click_on_a_link_to_a_page_lands_at_its_top_with_the_zoom_unchanged() {
+    let mut rt = app();
+    let zoom = rt.state.zoom;
+    click_link(&mut rt, TO_PAGE_2);
+    assert!(below_view_top(&rt, 1, 0.0).abs() < 1.0, "page 2's top at the view's top: {}", below_view_top(&rt, 1, 0.0));
+    assert_eq!(rt.state.zoom, zoom);
+    assert_eq!(shown_text(&rt, "pageno"), "2 / 3");
+}
+
+/// Zoomed to 200 % (wider than the window), page 1's links in view, and the view `right` points
+/// right of the document's left edge; the Select tool.
+fn zoomed_with_the_links_in_view(right: f32) -> Runtime<State> {
+    let mut rt = app();
+    for _ in 0..3 {
+        command(&mut rt, '=');
+        rt.frame(1.0 / 60.0);
+    }
+    settle(&mut rt);
+    assert_eq!(rt.state.zoom, 2.0);
+    type_key(&mut rt, "h", Mods::default());
+    let v = rect(&rt, "viewport");
+    let mid = (v[0] + v[2] / 2.0, v[1] + v[3] / 2.0);
+    drag(&mut rt, mid, &[(mid.0 + 50000.0, mid.1 + 50000.0)]);
+    // The links are 361 points down page 1, which is 20 points down the document.
+    drag(&mut rt, mid, &[(mid.0 - right, mid.1 - 400.0)]);
+    type_key(&mut rt, "v", Mods::default());
+    settle(&mut rt);
+    assert_eq!(rt.state.scroll.get(), [right, 400.0]);
+    rt
+}
+
+#[test]
+fn a_link_to_a_place_lands_its_top_at_the_view_top_and_keeps_a_left_edge_in_view() {
+    // Page 3's left edge is 20 points right of the document's; the place is 72 points into it.
+    let mut rt = zoomed_with_the_links_in_view(0.0);
+    click_link(&mut rt, TO_LAST_LINE);
+    assert!(below_view_top(&rt, 2, 92.0).abs() < 1.0, "92 points down page 3 at the view's top: {}", below_view_top(&rt, 2, 92.0));
+    assert_eq!(rt.state.scroll.get()[0], 0.0, "the place's left edge was in view: no sideways move");
+    assert_eq!(rt.state.zoom, 2.0);
+    assert_eq!(shown_text(&rt, "pageno"), "3 / 3");
+}
+
+#[test]
+fn a_link_to_a_place_off_to_the_side_moves_the_view_just_to_its_left_edge() {
+    let mut rt = zoomed_with_the_links_in_view(400.0);
+    let at = over_link(&rt, TO_LAST_LINE, 0.9);
+    click(&mut rt, at, 1);
+    settle(&mut rt);
+    let left = drawn(&rt, 2)[0] + 72.0 * rt.state.zoom - rect(&rt, "viewport")[0];
+    assert!(left.abs() < 1.0, "the place's left edge at the view's left: {left}");
+    assert!(below_view_top(&rt, 2, 92.0).abs() < 1.0);
+}
+
+#[test]
+fn in_single_page_a_link_turns_to_its_page() {
+    let mut rt = single_page();
+    click_link(&mut rt, TO_PAGE_2_AT_92);
+    assert_eq!(shown_page(&rt), 1);
+}
+
+#[test]
+fn in_single_page_zoomed_in_a_link_with_the_hand_tool_lands_at_its_place() {
+    let mut rt = single_page_zoomed_in();
+    assert_eq!(rt.state.tool, Tool::Hand);
+    // Page 1's links in view: 361 points down the page, which is 20 points down the document.
+    let v = rect(&rt, "viewport");
+    let mid = (v[0] + v[2] / 2.0, v[1] + v[3] / 2.0);
+    drag(&mut rt, mid, &[(mid.0 + 50000.0, mid.1 + 50000.0)]);
+    drag(&mut rt, mid, &[(mid.0, mid.1 - 400.0)]);
+    settle(&mut rt);
+    click_link(&mut rt, TO_LAST_LINE);
+    assert_eq!(shown_page(&rt), 2);
+    assert!(below_view_top(&rt, 2, 92.0).abs() < 1.0, "92 points down page 3 at the view's top: {}", below_view_top(&rt, 2, 92.0));
+    assert_eq!(rt.state.zoom, 2.0);
+}
+
+#[test]
+fn a_select_drag_that_starts_on_a_link_selects_its_words_and_follows_nothing() {
+    let mut rt = app();
+    let (first, n) = find(&rt, 0, "Go to the second page.");
+    let from = over_glyph(&rt, 0, first, 0.1);
+    let to = over_glyph(&rt, 0, first + n - 1, 0.9);
+    let scroll = rt.state.scroll.get();
+    drag(&mut rt, from, &[((from.0 + to.0) / 2.0, to.1), to]);
+    settle(&mut rt);
+    assert_eq!(rt.state.scroll.get(), scroll, "no jump");
+    assert_eq!(copied(&mut rt), "Go to the second page.");
+}
+
+#[test]
+fn a_hand_drag_that_starts_on_a_link_pans() {
+    let mut rt = app();
+    type_key(&mut rt, "h", Mods::default());
+    let before = drawn(&rt, 0);
+    let from = over_link(&rt, TO_PAGE_2, 0.5);
+    drag(&mut rt, from, &[(from.0, from.1 - 50.0), (from.0, from.1 - 200.0)]);
+    settle(&mut rt);
+    let after = drawn(&rt, 0);
+    assert!((after[1] - (before[1] - 200.0)).abs() < 0.5, "page moved up with the pointer: {before:?} -> {after:?}");
+}
+
+#[test]
+fn a_middle_drag_on_a_link_pans() {
+    let mut rt = app();
+    let before = drawn(&rt, 0);
+    let from = over_link(&rt, TO_PAGE_2, 0.5);
+    middle_drag(&mut rt, from, &[(from.0, from.1 - 50.0), (from.0, from.1 - 200.0)]);
+    settle(&mut rt);
+    let after = drawn(&rt, 0);
+    assert!((after[1] - (before[1] - 200.0)).abs() < 0.5, "page moved up with the pointer: {before:?} -> {after:?}");
+}
+
+#[test]
+fn a_middle_click_or_a_right_click_on_a_link_does_nothing() {
+    let mut rt = app();
+    let at = over_link(&rt, TO_PAGE_2, 0.5);
+    let scroll = rt.state.scroll.get();
+    middle_drag(&mut rt, at, &[]);
+    rt.button_down(at.0, at.1, PointerButton::Secondary);
+    rt.button_up(at.0, at.1, PointerButton::Secondary);
+    settle(&mut rt);
+    assert_eq!(rt.state.scroll.get(), scroll);
+}
+
+#[test]
+fn following_a_link_keeps_the_selection_with_either_tool_and_with_ctrl() {
+    let mut rt = app();
+    let (first, _) = find(&rt, 0, "template");
+    let word = over_glyph(&rt, 0, first + 2, 0.5);
+    click(&mut rt, word, 2);
+    for (tool, mods) in [("v", Mods::default()), ("h", Mods::default()), ("v", Mods { ctrl: true, cmd: true, ..Mods::default() })] {
+        type_key(&mut rt, tool, Mods::default());
+        rt.physical_input(rune::PhysicalInput::Modifiers(mods));
+        click_link(&mut rt, TO_PAGE_2);
+        rt.physical_input(rune::PhysicalInput::Modifiers(Mods::default()));
+        assert!(below_view_top(&rt, 1, 0.0).abs() < 1.0, "followed with {tool}, {mods:?}");
+        assert_eq!(copied(&mut rt), "template", "with {tool}, {mods:?}");
+        key(&mut rt, Key::Home);
+        settle(&mut rt);
+    }
+}
+
+#[test]
+fn the_pointing_hand_shows_over_links_with_either_tool_ahead_of_the_i_beam() {
+    let mut rt = app();
+    let (first, _) = find(&rt, 0, "Go to the second page.");
+    let on_words = over_glyph(&rt, 0, first + 1, 0.5);
+    let (first, _) = find(&rt, 0, "first column");
+    let elsewhere = over_glyph(&rt, 0, first + 1, 0.5);
+    assert_eq!(cursor_at(&mut rt, on_words), Cursor::Pointer, "Select tool, on the link's words");
+    assert_eq!(cursor_at(&mut rt, elsewhere), Cursor::Text, "Select tool, other words");
+    // The link's area reaches past its words, onto blank paper.
+    let past_words = over_link(&rt, TO_PAGE_2, 0.97);
+    assert_eq!(cursor_at(&mut rt, past_words), Cursor::Pointer, "Select tool, past the words");
+    type_key(&mut rt, "h", Mods::default());
+    assert_eq!(cursor_at(&mut rt, on_words), Cursor::Pointer, "Hand tool");
+    assert_eq!(cursor_at(&mut rt, elsewhere), Cursor::Grab, "Hand tool, elsewhere");
+}
+
+#[test]
+fn no_pointing_hand_while_a_drag_or_a_pan_passes_over_a_link() {
+    let mut rt = app();
+    let (first, _) = find(&rt, 0, "The left column ends with this line.");
+    let from = over_glyph(&rt, 0, first, 0.5);
+    let link = over_link(&rt, TO_PAGE_2, 0.5);
+    rt.pointer_move(from.0, from.1);
+    rt.pointer_down(from.0, from.1);
+    assert_eq!(cursor_at(&mut rt, link), Cursor::Text, "selecting");
+    rt.pointer_up(link.0, link.1);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.cursor(), Cursor::Pointer, "after the release");
+
+    type_key(&mut rt, "h", Mods::default());
+    let link = over_link(&rt, TO_PAGE_2, 0.5);
+    rt.pointer_move(link.0, link.1);
+    rt.pointer_down(link.0, link.1);
+    assert_eq!(cursor_at(&mut rt, (link.0, link.1 - 30.0)), Cursor::Grabbing, "panning from the link");
+    let over_again = over_link(&rt, TO_PAGE_2, 0.5);
+    assert_eq!(cursor_at(&mut rt, over_again), Cursor::Grabbing, "panning back over it");
+    rt.pointer_up(over_again.0, over_again.1);
+    rt.frame(1.0 / 60.0);
+}
+
+#[test]
+fn resting_on_a_link_shows_the_page_it_leads_to() {
+    let mut rt = app();
+    for (k, tip) in [(TO_PAGE_2, "Page 2"), (TO_LAST_LINE, "Page 3")] {
+        let at = over_link(&rt, k, 0.5);
+        rt.pointer_move(at.0, at.1);
+        for _ in 0..60 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(rt.help_tooltip().map(|(text, _)| text), Some(tip), "resting on link {k}");
+    }
+}
+
+#[test]
+fn assistive_tech_sees_links_named_by_their_page_and_can_follow_them() {
+    let mut rt = app();
+    let tree = rt.accessibility_tree();
+    let links: Vec<_> = tree
+        .nodes
+        .iter()
+        .filter(|(_, n)| n.role() == rune::accesskit::Role::Link)
+        .map(|(_, n)| n.label().unwrap_or_default().to_string())
+        .collect();
+    assert_eq!(links, ["Link to page 2", "Link to page 3", "Link to page 2"]);
+    assert!(rt.accessibility_action("link0-0", rune::accesskit::Action::Click, None));
+    settle(&mut rt);
+    assert!(below_view_top(&rt, 1, 0.0).abs() < 1.0, "followed: {}", below_view_top(&rt, 1, 0.0));
+}
+
+#[test]
+fn a_press_on_a_link_cancelled_with_esc_follows_nothing_and_assistive_tech_still_can() {
+    let mut rt = app();
+    let at = over_link(&rt, TO_PAGE_2, 0.5);
+    let scroll = rt.state.scroll.get();
+    rt.pointer_move(at.0, at.1);
+    rt.pointer_down(at.0, at.1);
+    rt.frame(1.0 / 60.0);
+    rt.physical_input(rune::PhysicalInput::Key { key: rune::PhysicalKeyCode::Escape, mods: Mods::default(), pressed: true, repeat: false });
+    rt.frame(1.0 / 60.0);
+    rt.pointer_up(at.0, at.1);
+    settle(&mut rt);
+    assert_eq!(rt.state.scroll.get(), scroll, "cancelled: no jump");
+    assert!(rt.accessibility_action("link0-0", rune::accesskit::Action::Click, None));
+    settle(&mut rt);
+    assert!(below_view_top(&rt, 1, 0.0).abs() < 1.0, "assistive tech follows it: {}", below_view_top(&rt, 1, 0.0));
+}
+
+#[test]
+fn in_single_page_a_drag_from_a_link_selects_and_the_pointing_hand_shows_over_it() {
+    let mut rt = single_page();
+    let (first, n) = find(&rt, 0, "Go to the second page.");
+    let from = over_glyph(&rt, 0, first, 0.1);
+    let to = over_glyph(&rt, 0, first + n - 1, 0.9);
+    assert_eq!(cursor_at(&mut rt, from), Cursor::Pointer);
+    drag(&mut rt, from, &[((from.0 + to.0) / 2.0, to.1), to]);
+    settle(&mut rt);
+    assert_eq!(shown_page(&rt), 0, "no page turn");
+    assert_eq!(copied(&mut rt), "Go to the second page.");
+}

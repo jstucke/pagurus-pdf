@@ -28,6 +28,11 @@ cargo run --release -p pdf-viewer               # then Open… or drop a file on
   "Fit width" / Ctrl+0 and "Fit height" (both follow the window; drawn pressed while on). Pages
   stretch during the gesture and re-render sharp once it stops.
 - **Navigate**: scroll, PageUp/PageDown, ↑/↓, ←/→ and ‹ › for previous/next page, Home/End.
+- **Links**: a click on a link to a page of the document (with either tool, Ctrl or not) jumps
+  there at once: the place's top at the window's top, the zoom unchanged, sideways only if its
+  left edge is out of view; Single page turns to its page. A drag that starts on a link still
+  selects or pans, and a click on one keeps the selection. Over a link the pointer is a pointing
+  hand and a tooltip says "Page N"; assistive tech reads "Link to page N".
 - **Tools**: the Hand tool pans (the page follows the pointer, stopping at the document's edges);
   the Select tool selects text. Choose with the toolbar's icon buttons or H / V; hold Space for
   the Hand tool until it's released. A middle-button drag pans with either tool. The Select
@@ -44,16 +49,18 @@ cargo run --release -p pdf-viewer               # then Open… or drop a file on
 | `src/state.rs` | `State`, the open document and its pages; opening a file |
 | `src/layout.rs` | Page geometry (per view mode): where pages sit, hit-testing, visible and current page |
 | `src/view_mode.rs` | View modes (Continuous, Single page) and switching between them |
-| `src/navigation.rs` | Zoom (Fit width, Fit height, Fit page, steps, Ctrl+wheel), moving through pages, page turns |
+| `src/navigation.rs` | Zoom (Fit width, Fit height, Fit page, steps, Ctrl+wheel), jumps, moving through pages, page turns |
 | `src/wheel.rs` | The viewport's wheel handler: Ctrl+wheel zoom; in Single page, scrolling within the page and the page turn past its edge |
 | `src/tool.rs` | The Hand and Select tools: choosing one, holding Space, the drag's tool |
 | `src/pan.rs` | Panning, and the document's drag handler that picks a pan or a select drag |
 | `src/selection.rs` | Carets, the select drag, select all, copy, the Select tool's cursor |
+| `src/links.rs` | Links: the one under a point, click vs drag on one, following one |
+| `src/position.rs` | Positions as page points: reading the one under a point, scrolling to one |
 | `src/schedule.rs` | Which pages to render and extract; releasing far pages |
 | `src/worker.rs` | Render/text threads; the UI replaces the queue as the view moves |
 | `src/view/` | Toolbar, document (pages, highlights, scrolling viewport, cursor), empty state; tool and view mode icons |
 | `src/tests.rs` | App tests driving the whole viewer headlessly |
-| `../pdfcore` | The only crate that knows about hayro: open, page sizes, render, text layer |
+| `../pdfcore` | The only crate that knows about hayro: open, page sizes, render, text layer, links |
 
 ## Checking it without a window
 

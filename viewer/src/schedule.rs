@@ -12,16 +12,17 @@ pub(crate) const AHEAD: usize = 2;
 pub(crate) const SETTLE: f64 = 0.25;
 
 impl State {
-    /// Store text layers the workers finished. True when the view must re-run.
+    /// Store text layers (and links) the workers finished. True when the view must re-run.
     pub(crate) fn apply_texts(&mut self) -> bool {
         let Some(w) = &self.workers else { return false };
         let mut changed = false;
-        for (id, page, text) in w.take_texts() {
-            if let Some(doc) = self.doc.as_mut().filter(|d| d.id == id) {
-                let slot = &mut doc.pages[page];
-                slot.text_failed = text.is_none();
-                slot.text = text;
-                changed |= self.sel.is_some();
+        for done in w.take_texts() {
+            if let Some(doc) = self.doc.as_mut().filter(|d| d.id == done.doc) {
+                let slot = &mut doc.pages[done.page];
+                slot.text_failed = done.text.is_none();
+                slot.text = done.text;
+                changed |= self.sel.is_some() || !done.links.is_empty();
+                slot.links = done.links;
             }
         }
         changed

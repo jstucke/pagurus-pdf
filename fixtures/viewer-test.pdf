@@ -15,10 +15,10 @@ endobj
 << /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>
 endobj
 6 0 obj
-<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 7 0 R >>
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 7 0 R /Annots [12 0 R 13 0 R 14 0 R] >>
 endobj
 7 0 obj
-<< /Length 688 >>
+<< /Length 853 >>
 stream
 0.75 g 324 490 216 130 re f 0 g
 BT /F2 20 Tf 72 712 Td (Viewer Test Document) Tj ET
@@ -31,6 +31,9 @@ BT /F3 11 Tf 72 568 Td (The left column ends with this line.) Tj ET
 BT /F3 11 Tf 324 660 Td (The second column starts here and must) Tj ET
 BT /F3 11 Tf 324 646 Td (be read after the whole first column.) Tj ET
 BT /F3 9 Tf 324 470 Td (Figure 1: a grey box drawn as a path.) Tj ET
+BT /F3 11 Tf 72 420 Td (Go to the second page.) Tj ET
+BT /F3 11 Tf 72 406 Td (Jump to the last line.) Tj ET
+BT /F3 11 Tf 72 392 Td (Selections continue here.) Tj ET
 endstream
 endobj
 8 0 obj
@@ -55,8 +58,17 @@ BT /F3 11 Tf 72 518 Td (This page is landscape, wider than the others.) Tj ET
 BT /F3 11 Tf 72 504 Td (The last line ends here: 9813083220) Tj ET
 endstream
 endobj
+12 0 obj
+<< /Type /Annot /Subtype /Link /Rect [70 416 190 431] /Border [0 0 0] /Dest [8 0 R /Fit] >>
+endobj
+13 0 obj
+<< /Type /Annot /Subtype /Link /Rect [70 402 190 417] /Border [0 0 0] /A << /S /GoTo /D [10 0 R /XYZ 72 520 0] >> >>
+endobj
+14 0 obj
+<< /Type /Annot /Subtype /Link /Rect [70 388 190 403] /Border [0 0 0] /Dest [8 0 R /FitH 700] >>
+endobj
 xref
-0 12
+0 15
 0000000000 65535 f 
 0000000009 00000 n 
 0000000058 00000 n 
@@ -64,13 +76,16 @@ xref
 0000000225 00000 n 
 0000000327 00000 n 
 0000000426 00000 n 
-0000000572 00000 n 
-0000001310 00000 n 
-0000001456 00000 n 
-0000001714 00000 n 
-0000001862 00000 n 
+0000000603 00000 n 
+0000001506 00000 n 
+0000001652 00000 n 
+0000001910 00000 n 
+0000002058 00000 n 
+0000002299 00000 n 
+0000002407 00000 n 
+0000002540 00000 n 
 trailer
-<< /Size 12 /Root 1 0 R >>
+<< /Size 15 /Root 1 0 R >>
 startxref
-2103
+2653
 %%EOF

@@ -3,9 +3,11 @@
 
 use std::time::Duration;
 
+use pdfcore::{Destination, Point};
 use rune::{Tx, WheelEvent};
 
 use crate::layout::{GAP, PAD};
+use crate::position::Position;
 use crate::schedule::SETTLE;
 use crate::state::State;
 use crate::view_mode::ViewMode;
@@ -121,6 +123,20 @@ impl State {
     }
 
     // -- Navigation -------------------------------------------------------------------------------
+
+    /// Jump to `dest` (see the glossary): its top (the page's top, if it has none) at the
+    /// viewport's top, turning to its page in Single page; sideways only if its left edge is out
+    /// of view, to put that at the viewport's left. Instant, with the zoom unchanged.
+    pub(crate) fn jump(&mut self, dest: Destination, tx: &mut Tx) {
+        let pos = Position { page: dest.page, point: Point::new(dest.left.unwrap_or(0.0), dest.top.unwrap_or(0.0)) };
+        let Some([to_left, y]) = self.scroll_for(pos, [0.0, 0.0]) else { return };
+        let left_in_view = self.viewport_point(pos).is_some_and(|[x, _]| (0.0..=self.viewport[0]).contains(&x));
+        let x = if dest.left.is_some() && !left_in_view { to_left } else { self.scroll.get()[0] };
+        if self.view_mode == ViewMode::SinglePage {
+            self.page = pos.page.min(self.page_count().saturating_sub(1));
+        }
+        self.jump_to(x.min(self.max_scroll()[0]), y, tx);
+    }
 
     /// Jump to `page` (in Single page, turn to it, landing at its top). Instant, so the next
     /// press counts from the page it landed on (a glide would leave the page number behind

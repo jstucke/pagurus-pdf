@@ -1,12 +1,15 @@
-//! The document: pages with their images and selection highlights, in the scrolling viewport
-//! that takes drags, the wheel (Ctrl+wheel zoom, page turns in Single page) and (on macOS) pinches.
+//! The document: pages with their images, selection highlights and links, in the scrolling
+//! viewport that takes drags, the wheel (Ctrl+wheel zoom, page turns in Single page) and (on
+//! macOS) pinches.
 
 #[cfg(target_os = "macos")]
 use rune::MagnifyEvent;
+use pdfcore::{Action, Link};
 use rune::{Color, Cursor, Drag, El, PointerButton, ScrollPos, Shape, Tx, WheelEvent, canvas, el};
 
+use crate::links::LinkId;
 use crate::schedule::AHEAD;
-use crate::selection::page_range;
+use crate::selection::{DragMode, page_range};
 use crate::state::{Doc, State};
 use crate::tool::Tool;
 
@@ -18,6 +21,8 @@ pub(super) fn document(s: &State, doc: &Doc) -> El {
     let sel = s.sel.filter(|x| !x.is_empty()).map(|x| x.ordered());
     let cursor = if s.panning() {
         Cursor::Grabbing
+    } else if s.over_link && s.drag == DragMode::None {
+        Cursor::Pointer
     } else {
         match s.gesture_tool() {
             Tool::Hand => Cursor::Grab,
@@ -33,6 +38,7 @@ pub(super) fn document(s: &State, doc: &Doc) -> El {
         // Middle drags pan here instead of starting Rune's middle-click autoscroll.
         .pointer_buttons([PointerButton::Middle])
         .on_drag(|s: &mut State, d: &mut Drag, tx: &mut Tx| s.on_doc_drag(d, tx));
+    let pressed = s.link_gesture.and_then(|g| g.link());
     for i in lay.shown.clone() {
         let slot = &doc.pages[i];
         let [x, y, w, h] = lay.rects[i];
@@ -44,7 +50,7 @@ pub(super) fn document(s: &State, doc: &Doc) -> El {
             .fill(Color::WHITE)
             .shadow(1.0, 6.0, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.28 })
             .pixels(&slot.pixels);
-        // Highlights only near the viewport: a select-all must not draw 300 pages of them.
+        // Highlights and links only near the viewport: a select-all must not draw 300 pages of them.
         let near = i + AHEAD >= visible.0 && i <= visible.1 + AHEAD;
         if let (Some((a, b)), Some(text), true) = (sel, &slot.text, near)
             && (a.page..=b.page).contains(&i)
@@ -55,6 +61,14 @@ pub(super) fn document(s: &State, doc: &Doc) -> El {
                     shape.fill(q.iter().map(|p| [p.x as f32, p.y as f32]).collect::<Vec<_>>(), HIGHLIGHT)
                 });
                 page = page.child(canvas(shape.view_box(slot.size[0], slot.size[1])).absolute(0.0, 0.0).size(w, h));
+            }
+        }
+        // Links near the viewport, and the one a gesture under way started on wherever it is,
+        // so that the gesture's events keep coming.
+        for (index, link) in slot.links.iter().enumerate() {
+            let id = LinkId { page: i, index };
+            if near || pressed == Some(id) {
+                page = page.child(link_el(s, id, link));
             }
         }
         content = content.child(page);
@@ -83,4 +97,29 @@ pub(super) fn document(s: &State, doc: &Doc) -> El {
         true
     });
     viewport.child(content)
+}
+
+/// Link `id` (`link`) over its page: it takes presses and drags on its area, which go to
+/// [`State::on_link_drag`] in doc points, and carries the link's tooltip and accessible name.
+fn link_el(s: &State, id: LinkId, link: &Link) -> El {
+    let a = link.area;
+    let z = s.zoom;
+    let page = match link.action {
+        Action::Jump(dest) => dest.page + 1,
+    };
+    el().key(format!("link{}-{}", id.page, id.index))
+        .absolute(a.x0 as f32 * z, a.y0 as f32 * z)
+        .size((a.x1 - a.x0) as f32 * z, (a.y1 - a.y0) as f32 * z)
+        .role("link")
+        .label(format!("Link to page {page}"))
+        .help(format!("Page {page}"))
+        .pointer_buttons([PointerButton::Middle])
+        .on_background_press_tx(move |s: &mut State, tx| s.press_link(id, tx))
+        .on_drag(move |s: &mut State, d: &mut Drag, tx: &mut Tx| {
+            let inside = (0.0..=d.w).contains(&d.x) && (0.0..=d.h).contains(&d.y);
+            if let Some([x, y]) = s.link_origin(id) {
+                (d.x, d.y, d.start_x, d.start_y) = (d.x + x, d.y + y, d.start_x + x, d.start_y + y);
+            }
+            s.on_link_drag(id, d, inside, tx);
+        })
 }
