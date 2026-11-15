@@ -15,14 +15,24 @@ pub(crate) enum ViewMode {
     SinglePage,
 }
 
+impl ViewMode {
+    /// The automatic zoom that opening a file, or choosing this view mode, applies.
+    pub(crate) fn fit(self) -> Fit {
+        match self {
+            ViewMode::Continuous => Fit::Width,
+            ViewMode::SinglePage => Fit::Page,
+        }
+    }
+}
+
 impl State {
-    /// The reader chose view mode `mode`. Keeps the current page, and the page point at the
+    /// The reader chose view mode `view_mode`. Keeps the current page, and the page point at the
     /// viewport's top left (the page's top, if grey shows above it) where the scroll range
     /// allows; never touches the selection.
     /// Entering Single page, or choosing it again, applies Fit page; leaving it turns Fit page
     /// into Fit width and keeps any other zoom. Choosing Continuous while it's on does nothing.
-    pub(crate) fn set_view_mode(&mut self, mode: ViewMode, tx: &mut Tx) {
-        if mode == ViewMode::Continuous && self.view_mode == mode {
+    pub(crate) fn set_view_mode(&mut self, view_mode: ViewMode, tx: &mut Tx) {
+        if view_mode == ViewMode::Continuous && self.view_mode == view_mode {
             return;
         }
         let Some(lay) = self.layout() else { return };
@@ -33,12 +43,10 @@ impl State {
         // scale (and could make Continuous report the page before).
         let at = [(sx - r[0]) / self.zoom, ((sy - r[1]) / self.zoom).max(0.0)];
 
-        self.view_mode = mode;
+        self.view_mode = view_mode;
         self.page = page;
-        match mode {
-            ViewMode::SinglePage => self.set_fit(Fit::Page),
-            ViewMode::Continuous if self.fit == Some(Fit::Page) => self.set_fit(Fit::Width),
-            ViewMode::Continuous => {}
+        if view_mode == ViewMode::SinglePage || self.fit == Some(Fit::Page) {
+            self.set_fit(view_mode.fit());
         }
 
         let Some(lay) = self.layout() else { return };

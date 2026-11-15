@@ -30,9 +30,9 @@ fn tool_button(s: &State, tool: Tool, icon_: &'static Icon, name: &'static str, 
     icon_button(icon_, name, key, s.current_tool() == tool, t).on_press(move |s: &mut State| s.tool = tool)
 }
 
-/// An icon button that chooses view mode `mode`, drawn pressed while it's the view mode.
-fn view_mode_button(s: &State, mode: ViewMode, icon_: &'static Icon, name: &'static str, key: &str, t: &tok::Theme) -> El {
-    icon_button(icon_, name, key, s.view_mode == mode, t).on_press_tx(move |s: &mut State, tx| s.set_view_mode(mode, tx))
+/// An icon button that chooses view mode `view_mode`, drawn pressed while it's the view mode.
+fn view_mode_button(s: &State, view_mode: ViewMode, icon_: &'static Icon, name: &'static str, key: &str, t: &tok::Theme) -> El {
+    icon_button(icon_, name, key, s.view_mode == view_mode, t).on_press_tx(move |s: &mut State, tx| s.set_view_mode(view_mode, tx))
 }
 
 /// A text button that turns on the automatic zoom `fit`, drawn pressed while it's on.

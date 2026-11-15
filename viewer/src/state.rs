@@ -85,7 +85,7 @@ pub(crate) struct State {
     pub(crate) submitted: Vec<(usize, bool, u32)>,
     /// Ctrl+C waits for the text of selected pages that haven't been extracted yet.
     pub(crate) copy_pending: bool,
-    /// The page layout for (document, zoom, viewport width), computed once per change.
+    /// The page layout and what it was computed for, computed once per change.
     pub(crate) layout_cache: RefCell<Option<(LayoutKey, Rc<Layout>)>>,
     pub(crate) headless: bool,
 }
@@ -154,10 +154,7 @@ impl State {
         self.copy_pending = false;
         self.page = 0;
         self.submitted.clear();
-        self.set_fit(match self.view_mode {
-            ViewMode::Continuous => Fit::Width,
-            ViewMode::SinglePage => Fit::Page,
-        });
+        self.set_fit(self.view_mode.fit());
         self.title = Some(format!("{name} – PDF Viewer"));
         if let Some(tx) = tx {
             tx.scroll_to_instant("viewport", 0.0, 0.0);

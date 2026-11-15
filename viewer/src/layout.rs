@@ -1,5 +1,6 @@
-//! Page geometry: where every page sits in the scrolling document, which pages show, and which
-//! page and page point lie under a point of the document.
+//! Page geometry, per view mode: where every page sits in the scrolling document, how far it
+//! scrolls, which pages show, which page and page point lie under a point of the document, and
+//! the current page.
 
 use std::ops::RangeInclusive;
 use std::rc::Rc;
@@ -22,11 +23,11 @@ pub(crate) struct Layout {
     pub(crate) size: [f32; 2],
 }
 
-/// Where every page sits at `zoom` in a viewport of size `viewport`. Continuous: centred, one
-/// under the other. Single page (showing page `page`): that page alone, centred in a doc element
-/// at least the viewport's size, with PAD around it where it's larger.
-pub(crate) fn layout(doc: &Doc, zoom: f32, viewport: [f32; 2], mode: ViewMode, page: usize) -> Layout {
-    match mode {
+/// Where every page sits at `zoom` in a viewport of size `viewport`, in view mode `view_mode`.
+/// Continuous: centred, one under the other. Single page (showing page `page`): that page alone,
+/// centred in a doc element at least the viewport's size, with PAD around it where it's larger.
+pub(crate) fn layout(doc: &Doc, zoom: f32, viewport: [f32; 2], view_mode: ViewMode, page: usize) -> Layout {
+    match view_mode {
         ViewMode::Continuous => {
             let width = (doc.max_w * zoom + 2.0 * PAD).max(viewport[0]);
             let mut y = PAD;
@@ -59,15 +60,21 @@ pub(crate) fn layout(doc: &Doc, zoom: f32, viewport: [f32; 2], mode: ViewMode, p
     }
 }
 
-/// What a layout depends on: document id, zoom and viewport width (as bits), and in Single page
-/// the shown page and the viewport height.
-pub(crate) type LayoutKey = (u64, u32, u32, Option<(usize, u32)>);
+/// What a layout depends on, floats as bits.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct LayoutKey {
+    doc: u64,
+    zoom: u32,
+    viewport_w: u32,
+    /// Single page: the shown page and the viewport height.
+    single: Option<(usize, u32)>,
+}
 
 impl State {
     pub(crate) fn layout(&self) -> Option<Rc<Layout>> {
         let doc = self.doc.as_ref()?;
         let single = (self.view_mode == ViewMode::SinglePage).then(|| (self.page, self.viewport[1].to_bits()));
-        let key = (doc.id, self.zoom.to_bits(), self.viewport[0].to_bits(), single);
+        let key = LayoutKey { doc: doc.id, zoom: self.zoom.to_bits(), viewport_w: self.viewport[0].to_bits(), single };
         let mut cache = self.layout_cache.borrow_mut();
         match &*cache {
             Some((k, lay)) if *k == key => Some(lay.clone()),
