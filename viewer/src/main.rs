@@ -1,5 +1,5 @@
-//! PDF viewer, first version: open (dialog, drag and drop, command line), scroll, zoom, and
-//! select and copy text.
+//! Pagurus PDF, a PDF viewer, first version: open (dialog, drag and drop, command line),
+//! scroll, zoom, and select and copy text.
 //!
 //! `cargo run -p pdf-viewer -- file.pdf`. Headless: `pdf-viewer file.pdf --snap out.png`.
 //!
@@ -158,6 +158,6 @@ fn main() {
         poll: Some(poll),
         on_key: Some(on_key),
         min_size: Some((480.0, 360.0)),
-        ..AppSpec::new("PDF Viewer", WINDOW, init, view)
+        ..AppSpec::new("Pagurus PDF", WINDOW, init, view)
     });
 }

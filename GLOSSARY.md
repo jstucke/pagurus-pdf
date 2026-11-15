@@ -1,4 +1,4 @@
-# PDF Viewer
+# Pagurus PDF
 
 A native desktop viewer for reading PDF documents, selecting and copying their text, and later
 working with their annotations, forms and signatures.

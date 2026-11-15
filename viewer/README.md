@@ -1,4 +1,4 @@
-# PDF Viewer (first version)
+# Pagurus PDF (first version)
 
 A native PDF viewer built with [Rune](https://github.com/anomalyco/rune) (UI) and
 [hayro](https://github.com/LaurenzV/hayro) (PDF rendering), with our own text layer for selection

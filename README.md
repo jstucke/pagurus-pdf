@@ -1,4 +1,4 @@
-# PDF viewer (Rune + hayro)
+# Pagurus PDF (Rune + hayro)
 
 A native PDF viewer in Rust: [Rune](https://github.com/anomalyco/rune) for the UI,
 [hayro](https://github.com/LaurenzV/hayro) for rendering, and our own text layer for selection.

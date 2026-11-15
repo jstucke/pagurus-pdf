@@ -155,7 +155,7 @@ impl State {
         self.page = 0;
         self.submitted.clear();
         self.set_fit(self.view_mode.fit());
-        self.title = Some(format!("{name} – PDF Viewer"));
+        self.title = Some(format!("{name} – Pagurus PDF"));
         if let Some(tx) = tx {
             tx.scroll_to_instant("viewport", 0.0, 0.0);
         }
