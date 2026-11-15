@@ -38,6 +38,7 @@ pub(super) fn document(s: &State, doc: &Doc) -> El {
         let [x, y, w, h] = lay.rects[i];
         let mut page = el()
             .key(format!("page{i}"))
+            .label(format!("Page {}", i + 1))
             .absolute(x, y)
             .size(w, h)
             .fill(Color::WHITE)

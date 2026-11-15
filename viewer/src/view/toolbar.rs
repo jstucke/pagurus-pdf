@@ -19,6 +19,12 @@ fn button(label: &str, key: &str, t: &tok::Theme) -> El {
     button_base(key, t).px(space::S2).child(text(label).font(type_::LABEL).color(t.text))
 }
 
+/// A button that draws `glyph`. `name` is its tooltip and accessible name, so a screen reader
+/// says "Next page" where the button shows "›".
+fn glyph_button(glyph: &str, name: &'static str, key: &str, t: &tok::Theme) -> El {
+    button_base(key, t).px(space::S2).label_static(name).help(name).child(text(glyph).font(type_::LABEL).color(t.text).a11y_hidden())
+}
+
 /// Button `b` that toggles: drawn pressed, and checked for assistive tech, while `on`.
 fn toggle(b: El, on: bool, t: &tok::Theme) -> El {
     let b = b.role("button").checked(on);
@@ -70,13 +76,13 @@ pub(super) fn toolbar(s: &State, t: &tok::Theme) -> El {
         .child(view_mode_button(s, ViewMode::Continuous, &ROWS, "Continuous", "continuous", t))
         .child(view_mode_button(s, ViewMode::SinglePage, &FILE, "Single page", "singlepage", t))
         .child(el().w(space::S3))
-        .child(button("‹", "prev", t).on_press_tx(|s: &mut State, tx| s.go_to_page(s.page.saturating_sub(1), tx)))
+        .child(glyph_button("‹", "Previous page", "prev", t).on_press_tx(|s: &mut State, tx| s.go_to_page(s.page.saturating_sub(1), tx)))
         .child(text(format!("{} / {}", s.page + 1, doc.pages.len())).key("pageno").font(type_::BODY).color(t.text_secondary))
-        .child(button("›", "next", t).on_press_tx(|s: &mut State, tx| s.go_to_page(s.page + 1, tx)))
+        .child(glyph_button("›", "Next page", "next", t).on_press_tx(|s: &mut State, tx| s.go_to_page(s.page + 1, tx)))
         .child(el().w(space::S3))
-        .child(button("−", "zoomout", t).on_press_tx(|s: &mut State, tx| s.zoom_step(false, tx)))
+        .child(glyph_button("−", "Zoom out", "zoomout", t).on_press_tx(|s: &mut State, tx| s.zoom_step(false, tx)))
         .child(text(format!("{:.0} %", s.zoom * 100.0)).key("zoom").font(type_::BODY).color(t.text_secondary).min_w(48.0).align(rune::Align::Center))
-        .child(button("+", "zoomin", t).on_press_tx(|s: &mut State, tx| s.zoom_step(true, tx)))
+        .child(glyph_button("+", "Zoom in", "zoomin", t).on_press_tx(|s: &mut State, tx| s.zoom_step(true, tx)))
         .child(fit_button(s, Fit::Width, "Fit width", "fitwidth", t))
         .child(fit_button(s, Fit::Height, "Fit height", "fitheight", t));
     bar

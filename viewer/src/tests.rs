@@ -338,6 +338,24 @@ fn the_viewer_starts_with_the_select_tool() {
     assert_eq!(tool_button(&rt, "select").unwrap().0, "Select tool (V)");
 }
 
+#[test]
+fn glyph_buttons_and_pages_have_names_a_screen_reader_can_say() {
+    let rt = app();
+    let tree = rt.accessibility_tree();
+    let name = |key: &str| {
+        let (_, n) = tree.nodes.iter().find(|(_, n)| n.author_id() == Some(key)).unwrap_or_else(|| panic!("{key} in the tree"));
+        n.label().unwrap_or_default().to_string()
+    };
+    assert_eq!(name("prev"), "Previous page");
+    assert_eq!(name("next"), "Next page");
+    assert_eq!(name("zoomout"), "Zoom out");
+    assert_eq!(name("zoomin"), "Zoom in");
+    assert_eq!(name("page0"), "Page 1");
+    // The glyph a button draws isn't read out as a label of its own.
+    let glyphs: Vec<_> = tree.nodes.iter().filter_map(|(_, n)| n.label()).filter(|l| ["‹", "›", "−", "+"].contains(&&**l)).collect();
+    assert!(glyphs.is_empty(), "glyphs in the tree: {glyphs:?}");
+}
+
 /// Clicks the middle of the element `key` where it's drawn.
 fn click_on(rt: &mut Runtime<State>, key: &str) {
     let [x, y, w, h] = rt.presented(key).unwrap_or_else(|| panic!("{key} drawn")).0;
