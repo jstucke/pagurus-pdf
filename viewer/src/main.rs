@@ -146,6 +146,13 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn main() {
+    // Keep the MangoHud overlay (a Vulkan layer that `MANGOHUD=1` loads into every Vulkan app)
+    // out of the viewer: with NVIDIA's driver, its exit handler closes an X display whose
+    // NV-CONTROL extension lives in libXNVCtrl, already unloaded by then, and the process
+    // segfaults on exit. DISABLE_MANGOHUD is the off switch in MangoHud's layer manifest.
+    // SAFETY: no other thread exists yet; Rune creates the Vulkan instance (where the loader
+    // reads the variable) and every thread inside `rune::run`.
+    unsafe { std::env::set_var("DISABLE_MANGOHUD", "1") };
     rune::run(AppSpec {
         setup: Some(setup),
         poll: Some(poll),
