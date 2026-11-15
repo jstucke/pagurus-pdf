@@ -44,7 +44,8 @@ cargo run --release -p pdf-viewer               # then Open… or drop a file on
 | `src/state.rs` | `State`, the open document and its pages; opening a file |
 | `src/layout.rs` | Page geometry (per view mode): where pages sit, hit-testing, visible and current page |
 | `src/view_mode.rs` | View modes (Continuous, Single page) and switching between them |
-| `src/navigation.rs` | Zoom (Fit width, Fit height, Fit page, steps, Ctrl+wheel), moving through pages, page turn (also by the wheel) |
+| `src/navigation.rs` | Zoom (Fit width, Fit height, Fit page, steps, Ctrl+wheel), moving through pages, page turns |
+| `src/wheel.rs` | The viewport's wheel handler: Ctrl+wheel zoom; in Single page, scrolling within the page and the page turn past its edge |
 | `src/tool.rs` | The Hand and Select tools: choosing one, holding Space, the drag's tool |
 | `src/pan.rs` | Panning, and the document's drag handler that picks a pan or a select drag |
 | `src/selection.rs` | Carets, the select drag, select all, copy, the Select tool's cursor |

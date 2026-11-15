@@ -10,10 +10,11 @@ use pdfcore::{Bytes, Document, TextPage};
 use rune::{FileDialogOptions, Pixels, Tx};
 
 use crate::layout::{Layout, LayoutKey};
-use crate::navigation::{Fit, WheelBuild};
+use crate::navigation::Fit;
 use crate::selection::{DragMode, Selection};
 use crate::tool::Tool;
 use crate::view_mode::ViewMode;
+use crate::wheel::WheelBuild;
 use crate::worker::Workers;
 use crate::{TOOLBAR_H, WINDOW};
 

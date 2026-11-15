@@ -19,6 +19,7 @@ mod tests;
 mod tool;
 mod view;
 mod view_mode;
+mod wheel;
 mod worker;
 
 use std::path::Path;
