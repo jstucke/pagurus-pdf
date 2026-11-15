@@ -112,7 +112,7 @@ fn link_el(s: &State, id: LinkId, link: &Link, quad: usize) -> El {
     // Named by where it leads; the tooltip says so too, and how to open a web address at once.
     let (label, help, row) = match &link.action {
         Action::Jump(dest) => (format!("Link to page {}", dest.page + 1), format!("Page {}", dest.page + 1), None),
-        Action::Open(address) => (address.as_str().to_string(), address.as_str().to_string(), Some("Ctrl+click to open")),
+        Action::Open(address) => (address.as_str().to_string(), address.as_str().to_string(), Some(super::OPEN_AT_ONCE)),
     };
     let e = el()
         .key(format!("link{}-{}-{quad}", id.page, id.index))

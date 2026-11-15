@@ -15,6 +15,9 @@ use rune::tok::{self, space, type_};
 use rune::{Color, Cx, El, PointerButton, col, row, text};
 
 use crate::state::State;
+
+/// The tooltip row under a web address, on a web link and an outline entry.
+const OPEN_AT_ONCE: &str = "Ctrl+click to open";
 use document::document;
 use kit::kit;
 use link_dialog::link_dialog;

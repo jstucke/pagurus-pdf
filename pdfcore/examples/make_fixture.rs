@@ -176,27 +176,41 @@ const WEB_LINK: &str = "/A << /S /URI /URI (https://example.com/pagurus-pdf/view
 /// 2, as a dictionary with the destination as `/D`.
 const NAMES: [(&str, &str); 2] = [("conclusions", "[{p3} /XYZ 56 72 0]"), ("second", "<< /D [{p2} /Fit] >>")];
 
-/// An outline entry: its title, its destination (`{p1}`... as in [`LINKS`]; None for a heading
-/// that leads nowhere), whether its entries show when the document opens, and its entries.
+/// An outline entry: its title, its action (what choosing it does: a `/Dest` or an `/A` entry, with
+/// `{p1}`... as in [`LINKS`]; None for a heading that leads nowhere), whether its entries show
+/// when the document opens, and its entries.
 struct Entry {
     title: &'static str,
-    dest: Option<&'static str>,
+    action: Option<&'static str>,
     open: bool,
     children: &'static [Entry],
 }
 
-const fn entry(title: &'static str, dest: Option<&'static str>, open: bool, children: &'static [Entry]) -> Entry {
-    Entry { title, dest, open, children }
+const fn entry(title: &'static str, action: Option<&'static str>, open: bool, children: &'static [Entry]) -> Entry {
+    Entry { title, action, open, children }
 }
 
 /// The outline: the title (page 1's top) with the introduction's heading under it (16 points
 /// above its baseline), page 2's heading, which starts closed, with a place lower on that page
 /// under it (the crop box starts 50 points up: 92 and 112 points from its top), and a heading
-/// that leads nowhere, with the conclusions (by name) under it.
+/// that leads nowhere, with the conclusions (by name) and a web address under it.
 const OUTLINE: &[Entry] = &[
-    entry("Viewer Test Document", Some("[{p1} /Fit]"), true, &[entry("1 Introduction", Some("[{p1} /XYZ 72 616 0]"), false, &[])]),
-    entry("2 Second Page", Some("[{p2} /FitH 750]"), false, &[entry("Copying across pages keeps the order the pages come in", Some("[{p2} /FitH 730]"), false, &[])]),
-    entry("Appendix", None, true, &[entry("3 Conclusions", Some("(conclusions)"), false, &[])]),
+    entry("Viewer Test Document", Some("/Dest [{p1} /Fit]"), true, &[entry("1 Introduction", Some("/Dest [{p1} /XYZ 72 616 0]"), false, &[])]),
+    entry(
+        "2 Second Page",
+        Some("/Dest [{p2} /FitH 750]"),
+        false,
+        &[entry("Copying across pages keeps the order the pages come in", Some("/Dest [{p2} /FitH 730]"), false, &[])],
+    ),
+    entry(
+        "Appendix",
+        None,
+        true,
+        &[
+            entry("3 Conclusions", Some("/Dest (conclusions)"), false, &[]),
+            entry("The project on the web", Some("/A << /S /URI /URI (https://example.com/pagurus-pdf) >>"), false, &[]),
+        ],
+    ),
 ];
 
 /// How many of `entries` show: each, and the ones under the open ones that show.
@@ -209,9 +223,9 @@ fn count(entries: &[Entry]) -> usize {
 }
 
 /// The outline items for `entries`, under `parent`, as objects numbered from `ids` up (siblings
-/// first, then each one's entries), pushed onto `objects` in that order. `dest` writes a
-/// destination. Returns the first and last of `entries`.
-fn outline_items(entries: &[Entry], parent: usize, ids: &mut usize, objects: &mut Vec<String>, dest: &dyn Fn(&str) -> String) -> (usize, usize) {
+/// first, then each one's entries), pushed onto `objects` in that order. `with_pages` writes
+/// the page references into an entry's action. Returns the first and last of `entries`.
+fn outline_items(entries: &[Entry], parent: usize, ids: &mut usize, objects: &mut Vec<String>, with_pages: &dyn Fn(&str) -> String) -> (usize, usize) {
     let first = *ids;
     *ids += entries.len();
     let mut items = Vec::new();
@@ -224,12 +238,12 @@ fn outline_items(entries: &[Entry], parent: usize, ids: &mut usize, objects: &mu
         if k + 1 < entries.len() {
             write!(item, " /Next {} 0 R", id + 1).unwrap();
         }
-        if let Some(d) = e.dest {
-            write!(item, " /Dest {}", dest(d)).unwrap();
+        if let Some(action) = e.action {
+            write!(item, " {}", with_pages(action)).unwrap();
         }
         let mut below = Vec::new();
         if !e.children.is_empty() {
-            let (f, l) = outline_items(e.children, id, ids, &mut below, dest);
+            let (f, l) = outline_items(e.children, id, ids, &mut below, with_pages);
             // The count's sign says whether it starts open.
             let n = shown(e.children) as i64;
             write!(item, " /First {f} 0 R /Last {l} 0 R /Count {}", if e.open { n } else { -n }).unwrap();
@@ -244,9 +258,9 @@ fn outline_items(entries: &[Entry], parent: usize, ids: &mut usize, objects: &mu
 }
 
 /// An outline root at object `root` and its items after it, with the outline's top-level count.
-fn outline_objects(entries: &[Entry], root: usize, dest: &dyn Fn(&str) -> String) -> Vec<String> {
+fn outline_objects(entries: &[Entry], root: usize, with_pages: &dyn Fn(&str) -> String) -> Vec<String> {
     let mut items = Vec::new();
-    let (first, last) = outline_items(entries, root, &mut (root + 1), &mut items, dest);
+    let (first, last) = outline_items(entries, root, &mut (root + 1), &mut items, with_pages);
     let mut objects = vec![format!("<< /Type /Outlines /First {first} 0 R /Last {last} 0 R /Count {} >>", shown(entries))];
     objects.extend(items);
     objects
@@ -335,7 +349,7 @@ fn outline_open() -> Vec<String> {
         format!("<< /Length {} >>\nstream\n{stream}endstream", stream.len()),
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>".to_string(),
     ];
-    objects.extend(outline_objects(&[entry("Opens with its outline", Some("[3 0 R /Fit]"), false, &[])], 6, &|d: &str| d.to_string()));
+    objects.extend(outline_objects(&[entry("Opens with its outline", Some("/Dest [3 0 R /Fit]"), false, &[])], 6, &|d: &str| d.to_string()));
     objects
 }
 

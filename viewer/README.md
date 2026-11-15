@@ -43,7 +43,9 @@ cargo run --release -p pdf-viewer               # then Open… or drop a file on
   Up/Down move and jump, Right/Left open and close, Home/End and PageUp/PageDown move far, and
   typing jumps to a title; the tree keeps the keys (H, V and Space too) until Esc or a click on
   a page, but F9, Alt+Left/Right and Ctrl+C still work. Titles too long end in "…", with the
-  whole title as a tooltip; entries that lead nowhere are dimmed.
+  whole title as a tooltip; entries that lead nowhere are dimmed. An entry that leads to a web
+  address asks before opening it, as a web link does, on a click, Enter or Space (Ctrl+click
+  opens it at once), never on moving onto it with the keys; its tooltip shows the address.
 - **Links**: a click on a link to a place in the document, given directly or by name (with either
   tool, Ctrl or not) jumps there at once: the place's top at the window's top, the zoom
   unchanged, sideways only if its left edge is out of view; Single page turns to its page. A drag
@@ -112,4 +114,4 @@ Headless runs render synchronously, so snapshots are deterministic.
 - One image per page, capped at 8192 px a side: very high zoom on a large page gets soft (needs
   tiles).
 - Password-protected PDFs, scanned PDFs without OCR text, forms and annotations aren't
-  supported yet. Outline entries that lead to web addresses do nothing yet. Web links open only on Linux; elsewhere the toast says so.
+  supported yet. Web links open only on Linux; elsewhere the toast says so.

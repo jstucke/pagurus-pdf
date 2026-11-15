@@ -103,6 +103,9 @@ pub(crate) struct State {
     pub(crate) outline: TreeModel<Entry>,
     /// How many of the tree's rows a PageUp or PageDown moves by: a screen of them.
     pub(crate) outline_page_rows: usize,
+    /// The entry whose row a pointer was just released over, which Rune presses next; a press
+    /// without one is assistive technology's.
+    pub(crate) outline_released: Option<String>,
     /// The web address the "Open link?" dialog asks about; None while it's closed.
     pub(crate) asking_to_open: Option<WebAddress>,
     /// Opens web addresses (see `opener`).
@@ -153,6 +156,7 @@ pub(crate) fn new_state(headless: bool) -> State {
         sidebar_width: SidebarWidth::default(),
         outline: outline::tree(Vec::new()),
         outline_page_rows: 1,
+        outline_released: None,
         asking_to_open: None,
         opener: if headless { Box::new(HeadlessOpener) } else { Box::new(SystemOpener::new()) },
         // Wakes nothing until `setup` has the window's waker.

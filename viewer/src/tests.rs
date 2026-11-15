@@ -2635,9 +2635,11 @@ fn a_link_that_runs_a_script_is_plain_page_and_opens_nothing() {
 fn assistive_tech_activating_a_web_link_gets_the_dialog_too() {
     let (mut rt, opened) = app_recording();
     let key = format!("link0-{TO_THE_WEB}-0");
-    // Even with Ctrl held: activation is a plain click.
-    with_ctrl(&mut rt, |rt| assert!(rt.accessibility_action(&key, rune::accesskit::Action::Click, None)));
-    settle(&mut rt);
+    // Even with Ctrl held (while the frame runs the action): activation is a plain click.
+    with_ctrl(&mut rt, |rt| {
+        assert!(rt.accessibility_action(&key, rune::accesskit::Action::Click, None));
+        settle(rt);
+    });
     assert!(dialog_open(&rt));
     assert!(opened.borrow().is_empty());
     let tree = rt.accessibility_tree();
@@ -3077,7 +3079,7 @@ fn once_back_is_disabled_the_keys_still_reach_the_document() {
 const OUTLINE_OPEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-outline-open.pdf");
 
 /// The fixture's outline as it starts: the second page's entry is closed.
-const STARTING_ROWS: [&str; 5] = ["Viewer Test Document", "1 Introduction", "2 Second Page", "Appendix", "3 Conclusions"];
+const STARTING_ROWS: [&str; 6] = ["Viewer Test Document", "1 Introduction", "2 Second Page", "Appendix", "3 Conclusions", WEB_ENTRY];
 
 /// A copy of `OUTLINE_OPEN` without its outline (its catalog's entries blanked, so every
 /// offset stays), written to the temporary directory.
@@ -3237,7 +3239,7 @@ fn a_click_on_a_triangle_opens_or_closes_its_entry_without_jumping() {
     click_triangle(&mut rt, "2 Second Page");
     assert_eq!(tree_rows(&rt)[3], "Copying across pages keeps the order the pages come in");
     click_triangle(&mut rt, "Viewer Test Document");
-    assert_eq!(tree_rows(&rt), ["Viewer Test Document", "2 Second Page", "Copying across pages keeps the order the pages come in", "Appendix", "3 Conclusions"]);
+    assert_eq!(tree_rows(&rt), ["Viewer Test Document", "2 Second Page", "Copying across pages keeps the order the pages come in", "Appendix", "3 Conclusions", WEB_ENTRY]);
     assert_eq!(rt.state.scroll.get(), scroll, "no jump");
 }
 
@@ -3327,11 +3329,13 @@ fn right_and_left_open_and_close_entries_and_home_end_and_typing_move_far() {
     open_sidebar(&mut rt);
     click_entry(&mut rt, "2 Second Page");
     press_key(&mut rt, Key::Right);
-    assert_eq!(tree_rows(&rt).len(), 6, "opened");
+    assert_eq!(tree_rows(&rt).len(), 7, "opened");
     press_key(&mut rt, Key::Left);
     assert_eq!(tree_rows(&rt), STARTING_ROWS, "closed");
     press_key(&mut rt, Key::End);
-    assert_eq!(shown_text(&rt, "pageno"), "3 / 3", "End: 3 Conclusions");
+    assert_eq!(rt.state.outline.cursor(), Some("2.1"), "End: the last entry");
+    assert_eq!(shown_text(&rt, "pageno"), "2 / 3", "a web address: no jump");
+    assert!(!dialog_open(&rt), "and no asking");
     press_key(&mut rt, Key::Home);
     assert_eq!(rt.state.outline.cursor(), Some("0"), "Home: the first entry");
     type_key(&mut rt, "1", Mods::default());
@@ -3356,9 +3360,10 @@ fn page_down_and_page_up_move_by_a_screen_of_rows() {
     assert_eq!(shown_text(&rt, "pageno"), "2 / 3", "and jumped there");
     press_key(&mut rt, Key::PageDown);
     press_key(&mut rt, Key::PageDown);
-    assert_eq!(rt.state.outline.cursor(), Some("2.0"), "no further than the last row");
+    assert_eq!(rt.state.outline.cursor(), Some("2.1"), "no further than the last row");
+    assert!(!dialog_open(&rt), "the web address there doesn't ask");
     press_key(&mut rt, Key::PageUp);
-    assert_eq!(rt.state.outline.cursor(), Some("1"));
+    assert_eq!(rt.state.outline.cursor(), Some("2"));
 }
 
 #[test]
@@ -3507,6 +3512,7 @@ fn assistive_tech_reads_the_outline_as_a_tree_with_levels_and_open_entries() {
             ("2 Second Page".into(), 0, Some(false)),
             ("Appendix".into(), 0, Some(true)),
             ("3 Conclusions".into(), 1, None),
+            (WEB_ENTRY.into(), 1, None),
         ]
     );
 }
@@ -3683,4 +3689,125 @@ fn assistive_tech_reads_the_grip_as_a_separator_with_the_width_and_steps_it() {
     settle(&mut rt);
     resize(&mut rt, WINDOW.0, WINDOW.1);
     assert_eq!(sidebar_width(&rt), 250.0, "a step stops at half the window too");
+}
+
+// -- Outline entries with web addresses -----------------------------------------------------------
+
+/// The fixture's outline entry that leads to a web address, and the address.
+const WEB_ENTRY: &str = "The project on the web";
+const WEB_ENTRY_ADDRESS: &str = "https://example.com/pagurus-pdf";
+
+/// The viewer recording what it's asked to open, with the sidebar shown.
+fn tree_recording() -> (Runtime<State>, Rc<RefCell<Vec<String>>>) {
+    let (mut rt, opened) = app_recording();
+    open_sidebar(&mut rt);
+    (rt, opened)
+}
+
+#[test]
+fn a_click_on_a_web_address_entry_asks_before_opening_it() {
+    let (mut rt, opened) = tree_recording();
+    let scroll = rt.state.scroll.get();
+    click_entry(&mut rt, WEB_ENTRY);
+    assert!(dialog_open(&rt), "the dialog asks");
+    assert_eq!(dialog_texts(&rt)[1], WEB_ENTRY_ADDRESS);
+    assert!(opened.borrow().is_empty());
+    assert_eq!(rt.state.scroll.get(), scroll, "the view stays");
+    assert_eq!(rt.state.outline.cursor(), Some("2.1"), "the entry is selected");
+    key(&mut rt, Key::Enter);
+    settle(&mut rt);
+    assert_eq!(*opened.borrow(), [WEB_ENTRY_ADDRESS], "Open opens it");
+}
+
+#[test]
+fn a_ctrl_click_on_a_web_address_entry_opens_it_without_asking() {
+    let (mut rt, opened) = tree_recording();
+    let at = over_title(&rt, WEB_ENTRY);
+    with_ctrl(&mut rt, |rt| click(rt, at, 1));
+    settle(&mut rt);
+    assert!(!dialog_open(&rt));
+    assert_eq!(*opened.borrow(), [WEB_ENTRY_ADDRESS]);
+}
+
+#[test]
+fn enter_or_space_on_a_web_address_entry_asks() {
+    for k in [Key::Enter, Key::Text(" ".into())] {
+        let (mut rt, opened) = tree_recording();
+        click_entry(&mut rt, "3 Conclusions");
+        press_key(&mut rt, Key::Down);
+        assert!(!dialog_open(&rt), "moving onto it doesn't ask");
+        press_key(&mut rt, k.clone());
+        assert!(dialog_open(&rt), "{k:?} asks");
+        assert!(opened.borrow().is_empty());
+        press_key(&mut rt, Key::Escape);
+        assert!(!dialog_open(&rt));
+        assert!(opened.borrow().is_empty(), "Esc opened nothing");
+    }
+}
+
+#[test]
+fn moving_onto_a_web_address_entry_with_the_keys_opens_nothing_and_doesnt_jump() {
+    let (mut rt, opened) = tree_recording();
+    click_entry(&mut rt, "3 Conclusions");
+    let scroll = rt.state.scroll.get();
+    press_key(&mut rt, Key::Down);
+    assert_eq!(rt.state.outline.cursor(), Some("2.1"));
+    press_key(&mut rt, Key::Up);
+    press_key(&mut rt, Key::End);
+    press_key(&mut rt, Key::Home);
+    press_key(&mut rt, Key::End);
+    assert_eq!(rt.state.outline.cursor(), Some("2.1"));
+    assert!(!dialog_open(&rt));
+    assert!(opened.borrow().is_empty());
+    assert_ne!(rt.state.scroll.get(), scroll, "Home jumped");
+    assert_eq!(shown_text(&rt, "pageno"), "1 / 3", "and End didn't jump from there");
+}
+
+#[test]
+fn resting_on_a_web_address_entry_shows_its_address_and_how_to_open_it_at_once() {
+    let mut rt = app();
+    open_sidebar(&mut rt);
+    let at = over_title(&rt, WEB_ENTRY);
+    let tooltip = Some(format!("{WEB_ENTRY}\n{WEB_ENTRY_ADDRESS}\nCtrl+click to open"));
+    assert_eq!(tooltip_at(&mut rt, at), tooltip, "the title, then the address");
+    let at = over_title(&rt, "3 Conclusions");
+    assert_eq!(tooltip_at(&mut rt, at), None, "an entry that fits and leads to a place has none");
+    // Cut off in a narrow sidebar, the title is still there in full.
+    drag_grip(&mut rt, -80.0);
+    let [x, y, w, h] = drawn_row(&rt, WEB_ENTRY);
+    for f in [0.3, 0.6, 0.95] {
+        assert_eq!(tooltip_at(&mut rt, (x + w * f, y + h / 2.0)), tooltip, "at {f} of the row");
+    }
+}
+
+#[test]
+fn assistive_tech_activating_a_web_address_entry_asks_even_with_ctrl_held() {
+    let (mut rt, opened) = tree_recording();
+    let id = tree_row(&rt, WEB_ENTRY).key.expect("the row's key");
+    // Ctrl stays held while the frame runs the action.
+    with_ctrl(&mut rt, |rt| {
+        assert!(rt.accessibility_action(&id, rune::accesskit::Action::Click, None));
+        settle(rt);
+    });
+    assert!(dialog_open(&rt), "it asks");
+    assert!(opened.borrow().is_empty());
+}
+
+#[test]
+fn enter_or_space_on_a_web_address_entry_with_entries_under_it_asks_too() {
+    for k in [Key::Enter, Key::Text(" ".into())] {
+        let (mut rt, opened) = tree_recording();
+        let site = pdfcore::Action::Open(WebAddress::new(WEB_ENTRY_ADDRESS).unwrap());
+        let child = pdfcore::OutlineEntry { title: "Under it".into(), open: false, action: None, children: Vec::new() };
+        let entry = pdfcore::OutlineEntry { title: "A site".into(), open: true, action: Some(site), children: vec![child] };
+        rt.update(|s, _| s.outline = crate::outline::tree(vec![entry]));
+        settle(&mut rt);
+        click_entry(&mut rt, "Under it");
+        press_key(&mut rt, Key::Up);
+        assert!(!dialog_open(&rt), "moving onto it doesn't ask");
+        press_key(&mut rt, k.clone());
+        assert!(dialog_open(&rt), "{k:?} asks");
+        assert_eq!(tree_rows(&rt), ["A site", "Under it"], "{k:?} doesn't close it");
+        assert!(opened.borrow().is_empty());
+    }
 }

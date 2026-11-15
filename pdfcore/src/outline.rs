@@ -100,6 +100,7 @@ mod tests {
                 "1 Copying across pages keeps the order the pages come in closed page 2",
                 "0 Appendix open nowhere",
                 "1 3 Conclusions closed page 3",
+                "1 The project on the web closed https://example.com/pagurus-pdf",
             ]
         );
     }
@@ -169,26 +170,43 @@ mod tests {
     }
 
     #[test]
-    fn entries_lead_where_their_destination_or_action_does_or_nowhere() {
+    fn entries_lead_to_a_destination_a_web_address_or_nowhere() {
         let doc = pdf_with_outline(
             "",
             &[
                 "<< /Title (Dest) /Dest [{p2} /XYZ 0 792 0] /Next 9 0 R >>",
                 "<< /Title (GoTo) /A << /S /GoTo /D [{p2} /Fit] >> /Next 10 0 R >>",
                 "<< /Title (Launch) /A << /S /Launch /F (x) >> /Next 11 0 R >>",
-                "<< /Title (Broken) /Dest [99 0 R /Fit] >>",
+                "<< /Title (Broken) /Dest [99 0 R /Fit] /Next 12 0 R >>",
+                "<< /Title (Web) /A << /S /URI /URI (https://example.com/a) >> /Next 13 0 R >>",
+                "<< /Title (Mail) /A << /S /URI /URI (mailto:someone@example.com) >> /Next 14 0 R >>",
+                "<< /Title (Script) /A << /S /URI /URI (javascript:app.alert\\(1\\)) >> /Next 15 0 R >>",
+                "<< /Title (File) /A << /S /URI /URI (file:///etc/passwd) >> >>",
             ],
         );
-        let pages: Vec<Option<usize>> = doc
+        let leads: Vec<Option<String>> = doc
             .outline()
             .iter()
             .map(|e| match &e.action {
-                Some(Action::Jump(d)) => Some(d.page),
-                Some(other) => panic!("{other:?}"),
+                Some(Action::Jump(d)) => Some(format!("page {}", d.page + 1)),
+                Some(Action::Open(a)) => Some(a.as_str().to_string()),
                 None => None,
             })
             .collect();
-        assert_eq!(pages, [Some(1), Some(1), None, None]);
+        // Web addresses go through the same check as links': http, https and mailto only.
+        assert_eq!(
+            leads,
+            [
+                Some("page 2".into()),
+                Some("page 2".into()),
+                None,
+                None,
+                Some("https://example.com/a".into()),
+                Some("mailto:someone@example.com".into()),
+                None,
+                None
+            ]
+        );
     }
 
     #[test]

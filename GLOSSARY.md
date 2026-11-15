@@ -77,7 +77,8 @@ A place in a document: a page and a position on it. A named destination is one t
 _Avoid_: Target, anchor
 
 **Outline**:
-The document's own table of contents: a tree of titled entries, each leading to a destination.
+The document's own table of contents: a tree of titled entries, each leading to a destination,
+to a web address, or nowhere (a heading).
 _Avoid_: Bookmarks, table of contents, TOC
 
 **Outline entry**:

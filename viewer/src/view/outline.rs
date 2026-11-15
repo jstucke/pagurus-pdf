@@ -5,14 +5,18 @@
 //! "…" with the whole title as its tooltip), over its `TreeModel`, which keeps the open entries,
 //! the cursor and the keys. The tree around them is our own, after rune-kit's `Tree`, because
 //! there a click anywhere on an entry with entries under it also opens or closes it: here only
-//! the triangle does, and a click on the title jumps. Entries that lead nowhere are dimmed.
+//! the triangle does, and a click on the title does what the entry does (jumps, or asks about a
+//! web address). Entries that lead nowhere are dimmed; an entry that leads to a web address has
+//! the address in its tooltip.
 
 use std::borrow::Cow;
 use std::rc::Rc;
 
-use rune::{El, GrowthSpec, ScrollSpec, col, el};
+use pdfcore::Action;
+use rune::{Drag, El, GrowthSpec, ScrollSpec, col, el};
 use rune_kit::{Kit, TreeItem, TreeStyle};
 
+use super::OPEN_AT_ONCE;
 use crate::outline::TREE;
 use crate::state::State;
 
@@ -29,6 +33,19 @@ pub(super) fn tree(s: &State, k: &Kit) -> El {
         }
         let id = r.id.to_owned();
         let mut e = look.build(&kit, &r, &style).key(r.id);
+        if let Some(Action::Open(address)) = &item.action {
+            // The tooltip shows the address, as a web link's does, after the title, which the
+            // kit's tooltip shows only while it's cut off: this layer over the row takes the
+            // pointer's rest from the title (presses go on to the row).
+            e = e.child(
+                el().key("webhelp")
+                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .a11y_hidden()
+                    .help(item.title.clone())
+                    .help_row(address.as_str().to_string())
+                    .help_row(OPEN_AT_ONCE),
+            );
+        }
         if r.expanded.is_some() {
             // Over the triangle (the kit draws it in a 16-point lane after the indent): opens or
             // closes the entry, without choosing it.
@@ -42,7 +59,10 @@ pub(super) fn tree(s: &State, k: &Kit) -> El {
                     .on_press(move |s: &mut State| s.outline.toggle(&toggled)),
             );
         }
-        e.on_press_tx(move |s: &mut State, tx| s.click_outline_entry(&id, tx))
+        // A pointer's press comes through both: the drag tells it from assistive technology's.
+        let pressed = id.clone();
+        e.on_drag(move |s: &mut State, d: &mut Drag, _| s.outline_row_drag(&pressed, d))
+            .on_press_tx(move |s: &mut State, tx| s.press_outline_entry(&id, tx))
     };
     let rows = col()
         .key("outline-rows")

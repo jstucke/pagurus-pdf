@@ -11,7 +11,7 @@
 use rune::drag_out::DRAG_THRESHOLD;
 use rune::{Drag, Phase, PointerButton, Tx};
 
-use pdfcore::{Action, Link};
+use pdfcore::{Action, Link, WebAddress};
 
 use crate::state::State;
 
@@ -76,8 +76,16 @@ impl State {
         let Some(link) = self.link(id) else { return };
         match &link.action {
             Action::Jump(dest) => self.jump(*dest, tx),
-            Action::Open(address) if ask => self.asking_to_open = Some(address.clone()),
-            Action::Open(address) => self.open_address(address),
+            Action::Open(address) => self.ask_or_open(address.clone(), ask),
+        }
+    }
+
+    /// Asks about `address` in the "Open link?" dialog, or opens it at once if `ask` is false.
+    pub(crate) fn ask_or_open(&mut self, address: WebAddress, ask: bool) {
+        if ask {
+            self.asking_to_open = Some(address);
+        } else {
+            self.open_address(&address);
         }
     }
 
