@@ -16,8 +16,24 @@ The view mode where all pages sit one below the other and scrolling moves throug
 _Avoid_: Scroll mode
 
 **Single page**:
-The view mode that shows one page at a time; scrolling past its edge goes to the previous or next page.
+The view mode that shows one page at a time; scrolling past its edge turns the page.
 _Avoid_: Page mode, page view
+
+**Page turn**:
+Moving to the previous or next page in Single page, so that page replaces the one shown.
+_Avoid_: Flip, skip
+
+**Fit width**:
+The zoom at which the widest page fills the window's width; it follows the window as it's resized.
+_Avoid_: Fit page width, page width
+
+**Fit height**:
+The zoom at which the tallest page fills the window's height; it follows the window as it's resized.
+_Avoid_: Fit page height, page height
+
+**Fit page**:
+The zoom at which every page fits in the window both ways (the lower of Fit width and Fit height); Single page starts with it.
+_Avoid_: Fit window, best fit, zoom to fit
 
 **Tool**:
 What a drag on a page does: the Hand tool or the Select tool. Independent of the view mode.
