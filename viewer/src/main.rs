@@ -93,6 +93,8 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         s.page = page;
         changed = true;
     }
+    // Seen every frame, so a move away and back between two wheel events counts too.
+    s.drop_stale_wheel_build();
     changed
 }
 

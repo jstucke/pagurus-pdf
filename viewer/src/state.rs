@@ -10,7 +10,7 @@ use pdfcore::{Bytes, Document, TextPage};
 use rune::{FileDialogOptions, Pixels, Tx};
 
 use crate::layout::{Layout, LayoutKey};
-use crate::navigation::Fit;
+use crate::navigation::{Fit, WheelBuild};
 use crate::selection::{DragMode, Selection};
 use crate::tool::Tool;
 use crate::view_mode::ViewMode;
@@ -63,6 +63,10 @@ pub(crate) struct State {
     pub(crate) now: f64,
     pub(crate) zoom_at: f64,
     pub(crate) page: usize,
+    /// Single page: wheel travel past the shown page's edge, toward a page turn.
+    pub(crate) wheel_build: Option<WheelBuild>,
+    /// When the wheel last turned the page (`now`), to drop wheel events for a pause after.
+    pub(crate) wheel_turned_at: f64,
     pub(crate) sel: Option<Selection>,
     pub(crate) drag: DragMode,
     /// The pointer is over a text line (in an extracted text layer), as of its last move.
@@ -101,6 +105,8 @@ pub(crate) fn new_state(headless: bool) -> State {
         now: 0.0,
         zoom_at: 0.0,
         page: 0,
+        wheel_build: None,
+        wheel_turned_at: f64::NEG_INFINITY,
         sel: None,
         drag: DragMode::None,
         over_text: false,

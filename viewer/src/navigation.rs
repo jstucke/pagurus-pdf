@@ -1,4 +1,5 @@
-//! Zoom (Fit width, Fit height, steps, about a point) and moving through the pages.
+//! Zoom (Fit width, Fit height, steps, about a point), moving through the pages, and the wheel
+//! (Ctrl+wheel zoom, page turns in Single page).
 
 use std::time::Duration;
 
@@ -15,6 +16,11 @@ pub(crate) const MAX_ZOOM: f32 = 8.0;
 pub(crate) const MAX_FIT: f32 = 2.0;
 /// Zoom per point of Ctrl+wheel: exp(120 * this) = 1.2 per Linux mouse notch.
 pub(crate) const WHEEL_ZOOM: f32 = 0.00152;
+/// Wheel travel past a page's edge that turns the page in Single page: a Linux mouse notch.
+const NOTCH: f32 = 120.0;
+/// Seconds after a wheel page turn during which wheel events are dropped, so that a fast spin
+/// turns one page per pause.
+const TURN_PAUSE: f64 = 0.2;
 
 /// An automatic zoom: one that follows the window as it's resized (see the glossary).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -31,8 +37,17 @@ pub(crate) enum Fit {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Landing {
     Top,
-    #[expect(dead_code, reason = "Up at a page's top and the wheel turn back to the bottom (view-modes tickets 03, 04)")]
     Bottom,
+}
+
+/// Single page: wheel travel past the shown page's edge, toward a page turn.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct WheelBuild {
+    /// Points, negative forward (as the wheel's `dy`).
+    travel: f32,
+    /// The page and scroll offset it built up at.
+    page: usize,
+    scroll: [f32; 2],
 }
 
 impl State {
@@ -86,15 +101,73 @@ impl State {
         tx.wake_after(Duration::from_secs_f64(SETTLE + 0.05));
     }
 
-    /// Ctrl+wheel zooms about the pointer; a plain wheel is left to scroll (false).
-    pub(crate) fn wheel_zoom(&mut self, e: WheelEvent, tx: &mut Tx) -> bool {
-        if !e.mods.ctrl {
-            return false;
+    /// The viewport's wheel handler: Ctrl+wheel zooms; in Single page a mostly vertical wheel
+    /// turns the page at its edge. Anything else (sideways, phase changes without a delta) is
+    /// left to scroll (false).
+    pub(crate) fn on_wheel(&mut self, e: WheelEvent, tx: &mut Tx) -> bool {
+        if e.mods.ctrl {
+            self.wheel_zoom(e, tx)
+        } else if self.view_mode == ViewMode::SinglePage && e.dy.abs() > e.dx.abs() {
+            self.wheel_turn(e, tx)
+        } else {
+            false
         }
+    }
+
+    /// Ctrl+wheel zooms about the pointer.
+    fn wheel_zoom(&mut self, e: WheelEvent, tx: &mut Tx) -> bool {
         // Wheel up (positive dy) zooms in. A Linux mouse notch is 120 points: about 1.2x.
         let dy = e.dy.clamp(-360.0, 360.0);
         self.set_zoom(self.zoom * (dy * WHEEL_ZOOM).exp(), Some([e.x, e.y]), tx);
         true
+    }
+
+    /// Single page: wheel travel past the shown page's edge builds up and turns the page once it
+    /// reaches a notch.
+    fn wheel_turn(&mut self, e: WheelEvent, tx: &mut Tx) -> bool {
+        let (Some(n), Some(lay)) = (self.doc.as_ref().map(|d| d.pages.len()), self.layout()) else { return false };
+        if self.now - self.wheel_turned_at < TURN_PAUSE {
+            return true;
+        }
+        let forward = e.dy < 0.0;
+        let max = (lay.size[1] - self.viewport[1]).max(0.0);
+        let [sx, sy] = self.scroll.get();
+        let at_edge = if forward { sy >= max - 0.5 } else { sy <= 0.5 };
+        if !at_edge {
+            // Scroll within the page as Rune would (1:1, at once). Not left to Rune: once this
+            // handler has taken a wheel gesture's delta, Rune drops the ones it declines.
+            self.wheel_build = None;
+            self.jump_to(sx, (sy - e.dy).clamp(0.0, max), tx);
+            return true;
+        }
+        // Coasting (macOS momentum) never builds up, nor does travel past the first or last page.
+        if e.momentum || (forward && self.page + 1 >= n) || (!forward && self.page == 0) {
+            return true;
+        }
+        // The build-up continues while the wheel keeps its direction and the view stays put.
+        self.drop_stale_wheel_build();
+        let travel = match self.wheel_build {
+            Some(b) if b.travel * e.dy > 0.0 => b.travel,
+            _ => 0.0,
+        } + e.dy;
+        self.wheel_build = Some(WheelBuild { travel, page: self.page, scroll: [sx, sy] });
+        if travel.abs() >= NOTCH {
+            self.wheel_build = None;
+            self.wheel_turned_at = self.now;
+            if forward {
+                self.turn_page(self.page + 1, Landing::Top, tx);
+            } else {
+                self.turn_page(self.page - 1, Landing::Bottom, tx);
+            }
+        }
+        true
+    }
+
+    /// Drops the wheel build-up if the view has moved (scrolled, turned) since it built up.
+    pub(crate) fn drop_stale_wheel_build(&mut self) {
+        if self.wheel_build.is_some_and(|b| b.page != self.page || b.scroll != self.scroll.get()) {
+            self.wheel_build = None;
+        }
     }
 
     pub(crate) fn zoom_step(&mut self, up: bool, tx: &mut Tx) {

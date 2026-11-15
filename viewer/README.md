@@ -18,8 +18,11 @@ cargo run --release -p pdf-viewer               # then Open… or drop a file on
 - **View modes**: the toolbar's Continuous and Single page icon buttons (after the tool buttons;
   the current one drawn pressed). Single page shows one page, centred, and applies Fit page (the
   whole page fits; choosing Single page again gets back to it); ←/→, ‹ › and Home/End turn the
-  page. Leaving it turns Fit page into Fit width and keeps any other zoom. Switching keeps the
-  page, the spot at the top of the window and the selection.
+  page. The wheel scrolls within the page, and about a notch more at its edge turns the page (to
+  the next page's top, or back to the previous page's bottom); a fast spin turns one page per
+  pause, touchpad steps add up, and coasting never turns. Leaving it turns Fit page into Fit
+  width and keeps any other zoom. Switching keeps the page, the spot at the top of the window and
+  the selection.
 - **Zoom**: Ctrl+wheel or trackpad pinch (about the pointer), Ctrl+= / Ctrl+-, toolbar − / +,
   "Fit width" / Ctrl+0 and "Fit height" (both follow the window; drawn pressed while on). Pages
   stretch during the gesture and re-render sharp once it stops.
@@ -40,7 +43,7 @@ cargo run --release -p pdf-viewer               # then Open… or drop a file on
 | `src/state.rs` | `State`, the open document and its pages; opening a file |
 | `src/layout.rs` | Page geometry (per view mode): where pages sit, hit-testing, visible and current page |
 | `src/view_mode.rs` | View modes (Continuous, Single page) and switching between them |
-| `src/navigation.rs` | Zoom (Fit width, Fit height, Fit page, steps, Ctrl+wheel), moving through pages, page turn |
+| `src/navigation.rs` | Zoom (Fit width, Fit height, Fit page, steps, Ctrl+wheel), moving through pages, page turn (also by the wheel) |
 | `src/tool.rs` | The Hand and Select tools: choosing one, holding Space, the drag's tool |
 | `src/pan.rs` | Panning, and the document's drag handler that picks a pan or a select drag |
 | `src/selection.rs` | Carets, the select drag, select all, copy, the Select tool's cursor |

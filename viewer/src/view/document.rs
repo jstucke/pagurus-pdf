@@ -1,5 +1,5 @@
 //! The document: pages with their images and selection highlights, in the scrolling viewport
-//! that takes drags, Ctrl+wheel zoom and (on macOS) pinches.
+//! that takes drags, the wheel (Ctrl+wheel zoom, page turns in Single page) and (on macOS) pinches.
 
 #[cfg(target_os = "macos")]
 use rune::MagnifyEvent;
@@ -73,7 +73,7 @@ pub(super) fn document(s: &State, doc: &Doc) -> El {
             s.refit();
         })
         .on_scroll_offset(move |p: ScrollPos| scroll.set(p.offset))
-        .on_wheel(|s: &mut State, e: WheelEvent, tx| s.wheel_zoom(e, tx));
+        .on_wheel(|s: &mut State, e: WheelEvent, tx| s.on_wheel(e, tx));
     // Off macOS, Rune turns Ctrl+wheel into a pinch with the opposite sign of a mouse wheel and
     // 0.6x/1.6x per notch, so only real (macOS) trackpad pinches take this path.
     #[cfg(target_os = "macos")]
