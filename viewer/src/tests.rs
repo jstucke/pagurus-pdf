@@ -1173,7 +1173,25 @@ fn leaving_single_page_turns_fit_page_into_fit_width_on_the_same_page() {
     assert_eq!(drawn_pages(&rt), [0, 1, 2]);
     assert_eq!(shown_text(&rt, "pageno"), "2 / 3");
     let (top, v) = (drawn(&rt, 1)[1], rect(&rt, "viewport"));
-    assert!(top > v[1] && top < v[1] + 2.0 * PAD, "page 2 at the top: {top} in {v:?}");
+    assert!((top - v[1]).abs() < 0.5, "page 2's top at the view's: {top} in {v:?}");
+}
+
+#[test]
+fn leaving_single_page_with_grey_above_the_page_lands_at_the_pages_top() {
+    let mut rt = app();
+    // A wide, low window: Fit page (316 - 2 * 20) / 792 leaves PAD above the page, and Fit
+    // width (200 %) is almost six times that zoom.
+    resize(&mut rt, 2000.0, 360.0);
+    key(&mut rt, Key::Right);
+    settle(&mut rt);
+    click_on(&mut rt, "singlepage");
+    settle(&mut rt);
+    click_on(&mut rt, "continuous");
+    settle(&mut rt);
+    assert_eq!(rt.state.zoom, MAX_FIT);
+    assert_eq!(shown_text(&rt, "pageno"), "2 / 3");
+    let (top, v) = (drawn(&rt, 1)[1], rect(&rt, "viewport"));
+    assert!((top - v[1]).abs() < 0.5, "page 2's top at the view's: {top} in {v:?}");
 }
 
 /// The point of page `page` at the viewport's top left, in page points.

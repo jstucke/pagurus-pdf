@@ -17,7 +17,8 @@ pub(crate) enum ViewMode {
 
 impl State {
     /// The reader chose view mode `mode`. Keeps the current page, and the page point at the
-    /// viewport's top left where the scroll range allows; never touches the selection.
+    /// viewport's top left (the page's top, if grey shows above it) where the scroll range
+    /// allows; never touches the selection.
     /// Entering Single page, or choosing it again, applies Fit page; leaving it turns Fit page
     /// into Fit width and keeps any other zoom. Choosing Continuous while it's on does nothing.
     pub(crate) fn set_view_mode(&mut self, mode: ViewMode, tx: &mut Tx) {
@@ -28,7 +29,9 @@ impl State {
         let page = self.current_page();
         let [sx, sy] = self.scroll.get();
         let r = lay.rects[page];
-        let at = [(sx - r[0]) / self.zoom, (sy - r[1]) / self.zoom];
+        // Not above the page: a centred page has grey margin there, which the new zoom would
+        // scale (and could make Continuous report the page before).
+        let at = [(sx - r[0]) / self.zoom, ((sy - r[1]) / self.zoom).max(0.0)];
 
         self.view_mode = mode;
         self.page = page;
