@@ -16,7 +16,8 @@ cargo run --release -p pdf-viewer               # then Open… or drop a file on
 - **Read**: pages one under the other, centred; rendered on background threads at the screen's
   resolution, only around the visible pages (images far away are released).
 - **Zoom**: Ctrl+wheel or trackpad pinch (about the pointer), Ctrl+= / Ctrl+-, toolbar − / +,
-  "Fit width" / Ctrl+0. Pages stretch during the gesture and re-render sharp once it stops.
+  "Fit width" / Ctrl+0 and "Fit height" (both follow the window; drawn pressed while on). Pages
+  stretch during the gesture and re-render sharp once it stops.
 - **Navigate**: scroll, PageUp/PageDown, ↑/↓, ←/→ and ‹ › for previous/next page, Home/End.
 - **Tools**: the Hand tool pans (the page follows the pointer, stopping at the document's edges);
   the Select tool selects text. Choose with the toolbar's icon buttons or H / V; hold Space for
@@ -33,7 +34,7 @@ cargo run --release -p pdf-viewer               # then Open… or drop a file on
 | `src/main.rs` | App wiring: init and setup, `poll`, keyboard shortcuts |
 | `src/state.rs` | `State`, the open document and its pages; opening a file |
 | `src/layout.rs` | Page geometry: where pages sit, hit-testing, visible and current page |
-| `src/navigation.rs` | Zoom (fit width, steps, Ctrl+wheel) and moving through pages |
+| `src/navigation.rs` | Zoom (Fit width, Fit height, steps, Ctrl+wheel) and moving through pages |
 | `src/tool.rs` | The Hand and Select tools: choosing one, holding Space, the drag's tool |
 | `src/pan.rs` | Panning, and the document's drag handler that picks a pan or a select drag |
 | `src/selection.rs` | Carets, the select drag, select all, copy, the Select tool's cursor |
