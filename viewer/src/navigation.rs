@@ -16,7 +16,9 @@ pub(crate) const MAX_ZOOM: f32 = 8.0;
 pub(crate) const MAX_FIT: f32 = 2.0;
 /// Zoom per point of Ctrl+wheel: exp(120 * this) = 1.2 per Linux mouse notch.
 pub(crate) const WHEEL_ZOOM: f32 = 0.00152;
-/// Wheel travel past a page's edge that turns the page in Single page: a Linux mouse notch.
+/// Precise (touchpad) wheel travel past a page's edge that turns the page in Single page: a
+/// Linux mouse notch. A mouse wheel's notch turns it at once, whatever its size (40 points on
+/// macOS, 100 on Windows).
 const NOTCH: f32 = 120.0;
 /// Seconds after a wheel page turn during which wheel events are dropped, so that a fast spin
 /// turns one page per pause.
@@ -122,8 +124,8 @@ impl State {
         true
     }
 
-    /// Single page: wheel travel past the shown page's edge builds up and turns the page once it
-    /// reaches a notch.
+    /// Single page: a mouse wheel notch past the shown page's edge turns the page; precise
+    /// (touchpad) travel there builds up and turns it once it reaches a notch.
     fn wheel_turn(&mut self, e: WheelEvent, tx: &mut Tx) -> bool {
         let (Some(n), Some(lay)) = (self.doc.as_ref().map(|d| d.pages.len()), self.layout()) else { return false };
         if self.now - self.wheel_turned_at < TURN_PAUSE {
@@ -151,7 +153,7 @@ impl State {
             _ => 0.0,
         } + e.dy;
         self.wheel_build = Some(WheelBuild { travel, page: self.page, scroll: [sx, sy] });
-        if travel.abs() >= NOTCH {
+        if !e.precise || travel.abs() >= NOTCH {
             self.wheel_build = None;
             self.wheel_turned_at = self.now;
             if forward {

@@ -1668,6 +1668,16 @@ fn in_single_page_a_wheel_notch_turns_a_page_that_fits_the_window() {
     assert_centred(drawn(&rt, 1), rect(&rt, "viewport"));
 }
 
+#[test]
+fn in_single_page_a_mouse_wheel_notch_of_any_size_turns_the_page_at_its_edge() {
+    let mut rt = single_page();
+    // A notch is 40 points on macOS and 100 on Windows.
+    for (dy, page) in [(-40.0, 1), (-100.0, 2), (40.0, 1), (100.0, 0)] {
+        wheel_settled(&mut rt, dy);
+        assert_eq!(shown_page(&rt), page, "a notch of {dy}");
+    }
+}
+
 /// Single page at 200 %, wider and taller than the view, panned 100 points right.
 fn zoomed_single_page() -> Runtime<State> {
     let mut rt = single_page();
@@ -1698,6 +1708,12 @@ fn wheel_settled(rt: &mut Runtime<State>, dy: f32) {
     settle(rt);
 }
 
+/// [`wheel_settled`] with a precise (touchpad) delta, which builds up toward a page turn.
+fn precise_settled(rt: &mut Runtime<State>, dy: f32) {
+    wheel(rt, WheelEvent::new(0.0, dy).precise(true));
+    settle(rt);
+}
+
 #[test]
 fn in_single_page_the_wheel_scrolls_a_zoomed_page_then_turns_it_after_a_notch_at_its_edge() {
     let mut rt = zoomed_single_page();
@@ -1709,10 +1725,11 @@ fn in_single_page_the_wheel_scrolls_a_zoomed_page_then_turns_it_after_a_notch_at
     }
     assert_eq!((shown_page(&rt), page_margins(&rt).1), (0, PAD), "at the bottom");
 
-    // Half a notch past the edge doesn't turn; the other half does, landing at the top.
-    wheel_settled(&mut rt, -NOTCH / 2.0);
+    // Half a notch of touchpad travel past the edge doesn't turn; the other half does, landing
+    // at the top.
+    precise_settled(&mut rt, -NOTCH / 2.0);
     assert_eq!((shown_page(&rt), page_margins(&rt).1), (0, PAD));
-    wheel_settled(&mut rt, -NOTCH / 2.0);
+    precise_settled(&mut rt, -NOTCH / 2.0);
     assert_eq!((shown_page(&rt), page_margins(&rt).0), (1, PAD), "the next page from its top");
     assert_eq!(rt.state.scroll.get()[0], 100.0, "the horizontal offset kept");
 
@@ -1722,12 +1739,12 @@ fn in_single_page_the_wheel_scrolls_a_zoomed_page_then_turns_it_after_a_notch_at
     assert_eq!(rt.state.scroll.get()[0], 100.0, "the horizontal offset kept");
 
     // A scroll inside the page starts the build-up over.
-    wheel_settled(&mut rt, -NOTCH / 2.0);
+    precise_settled(&mut rt, -NOTCH / 2.0);
     wheel_settled(&mut rt, NOTCH);
     wheel_settled(&mut rt, -NOTCH);
-    wheel_settled(&mut rt, -NOTCH / 2.0);
+    precise_settled(&mut rt, -NOTCH / 2.0);
     assert_eq!((shown_page(&rt), page_margins(&rt).1), (0, PAD), "half a notch since the scroll");
-    wheel_settled(&mut rt, -NOTCH / 2.0);
+    precise_settled(&mut rt, -NOTCH / 2.0);
     assert_eq!(shown_page(&rt), 1);
 }
 
@@ -1859,21 +1876,21 @@ fn in_single_page_ctrl_wheel_zooms_and_never_turns_the_page() {
 fn in_single_page_turning_the_wheel_back_starts_the_build_up_over() {
     let mut rt = single_page();
     wheel_settled(&mut rt, -NOTCH);
-    wheel_settled(&mut rt, -100.0);
-    wheel_settled(&mut rt, 30.0);
-    wheel_settled(&mut rt, -100.0);
+    precise_settled(&mut rt, -100.0);
+    precise_settled(&mut rt, 30.0);
+    precise_settled(&mut rt, -100.0);
     assert_eq!(shown_page(&rt), 1, "100 points forward since the wheel turned back");
-    wheel_settled(&mut rt, -20.0);
+    precise_settled(&mut rt, -20.0);
     assert_eq!(shown_page(&rt), 2);
 }
 
 #[test]
 fn in_single_page_moving_by_other_means_starts_the_build_up_over() {
     let mut rt = single_page();
-    wheel_settled(&mut rt, -NOTCH / 2.0);
+    precise_settled(&mut rt, -NOTCH / 2.0);
     key(&mut rt, Key::Right);
     settle(&mut rt);
-    wheel_settled(&mut rt, -NOTCH / 2.0);
+    precise_settled(&mut rt, -NOTCH / 2.0);
     assert_eq!(shown_page(&rt), 1, "half a notch on this page");
 
     // A pan away from the bottom and back.
@@ -1881,12 +1898,12 @@ fn in_single_page_moving_by_other_means_starts_the_build_up_over() {
     for _ in 0..8 {
         wheel_settled(&mut rt, -NOTCH);
     }
-    wheel_settled(&mut rt, -NOTCH / 2.0);
+    precise_settled(&mut rt, -NOTCH / 2.0);
     let v = rect(&rt, "viewport");
     let mid = (v[0] + v[2] / 2.0, v[1] + v[3] / 2.0);
     drag(&mut rt, mid, &[(mid.0, mid.1 + 50.0)]);
     drag(&mut rt, mid, &[(mid.0, mid.1 - 100.0)]);
     assert_eq!(page_margins(&rt).1, PAD, "back at the bottom");
-    wheel_settled(&mut rt, -NOTCH / 2.0);
+    precise_settled(&mut rt, -NOTCH / 2.0);
     assert_eq!(shown_page(&rt), 0, "half a notch since the pan");
 }
