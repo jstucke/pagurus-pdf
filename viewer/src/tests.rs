@@ -1864,6 +1864,23 @@ fn in_single_page_a_sideways_wheel_scrolls_within_the_page_and_never_turns_it() 
 }
 
 #[test]
+fn in_single_page_a_wheel_gesture_that_starts_vertical_scrolls_sideways_too() {
+    use rune::GesturePhase::{Began, Ended, Moved};
+    let mut rt = zoomed_single_page();
+    wheel_settled(&mut rt, -NOTCH);
+    assert_eq!(rt.state.scroll.get(), [100.0, 120.0]);
+    // One touchpad gesture: down, down and to the right, then right only.
+    wheel(&mut rt, WheelEvent::new(0.0, 0.0).phase(Began).precise(true));
+    for (dx, dy) in [(0.0, -10.0), (-10.0, -20.0), (-30.0, 0.0)] {
+        wheel(&mut rt, WheelEvent::new(dx, dy).phase(Moved).precise(true));
+        rt.frame(1.0 / 60.0);
+    }
+    wheel(&mut rt, WheelEvent::new(0.0, 0.0).phase(Ended).precise(true));
+    settle(&mut rt);
+    assert_eq!((shown_page(&rt), rt.state.scroll.get()), (0, [140.0, 150.0]));
+}
+
+#[test]
 fn in_single_page_the_wheel_does_nothing_past_the_first_and_last_page() {
     let mut rt = single_page();
     let before = drawn(&rt, 0);

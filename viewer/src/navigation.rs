@@ -103,13 +103,13 @@ impl State {
         tx.wake_after(Duration::from_secs_f64(SETTLE + 0.05));
     }
 
-    /// The viewport's wheel handler: Ctrl+wheel zooms; in Single page a mostly vertical wheel
-    /// turns the page at its edge. Anything else (sideways, phase changes without a delta) is
-    /// left to scroll (false).
+    /// The viewport's wheel handler: Ctrl+wheel zooms; in Single page the wheel scrolls within
+    /// the page, and a mostly vertical wheel turns the page at its edge. Anything else (in
+    /// Continuous, phase changes without a delta) is left to scroll (false).
     pub(crate) fn on_wheel(&mut self, e: WheelEvent, tx: &mut Tx) -> bool {
         if e.mods.ctrl {
             self.wheel_zoom(e, tx)
-        } else if self.view_mode == ViewMode::SinglePage && e.dy.abs() > e.dx.abs() {
+        } else if self.view_mode == ViewMode::SinglePage && (e.dx != 0.0 || e.dy != 0.0) {
             self.wheel_turn(e, tx)
         } else {
             false
@@ -132,27 +132,32 @@ impl State {
             return true;
         }
         let forward = e.dy < 0.0;
-        let max = (lay.size[1] - self.viewport[1]).max(0.0);
+        let max = [0, 1].map(|i| (lay.size[i] - self.viewport[i]).max(0.0));
         let [sx, sy] = self.scroll.get();
-        let at_edge = if forward { sy >= max - 0.5 } else { sy <= 0.5 };
+        // Scroll within the page as Rune would (1:1, at once), sideways too. Not left to Rune:
+        // once this handler has taken a wheel gesture's delta, Rune drops the ones it declines.
+        let x = (sx - e.dx).clamp(0.0, max[0]);
+        // Only a mostly vertical wheel turns the page.
+        let at_edge = e.dy.abs() > e.dx.abs() && if forward { sy >= max[1] - 0.5 } else { sy <= 0.5 };
         if !at_edge {
-            // Scroll within the page as Rune would (1:1, at once). Not left to Rune: once this
-            // handler has taken a wheel gesture's delta, Rune drops the ones it declines.
             self.wheel_build = None;
-            self.jump_to(sx, (sy - e.dy).clamp(0.0, max), tx);
+            self.jump_to(x, (sy - e.dy).clamp(0.0, max[1]), tx);
             return true;
+        }
+        // The build-up continues while the wheel keeps its direction and the view stays put.
+        self.drop_stale_wheel_build();
+        if x != sx {
+            self.jump_to(x, sy, tx);
         }
         // Coasting (macOS momentum) never builds up, nor does travel past the first or last page.
         if e.momentum || (forward && self.page + 1 >= n) || (!forward && self.page == 0) {
             return true;
         }
-        // The build-up continues while the wheel keeps its direction and the view stays put.
-        self.drop_stale_wheel_build();
         let travel = match self.wheel_build {
             Some(b) if b.travel * e.dy > 0.0 => b.travel,
             _ => 0.0,
         } + e.dy;
-        self.wheel_build = Some(WheelBuild { travel, page: self.page, scroll: [sx, sy] });
+        self.wheel_build = Some(WheelBuild { travel, page: self.page, scroll: self.scroll.get() });
         if !e.precise || travel.abs() >= NOTCH {
             self.wheel_build = None;
             self.wheel_turned_at = self.now;
