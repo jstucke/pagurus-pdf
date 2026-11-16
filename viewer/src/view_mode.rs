@@ -31,6 +31,7 @@ impl State {
     /// allows; never touches the selection.
     /// Entering Single page, or choosing it again, applies Fit page; leaving it turns Fit page
     /// into Fit width and keeps any other zoom. Choosing Continuous while it's on does nothing.
+    /// A change of view mode closes the comment card.
     pub(crate) fn set_view_mode(&mut self, view_mode: ViewMode, tx: &mut Tx) {
         if view_mode == ViewMode::Continuous && self.view_mode == view_mode {
             return;
@@ -41,6 +42,9 @@ impl State {
         // scale (and could make Continuous report the page before).
         top.point.y = top.point.y.max(0.0);
 
+        if view_mode != self.view_mode {
+            self.close_card();
+        }
         self.view_mode = view_mode;
         self.page = page;
         if view_mode == ViewMode::SinglePage || self.fit == Some(Fit::Page) {

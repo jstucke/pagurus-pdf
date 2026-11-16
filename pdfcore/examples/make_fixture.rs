@@ -16,9 +16,9 @@
 //!
 //! It also writes `fixtures/viewer-test-outline-open.pdf`, a one-page document with a one-entry
 //! outline that asks to open with its outline shown (`/PageMode /UseOutlines`), and
-//! `fixtures/viewer-test-comments.pdf`, a document of comments on two pages, the second turned
-//! sideways (see [`COMMENTS`]), kept apart so
-//! that the main document's pages and text stay as its tests expect.
+//! `fixtures/viewer-test-comments.pdf`, a document of comments (see [`ANNOTATIONS`]) on its first
+//! two pages, the second turned sideways, then four pages that make it long, with a one-entry
+//! outline; kept apart so that the main document's pages and text stay as its tests expect.
 //!
 //! Pages 2 and 3 show exactly as if they were plain 612 x 792 and 792 x 612 pages: the lines and
 //! links below are given as they show (PDF points, origin bottom-left), and [`Placement`]
@@ -293,7 +293,7 @@ fn main() {
     let kids: Vec<String> = (0..pages.len()).map(|i| format!("{} 0 R", 6 + 2 * i)).collect();
     let first_link = 6 + 2 * pages.len();
     let names = first_link + LINKS.len();
-    let pages_ref = |s: &str| s.replace("{p1}", &kids[0]).replace("{p2}", &kids[1]).replace("{p3}", &kids[2]);
+    let pages_ref = |s: &str| with_page_refs(s, &kids);
     let outline = names + 1 + NAMES.len();
     objects.push(format!("<< /Type /Catalog /Pages 2 0 R /Names << /Dests {names} 0 R >> /Outlines {outline} 0 R >>"));
     objects.push(format!("<< /Type /Pages /Kids [{}] /Count {} >>", kids.join(" "), pages.len()));
@@ -357,7 +357,12 @@ fn outline_open() -> Vec<String> {
     objects
 }
 
-/// The comments document's pages: their words (under the comments, see [`COMMENTS`]), their
+/// `s` with `{p1}`, `{p2}`... standing for `pages`' references.
+fn with_page_refs(s: &str, pages: &[String]) -> String {
+    pages.iter().enumerate().fold(s.to_string(), |s, (i, page)| s.replace(&format!("{{p{}}}", i + 1), page))
+}
+
+/// The comments document's pages: their words (under the comments, see [`ANNOTATIONS`]), their
 /// size as they show, and how their own space is placed.
 fn comment_pages() -> Vec<(Vec<Line>, [f32; 2], Placement)> {
     vec![
@@ -370,20 +375,33 @@ fn comment_pages() -> Vec<(Vec<Line>, [f32; 2], Placement)> {
                 (BODY, 11.0, 72.0, 610.0, "An underlined phrase and a struck-out phrase, each with a comment."),
                 (BODY, 11.0, 72.0, 590.0, "A plain highlight without text is only colour."),
                 (BODY, 11.0, 72.0, 530.0, "Above: a note by Zoe in several lines, one without an author, and a hidden one."),
+                (BODY, 11.0, 72.0, 500.0, "A link to page 2, with a comment drawn over its middle."),
+                (BODY, 11.0, 72.0, 480.0, "A comment, with a link to page 3 drawn over its middle."),
             ],
             [612.0, 792.0],
             Placement::Upright,
         ),
         (vec![(BODY, 11.0, 72.0, 500.0, "A highlight on a page turned sideways.")], [792.0, 612.0], Placement::Sideways),
+        filler_page("Page 3 is here to make the document longer."),
+        filler_page("Page 4 is here to make the document longer."),
+        filler_page("Page 5 is here to make the document longer."),
+        filler_page("Page 6 is here to make the document longer."),
     ]
 }
 
-/// A comment, as Acrobat writes one: its page (0-based), its `/Subtype`, its `/Rect` and
-/// `/QuadPoints` (one rectangle per line, none for the `/Rect` alone; PDF points, as the page
-/// shows), further entries (`{cN}` stands for comment N's reference), and its appearance:
-/// content drawn from the rect's bottom-left in a form as large as the rect, or none to have
-/// one drawn for its kind over its quads (see [`text_mark`]).
-struct FixtureComment {
+/// A page of the comments document with one line, `text`, there to make the document long and
+/// so put the comments far from the view.
+fn filler_page(text: &'static str) -> (Vec<Line>, [f32; 2], Placement) {
+    (vec![(BODY, 11.0, 72.0, 712.0, text)], [612.0, 792.0], Placement::Upright)
+}
+
+/// An annotation of the comments document, a comment as Acrobat writes one or a link: its page
+/// (0-based), its `/Subtype`, its `/Rect` and `/QuadPoints` (one rectangle per line, none for the
+/// `/Rect` alone; PDF points, as the page shows), further entries (`{aN}` stands for annotation
+/// N's reference, `{pN}` for page N's), and its appearance: content drawn from the rect's
+/// bottom-left in a form as large as the rect, or none to have one drawn for its kind over its
+/// quads (see [`text_mark`]; nothing for a link, which has no quads).
+struct FixtureAnnotation {
     page: usize,
     subtype: &'static str,
     rect: [f32; 4],
@@ -398,9 +416,11 @@ struct FixtureComment {
 /// so it would show if it were drawn; a highlight with a long text over the end of one line
 /// and the start of the next; an underline and a strike-out with text; a highlight without
 /// any; a note by Zoë (her name in UTF-16) in five lines, with only a creation date; a note
-/// without an author; and a hidden note. On page 2, turned sideways: a highlight with text.
-const COMMENTS: [FixtureComment; 10] = [
-    FixtureComment {
+/// without an author; and a hidden note. Then a link with a highlight with text drawn over its
+/// middle, and a highlight with text with a link drawn over its middle. On page 2, turned
+/// sideways: a highlight with text.
+const ANNOTATIONS: [FixtureAnnotation; 14] = [
+    FixtureAnnotation {
         page: 0,
         subtype: "Text",
         rect: [500.0, 674.0, 520.0, 694.0],
@@ -408,15 +428,15 @@ const COMMENTS: [FixtureComment; 10] = [
         entries: "/T (Anna) /M (D:20261116140300+01'00') /Contents (Please check this sentence.) /Name /Comment /C [1 0.8 0] /F 28",
         appearance: "1 0.8 0 rg 0 0 20 20 re f",
     },
-    FixtureComment {
+    FixtureAnnotation {
         page: 0,
         subtype: "Text",
         rect: [540.0, 674.0, 560.0, 694.0],
         quads: &[],
-        entries: "/IRT {c0} /T (Ben) /M (D:20261116150000+01'00') /Contents (Checked, it reads well.) /Name /Comment /C [0 0.4 1] /F 28",
+        entries: "/IRT {a0} /T (Ben) /M (D:20261116150000+01'00') /Contents (Checked, it reads well.) /Name /Comment /C [0 0.4 1] /F 28",
         appearance: "0 0.4 1 rg 0 0 20 20 re f",
     },
-    FixtureComment {
+    FixtureAnnotation {
         page: 0,
         subtype: "Highlight",
         rect: [72.0, 631.0, 356.0, 659.0],
@@ -424,7 +444,7 @@ const COMMENTS: [FixtureComment; 10] = [
         entries: LONG_TEXT,
         appearance: "",
     },
-    FixtureComment {
+    FixtureAnnotation {
         page: 0,
         subtype: "Underline",
         rect: [88.0, 607.0, 167.0, 619.0],
@@ -432,7 +452,7 @@ const COMMENTS: [FixtureComment; 10] = [
         entries: "/T (Anna) /M (D:20261116141000+01'00') /Contents (Is this the right word?) /C [0 0.5 0] /F 4",
         appearance: "",
     },
-    FixtureComment {
+    FixtureAnnotation {
         page: 0,
         subtype: "StrikeOut",
         rect: [195.0, 607.0, 275.0, 619.0],
@@ -440,7 +460,7 @@ const COMMENTS: [FixtureComment; 10] = [
         entries: "/T (Ben) /M (D:20261116151500+01'00') /Contents (Delete this phrase.) /C [0.8 0 0] /F 4",
         appearance: "",
     },
-    FixtureComment {
+    FixtureAnnotation {
         page: 0,
         subtype: "Highlight",
         rect: [82.0, 587.0, 148.0, 599.0],
@@ -448,7 +468,7 @@ const COMMENTS: [FixtureComment; 10] = [
         entries: "/T (Anna) /M (D:20261116141500+01'00') /C [1 0.9 0] /F 4",
         appearance: "",
     },
-    FixtureComment {
+    FixtureAnnotation {
         page: 0,
         subtype: "Text",
         rect: [72.0, 548.0, 92.0, 568.0],
@@ -456,7 +476,7 @@ const COMMENTS: [FixtureComment; 10] = [
         entries: "/T <FEFF005A006F00EB> /CreationDate (D:20261115093000Z) /Contents (First, the numbers on page 2.\\rSecond, the chart.\\r\\nThird, the summary.\\nFourth, the appendix.\\rFifth, the references.) /Name /Comment /F 28",
         appearance: "0.2 0.7 0.3 rg 0 0 20 20 re f",
     },
-    FixtureComment {
+    FixtureAnnotation {
         page: 0,
         subtype: "Text",
         rect: [110.0, 548.0, 130.0, 568.0],
@@ -464,7 +484,7 @@ const COMMENTS: [FixtureComment; 10] = [
         entries: "/M (D:20261114) /Contents (Nobody signed this one.) /Name /Comment /F 28",
         appearance: "0.6 0.6 0.6 rg 0 0 20 20 re f",
     },
-    FixtureComment {
+    FixtureAnnotation {
         page: 0,
         subtype: "Text",
         rect: [150.0, 548.0, 170.0, 568.0],
@@ -472,7 +492,7 @@ const COMMENTS: [FixtureComment; 10] = [
         entries: "/T (Anna) /Contents (Hidden away.) /Name /Comment /F 30",
         appearance: "1 0 0 rg 0 0 20 20 re f",
     },
-    FixtureComment {
+    FixtureAnnotation {
         page: 1,
         subtype: "Highlight",
         rect: [82.0, 497.0, 123.0, 509.0],
@@ -480,6 +500,24 @@ const COMMENTS: [FixtureComment; 10] = [
         entries: "/T (Anna) /M (D:20261116142000+01'00') /Contents (Sideways, and still here.) /C [1 0.9 0] /F 4",
         appearance: "",
     },
+    FixtureAnnotation { page: 0, subtype: "Link", rect: [72.0, 497.0, 330.0, 509.0], quads: &[], entries: "/Border [0 0 0] /Dest [{p2} /Fit]", appearance: "" },
+    FixtureAnnotation {
+        page: 0,
+        subtype: "Highlight",
+        rect: [150.0, 497.0, 250.0, 509.0],
+        quads: &[[150.0, 497.0, 250.0, 509.0]],
+        entries: "/T (Ben) /M (D:20261116152000+01'00') /Contents (Drawn over the link.) /C [1 0.9 0] /F 4",
+        appearance: "",
+    },
+    FixtureAnnotation {
+        page: 0,
+        subtype: "Highlight",
+        rect: [72.0, 477.0, 330.0, 489.0],
+        quads: &[[72.0, 477.0, 330.0, 489.0]],
+        entries: "/T (Anna) /M (D:20261116152500+01'00') /Contents (Under the link.) /C [1 0.9 0] /F 4",
+        appearance: "",
+    },
+    FixtureAnnotation { page: 0, subtype: "Link", rect: [150.0, 477.0, 250.0, 489.0], quads: &[], entries: "/Border [0 0 0] /Dest [{p3} /Fit]", appearance: "" },
 ];
 
 /// The two-line highlight's entries: by Ben, its text longer than a tooltip shows.
@@ -504,24 +542,27 @@ fn text_mark(subtype: &str, quads: &[[f32; 4]]) -> String {
     s
 }
 
-/// The comments document: [`comment_pages`] with [`COMMENTS`] on them.
+/// The comments document: [`comment_pages`] with [`ANNOTATIONS`] on them, and an outline whose one
+/// entry leads to page 1.
 fn comments() -> Vec<String> {
     let pages = comment_pages();
     // Objects: 1 catalog, 2 page tree, 3-4 fonts, then a page and its content per page, then
-    // each comment and its appearance.
+    // each annotation and its appearance, then the outline's root and entry.
     let page_ref = |i: usize| format!("{} 0 R", 5 + 2 * i);
     let first = 5 + 2 * pages.len();
     let annot = |k: usize| format!("{} 0 R", first + 2 * k);
-    assert!(COMMENTS.iter().all(|c| c.page < pages.len()), "every comment is on a page");
+    let outline = first + 2 * ANNOTATIONS.len();
+    assert!(ANNOTATIONS.iter().all(|c| c.page < pages.len()), "every annotation is on a page");
     let kids: Vec<String> = (0..pages.len()).map(page_ref).collect();
+    let with_pages = |s: &str| with_page_refs(s, &kids);
     let mut objects = vec![
-        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        format!("<< /Type /Catalog /Pages 2 0 R /Outlines {outline} 0 R >>"),
         format!("<< /Type /Pages /Kids [{}] /Count {} >>", kids.join(" "), pages.len()),
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>".to_string(),
         "<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>".to_string(),
     ];
     for (i, (lines, size, placement)) in pages.iter().enumerate() {
-        let annots: Vec<String> = (0..COMMENTS.len()).filter(|&k| COMMENTS[k].page == i).map(annot).collect();
+        let annots: Vec<String> = (0..ANNOTATIONS.len()).filter(|&k| ANNOTATIONS[k].page == i).map(annot).collect();
         let stream = content(lines, "", *placement, size[1]);
         objects.push(format!(
             "<< /Type /Page /Parent 2 0 R {} /Resources << /Font << /F2 3 0 R /F3 4 0 R >> >> /Contents {} 0 R /Annots [{}] >>",
@@ -531,12 +572,12 @@ fn comments() -> Vec<String> {
         ));
         objects.push(format!("<< /Length {} >>\nstream\n{stream}endstream", stream.len()));
     }
-    for (k, c) in COMMENTS.iter().enumerate() {
+    for (k, c) in ANNOTATIONS.iter().enumerate() {
         let (_, size, placement) = &pages[c.page];
         let [x0, y0, x1, y1] = placement.rect(c.rect, size[1]);
-        let mut entries = c.entries.to_string();
-        for j in 0..COMMENTS.len() {
-            entries = entries.replace(&format!("{{c{j}}}"), &annot(j));
+        let mut entries = with_pages(c.entries);
+        for j in 0..ANNOTATIONS.len() {
+            entries = entries.replace(&format!("{{a{j}}}"), &annot(j));
         }
         // The quads in the page's own space; each one's corners as Acrobat writes them (see
         // `main`), and relative to the rect for the appearance.
@@ -564,6 +605,8 @@ fn comments() -> Vec<String> {
             appearance
         ));
     }
+    assert_eq!(objects.len() + 1, outline);
+    objects.extend(outline_objects(&[entry("Comments", Some("/Dest [{p1} /Fit]"), false, &[])], outline, &with_pages));
     objects
 }
 

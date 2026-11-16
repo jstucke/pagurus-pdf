@@ -23,12 +23,14 @@ impl State {
         self.doc.as_ref()?.pages.get(id.page)?.links.get(id.index)
     }
 
-    /// Does what link `id` does. A web address asks first, unless `ask` is false (a Ctrl+click).
+    /// Does what link `id` does, closing the comment card. A web address asks first, unless
+    /// `ask` is false (a Ctrl+click).
     pub(crate) fn follow_link(&mut self, id: LinkId, ask: bool, tx: &mut Tx) {
-        let Some(link) = self.link(id) else { return };
-        match &link.action {
-            Action::Jump(dest) => self.jump(*dest, tx),
-            Action::Open(address) => self.ask_or_open(address.clone(), ask),
+        let Some(action) = self.link(id).map(|link| link.action.clone()) else { return };
+        self.close_card();
+        match action {
+            Action::Jump(dest) => self.jump(dest, tx),
+            Action::Open(address) => self.ask_or_open(address, ask),
         }
     }
 

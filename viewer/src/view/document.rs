@@ -66,10 +66,10 @@ pub(super) fn document(s: &State, doc: &Doc) -> El {
                 page = page.child(canvas(shape.view_box(slot.size[0], slot.size[1])).absolute(0.0, 0.0).size(w, h));
             }
         }
-        // Links and comments near the viewport, the one a gesture under way started on wherever
-        // it is, so that the gesture's events keep coming, and the open card's comment, which
-        // anchors the card. In the page's annotation
-        // order: the element on top, whose tooltip shows, is the annotation drawn on top.
+        // Links and comments near the viewport (the open card's comment among them, as the card
+        // shows only while it's in view), and the one a gesture under way started on wherever it
+        // is, so that the gesture's events keep coming. In the page's annotation order: the
+        // element on top, whose tooltip shows, is the annotation drawn on top.
         let mut annots: Vec<(usize, Vec<El>)> = Vec::new();
         for (index, link) in slot.links.iter().enumerate() {
             let id = LinkId { page: i, index };
@@ -79,7 +79,7 @@ pub(super) fn document(s: &State, doc: &Doc) -> El {
         }
         for (index, comment) in slot.comments.iter().enumerate() {
             let id = CommentId { page: i, index };
-            if near || pressed == Some(AnnotationId::Comment(id)) || s.card == Some(id) {
+            if near || pressed == Some(AnnotationId::Comment(id)) {
                 annots.push((comment.order, (0..comment.area.len()).map(|q| comment_el(s, id, comment, q)).collect()));
             }
         }
@@ -135,12 +135,15 @@ fn link_el(s: &State, id: LinkId, link: &Link, quad: usize) -> El {
 }
 
 /// Comment `id`'s quad `quad` (`comment`) over its page (see [`annotation_el`]), with its tooltip:
-/// who wrote it and when, then the start of its text. The first quad also stands for the
-/// comment in the accessibility tree, named by its kind and author, its text the description;
-/// the card it opens anchors to it.
+/// who wrote it and when, then the start of its text; none while its card is open, which says
+/// all that. The first quad also stands for the comment in the accessibility tree, named by its
+/// kind and author, its text the description; the card it opens anchors to it.
 fn comment_el(s: &State, id: CommentId, comment: &Comment, quad: usize) -> El {
     let e = annotation_el(s, AnnotationId::Comment(id), comment.area[quad].bounds()).key(comments::element_key(id, quad));
     let e = if quad == 0 { e.role("button").label(comments::name(comment)).description(comment.text.clone()) } else { e.a11y_hidden() };
+    if s.card == Some(id) {
+        return e;
+    }
     let e = match comments::byline(comment) {
         Some(byline) => e.help(byline),
         None => e,

@@ -84,7 +84,8 @@ pub(crate) struct State {
     pub(crate) drag: DragMode,
     /// The pointer is over a text line (in an extracted text layer), as of its last move.
     pub(crate) over_text: bool,
-    /// The pointer is over an annotation that reacts to it (a link), as of its last move.
+    /// The pointer is over an annotation that reacts to it (a link or a comment), as of its last
+    /// move.
     pub(crate) over_annotation: bool,
     /// Where the pointer last moved over the document, in viewport points.
     pub(crate) pointer: Option<[f32; 2]>,
@@ -111,6 +112,8 @@ pub(crate) struct State {
     pub(crate) outline_released: Option<String>,
     /// The comment whose card is open (see `comments`); None while none is.
     pub(crate) card: Option<CommentId>,
+    /// Whether the open card showed as of the last frame (see [`State::card_shows`]).
+    pub(crate) card_showed: bool,
     /// The web address the "Open link?" dialog asks about; None while it's closed.
     pub(crate) asking_to_open: Option<WebAddress>,
     /// Opens web addresses (see `opener`).
@@ -156,6 +159,7 @@ pub(crate) fn new_state(headless: bool) -> State {
         space_held: false,
         pan_from: None,
         card: None,
+        card_showed: false,
         annotation_gesture: None,
         history: History::default(),
         sidebar_open: false,

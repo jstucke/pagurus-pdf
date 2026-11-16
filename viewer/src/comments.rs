@@ -2,8 +2,9 @@
 //! name, tooltip and card header), and the comment card that a click on one opens. A click or
 //! drag on one goes through `annotations`, as a link's does.
 
-use pdfcore::{Comment, CommentKind};
+use pdfcore::{Comment, CommentKind, Point};
 
+use crate::position::Position;
 use crate::state::State;
 
 /// A comment of the open document that reacts.
@@ -79,6 +80,27 @@ impl State {
     /// Closes the comment card, if one is open.
     pub(crate) fn close_card(&mut self) {
         self.card = None;
+    }
+
+    /// The open card shows: its comment's top (that of its first quad) is in the viewport. Out
+    /// of it, Rune would keep the card at the window's edge, over the toolbar and over pages it
+    /// isn't about; it stays open and shows again when its comment scrolls back.
+    pub(crate) fn card_shows(&self) -> bool {
+        let Some(id) = self.card else { return false };
+        let Some(top) = self.comment(id).and_then(|c| c.area.first()).map(|q| q.bounds()) else { return false };
+        let at = |x: f64| self.viewport_point(Position { page: id.page, point: Point::new(x, top.y0) });
+        let (Some([x0, y]), Some([x1, _])) = (at(top.x0), at(top.x1)) else { return false };
+        let [w, h] = self.viewport;
+        (0.0..=h).contains(&y) && x1 >= 0.0 && x0 <= w
+    }
+
+    /// Notes whether the open card shows (see [`State::card_shows`]), which a scroll changes
+    /// without a handler of ours hearing it. True if that changed, so the view is built again.
+    pub(crate) fn update_card_shows(&mut self) -> bool {
+        let shows = self.card_shows();
+        let changed = shows != self.card_showed;
+        self.card_showed = shows;
+        changed
     }
 }
 

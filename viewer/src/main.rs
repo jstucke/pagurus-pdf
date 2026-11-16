@@ -101,6 +101,8 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     // The content may have moved under a resting pointer.
     changed |= s.update_hover();
+    // So may the open card's comment, into the view or out of it.
+    changed |= s.update_card_shows();
     let page = s.current_page();
     if page != s.page {
         s.page = page;

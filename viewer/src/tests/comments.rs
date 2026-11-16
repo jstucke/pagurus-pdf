@@ -1,7 +1,9 @@
 //! App tests for comments (see the glossary), on the comments document: page 1 has a note by
 //! Anna (with a reply that isn't drawn), a highlight over two lines, an underline and a
 //! strike-out, a plain highlight without text, a note by Zoë in five lines, a note without an
-//! author and a hidden note; page 2, turned sideways, a highlight.
+//! author and a hidden note, then a link to page 2 with a highlight drawn over its middle and a
+//! highlight with a link to page 3 drawn over its middle; page 2, turned sideways, a highlight.
+//! Pages 3 to 6 make the document long. Its outline has one entry, leading to page 1.
 
 use super::*;
 
@@ -15,6 +17,8 @@ const UNDERLINE: usize = 2;
 const STRIKE_OUT: usize = 3;
 const ZOES_NOTE: usize = 4;
 const NOTE_WITHOUT_AUTHOR: usize = 5;
+const HIGHLIGHT_OVER_A_LINK: usize = 6;
+const HIGHLIGHT_UNDER_A_LINK: usize = 7;
 
 /// The viewer on the comments document.
 fn comments_app() -> Runtime<State> {
@@ -194,7 +198,7 @@ fn a_drag_from_a_highlight_selects_with_the_select_tool_and_pans_with_the_hand()
 #[test]
 fn a_comment_on_a_page_turned_sideways_reacts_where_it_shows() {
     let mut rt = comments_app();
-    key(&mut rt, Key::End);
+    key(&mut rt, Key::Right);
     settle(&mut rt);
     let at = over_comment(&rt, 1, 0, 0);
     assert_eq!(cursor_at(&mut rt, at), Cursor::Pointer);
@@ -214,7 +218,7 @@ fn assistive_tech_finds_comments_by_kind_and_author_and_opens_their_cards() {
         .collect();
     let names: Vec<&str> = buttons.iter().map(|(name, _)| name.as_str()).collect();
     // The highlight across two lines once; page 2's highlight too, as it's near the view.
-    let want = ["Note by Anna", "Highlight by Ben", "Underline by Anna", "Strike-out by Ben", "Note by Zoë", "Note", "Highlight by Anna"];
+    let want = ["Note by Anna", "Highlight by Ben", "Underline by Anna", "Strike-out by Ben", "Note by Zoë", "Note", "Highlight by Ben", "Highlight by Anna", "Highlight by Anna"];
     assert_eq!(names, want);
     assert_eq!(buttons[0].1, "Please check this sentence.");
 
@@ -268,3 +272,247 @@ fn a_middle_drag_on_a_comment_pans_and_a_right_click_does_nothing() {
     settle(&mut rt);
     assert_eq!(card(&rt), None, "a right-click opens nothing");
 }
+
+/// Page 1's comment `k`'s first element and the card, where they're drawn, asserting the card
+/// is on the comment's right and level with its top.
+fn card_beside(rt: &Runtime<State>, k: usize, when: &str) -> ([f32; 4], [f32; 4]) {
+    let comment = rt.presented(&format!("comment0-{k}-0")).unwrap_or_else(|| panic!("{when}: comment {k} drawn")).0;
+    let card = rt.presented("card").unwrap_or_else(|| panic!("{when}: the card drawn")).0;
+    let right = comment[0] + comment[2];
+    assert!(card[0] >= right && card[0] - right < 20.0, "{when}: right of the comment: {card:?} {comment:?}");
+    assert!((card[1] - comment[1]).abs() < 13.0, "{when}: level with its top: {card:?} {comment:?}");
+    (comment, card)
+}
+
+/// Whether window point `at` is on the open card.
+fn on_card(rt: &Runtime<State>, at: (f32, f32)) -> bool {
+    rt.presented("card").is_some_and(|([x, y, w, h], _)| (x..x + w).contains(&at.0) && (y..y + h).contains(&at.1))
+}
+
+#[test]
+fn a_click_on_another_comment_moves_the_one_card_there() {
+    let mut rt = comments_app();
+    click_comment(&mut rt, 0, ZOES_NOTE);
+    click_comment(&mut rt, 0, UNDERLINE);
+    card_beside(&rt, UNDERLINE, "moved");
+    assert_eq!(card(&rt), Some(("Anna · 2026-11-16 14:10".into(), "Is this the right word?".into())));
+    let cards = rt.elements().into_iter().filter(|e| e.key.as_deref() == Some("card")).count();
+    assert_eq!(cards, 1, "one card at a time");
+}
+
+#[test]
+fn the_card_moves_with_its_comment_as_the_view_scrolls_zooms_and_fits() {
+    let mut rt = comments_app();
+    click_comment(&mut rt, 0, ZOES_NOTE);
+    let (n, _) = card_beside(&rt, ZOES_NOTE, "opened");
+    let v = rect(&rt, "viewport");
+    rt.wheel_event(WheelEvent::new(0.0, -120.0).at(v[0] + 600.0, v[1] + 600.0));
+    settle(&mut rt);
+    let (moved, _) = card_beside(&rt, ZOES_NOTE, "scrolled");
+    assert!(moved[1] < n[1] - 50.0, "the page scrolled: {moved:?} {n:?}");
+    command(&mut rt, '-');
+    settle(&mut rt);
+    card_beside(&rt, ZOES_NOTE, "zoomed out");
+    click_on(&mut rt, "fitheight");
+    settle(&mut rt);
+    card_beside(&rt, ZOES_NOTE, "Fit height");
+    command(&mut rt, '0');
+    settle(&mut rt);
+    card_beside(&rt, ZOES_NOTE, "Fit width");
+}
+
+#[test]
+fn the_card_hides_while_its_comment_is_out_of_view_and_shows_again_beside_it() {
+    let mut rt = comments_app();
+    click_comment(&mut rt, 0, ZOES_NOTE);
+    card_beside(&rt, ZOES_NOTE, "opened");
+    // Scrolled until the note's top is just above the view, where the card would cover the
+    // toolbar: the last of it a glide after Down's handler has run.
+    let v = rect(&rt, "viewport");
+    let note = rt.presented(&format!("comment0-{ZOES_NOTE}-0")).unwrap().0;
+    rt.wheel_event(WheelEvent::new(0.0, -(note[1] - v[1] - 40.0)).at(v[0] + 600.0, v[1] + 600.0));
+    settle(&mut rt);
+    card_beside(&rt, ZOES_NOTE, "near the view's top");
+    key(&mut rt, Key::Down);
+    settle(&mut rt);
+    let note = rt.presented(&format!("comment0-{ZOES_NOTE}-0")).unwrap().0;
+    assert!(note[1] < v[1] && note[1] + note[3] > v[1], "the note's top just out of view: {note:?}");
+    assert!(rt.presented("card").is_none(), "hidden");
+    // Far away on the last page, where page 1's comments are no longer built.
+    key(&mut rt, Key::End);
+    settle(&mut rt);
+    assert!(rt.presented(&format!("comment0-{ZOES_NOTE}-0")).is_none(), "page 1 is far");
+    assert!(rt.presented("card").is_none(), "hidden, not at the window's corner");
+    key(&mut rt, Key::Home);
+    settle(&mut rt);
+    card_beside(&rt, ZOES_NOTE, "back in view, still open");
+}
+
+/// Window point 28 points into the start of `r` (page 1, page points), mid-height: left of
+/// what's drawn over the middle of the two overlapping pairs.
+fn start_of(rt: &Runtime<State>, r: pdfcore::Rect) -> (f32, f32) {
+    over_page(rt, 0, r.x0 as f32 + 28.0, ((r.y0 + r.y1) / 2.0) as f32)
+}
+
+/// Window point over the start of the link to page 2 (left of the highlight over it), asserting
+/// the open card doesn't cover it.
+fn over_link_to_page_2(rt: &Runtime<State>) -> (f32, f32) {
+    let at = start_of(rt, rt.state.doc.as_ref().unwrap().pages[0].links[0].quads[0].bounds());
+    assert!(!on_card(rt, at), "the card covers the link");
+    at
+}
+
+#[test]
+fn following_a_link_closes_the_card() {
+    let mut rt = comments_app();
+    click_comment(&mut rt, 0, UNDERLINE);
+    let at = over_link_to_page_2(&rt);
+    rt.pointer_move(at.0, at.1);
+    rt.frame(1.0 / 60.0);
+    click(&mut rt, at, 1);
+    settle(&mut rt);
+    assert_eq!(shown_text(&rt, "pageno"), "2 / 6", "followed");
+    assert_eq!(card(&rt), None);
+}
+
+#[test]
+fn a_page_turn_in_single_page_and_a_view_mode_change_close_the_card() {
+    let mut rt = comments_app();
+    click_comment(&mut rt, 0, ZOES_NOTE);
+    click_on(&mut rt, "singlepage");
+    settle(&mut rt);
+    assert_eq!(card(&rt), None, "into Single page");
+
+    click_comment(&mut rt, 0, ZOES_NOTE);
+    click_on(&mut rt, "singlepage");
+    settle(&mut rt);
+    assert!(card(&rt).is_some(), "choosing Single page again changes no view mode");
+    key(&mut rt, Key::Home);
+    settle(&mut rt);
+    assert!(card(&rt).is_some(), "Home on page 1 turns no page");
+    key(&mut rt, Key::PageDown);
+    settle(&mut rt);
+    assert_eq!(card(&rt), None, "a page turn");
+    key(&mut rt, Key::PageUp);
+    settle(&mut rt);
+    assert_eq!(card(&rt), None, "nor does it come back with its page");
+
+    // A jump to the shown page keeps it; Back to another page closes it.
+    key(&mut rt, Key::End);
+    key(&mut rt, Key::Home);
+    settle(&mut rt);
+    click_comment(&mut rt, 0, ZOES_NOTE);
+    open_sidebar(&mut rt);
+    click_entry(&mut rt, "Comments");
+    assert!(card(&rt).is_some(), "the outline's jump to page 1");
+    click_on(&mut rt, "back");
+    settle(&mut rt);
+    assert_eq!(shown_text(&rt, "pageno"), "6 / 6");
+    assert_eq!(card(&rt), None, "Back to page 6");
+
+    key(&mut rt, Key::Home);
+    settle(&mut rt);
+
+    click_comment(&mut rt, 0, ZOES_NOTE);
+    click_on(&mut rt, "continuous");
+    settle(&mut rt);
+    assert_eq!(card(&rt), None, "back to Continuous");
+}
+
+#[test]
+fn opening_a_document_even_by_dropping_it_onto_the_card_closes_the_card() {
+    let mut rt = comments_app();
+    click_comment(&mut rt, 0, ZOES_NOTE);
+    let before = rt.state.doc.as_ref().unwrap().id;
+    // Dropped onto the card itself.
+    let at = (WINDOW.0 / 2.0, WINDOW.1 / 2.0);
+    assert!(on_card(&rt, at), "the drop lands on the card");
+    rt.drop_files(vec![COMMENTS.into()], Some(at));
+    settle(&mut rt);
+    assert_ne!(rt.state.doc.as_ref().unwrap().id, before, "opened again: {:?}", rt.state.error);
+    assert_eq!(card(&rt), None, "the same document again starts with every card closed");
+}
+
+#[test]
+fn opening_and_closing_a_card_leaves_the_history_alone() {
+    let mut rt = comments_app();
+    // To the last page and back: Back goes to the last page.
+    key(&mut rt, Key::End);
+    settle(&mut rt);
+    let last = rt.state.scroll.get();
+    key(&mut rt, Key::Home);
+    settle(&mut rt);
+    let home = rt.state.scroll.get();
+    click_comment(&mut rt, 0, ZOES_NOTE);
+    click_comment(&mut rt, 0, UNDERLINE);
+    let page = over_page(&rt, 0, 500.0, 400.0);
+    assert!(!on_card(&rt, page));
+    click(&mut rt, page, 1);
+    settle(&mut rt);
+    assert_eq!(card(&rt), None, "closed by a press on the page");
+    click_comment(&mut rt, 0, ZOES_NOTE);
+    key(&mut rt, Key::Escape);
+    settle(&mut rt);
+    assert_eq!(rt.state.scroll.get(), home, "nothing moved");
+    alt(&mut rt, Key::Left);
+    assert_eq!(rt.state.scroll.get(), last, "Back goes where it went before");
+}
+
+#[test]
+fn the_open_cards_comment_shows_no_tooltip_and_other_comments_and_links_still_do() {
+    let mut rt = comments_app();
+    click_comment(&mut rt, 0, UNDERLINE);
+    let at = over_comment(&rt, 0, UNDERLINE, 0);
+    assert_eq!(tooltip_at(&mut rt, at), None, "the card already says it");
+    let at = over_comment(&rt, 0, NOTE_WITHOUT_AUTHOR, 0);
+    assert_eq!(tooltip_at(&mut rt, at).as_deref(), Some("2026-11-14\nNobody signed this one."), "another comment");
+    let at = over_link_to_page_2(&rt);
+    assert_eq!(tooltip_at(&mut rt, at).as_deref(), Some("Page 2"), "a link");
+}
+
+#[test]
+fn where_a_comment_and_a_link_overlap_the_one_drawn_on_top_reacts() {
+    let mut rt = comments_app();
+    // A highlight drawn over the middle of a link to page 2.
+    let over = over_comment(&rt, 0, HIGHLIGHT_OVER_A_LINK, 0);
+    assert_eq!(cursor_at(&mut rt, over), Cursor::Pointer);
+    assert_eq!(tooltip_at(&mut rt, over).as_deref(), Some("Ben · 2026-11-16 15:20\nDrawn over the link."));
+    click(&mut rt, over, 1);
+    settle(&mut rt);
+    assert_eq!(card(&rt), Some(("Ben · 2026-11-16 15:20".into(), "Drawn over the link.".into())));
+    assert_eq!(shown_text(&rt, "pageno"), "1 / 6", "the link isn't followed");
+    assert_eq!(tooltip_at(&mut rt, over), None, "its card open, the link's tooltip doesn't show through");
+    key(&mut rt, Key::Escape);
+
+    // A link to page 3 drawn over the middle of a highlight: its start is the highlight's.
+    let start = start_of(&rt, comment_quad(&rt, 0, HIGHLIGHT_UNDER_A_LINK, 0));
+    assert_eq!(tooltip_at(&mut rt, start).as_deref(), Some("Anna · 2026-11-16 15:25\nUnder the link."));
+    let r = comment_quad(&rt, 0, HIGHLIGHT_UNDER_A_LINK, 0);
+    let middle = over_page(&rt, 0, 200.0, ((r.y0 + r.y1) / 2.0) as f32);
+    assert_eq!(cursor_at(&mut rt, middle), Cursor::Pointer);
+    assert_eq!(tooltip_at(&mut rt, middle).as_deref(), Some("Page 3"));
+    click(&mut rt, middle, 1);
+    settle(&mut rt);
+    assert_eq!(card(&rt), None, "no card");
+    assert_eq!(shown_text(&rt, "pageno"), "3 / 6", "the link is followed");
+}
+
+#[test]
+fn esc_in_the_outline_closes_the_card_before_it_leaves_the_outline() {
+    let mut rt = comments_app();
+    open_sidebar(&mut rt);
+    click_comment(&mut rt, 0, ZOES_NOTE);
+    // The tree has the focus after a click on its entry, which jumps to page 1's top.
+    click_entry(&mut rt, "Comments");
+    assert!(card(&rt).is_some(), "a jump in Continuous keeps the card");
+    press_key(&mut rt, Key::Escape);
+    assert_eq!(card(&rt), None);
+    // The outline still has the keys (Down moves in it, not the document); the next Esc leaves it.
+    let scroll = rt.state.scroll.get();
+    press_key(&mut rt, Key::Down);
+    assert_eq!(rt.state.scroll.get(), scroll, "still in the outline");
+    press_key(&mut rt, Key::Escape);
+    press_key(&mut rt, Key::Down);
+    assert!(rt.state.scroll.get()[1] > scroll[1], "back in the document");
+}
+

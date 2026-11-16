@@ -44,7 +44,7 @@ impl State {
     pub(crate) fn scroll_to_position(&mut self, pos: Position, at: [f32; 2], tx: &mut Tx) {
         if self.view_mode == ViewMode::SinglePage {
             // First, so the offset comes from the (cached) layout that shows it.
-            self.page = pos.page.min(self.page_count().saturating_sub(1));
+            self.show_page(pos.page);
         }
         let Some([x, y]) = self.scroll_for(pos, at) else { return };
         self.jump_to(x, y, tx);

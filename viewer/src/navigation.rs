@@ -139,7 +139,7 @@ impl State {
         let left_in_view = self.viewport_point(pos).is_some_and(|[x, _]| (0.0..=self.viewport[0]).contains(&x));
         let x = if dest.left.is_some() && !left_in_view { to_left } else { self.scroll.get()[0] };
         if self.view_mode == ViewMode::SinglePage {
-            self.page = pos.page.min(self.page_count().saturating_sub(1));
+            self.show_page(pos.page);
         }
         self.jump_to(x.min(self.max_scroll()[0]), y, tx);
     }
@@ -167,13 +167,23 @@ impl State {
         if n == 0 {
             return;
         }
-        self.page = page.min(n - 1);
+        self.show_page(page);
         let max = self.max_scroll();
         let y = match landing {
             Landing::Top => 0.0,
             Landing::Bottom => max[1],
         };
         self.jump_to(self.scroll.get()[0].min(max[0]), y, tx);
+    }
+
+    /// Single page: shows `page` (the last one if past it). Another page than the one shown
+    /// closes the comment card, whose comment it hides.
+    pub(crate) fn show_page(&mut self, page: usize) {
+        let page = page.min(self.page_count().saturating_sub(1));
+        if page != self.page {
+            self.close_card();
+        }
+        self.page = page;
     }
 
     /// Page turn to the next or previous page (`direction`), landing as `landing` says.

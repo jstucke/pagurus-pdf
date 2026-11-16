@@ -1,7 +1,8 @@
 //! The comment card (see the glossary): beside the comment it belongs to, on its right, or on
 //! its left when there's no room, with who wrote it and when, a close button and the comment's
 //! whole text, which the reader can select and copy. Taller than the window allows, it scrolls.
-//! It isn't modal: the document keeps its keys, and a press on a page closes it.
+//! It moves with its comment, and doesn't show while that's out of view (it stays open). It
+//! isn't modal: the document keeps its keys, and a press on a page closes it.
 
 use rune::{El, col, row, text};
 use rune_kit::{IconButton, IconButtonVariant, Kit, Placement, popover};
@@ -17,8 +18,11 @@ const GAP: f32 = 8.0;
 /// How far it stays inside the window, in points (as Rune keeps anchored surfaces).
 const MARGIN: f32 = 8.0;
 
-/// Adds the open card, if there is one, to `layer`.
+/// Adds the open card, if there is one and it shows, to `layer`.
 pub(super) fn comment_card(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    if !s.card_shows() {
+        return;
+    }
     let Some((id, comment)) = s.card.and_then(|id| Some((id, s.comment(id)?))) else { return };
     let close = IconButton::new(k.glyph.close).variant(IconButtonVariant::Ghost).label("Close").on_press(State::close_card).build(k).key("card-close");
     // Who wrote it and when, where the document says; the close button stays on the right.

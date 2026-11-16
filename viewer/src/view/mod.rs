@@ -68,15 +68,16 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
             PointerButton::Back => s.go_back(tx),
             PointerButton::Forward => s.go_forward(tx),
             _ => {}
-        })
+        });
+    // Window-wide handlers go on the window's root, which Rune gives the window's focus; a file
+    // dropped onto the comment card in its layer opens too.
+    rune_kit::root(content, layer)
         .accepts_extensions(&["pdf"])
         .on_drop_files(|s: &mut State, files, tx| {
             if let Some(f) = files.first() {
                 s.open(f, Some(tx));
             }
-        });
-    // Window-wide handlers go on the window's root, which Rune gives the window's focus.
-    rune_kit::root(content, layer)
+        })
         .on_key_up(|s: &mut State, e, _| s.space_up(e))
         .on_window_focus(|s: &mut State, focused, _| s.window_focus(focused))
 }

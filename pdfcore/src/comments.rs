@@ -366,7 +366,7 @@ mod tests {
         };
         use CommentKind::*;
         let s = |x: &str| Some(x.to_string());
-        // Not the reply, the plain highlight or the hidden note.
+        // Not the reply, the plain highlight or the hidden note; the last two overlap links.
         assert_eq!(
             summary(0),
             [
@@ -376,6 +376,8 @@ mod tests {
                 (StrikeOut, s("Ben"), s("2026-11-16 15:15"), 1),
                 (Note, s("Zoë"), s("2026-11-15 09:30"), 1),
                 (Note, None, s("2026-11-14"), 1),
+                (Highlight, s("Ben"), s("2026-11-16 15:20"), 1),
+                (Highlight, s("Anna"), s("2026-11-16 15:25"), 1),
             ]
         );
         assert_eq!(doc.comments(0)[4].text, "First, the numbers on page 2.\nSecond, the chart.\nThird, the summary.\nFourth, the appendix.\nFifth, the references.");
