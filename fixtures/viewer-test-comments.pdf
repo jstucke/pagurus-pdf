@@ -3,7 +3,7 @@
 << /Type /Catalog /Pages 2 0 R >>
 endobj
 2 0 obj
-<< /Type /Pages /Kids [5 0 R] /Count 1 >>
+<< /Type /Pages /Kids [5 0 R 7 0 R] /Count 2 >>
 endobj
 3 0 obj
 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
@@ -12,48 +12,158 @@ endobj
 << /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>
 endobj
 5 0 obj
-<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F2 3 0 R /F3 4 0 R >> >> /Contents 6 0 R /Annots [7 0 R 9 0 R] >>
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F2 3 0 R /F3 4 0 R >> >> /Contents 6 0 R /Annots [9 0 R 11 0 R 13 0 R 15 0 R 17 0 R 19 0 R 21 0 R 23 0 R 25 0 R] >>
 endobj
 6 0 obj
-<< /Length 139 >>
+<< /Length 649 >>
 stream
 BT /F2 20 Tf 1 0 0 1 72 712 Tm (Comments) Tj ET
 BT /F3 11 Tf 1 0 0 1 72 680 Tm (A note with a reply sits to the right of this line.) Tj ET
+BT /F3 11 Tf 1 0 0 1 72 650 Tm (This paragraph has a highlight that runs from the end of this line) Tj ET
+BT /F3 11 Tf 1 0 0 1 72 634 Tm (over the start of the next one, with a comment on it.) Tj ET
+BT /F3 11 Tf 1 0 0 1 72 610 Tm (An underlined phrase and a struck-out phrase, each with a comment.) Tj ET
+BT /F3 11 Tf 1 0 0 1 72 590 Tm (A plain highlight without text is only colour.) Tj ET
+BT /F3 11 Tf 1 0 0 1 72 530 Tm (Above: a note by Zoe in several lines, one without an author, and a hidden one.) Tj ET
 endstream
 endobj
 7 0 obj
-<< /Type /Annot /Subtype /Text /Rect [400 674 420 694] /P 5 0 R /T (Anna) /M (D:20261116140300+01'00') /Contents (Please check this sentence.) /Name /Comment /C [1 0.8 0] /F 28 /AP << /N 8 0 R >> >>
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Rotate 90 /Resources << /Font << /F2 3 0 R /F3 4 0 R >> >> /Contents 8 0 R /Annots [27 0 R] >>
 endobj
 8 0 obj
-<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] /Length 26 >>
+<< /Length 79 >>
+stream
+BT /F3 11 Tf 0 1 -1 0 112 72 Tm (A highlight on a page turned sideways.) Tj ET
+endstream
+endobj
+9 0 obj
+<< /Type /Annot /Subtype /Text /Rect [500 674 520 694] /P 5 0 R /T (Anna) /M (D:20261116140300+01'00') /Contents (Please check this sentence.) /Name /Comment /C [1 0.8 0] /F 28 /AP << /N 10 0 R >> >>
+endobj
+10 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] /Resources << /ExtGState << /GS0 << /BM /Multiply >> >> >> /Length 26 >>
 stream
 1 0.8 0 rg 0 0 20 20 re f
 endstream
 endobj
-9 0 obj
-<< /Type /Annot /Subtype /Text /Rect [460 674 480 694] /P 5 0 R /IRT 7 0 R /T (Ben) /M (D:20261116150000+01'00') /Contents (Checked, it reads well.) /Name /Comment /C [0 0.4 1] /F 28 /AP << /N 10 0 R >> >>
+11 0 obj
+<< /Type /Annot /Subtype /Text /Rect [540 674 560 694] /P 5 0 R /IRT 9 0 R /T (Ben) /M (D:20261116150000+01'00') /Contents (Checked, it reads well.) /Name /Comment /C [0 0.4 1] /F 28 /AP << /N 12 0 R >> >>
 endobj
-10 0 obj
-<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] /Length 26 >>
+12 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] /Resources << /ExtGState << /GS0 << /BM /Multiply >> >> >> /Length 26 >>
 stream
 0 0.4 1 rg 0 0 20 20 re f
 endstream
 endobj
+13 0 obj
+<< /Type /Annot /Subtype /Highlight /Rect [72 631 356 659] /P 5 0 R /T (Ben) /M (D:20261116143000+01'00') /C [1 0.9 0] /F 4 /Contents (This highlight runs over two lines, and so does its text, which goes on for a good while longer than any tooltip should show: it explains at length why the sentence matters, what the reviewer thinks of it, how it could read better, and what else in the document says the same thing in other words, so that whoever reads it next has everything in one place. The end.) /QuadPoints [166 659 356 659 166 647 356 647 72 643 130 643 72 631 130 631] /AP << /N 14 0 R >> >>
+endobj
+14 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 284 28] /Resources << /ExtGState << /GS0 << /BM /Multiply >> >> >> /Length 72 >>
+stream
+/GS0 gs 1 0.9 0 rg 94 16 190 12 re f
+/GS0 gs 1 0.9 0 rg 0 0 58 12 re f
+
+endstream
+endobj
+15 0 obj
+<< /Type /Annot /Subtype /Underline /Rect [88 607 167 619] /P 5 0 R /T (Anna) /M (D:20261116141000+01'00') /Contents (Is this the right word?) /C [0 0.5 0] /F 4 /QuadPoints [88 619 167 619 88 607 167 607] /AP << /N 16 0 R >> >>
+endobj
+16 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 79 12] /Resources << /ExtGState << /GS0 << /BM /Multiply >> >> >> /Length 35 >>
+stream
+0 0.5 0 RG 1 w 0 1.5 m 79 1.5 l S
+
+endstream
+endobj
+17 0 obj
+<< /Type /Annot /Subtype /StrikeOut /Rect [195 607 275 619] /P 5 0 R /T (Ben) /M (D:20261116151500+01'00') /Contents (Delete this phrase.) /C [0.8 0 0] /F 4 /QuadPoints [195 619 275 619 195 607 275 607] /AP << /N 18 0 R >> >>
+endobj
+18 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 80 12] /Resources << /ExtGState << /GS0 << /BM /Multiply >> >> >> /Length 31 >>
+stream
+0.8 0 0 RG 1 w 0 6 m 80 6 l S
+
+endstream
+endobj
+19 0 obj
+<< /Type /Annot /Subtype /Highlight /Rect [82 587 148 599] /P 5 0 R /T (Anna) /M (D:20261116141500+01'00') /C [1 0.9 0] /F 4 /QuadPoints [82 599 148 599 82 587 148 587] /AP << /N 20 0 R >> >>
+endobj
+20 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 66 12] /Resources << /ExtGState << /GS0 << /BM /Multiply >> >> >> /Length 35 >>
+stream
+/GS0 gs 1 0.9 0 rg 0 0 66 12 re f
+
+endstream
+endobj
+21 0 obj
+<< /Type /Annot /Subtype /Text /Rect [72 548 92 568] /P 5 0 R /T <FEFF005A006F00EB> /CreationDate (D:20261115093000Z) /Contents (First, the numbers on page 2.\rSecond, the chart.\r\nThird, the summary.\nFourth, the appendix.\rFifth, the references.) /Name /Comment /F 28 /AP << /N 22 0 R >> >>
+endobj
+22 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] /Resources << /ExtGState << /GS0 << /BM /Multiply >> >> >> /Length 30 >>
+stream
+0.2 0.7 0.3 rg 0 0 20 20 re f
+endstream
+endobj
+23 0 obj
+<< /Type /Annot /Subtype /Text /Rect [110 548 130 568] /P 5 0 R /M (D:20261114) /Contents (Nobody signed this one.) /Name /Comment /F 28 /AP << /N 24 0 R >> >>
+endobj
+24 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] /Resources << /ExtGState << /GS0 << /BM /Multiply >> >> >> /Length 30 >>
+stream
+0.6 0.6 0.6 rg 0 0 20 20 re f
+endstream
+endobj
+25 0 obj
+<< /Type /Annot /Subtype /Text /Rect [150 548 170 568] /P 5 0 R /T (Anna) /Contents (Hidden away.) /Name /Comment /F 30 /AP << /N 26 0 R >> >>
+endobj
+26 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] /Resources << /ExtGState << /GS0 << /BM /Multiply >> >> >> /Length 24 >>
+stream
+1 0 0 rg 0 0 20 20 re f
+endstream
+endobj
+27 0 obj
+<< /Type /Annot /Subtype /Highlight /Rect [103 82 115 123] /P 7 0 R /T (Anna) /M (D:20261116142000+01'00') /Contents (Sideways, and still here.) /C [1 0.9 0] /F 4 /QuadPoints [103 123 115 123 103 82 115 82] /AP << /N 28 0 R >> >>
+endobj
+28 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 12 41] /Resources << /ExtGState << /GS0 << /BM /Multiply >> >> >> /Length 35 >>
+stream
+/GS0 gs 1 0.9 0 rg 0 0 12 41 re f
+
+endstream
+endobj
 xref
-0 11
+0 29
 0000000000 65535 f 
 0000000009 00000 n 
 0000000058 00000 n 
-0000000115 00000 n 
-0000000217 00000 n 
-0000000316 00000 n 
-0000000474 00000 n 
-0000000663 00000 n 
-0000000877 00000 n 
-0000001000 00000 n 
-0000001221 00000 n 
+0000000121 00000 n 
+0000000223 00000 n 
+0000000322 00000 n 
+0000000530 00000 n 
+0000001229 00000 n 
+0000001393 00000 n 
+0000001521 00000 n 
+0000001736 00000 n 
+0000001919 00000 n 
+0000002141 00000 n 
+0000002324 00000 n 
+0000002941 00000 n 
+0000003171 00000 n 
+0000003415 00000 n 
+0000003607 00000 n 
+0000003849 00000 n 
+0000004037 00000 n 
+0000004245 00000 n 
+0000004437 00000 n 
+0000004747 00000 n 
+0000004934 00000 n 
+0000005110 00000 n 
+0000005297 00000 n 
+0000005456 00000 n 
+0000005637 00000 n 
+0000005883 00000 n 
 trailer
-<< /Size 11 /Root 1 0 R >>
+<< /Size 29 /Root 1 0 R >>
 startxref
-1345
+6075
 %%EOF

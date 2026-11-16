@@ -6,11 +6,12 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use pdfcore::{Bytes, Document, Link, TextPage, WebAddress};
+use pdfcore::{Bytes, Comment, Document, Link, TextPage, WebAddress};
 use rune_kit::TreeModel;
 use rune::{FileDialogOptions, Pixels, Tx};
 
 use crate::annotations::AnnotationGesture;
+use crate::comments::CommentId;
 use crate::failure_toast::FailureToast;
 use crate::history::History;
 use crate::layout::{Layout, LayoutKey};
@@ -34,6 +35,8 @@ pub(crate) struct Page {
     pub(crate) text_failed: bool,
     /// The page's links, read with its text (and kept: they're small).
     pub(crate) links: Vec<Link>,
+    /// The page's comments that react, read with its text (and kept, as links are).
+    pub(crate) comments: Vec<Comment>,
 }
 
 impl Page {
@@ -106,6 +109,8 @@ pub(crate) struct State {
     /// The entry whose row a pointer was just released over, which Rune presses next; a press
     /// without one is assistive technology's.
     pub(crate) outline_released: Option<String>,
+    /// The comment whose card is open (see `comments`); None while none is.
+    pub(crate) card: Option<CommentId>,
     /// The web address the "Open link?" dialog asks about; None while it's closed.
     pub(crate) asking_to_open: Option<WebAddress>,
     /// Opens web addresses (see `opener`).
@@ -150,6 +155,7 @@ pub(crate) fn new_state(headless: bool) -> State {
         tool: Tool::Select,
         space_held: false,
         pan_from: None,
+        card: None,
         annotation_gesture: None,
         history: History::default(),
         sidebar_open: false,
@@ -194,7 +200,7 @@ impl State {
         }
         let max_w = sizes.iter().map(|s| s[0]).fold(1.0, f32::max);
         let max_h = sizes.iter().map(|s| s[1]).fold(1.0, f32::max);
-        let pages = sizes.into_iter().map(|size| Page { size, pixels: Pixels::new(), text: None, text_failed: false, links: Vec::new() }).collect();
+        let pages = sizes.into_iter().map(|size| Page { size, pixels: Pixels::new(), text: None, text_failed: false, links: Vec::new(), comments: Vec::new() }).collect();
         self.doc = Some(Doc { id, name: name.clone(), bytes, pages, max_w, max_h });
         self.error = None;
         self.sel = None;
@@ -204,6 +210,7 @@ impl State {
             self.sidebar_open = true;
         }
         self.asking_to_open = None;
+        self.card = None;
         self.copy_pending = false;
         self.page = 0;
         self.submitted.clear();

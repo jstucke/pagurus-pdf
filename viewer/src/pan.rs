@@ -12,6 +12,8 @@ impl State {
     /// Space pressed or released mid-drag only affects the next drag.
     pub(crate) fn on_doc_drag(&mut self, d: &mut Drag, tx: &mut Tx) {
         if d.phase == Phase::Down {
+            // A press on the document closes the comment card (one on the card stays there).
+            self.close_card();
             self.pan_from = None;
             if self.current_tool() == Tool::Hand || tx.button() == PointerButton::Middle {
                 self.start_pan();

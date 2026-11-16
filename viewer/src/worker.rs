@@ -3,7 +3,7 @@
 //! The UI posts the jobs it wants, most urgent first, with [`Workers::submit`], which replaces
 //! whatever hadn't started yet, so scrolling through a long document never builds a backlog.
 //! A finished render goes straight into the page's `rune::Pixels` (which wakes the window
-//! itself); finished text layers, with the page's links, wait in [`Workers::take_texts`] and
+//! itself); finished text layers, with the page's links and comments, wait in [`Workers::take_texts`] and
 //! the waker runs `poll`.
 //!
 //! Headless runs (`--snap`, `--script`, ...) use [`Workers::sync`]: no threads, and `poll` does the
@@ -13,7 +13,7 @@ use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
-use pdfcore::{Bytes, Document, Link, Renderer, TextPage};
+use pdfcore::{Bytes, Comment, Document, Link, Renderer, TextPage};
 use rune::{Pixels, Waker};
 
 pub enum Job {
@@ -31,7 +31,7 @@ impl Job {
     }
 }
 
-/// A page's finished text layer, and its links, read with it.
+/// A page's finished text layer, and its links and comments, read with it.
 pub struct TextDone {
     pub doc: u64,
     pub page: usize,
@@ -39,6 +39,8 @@ pub struct TextDone {
     pub text: Option<Arc<TextPage>>,
     /// Empty if reading them failed.
     pub links: Vec<Link>,
+    /// The comments that react; empty if reading them failed.
+    pub comments: Vec<Comment>,
 }
 
 #[derive(Default)]
@@ -201,7 +203,8 @@ fn worker(shared: &Shared) {
     }
 }
 
-/// Do one job. A render lands in its `Pixels`; a text layer is returned, with the page's links.
+/// Do one job. A render lands in its `Pixels`; a text layer is returned, with the page's links
+/// and comments.
 fn run(doc: &Document, renderer: &Renderer<'_>, id: u64, job: Job) -> Option<TextDone> {
     match job {
         Job::Render { page, scale, pixels } => {
@@ -214,7 +217,8 @@ fn run(doc: &Document, renderer: &Renderer<'_>, id: u64, job: Job) -> Option<Tex
         Job::Text { page } => {
             let text = catch_unwind(AssertUnwindSafe(|| doc.text(page))).ok().map(Arc::new);
             let links = catch_unwind(AssertUnwindSafe(|| doc.links(page))).unwrap_or_default();
-            Some(TextDone { doc: id, page, text, links })
+            let comments = catch_unwind(AssertUnwindSafe(|| doc.comments(page))).unwrap_or_default();
+            Some(TextDone { doc: id, page, text, links, comments })
         }
     }
 }

@@ -1,4 +1,5 @@
-//! The annotations that react to the pointer (see the glossary; links for now): which one is
+//! The annotations that react to the pointer (see the glossary): links, and comments with text.
+//! Which one is
 //! under a document point, and the gesture a press on one starts, with either tool.
 //!
 //! Each such annotation has elements over its page (for presses, its tooltip and assistive tech),
@@ -8,13 +9,14 @@
 //! quad at an angle) is the page's.
 //!
 //! A press on an annotation waits: released before it moves past Rune's drag threshold, it's a
-//! click on the annotation (a link is followed) and leaves the selection alone; moved further,
+//! click on the annotation (a link is followed, a comment's card opens) and leaves the selection alone; moved further,
 //! it becomes the tool's drag (it selects or pans) from where it was pressed. Middle drags pan
 //! at once, as anywhere on the page.
 
 use rune::drag_out::DRAG_THRESHOLD;
 use rune::{Drag, Phase, PointerButton, Tx};
 
+use crate::comments::CommentId;
 use crate::links::LinkId;
 use crate::state::State;
 
@@ -22,6 +24,7 @@ use crate::state::State;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AnnotationId {
     Link(LinkId),
+    Comment(CommentId),
 }
 
 /// Where a pointer gesture that started on an annotation's element has got to. `element` is the
@@ -44,6 +47,7 @@ impl AnnotationId {
     pub(crate) fn page(self) -> usize {
         match self {
             AnnotationId::Link(id) => id.page,
+            AnnotationId::Comment(id) => id.page,
         }
     }
 }
@@ -63,9 +67,12 @@ impl State {
     /// annotation order, which the page draws on top.
     pub(crate) fn annotation_at(&self, x: f32, y: f32) -> Option<AnnotationId> {
         let (page, p) = self.hit(x, y)?;
-        let links = &self.doc.as_ref()?.pages.get(page)?.links;
-        let (index, _) = links.iter().enumerate().filter(|(_, l)| l.contains(p)).max_by_key(|(_, l)| l.order)?;
-        Some(AnnotationId::Link(LinkId { page, index }))
+        let slot = self.doc.as_ref()?.pages.get(page)?;
+        let links = slot.links.iter().enumerate().filter(|(_, l)| l.contains(p));
+        let links = links.map(|(index, l)| (l.order, AnnotationId::Link(LinkId { page, index })));
+        let comments = slot.comments.iter().enumerate().filter(|(_, c)| c.contains(p));
+        let comments = comments.map(|(index, c)| (c.order, AnnotationId::Comment(CommentId { page, index })));
+        links.chain(comments).max_by_key(|(order, _)| *order).map(|(_, id)| id)
     }
 
     /// A drag on an element of annotation `element`, in doc points; `inside` when the pointer is
@@ -123,6 +130,7 @@ impl State {
     fn activate(&mut self, id: AnnotationId, ask: bool, tx: &mut Tx) {
         match id {
             AnnotationId::Link(link) => self.follow_link(link, ask, tx),
+            AnnotationId::Comment(comment) => self.open_card(comment),
         }
     }
 }

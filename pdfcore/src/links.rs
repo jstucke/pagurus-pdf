@@ -79,7 +79,7 @@ impl Link {
     }
 }
 
-/// A four-cornered part of a link's area, in page points: a rectangle around words, unless the
+/// A four-cornered part of a link's or a comment's area, in page points: a rectangle around words, unless the
 /// text runs at an angle.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Quad {
@@ -97,6 +97,11 @@ impl Quad {
 
     fn from_rect(r: Rect) -> Quad {
         Quad::new([Point::new(r.x0, r.y0), Point::new(r.x1, r.y0), Point::new(r.x1, r.y1), Point::new(r.x0, r.y1)])
+    }
+
+    /// The quad taken through `t`.
+    fn transformed(self, t: Affine) -> Quad {
+        Quad::new(self.corners.map(|p| t * p))
     }
 
     /// The smallest rectangle around it.
@@ -142,12 +147,8 @@ impl<'a> Resolver<'a> {
         annotations(page)
             .filter(|(_, a)| a.get::<Name<'_>>(b"Subtype").is_some_and(|s| s.as_ref() == b"Link"))
             .filter_map(|(order, a)| {
-                let rect = a.get::<hayro::hayro_syntax::object::Rect>(b"Rect")?;
-                let rect = Rect::new(rect.x0, rect.y0, rect.x1, rect.y1).abs();
                 let action = self.action(&a)?;
-                let quads = quads(&a, rect).unwrap_or_else(|| vec![Quad::from_rect(rect)]);
-                let quads = quads.into_iter().map(|q| Quad::new(q.corners.map(|p| to_page * p))).collect();
-                Some(Link { quads, action, order })
+                Some(Link { quads: quad_area(&a, to_page)?, action, order })
             })
             .collect()
     }
@@ -237,12 +238,37 @@ impl<'a> Resolver<'a> {
 }
 
 /// Page `page`'s annotations in the page's annotation order (its `/Annots`, in which each is
-/// drawn over the ones before it), each with its place in that order, counting from 0.
+/// drawn over the ones before it), each with its place in that order, counting from 0. An entry
+/// that isn't an annotation (a `null`) keeps its place, so the ones after it still count.
 pub(crate) fn annotations<'a>(page: &Page<'a>) -> impl Iterator<Item = (usize, Dict<'a>)> {
-    page.raw().get::<Array<'a>>(b"Annots").into_iter().flat_map(|annots| annots.iter::<Dict<'a>>().enumerate())
+    let annots = page.raw().get::<Array<'a>>(b"Annots").into_iter().flat_map(|annots| annots.iter::<Object<'a>>().enumerate());
+    annots.filter_map(|(order, a)| match a {
+        Object::Dict(a) => Some((order, a)),
+        _ => None,
+    })
 }
 
-/// Link annotation `annot`'s `/QuadPoints`, in the PDF's user space: eight numbers per quad,
+/// Annotation `annot`'s `/Rect` in page points (`to_page` takes its page's user space there),
+/// as a quad. None without one.
+pub(crate) fn rect_area(annot: &Dict<'_>, to_page: Affine) -> Option<Vec<Quad>> {
+    Some(vec![Quad::from_rect(rect(annot)?).transformed(to_page)])
+}
+
+/// Annotation `annot`'s area in page points: its `/QuadPoints` (one quad per line its words
+/// take), or its `/Rect` if they're missing or don't fit it. None without a `/Rect`.
+pub(crate) fn quad_area(annot: &Dict<'_>, to_page: Affine) -> Option<Vec<Quad>> {
+    let rect = rect(annot)?;
+    let quads = quads(annot, rect).unwrap_or_else(|| vec![Quad::from_rect(rect)]);
+    Some(quads.into_iter().map(|q| q.transformed(to_page)).collect())
+}
+
+/// Annotation `annot`'s `/Rect`, in the PDF's user space, whichever way round its corners come.
+fn rect(annot: &Dict<'_>) -> Option<Rect> {
+    let r = annot.get::<hayro::hayro_syntax::object::Rect>(b"Rect")?;
+    Some(Rect::new(r.x0, r.y0, r.x1, r.y1).abs())
+}
+
+/// Annotation `annot`'s `/QuadPoints`, in the PDF's user space: eight numbers per quad,
 /// every corner inside its `/Rect` (`rect`, give or take a point of rounding) and every quad with
 /// an area. None if it has none, or they aren't all so.
 fn quads(annot: &Dict<'_>, rect: Rect) -> Option<Vec<Quad>> {
@@ -298,7 +324,7 @@ fn tree_lookup<'a>(node: &Dict<'a>, key: &[u8], depth: usize, seen: &mut Vec<Obj
 }
 
 /// From the PDF's user space of `page` to its page points (y down, rotation and crop box applied).
-fn page_transform(page: &Page<'_>) -> Affine {
+pub(crate) fn page_transform(page: &Page<'_>) -> Affine {
     page.initial_transform(true).to_kurbo()
 }
 
@@ -386,10 +412,12 @@ pub(crate) mod tests {
     /// `catalog` adds entries to the catalog, and `objects` are objects 7, 8, ... Page 1 has one
     /// annotation per entry of `links`, in their order: a link (unless the entry gives its own
     /// `/Subtype`) with `/Rect [72 700 200 715]` (unless it gives its own), plus that entry's
-    /// text. In all three, `{p2}` stands for the second page's reference.
+    /// text; an entry `null` is a `null` in `/Annots` instead. In all three, `{p2}` stands for
+    /// the second page's reference.
     pub(crate) fn pdf_with(catalog: &str, objects: &[&str], links: &[impl AsRef<str>], rotate: u32) -> Document {
         let first = 7 + objects.len();
-        let annots: Vec<String> = (0..links.len()).map(|k| format!("{} 0 R", first + k)).collect();
+        let annots: Vec<String> =
+            links.iter().enumerate().map(|(k, l)| if l.as_ref() == "null" { "null".into() } else { format!("{} 0 R", first + k) }).collect();
         let mut all = vec![
             format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>"),
             "<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>".into(),
@@ -688,6 +716,14 @@ pub(crate) mod tests {
         let doc = pdf_with("", &[], &annots, 0);
         let order: Vec<usize> = doc.links(0).iter().map(|l| l.order).collect();
         assert_eq!(order, [2, 4]);
+    }
+
+    #[test]
+    fn an_annots_entry_that_isnt_an_annotation_keeps_its_place_and_the_rest_still_count() {
+        // A null, as a writer may leave where an annotation was.
+        let doc = pdf_with("", &[], &["/Dest [{p2} /Fit]", "null", "/Dest [{p2} /Fit]"], 0);
+        let order: Vec<usize> = doc.links(0).iter().map(|l| l.order).collect();
+        assert_eq!(order, [0, 2]);
     }
 
     #[test]

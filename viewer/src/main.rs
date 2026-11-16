@@ -9,6 +9,7 @@
 //! zoom gesture runs, the old images stretch, and sharp ones replace them once it settles.
 
 mod annotations;
+mod comments;
 mod failure_toast;
 mod history;
 mod layout;
@@ -114,6 +115,11 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     // The "Open link?" dialog takes the keys it uses; the document behind it takes none.
     if s.asking_to_open.is_some() {
         return false;
+    }
+    // Esc closes the comment card before it does anything else.
+    if e.key == Key::Escape && s.card.is_some() {
+        s.close_card();
+        return true;
     }
     if e.is_command('o') {
         s.ask_open(tx);

@@ -123,6 +123,11 @@ impl State {
     pub(crate) fn outline_key(&mut self, e: &KeyEvent, tx: &mut Tx) -> bool {
         let plain = e.mods == rune::Mods::default();
         match e.key {
+            // Esc closes the comment card before it does anything else.
+            Key::Escape if plain && self.card.is_some() => {
+                self.close_card();
+                return true;
+            }
             // Back to the document.
             Key::Escape if plain => {
                 tx.blur();

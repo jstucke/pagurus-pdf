@@ -1,13 +1,14 @@
-//! The document: pages with their images, selection highlights and links, in the scrolling
+//! The document: pages with their images, selection highlights, links and comments, in the scrolling
 //! viewport that takes drags, the wheel (Ctrl+wheel zoom, page turns in Single page) and (on
 //! macOS) pinches.
 
 #[cfg(target_os = "macos")]
 use rune::MagnifyEvent;
-use pdfcore::{Action, Link, Rect};
+use pdfcore::{Action, Comment, Link, Rect};
 use rune::{Color, Cursor, Drag, El, PointerButton, ScrollPos, Shape, Tx, WheelEvent, canvas, el};
 
 use crate::annotations::AnnotationId;
+use crate::comments::{self, CommentId};
 use crate::links::LinkId;
 use crate::schedule::AHEAD;
 use crate::selection::{DragMode, page_range};
@@ -51,7 +52,8 @@ pub(super) fn document(s: &State, doc: &Doc) -> El {
             .fill(Color::WHITE)
             .shadow(1.0, 6.0, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.28 })
             .pixels(&slot.pixels);
-        // Highlights and links only near the viewport: a select-all must not draw 300 pages of them.
+        // Highlights, links and comments only near the viewport: a select-all must not draw 300
+        // pages of them.
         let near = i + AHEAD >= visible.0 && i <= visible.1 + AHEAD;
         if let (Some((a, b)), Some(text), true) = (sel, &slot.text, near)
             && (a.page..=b.page).contains(&i)
@@ -64,14 +66,27 @@ pub(super) fn document(s: &State, doc: &Doc) -> El {
                 page = page.child(canvas(shape.view_box(slot.size[0], slot.size[1])).absolute(0.0, 0.0).size(w, h));
             }
         }
-        // Links near the viewport, and the one a gesture under way started on wherever it is,
-        // so that the gesture's events keep coming.
+        // Links and comments near the viewport, the one a gesture under way started on wherever
+        // it is, so that the gesture's events keep coming, and the open card's comment, which
+        // anchors the card. In the page's annotation
+        // order: the element on top, whose tooltip shows, is the annotation drawn on top.
+        let mut annots: Vec<(usize, Vec<El>)> = Vec::new();
         for (index, link) in slot.links.iter().enumerate() {
             let id = LinkId { page: i, index };
             if near || pressed == Some(AnnotationId::Link(id)) {
-                for quad in 0..link.quads.len() {
-                    page = page.child(link_el(s, id, link, quad));
-                }
+                annots.push((link.order, (0..link.quads.len()).map(|q| link_el(s, id, link, q)).collect()));
+            }
+        }
+        for (index, comment) in slot.comments.iter().enumerate() {
+            let id = CommentId { page: i, index };
+            if near || pressed == Some(AnnotationId::Comment(id)) || s.card == Some(id) {
+                annots.push((comment.order, (0..comment.area.len()).map(|q| comment_el(s, id, comment, q)).collect()));
+            }
+        }
+        annots.sort_by_key(|(order, _)| *order);
+        for (_, els) in annots {
+            for e in els {
+                page = page.child(e);
             }
         }
         content = content.child(page);
@@ -117,6 +132,20 @@ fn link_el(s: &State, id: LinkId, link: &Link, quad: usize) -> El {
     let e = if quad == 0 { e.role("link").label(label) } else { e.a11y_hidden() };
     let e = e.help(help);
     if let Some(row) = row { e.help_row(row) } else { e }
+}
+
+/// Comment `id`'s quad `quad` (`comment`) over its page (see [`annotation_el`]), with its tooltip:
+/// who wrote it and when, then the start of its text. The first quad also stands for the
+/// comment in the accessibility tree, named by its kind and author, its text the description;
+/// the card it opens anchors to it.
+fn comment_el(s: &State, id: CommentId, comment: &Comment, quad: usize) -> El {
+    let e = annotation_el(s, AnnotationId::Comment(id), comment.area[quad].bounds()).key(comments::element_key(id, quad));
+    let e = if quad == 0 { e.role("button").label(comments::name(comment)).description(comment.text.clone()) } else { e.a11y_hidden() };
+    let e = match comments::byline(comment) {
+        Some(byline) => e.help(byline),
+        None => e,
+    };
+    e.help_row(comments::tooltip_text(comment))
 }
 
 /// An element of annotation `id` over its page, covering `area` (page points): it takes presses

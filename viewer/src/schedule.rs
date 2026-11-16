@@ -12,7 +12,7 @@ pub(crate) const AHEAD: usize = 2;
 pub(crate) const SETTLE: f64 = 0.25;
 
 impl State {
-    /// Store text layers (and links) the workers finished. True when the view must re-run.
+    /// Store text layers (and links and comments) the workers finished. True when the view must re-run.
     pub(crate) fn apply_texts(&mut self) -> bool {
         let Some(w) = &self.workers else { return false };
         let mut changed = false;
@@ -21,8 +21,9 @@ impl State {
                 let slot = &mut doc.pages[done.page];
                 slot.text_failed = done.text.is_none();
                 slot.text = done.text;
-                changed |= self.sel.is_some() || !done.links.is_empty();
+                changed |= self.sel.is_some() || !done.links.is_empty() || !done.comments.is_empty();
                 slot.links = done.links;
+                slot.comments = done.comments;
             }
         }
         changed

@@ -16,10 +16,17 @@ use rune::{Cursor, Env, Mods, PointerButton, Runtime, WheelEvent};
 /// Made by `cargo run -p pdfcore --example make_fixture`.
 const SAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test.pdf");
 
+mod comments;
+
 /// The viewer on the test document, headless at 2x, settled.
 fn app() -> Runtime<State> {
+    app_on(SAMPLE)
+}
+
+/// The viewer on the document at `path`, headless at 2x, settled.
+fn app_on(path: &str) -> Runtime<State> {
     let mut s = new_state(true);
-    s.open(Path::new(SAMPLE), None);
+    s.open(Path::new(path), None);
     assert!(s.doc.is_some(), "{:?}", s.error);
     let mut rt = Runtime::new(s, view, WINDOW, Env { system_dark: true, scale: 2.0 });
     rt.poll = Some(poll);

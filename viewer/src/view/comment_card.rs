@@ -1,0 +1,44 @@
+//! The comment card (see the glossary): beside the comment it belongs to, on its right, or on
+//! its left when there's no room, with who wrote it and when, a close button and the comment's
+//! whole text, which the reader can select and copy. Taller than the window allows, it scrolls.
+//! It isn't modal: the document keeps its keys, and a press on a page closes it.
+
+use rune::{El, col, row, text};
+use rune_kit::{IconButton, IconButtonVariant, Kit, Placement, popover};
+
+use crate::TOOLBAR_H;
+use crate::comments;
+use crate::state::State;
+
+/// The card's width, in points.
+const WIDTH: f32 = 320.0;
+/// How far it stands off its comment, in points.
+const GAP: f32 = 8.0;
+/// How far it stays inside the window, in points (as Rune keeps anchored surfaces).
+const MARGIN: f32 = 8.0;
+
+/// Adds the open card, if there is one, to `layer`.
+pub(super) fn comment_card(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    let Some((id, comment)) = s.card.and_then(|id| Some((id, s.comment(id)?))) else { return };
+    let close = IconButton::new(k.glyph.close).variant(IconButtonVariant::Ghost).label("Close").on_press(State::close_card).build(k).key("card-close");
+    // Who wrote it and when, where the document says; the close button stays on the right.
+    let byline = comments::byline(comment).map(|b| text(b).key("card-byline").font(k.ty.body_medium).color(k.c.text_strong).wrap());
+    let header = row().key("card-header").w_full().gap(8.0).center_y().child(col().grow(1.0).children(byline)).child(close);
+    let body = text(comment.text.clone()).key("card-text").font(k.ty.body).color(k.c.text_base).wrap().w_full().selectable(true);
+    let card = col()
+        .key("card")
+        .role("group")
+        .label(comments::name(comment))
+        .w(WIDTH)
+        .min_h(0.0)
+        .padding(12.0)
+        .gap(8.0)
+        .child(header)
+        .child(popover::fit_scroll(col().w_full().child(body)));
+    // At most as tall as the window, inside which Rune keeps it; its text scrolls beyond that.
+    let window_h = TOOLBAR_H + s.viewport[1];
+    // Presses on the card stay on it, rather than reaching the page under it (which would close it).
+    let surface = col().key("card-surface").min_h(0.0).max_h(window_h - 2.0 * MARGIN).on_press(|_: &mut State| {}).child(card);
+    let anchor = comments::element_key(id, 0);
+    layer.push(popover::anchored(k, popover::raised(k, surface, k.radius.md), &anchor, Placement::RightStart, GAP));
+}

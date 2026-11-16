@@ -1,7 +1,8 @@
 //! The window's content: toolbar, then the sidebar (while it shows) beside the document, or the
-//! empty state; over them, the toast about a link that didn't open, and the "Open link?" dialog
-//! while it asks.
+//! empty state; over them, the open comment card, the toast about a link that didn't open, and
+//! the "Open link?" dialog while it asks.
 
+mod comment_card;
 mod document;
 mod icons;
 mod kit;
@@ -18,6 +19,7 @@ use crate::state::State;
 
 /// The tooltip row under a web address, on a web link and an outline entry.
 const OPEN_AT_ONCE: &str = "Ctrl+click to open";
+use comment_card::comment_card;
 use document::document;
 use kit::kit;
 use link_dialog::link_dialog;
@@ -46,6 +48,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
     // Overlays go in a layer over the content, which stays the same element whether one shows
     // or not, so its scroll position and focus stay too.
     let mut layer = Vec::new();
+    comment_card(s, &k, &mut layer);
     if let Some(toast) = &s.failure_toast {
         link_toast(&toast.failed, &k, &mut layer);
     }

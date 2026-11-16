@@ -97,6 +97,10 @@ _Avoid_: Markup annotation, remark
 A comment shown on the page as a small icon that holds text.
 _Avoid_: Sticky note, text annotation
 
+**Text mark**:
+A comment that marks words of the page's text: a highlight, an underline, a squiggly underline or a strike-out.
+_Avoid_: Text markup
+
 **Reply**:
 A comment that answers another comment; it shows in that comment's card, never on the page.
 _Avoid_: Response, answer
