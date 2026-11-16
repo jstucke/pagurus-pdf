@@ -906,15 +906,20 @@ dependencies = [
 
 [[package]]
 name = "fearless_simd"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f4beca3cb2444e3304ac30843cc091f44ed58932353cd492ce740067bfce6b12"
-
-[[package]]
-name = "fearless_simd"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "629c9d6b6f30b5604089e0980f4d924a013aacb1654a6cdf5d3d852224f68651"
+
+[[package]]
+name = "fearless_simd_macros"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3e91d94c6885390b81782d7ee60fd6583b33907333a8b340de25ccf468353315"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
 
 [[package]]
 name = "find-msvc-tools"
@@ -1115,9 +1120,9 @@ dependencies = [
 
 [[package]]
 name = "glifo"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9f1218dedd5348c1b166ec3b8b3cbca49d2f527bd43b3fa072ea5123c523ed3f"
+checksum = "9ae2e3b09ea1cc45c994a405e4d4154901d4caa867d3e1be3a02be641f62fefa"
 dependencies = [
  "bytemuck",
  "foldhash 0.2.0",
@@ -1125,7 +1130,7 @@ dependencies = [
  "log",
  "peniko",
  "png 0.18.1",
- "skrifa 0.44.0",
+ "skrifa 0.49.0",
  "smallvec",
  "vello_common",
 ]
@@ -1209,12 +1214,11 @@ dependencies = [
 [[package]]
 name = "hayro"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "34d3977ae664ab6eea015be3024379c83c6a3580f67d51be6884f1992bf683ba"
+source = "git+https://github.com/jstucke/hayro?rev=e8ec30d04989ce0099fb8da6dc5d29c9e7b3f7b0#e8ec30d04989ce0099fb8da6dc5d29c9e7b3f7b0"
 dependencies = [
  "ab_glyph_rasterizer",
  "bytemuck",
- "fearless_simd 1.2.0",
+ "fearless_simd",
  "hayro-interpret",
  "image",
  "kurbo 0.13.1",
@@ -1226,14 +1230,12 @@ dependencies = [
 [[package]]
 name = "hayro-ccitt"
 version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "adbed896e99325bc312778bb9c9c289d795d51c12775c44dd5e4352f679c7e46"
+source = "git+https://github.com/jstucke/hayro?rev=e8ec30d04989ce0099fb8da6dc5d29c9e7b3f7b0#e8ec30d04989ce0099fb8da6dc5d29c9e7b3f7b0"
 
 [[package]]
 name = "hayro-cmap"
 version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a14afde3344be69225fec4f6f44f6a219a3a492f9d8301eb25ef608fe4b7014c"
+source = "git+https://github.com/jstucke/hayro?rev=e8ec30d04989ce0099fb8da6dc5d29c9e7b3f7b0#e8ec30d04989ce0099fb8da6dc5d29c9e7b3f7b0"
 dependencies = [
  "brotli",
  "hayro-postscript",
@@ -1242,8 +1244,7 @@ dependencies = [
 [[package]]
 name = "hayro-font"
 version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8ac7f0c78172573e9bd6eeb17f62c63f4d378b2a2d127c3ee9c2c7cc6fbdf78b"
+source = "git+https://github.com/jstucke/hayro?rev=e8ec30d04989ce0099fb8da6dc5d29c9e7b3f7b0#e8ec30d04989ce0099fb8da6dc5d29c9e7b3f7b0"
 dependencies = [
  "bitflags 2.13.2",
  "hayro-cmap",
@@ -1258,12 +1259,12 @@ dependencies = [
 [[package]]
 name = "hayro-interpret"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "166477622df4b770a0fc5889a9e4b48c7ff8595d6ec019bf71b4297b97b55fb6"
+source = "git+https://github.com/jstucke/hayro?rev=e8ec30d04989ce0099fb8da6dc5d29c9e7b3f7b0#e8ec30d04989ce0099fb8da6dc5d29c9e7b3f7b0"
 dependencies = [
  "bitflags 2.13.2",
  "hayro-cmap",
  "hayro-font",
+ "hayro-postscript",
  "hayro-syntax",
  "kurbo 0.13.1",
  "moxcms",
@@ -1275,41 +1276,38 @@ dependencies = [
 [[package]]
 name = "hayro-jbig2"
 version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eb5c7f3a4eb551c2bb7fa16e268f728d4bc2a5c9b090554b8dc0ee2503fb5840"
+source = "git+https://github.com/jstucke/hayro?rev=e8ec30d04989ce0099fb8da6dc5d29c9e7b3f7b0#e8ec30d04989ce0099fb8da6dc5d29c9e7b3f7b0"
 dependencies = [
- "fearless_simd 1.2.0",
+ "fearless_simd",
  "hayro-ccitt",
 ]
 
 [[package]]
 name = "hayro-jpeg2000"
 version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6e5e5f2b3de970707fc22fd956d8f44211602939d5e4588603afa919cb7b3740"
+source = "git+https://github.com/jstucke/hayro?rev=e8ec30d04989ce0099fb8da6dc5d29c9e7b3f7b0#e8ec30d04989ce0099fb8da6dc5d29c9e7b3f7b0"
 dependencies = [
- "fearless_simd 1.2.0",
+ "fearless_simd",
 ]
 
 [[package]]
 name = "hayro-postscript"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bc2d80da85f31c3fdc0366431f44cfd645a9da1e242ed1f4a61f213d9765660f"
+source = "git+https://github.com/jstucke/hayro?rev=e8ec30d04989ce0099fb8da6dc5d29c9e7b3f7b0#e8ec30d04989ce0099fb8da6dc5d29c9e7b3f7b0"
 
 [[package]]
 name = "hayro-syntax"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a6ced8279487b029813f6cc05399099fa34df6fa23d8f7b0d41d972c49d5b30d"
+source = "git+https://github.com/jstucke/hayro?rev=e8ec30d04989ce0099fb8da6dc5d29c9e7b3f7b0#e8ec30d04989ce0099fb8da6dc5d29c9e7b3f7b0"
 dependencies = [
- "flate2",
  "hayro-ccitt",
  "hayro-jbig2",
  "hayro-jpeg2000",
  "memchr",
+ "miniz_oxide 0.8.9",
  "rustc-hash 2.1.3",
  "smallvec",
+ "zlib-rs",
  "zune-jpeg",
 ]
 
@@ -3791,12 +3789,13 @@ dependencies = [
 
 [[package]]
 name = "vello_common"
-version = "0.3.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "73c2fbe53548bcd25c8ff42f75a93770a8611a16b37bee56d7ef7b44e36027f1"
+checksum = "6d9447018538224861c1bd825471dcc67ffa973c97de666bf6296b72dbb2f166"
 dependencies = [
  "bytemuck",
- "fearless_simd 0.7.0",
+ "fearless_simd",
+ "fearless_simd_macros",
  "guillotiere",
  "log",
  "peniko",
@@ -3807,11 +3806,13 @@ dependencies = [
 
 [[package]]
 name = "vello_cpu"
-version = "0.3.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed1fec424fbba6acf6cbc78bb526447eb77590d95f40419d598870fe37535212"
+checksum = "5d6b3db720c5d3aa8783cb1c042d8a77142df70bd0f742dc9005f6d6efe33ebf"
 dependencies = [
  "bytemuck",
+ "fearless_simd",
+ "fearless_simd_macros",
  "glifo",
  "hashbrown 0.17.1",
  "png 0.18.1",

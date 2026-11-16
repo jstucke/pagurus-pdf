@@ -19,6 +19,19 @@ winit = { git = "https://github.com/anomalyco/rune", rev = "65f8eb43f710e078f92c
 parley_engine = { git = "https://github.com/anomalyco/rune", rev = "65f8eb43f710e078f92cb82039212de50cb03113" }
 wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "65f8eb43f710e078f92cb82039212de50cb03113" }
 accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "65f8eb43f710e078f92cb82039212de50cb03113" }
+# hayro's main plus an annotation filter (ADR 0002): the fork's branch annotation-filter, which is
+# also the upstream PR, until a hayro release has the filter. Every hayro crate in use comes from
+# the fork: its crates depend on each other by path, so patching only hayro-interpret would leave
+# two hayro-syntax crates whose types don't match.
+hayro = { git = "https://github.com/jstucke/hayro", rev = "e8ec30d04989ce0099fb8da6dc5d29c9e7b3f7b0" }
+hayro-interpret = { git = "https://github.com/jstucke/hayro", rev = "e8ec30d04989ce0099fb8da6dc5d29c9e7b3f7b0" }
+hayro-syntax = { git = "https://github.com/jstucke/hayro", rev = "e8ec30d04989ce0099fb8da6dc5d29c9e7b3f7b0" }
+hayro-font = { git = "https://github.com/jstucke/hayro", rev = "e8ec30d04989ce0099fb8da6dc5d29c9e7b3f7b0" }
+hayro-cmap = { git = "https://github.com/jstucke/hayro", rev = "e8ec30d04989ce0099fb8da6dc5d29c9e7b3f7b0" }
+hayro-postscript = { git = "https://github.com/jstucke/hayro", rev = "e8ec30d04989ce0099fb8da6dc5d29c9e7b3f7b0" }
+hayro-jbig2 = { git = "https://github.com/jstucke/hayro", rev = "e8ec30d04989ce0099fb8da6dc5d29c9e7b3f7b0" }
+hayro-jpeg2000 = { git = "https://github.com/jstucke/hayro", rev = "e8ec30d04989ce0099fb8da6dc5d29c9e7b3f7b0" }
+hayro-ccitt = { git = "https://github.com/jstucke/hayro", rev = "e8ec30d04989ce0099fb8da6dc5d29c9e7b3f7b0" }
 
 # Full debug info makes Rune builds very memory-hungry (Rune's own setting).
 [profile.dev]

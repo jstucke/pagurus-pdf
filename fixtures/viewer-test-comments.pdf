@@ -1,0 +1,59 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [5 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F2 3 0 R /F3 4 0 R >> >> /Contents 6 0 R /Annots [7 0 R 9 0 R] >>
+endobj
+6 0 obj
+<< /Length 139 >>
+stream
+BT /F2 20 Tf 1 0 0 1 72 712 Tm (Comments) Tj ET
+BT /F3 11 Tf 1 0 0 1 72 680 Tm (A note with a reply sits to the right of this line.) Tj ET
+endstream
+endobj
+7 0 obj
+<< /Type /Annot /Subtype /Text /Rect [400 674 420 694] /P 5 0 R /T (Anna) /M (D:20261116140300+01'00') /Contents (Please check this sentence.) /Name /Comment /C [1 0.8 0] /F 28 /AP << /N 8 0 R >> >>
+endobj
+8 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] /Length 26 >>
+stream
+1 0.8 0 rg 0 0 20 20 re f
+endstream
+endobj
+9 0 obj
+<< /Type /Annot /Subtype /Text /Rect [460 674 480 694] /P 5 0 R /IRT 7 0 R /T (Ben) /M (D:20261116150000+01'00') /Contents (Checked, it reads well.) /Name /Comment /C [0 0.4 1] /F 28 /AP << /N 10 0 R >> >>
+endobj
+10 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] /Length 26 >>
+stream
+0 0.4 1 rg 0 0 20 20 re f
+endstream
+endobj
+xref
+0 11
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000217 00000 n 
+0000000316 00000 n 
+0000000474 00000 n 
+0000000663 00000 n 
+0000000877 00000 n 
+0000001000 00000 n 
+0000001221 00000 n 
+trailer
+<< /Size 11 /Root 1 0 R >>
+startxref
+1345
+%%EOF

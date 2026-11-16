@@ -10,12 +10,16 @@
 //! - [`Document::outline`] reads the outline ([`outline::OutlineEntry`]), and
 //!   [`Document::opens_with_outline`] whether the document asks to show it.
 //!
+//! Replies to comments and the document's own popups are never drawn on the page (see
+//! `comments.rs`).
+//!
 //! A `Document` isn't meant to be shared between threads: each render thread opens its own from
 //! the same shared bytes (parsing takes about a millisecond), and keeps a [`Renderer`] for it.
 //!
 //! Geometry in the text layer uses `kurbo` types (re-exported as [`Point`] and [`Rect`], and in [`text`]);
 //! nothing else of hayro is part of this interface.
 
+mod comments;
 pub mod links;
 pub mod outline;
 mod text_string;
@@ -88,7 +92,11 @@ impl Document {
         if pdf.pages().is_empty() {
             return Err(OpenError::NoPages);
         }
-        Ok(Document { pdf, settings: InterpreterSettings::default(), page_index: OnceCell::new() })
+        let settings = InterpreterSettings {
+            annotation_filter: Some(Arc::new(comments::drawn)),
+            ..InterpreterSettings::default()
+        };
+        Ok(Document { pdf, settings, page_index: OnceCell::new() })
     }
 
     pub fn page_count(&self) -> usize {

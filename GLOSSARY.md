@@ -65,8 +65,8 @@ _Avoid_: Highlight, marked text
 ### Document content
 
 **Annotation**:
-Anything attached to a page on top of its content: highlights, notes, free text and drawings, but also links, form fields and signature fields.
-_Avoid_: Comment, markup
+Anything attached to a page on top of its content: comments, but also links, form fields and signature fields.
+_Avoid_: Markup
 
 **Link**:
 An area of a page that leads to a destination in the same document or to a web address when clicked.
@@ -84,6 +84,30 @@ _Avoid_: Bookmarks, table of contents, TOC
 **Outline entry**:
 One titled item of the outline; it can hold further entries and starts open or closed as the document says.
 _Avoid_: Bookmark, chapter, node
+
+### Comments
+
+**Comment**:
+An annotation a person added for readers, such as a note, a highlight, a text box, a drawing or
+a stamp, usually with an author, a date and text. Links, form fields and signature fields are
+annotations but not comments.
+_Avoid_: Markup annotation, remark
+
+**Note**:
+A comment shown on the page as a small icon that holds text.
+_Avoid_: Sticky note, text annotation
+
+**Reply**:
+A comment that answers another comment; it shows in that comment's card, never on the page.
+_Avoid_: Response, answer
+
+**Review state**:
+A reviewer's verdict on a comment: Accepted, Rejected, Cancelled or Completed.
+_Avoid_: Status
+
+**Comment card**:
+The panel that opens beside a comment and shows its author, date, text, review states and replies.
+_Avoid_: Popup, bubble, balloon
 
 ### Navigation
 

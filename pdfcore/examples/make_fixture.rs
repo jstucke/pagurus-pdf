@@ -15,7 +15,9 @@
 //! - an outline of two levels (see [`OUTLINE`]).
 //!
 //! It also writes `fixtures/viewer-test-outline-open.pdf`, a one-page document with a one-entry
-//! outline that asks to open with its outline shown (`/PageMode /UseOutlines`).
+//! outline that asks to open with its outline shown (`/PageMode /UseOutlines`), and
+//! `fixtures/viewer-test-comments.pdf`, a document of comments (see [`COMMENTS`]), kept apart so
+//! that the main document's pages and text stay as its tests expect.
 //!
 //! Pages 2 and 3 show exactly as if they were plain 612 x 792 and 792 x 612 pages: the lines and
 //! links below are given as they show (PDF points, origin bottom-left), and [`Placement`]
@@ -337,6 +339,7 @@ fn main() {
     write_pdf(&objects, "viewer-test.pdf");
 
     write_pdf(&outline_open(), "viewer-test-outline-open.pdf");
+    write_pdf(&comments(), "viewer-test-comments.pdf");
 }
 
 /// A one-page document whose one-entry outline it asks to show when it opens.
@@ -350,6 +353,101 @@ fn outline_open() -> Vec<String> {
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>".to_string(),
     ];
     objects.extend(outline_objects(&[entry("Opens with its outline", Some("/Dest [3 0 R /Fit]"), false, &[])], 6, &|d: &str| d.to_string()));
+    objects
+}
+
+/// The comments document's pages: their words (under the comments, see [`COMMENTS`]), their
+/// size as they show, and how their own space is placed.
+fn comment_pages() -> Vec<(Vec<Line>, [f32; 2], Placement)> {
+    vec![(
+        vec![
+            (TITLE, 20.0, 72.0, 712.0, "Comments"),
+            (BODY, 11.0, 72.0, 680.0, "A note with a reply sits to the right of this line."),
+        ],
+        [612.0, 792.0],
+        Placement::Upright,
+    )]
+}
+
+/// A comment, as Acrobat writes one: its page (0-based), its `/Subtype`, its `/Rect` (PDF
+/// points, as the page shows), further entries (`{cN}` stands for comment N's reference), and
+/// its appearance: content drawn from the rect's bottom-left in a form as large as the rect.
+struct FixtureComment {
+    page: usize,
+    subtype: &'static str,
+    rect: [f32; 4],
+    entries: &'static str,
+    appearance: &'static str,
+}
+
+/// On page 1: a note with text, and a reply to it as Acrobat writes one (its own appearance, no
+/// hidden flag, `/F 28`: Print, NoZoom and NoRotate), placed apart from the note so it would
+/// show if it were drawn.
+const COMMENTS: [FixtureComment; 2] = [
+    FixtureComment {
+        page: 0,
+        subtype: "Text",
+        rect: [400.0, 674.0, 420.0, 694.0],
+        entries: "/T (Anna) /M (D:20261116140300+01'00') /Contents (Please check this sentence.) /Name /Comment /C [1 0.8 0] /F 28",
+        appearance: "1 0.8 0 rg 0 0 20 20 re f",
+    },
+    FixtureComment {
+        page: 0,
+        subtype: "Text",
+        rect: [460.0, 674.0, 480.0, 694.0],
+        entries: "/IRT {c0} /T (Ben) /M (D:20261116150000+01'00') /Contents (Checked, it reads well.) /Name /Comment /C [0 0.4 1] /F 28",
+        appearance: "0 0.4 1 rg 0 0 20 20 re f",
+    },
+];
+
+/// The comments document: [`comment_pages`] with [`COMMENTS`] on them.
+fn comments() -> Vec<String> {
+    let pages = comment_pages();
+    // Objects: 1 catalog, 2 page tree, 3-4 fonts, then a page and its content per page, then
+    // each comment and its appearance.
+    let page_ref = |i: usize| format!("{} 0 R", 5 + 2 * i);
+    let first = 5 + 2 * pages.len();
+    let annot = |k: usize| format!("{} 0 R", first + 2 * k);
+    assert!(COMMENTS.iter().all(|c| c.page < pages.len()), "every comment is on a page");
+    let kids: Vec<String> = (0..pages.len()).map(page_ref).collect();
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        format!("<< /Type /Pages /Kids [{}] /Count {} >>", kids.join(" "), pages.len()),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>".to_string(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>".to_string(),
+    ];
+    for (i, (lines, size, placement)) in pages.iter().enumerate() {
+        let annots: Vec<String> = (0..COMMENTS.len()).filter(|&k| COMMENTS[k].page == i).map(annot).collect();
+        let stream = content(lines, "", *placement, size[1]);
+        objects.push(format!(
+            "<< /Type /Page /Parent 2 0 R {} /Resources << /Font << /F2 3 0 R /F3 4 0 R >> >> /Contents {} 0 R /Annots [{}] >>",
+            placement.boxes(*size),
+            6 + 2 * i,
+            annots.join(" ")
+        ));
+        objects.push(format!("<< /Length {} >>\nstream\n{stream}endstream", stream.len()));
+    }
+    for (k, c) in COMMENTS.iter().enumerate() {
+        let (_, size, placement) = &pages[c.page];
+        let [x0, y0, x1, y1] = placement.rect(c.rect, size[1]);
+        let mut entries = c.entries.to_string();
+        for j in 0..COMMENTS.len() {
+            entries = entries.replace(&format!("{{c{j}}}"), &annot(j));
+        }
+        objects.push(format!(
+            "<< /Type /Annot /Subtype /{} /Rect [{x0} {y0} {x1} {y1}] /P {} {entries} /AP << /N {} 0 R >> >>",
+            c.subtype,
+            page_ref(c.page),
+            first + 2 * k + 1
+        ));
+        objects.push(format!(
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 {} {}] /Length {} >>\nstream\n{}\nendstream",
+            x1 - x0,
+            y1 - y0,
+            c.appearance.len() + 1,
+            c.appearance
+        ));
+    }
     objects
 }
 

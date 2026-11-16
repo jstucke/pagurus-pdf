@@ -10,6 +10,8 @@
 - Verify UI changes headlessly: `Runtime` tests in `viewer/src/main.rs` (read drawn positions
   with `rt.presented`, not `rect`), and `target/debug/pdf-viewer FILE --snap out.png --at 1`.
 - Tests use `fixtures/viewer-test.pdf`; extend `pdfcore/examples/make_fixture.rs` for new cases.
+  It also writes `viewer-test-comments.pdf` (comments) and `viewer-test-outline-open.pdf`: new
+  pages go there, as tests check the main file's page count and full text.
   `sample-PDFs/` is local and untracked.
 - Roadmap and feature findings: `planned.md` (untracked).
 
