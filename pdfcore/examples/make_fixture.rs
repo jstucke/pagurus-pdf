@@ -377,6 +377,8 @@ fn comment_pages() -> Vec<(Vec<Line>, [f32; 2], Placement)> {
                 (BODY, 11.0, 72.0, 530.0, "Above: a note by Zoe in several lines, one without an author, and a hidden one."),
                 (BODY, 11.0, 72.0, 500.0, "A link to page 2, with a comment drawn over its middle."),
                 (BODY, 11.0, 72.0, 480.0, "A comment, with a link to page 3 drawn over its middle."),
+                (BODY, 11.0, 72.0, 455.0, "Below: a text box without replies, and one with a reply."),
+                (BODY, 11.0, 72.0, 395.0, "A highlight grouped with the note to its right."),
             ],
             [612.0, 792.0],
             Placement::Upright,
@@ -418,8 +420,10 @@ struct FixtureAnnotation {
 /// any; a note by Zoë (her name in UTF-16) in five lines, with only a creation date; a note
 /// without an author; and a hidden note. Then a link with a highlight with text drawn over its
 /// middle, and a highlight with text with a link drawn over its middle. On page 2, turned
-/// sideways: a highlight with text.
-const ANNOTATIONS: [FixtureAnnotation; 14] = [
+/// sideways: a highlight with text. Back on page 1: Anna's answer to Ben's reply, and three
+/// review states of her note (see [`REJECTED_BY_ZOE`]); a text box without replies and one with
+/// a reply; and a highlight heading a group with a note.
+const ANNOTATIONS: [FixtureAnnotation; 23] = [
     FixtureAnnotation {
         page: 0,
         subtype: "Text",
@@ -518,7 +522,70 @@ const ANNOTATIONS: [FixtureAnnotation; 14] = [
         appearance: "",
     },
     FixtureAnnotation { page: 0, subtype: "Link", rect: [150.0, 477.0, 250.0, 489.0], quads: &[], entries: "/Border [0 0 0] /Dest [{p3} /Fit]", appearance: "" },
+    FixtureAnnotation {
+        page: 0,
+        subtype: "Text",
+        rect: [540.0, 674.0, 560.0, 694.0],
+        quads: &[],
+        entries: "/IRT {a1} /T (Anna) /M (D:20261116151000+01'00') /Contents (Thank you, then it stays.) /Name /Comment /C [1 0.8 0] /F 28",
+        appearance: "1 0.8 0 rg 0 0 20 20 re f",
+    },
+    FixtureAnnotation { page: 0, subtype: "Text", rect: [500.0, 674.0, 520.0, 694.0], quads: &[], entries: REJECTED_BY_ZOE, appearance: "" },
+    FixtureAnnotation { page: 0, subtype: "Text", rect: [500.0, 674.0, 520.0, 694.0], quads: &[], entries: ACCEPTED_BY_BEN, appearance: "" },
+    FixtureAnnotation { page: 0, subtype: "Text", rect: [500.0, 674.0, 520.0, 694.0], quads: &[], entries: NONE_BY_ZOE, appearance: "" },
+    FixtureAnnotation {
+        page: 0,
+        subtype: "FreeText",
+        rect: [72.0, 415.0, 192.0, 440.0],
+        quads: &[],
+        entries: "/T (Anna) /M (D:20261116160500+01'00') /Contents (Words written onto the page.) /DA (0 g /Helv 10 Tf) /F 4",
+        appearance: TEXT_BOX,
+    },
+    FixtureAnnotation {
+        page: 0,
+        subtype: "FreeText",
+        rect: [210.0, 415.0, 330.0, 440.0],
+        quads: &[],
+        entries: "/T (Ben) /M (D:20261116161000+01'00') /Contents (More words on the page.) /DA (0 g /Helv 10 Tf) /F 4",
+        appearance: TEXT_BOX,
+    },
+    FixtureAnnotation {
+        page: 0,
+        subtype: "Text",
+        rect: [335.0, 420.0, 355.0, 440.0],
+        quads: &[],
+        entries: "/IRT {a19} /T (Anna) /M (D:20261116161500+01'00') /Contents (A reply to the text box.) /Name /Comment /F 28",
+        appearance: "0 0.4 1 rg 0 0 20 20 re f",
+    },
+    FixtureAnnotation {
+        page: 0,
+        subtype: "Highlight",
+        rect: [72.0, 392.0, 161.0, 404.0],
+        quads: &[[72.0, 392.0, 161.0, 404.0]],
+        entries: "/T (Anna) /M (D:20261116162000+01'00') /Contents (The highlight and the note are one comment.) /C [1 0.9 0] /F 4",
+        appearance: "",
+    },
+    FixtureAnnotation {
+        page: 0,
+        subtype: "Text",
+        rect: [300.0, 388.0, 320.0, 408.0],
+        quads: &[],
+        entries: "/IRT {a21} /RT /Group /T (Anna) /M (D:20261116162000+01'00') /Contents (The note's own text.) /Name /Comment /F 28",
+        appearance: "0.5 0.3 0.9 rg 0 0 20 20 re f",
+    },
 ];
+
+/// The review states of Anna's note, as Acrobat writes them (hidden replies, each saying what
+/// it set): Zoë rejects it, Ben accepts it, then Zoë takes hers back (`None`).
+const REJECTED_BY_ZOE: &str =
+    "/IRT {a0} /T <FEFF005A006F00EB> /M (D:20261116153000+01'00') /State (Rejected) /StateModel (Review) /Contents (Rejected set by Zoe) /F 30";
+const ACCEPTED_BY_BEN: &str = "/IRT {a0} /T (Ben) /M (D:20261116154000+01'00') /State (Accepted) /StateModel (Review) /Contents (Accepted set by Ben) /F 30";
+const NONE_BY_ZOE: &str =
+    "/IRT {a0} /T <FEFF005A006F00EB> /M (D:20261116160000+01'00') /State (None) /StateModel (Review) /Contents (None set by Zoe) /F 30";
+
+/// A text box's appearance: a pale box with a border (its words aren't drawn, so the page's
+/// text stays as it is).
+const TEXT_BOX: &str = "0.95 g 0 0 120 25 re f 0 G 0.5 w 0.25 0.25 119.5 24.5 re S";
 
 /// The two-line highlight's entries: by Ben, its text longer than a tooltip shows.
 const LONG_TEXT: &str = "/T (Ben) /M (D:20261116143000+01'00') /C [1 0.9 0] /F 4 /Contents (This highlight runs over two \

@@ -1,8 +1,8 @@
 //! Comments (see the glossary): the ones that react, what the reader is told about them (their
-//! name, tooltip and card header), and the comment card that a click on one opens. A click or
+//! name, tooltip, bylines and review states), and the comment card that a click on one opens. A click or
 //! drag on one goes through `annotations`, as a link's does.
 
-use pdfcore::{Comment, CommentKind, Point};
+use pdfcore::{Comment, CommentKind, Date, Point, ReviewState, Verdict};
 
 use crate::position::Position;
 use crate::state::State;
@@ -26,6 +26,7 @@ const TOOLTIP_CHARS: usize = 300;
 pub(crate) fn name(comment: &Comment) -> String {
     let kind = match comment.kind {
         CommentKind::Note => "Note",
+        CommentKind::TextBox => "Text box",
         CommentKind::Highlight => "Highlight",
         CommentKind::Underline => "Underline",
         CommentKind::Squiggly => "Squiggly underline",
@@ -37,17 +38,45 @@ pub(crate) fn name(comment: &Comment) -> String {
     }
 }
 
-/// Who wrote `comment` and when ("Anna · 2026-11-16 14:03"), as far as the document says; None
-/// if it says neither.
-pub(crate) fn byline(comment: &Comment) -> Option<String> {
-    let parts: Vec<String> = [comment.author.clone(), comment.date.map(|d| d.to_string())].into_iter().flatten().collect();
+/// Who wrote a comment or a reply and when ("Anna · 2026-11-16 14:03"), as far as the document
+/// says (`author`, `date`); None if it says neither.
+pub(crate) fn byline(author: Option<&str>, date: Option<Date>) -> Option<String> {
+    let parts: Vec<String> = [author.map(str::to_string), date.map(|d| d.to_string())].into_iter().flatten().collect();
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
-/// The start of `comment`'s text for its tooltip: at most [`TOOLTIP_LINES`] lines and about
-/// [`TOOLTIP_CHARS`] characters (cut after a word where there is one), with "…" when cut.
-pub(crate) fn tooltip_text(comment: &Comment) -> String {
-    let lines: Vec<&str> = comment.text.lines().collect();
+/// A review state's line in the card: "Accepted by Anna", or "Accepted" without a reviewer.
+pub(crate) fn review_line(state: &ReviewState) -> String {
+    let verdict = match state.verdict {
+        Verdict::Accepted => "Accepted",
+        Verdict::Rejected => "Rejected",
+        Verdict::Cancelled => "Cancelled",
+        Verdict::Completed => "Completed",
+    };
+    match &state.author {
+        Some(author) => format!("{verdict} by {author}"),
+        None => verdict.to_string(),
+    }
+}
+
+/// The rows of `comment`'s tooltip, those there are: its byline, the start of its text (see
+/// [`tooltip_text`]; not a text box's, which is on the page already), and how many replies it
+/// has ("2 replies", "1 reply").
+pub(crate) fn tooltip_rows(comment: &Comment) -> Vec<String> {
+    let replies = match comment.replies.len() {
+        0 => None,
+        1 => Some("1 reply".to_string()),
+        n => Some(format!("{n} replies")),
+    };
+    let byline = byline(comment.author.as_deref(), comment.date);
+    let text = comment.text.as_deref().filter(|_| comment.kind != CommentKind::TextBox).map(tooltip_text);
+    [byline, text, replies].into_iter().flatten().collect()
+}
+
+/// The start of a comment's text `text` for its tooltip: at most [`TOOLTIP_LINES`] lines and
+/// about [`TOOLTIP_CHARS`] characters (cut after a word where there is one), with "…" when cut.
+fn tooltip_text(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
     let mut text = lines[..lines.len().min(TOOLTIP_LINES)].join("\n");
     let mut cut = lines.len() > TOOLTIP_LINES;
     if let Some((end, _)) = text.char_indices().nth(TOOLTIP_CHARS) {
@@ -108,21 +137,17 @@ impl State {
 mod tests {
     use super::*;
 
-    fn comment(text: &str) -> Comment {
-        Comment { kind: CommentKind::Note, author: None, date: None, text: text.into(), area: Vec::new(), order: 0 }
-    }
-
     #[test]
     fn a_tooltip_shows_three_lines_and_about_300_characters_of_the_text() {
-        assert_eq!(tooltip_text(&comment("Short.")), "Short.");
-        assert_eq!(tooltip_text(&comment("1\n2\n3")), "1\n2\n3");
-        assert_eq!(tooltip_text(&comment("1\n2\n3\n4")), "1\n2\n3…");
+        assert_eq!(tooltip_text("Short."), "Short.");
+        assert_eq!(tooltip_text("1\n2\n3"), "1\n2\n3");
+        assert_eq!(tooltip_text("1\n2\n3\n4"), "1\n2\n3…");
         // Cut after the last whole word before the 300th character.
         let long = "word ".repeat(100);
-        let cut = tooltip_text(&comment(long.trim()));
+        let cut = tooltip_text(long.trim());
         assert_eq!(cut, format!("{}…", "word ".repeat(60).trim()));
         // A text without spaces is cut at 300 characters.
-        let cut = tooltip_text(&comment(&"é".repeat(400)));
+        let cut = tooltip_text(&"é".repeat(400));
         assert_eq!(cut, format!("{}…", "é".repeat(300)));
     }
 }

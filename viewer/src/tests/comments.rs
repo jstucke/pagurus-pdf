@@ -2,7 +2,9 @@
 //! Anna (with a reply that isn't drawn), a highlight over two lines, an underline and a
 //! strike-out, a plain highlight without text, a note by Zoë in five lines, a note without an
 //! author and a hidden note, then a link to page 2 with a highlight drawn over its middle and a
-//! highlight with a link to page 3 drawn over its middle; page 2, turned sideways, a highlight.
+//! highlight with a link to page 3 drawn over its middle, a text box without replies and one with
+//! a reply, and a highlight grouped with a note; page 2, turned sideways, a highlight. Anna's note
+//! has two replies (one answering the other) and review states.
 //! Pages 3 to 6 make the document long. Its outline has one entry, leading to page 1.
 
 use super::*;
@@ -19,6 +21,9 @@ const ZOES_NOTE: usize = 4;
 const NOTE_WITHOUT_AUTHOR: usize = 5;
 const HIGHLIGHT_OVER_A_LINK: usize = 6;
 const HIGHLIGHT_UNDER_A_LINK: usize = 7;
+const TEXT_BOX_WITH_A_REPLY: usize = 8;
+/// The highlight heading a group with a note: its area's second quad is the note's.
+const GROUPED_HIGHLIGHT: usize = 9;
 
 /// The viewer on the comments document.
 fn comments_app() -> Runtime<State> {
@@ -82,7 +87,7 @@ fn resting_on_a_comment_shows_who_wrote_it_when_and_the_start_of_its_text() {
         let at = over_comment(rt, 0, k, 0);
         tooltip_at(rt, at).unwrap_or_else(|| panic!("a tooltip on comment {k}"))
     };
-    assert_eq!(tip(&mut rt, ANNAS_NOTE), "Anna · 2026-11-16 14:03\nPlease check this sentence.");
+    assert_eq!(tip(&mut rt, ANNAS_NOTE), "Anna · 2026-11-16 14:03\nPlease check this sentence.\n2 replies");
     assert_eq!(tip(&mut rt, NOTE_WITHOUT_AUTHOR), "2026-11-14\nNobody signed this one.", "no author: the date alone");
     assert_eq!(tip(&mut rt, ZOES_NOTE), "Zoë · 2026-11-15 09:30\nFirst, the numbers on page 2.\nSecond, the chart.\nThird, the summary.…");
     let long = tip(&mut rt, TWO_LINE_HIGHLIGHT);
@@ -153,7 +158,7 @@ fn the_card_closes_with_its_close_button_esc_or_a_press_on_a_page() {
         settle(&mut rt);
         assert!(card(&rt).is_some(), "a press on the card ({part}) keeps it");
     }
-    let page = over_page(&rt, 0, 300.0, 400.0);
+    let page = over_page(&rt, 0, 450.0, 300.0);
     click(&mut rt, page, 1);
     settle(&mut rt);
     assert_eq!(card(&rt), None, "a press on the page");
@@ -218,7 +223,19 @@ fn assistive_tech_finds_comments_by_kind_and_author_and_opens_their_cards() {
         .collect();
     let names: Vec<&str> = buttons.iter().map(|(name, _)| name.as_str()).collect();
     // The highlight across two lines once; page 2's highlight too, as it's near the view.
-    let want = ["Note by Anna", "Highlight by Ben", "Underline by Anna", "Strike-out by Ben", "Note by Zoë", "Note", "Highlight by Ben", "Highlight by Anna", "Highlight by Anna"];
+    let want = [
+        "Note by Anna",
+        "Highlight by Ben",
+        "Underline by Anna",
+        "Strike-out by Ben",
+        "Note by Zoë",
+        "Note",
+        "Highlight by Ben",
+        "Highlight by Anna",
+        "Text box by Ben",
+        "Highlight by Anna",
+        "Highlight by Anna",
+    ];
     assert_eq!(names, want);
     assert_eq!(buttons[0].1, "Please check this sentence.");
 
@@ -236,7 +253,7 @@ fn assistive_tech_finds_comments_by_kind_and_author_and_opens_their_cards() {
 fn a_card_taller_than_the_window_stays_inside_it_and_scrolls() {
     let mut rt = comments_app();
     let long: Vec<String> = (1..=200).map(|i| format!("Line {i}")).collect();
-    rt.state.doc.as_mut().unwrap().pages[0].comments[ZOES_NOTE].text = long.join("\n");
+    rt.state.doc.as_mut().unwrap().pages[0].comments[ZOES_NOTE].text = Some(long.join("\n"));
     click_comment(&mut rt, 0, ZOES_NOTE);
     let card = rt.presented("card-surface").expect("the card drawn").0;
     assert!(card[1] >= 0.0 && card[1] + card[3] <= WINDOW.1, "inside the window: {card:?}");
@@ -516,3 +533,108 @@ fn esc_in_the_outline_closes_the_card_before_it_leaves_the_outline() {
     assert!(rt.state.scroll.get()[1] > scroll[1], "back in the document");
 }
 
+/// The card's texts, top to bottom as they show.
+fn card_lines(rt: &Runtime<State>) -> Vec<String> {
+    let mut lines: Vec<(f32, String)> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("card-")))
+        .filter_map(|e| Some((rt.presented(e.key.as_deref()?)?.0[1], e.text?)))
+        .collect();
+    lines.sort_by(|a, b| a.0.total_cmp(&b.0));
+    lines.into_iter().map(|(_, text)| text).collect()
+}
+
+#[test]
+fn the_card_shows_the_text_then_the_review_states_then_the_replies_in_date_order() {
+    let mut rt = comments_app();
+    click_comment(&mut rt, 0, ANNAS_NOTE);
+    // Ben accepted; Zoë rejected, then took it back. Anna's answer to Ben comes after his reply.
+    let want = [
+        "Anna · 2026-11-16 14:03",
+        "Please check this sentence.",
+        "Accepted by Ben",
+        "Ben · 2026-11-16 15:00",
+        "Checked, it reads well.",
+        "Anna · 2026-11-16 15:10",
+        "Thank you, then it stays.",
+    ];
+    assert_eq!(card_lines(&rt), want);
+    // A reply's text can be selected, as the comment's can; a drag from one into the next
+    // selects across them.
+    let middle = |rt: &Runtime<State>, key: &str, x: f32| {
+        let r = rt.presented(key).expect("a text in the card").0;
+        (r[0] + x * r[2], r[1] + r[3] / 2.0)
+    };
+    let (from, to) = (middle(&rt, "card-reply-0-text", 0.0), middle(&rt, "card-reply-0-text", 1.0));
+    drag(&mut rt, from, &[(from.0 + 10.0, from.1), to]);
+    settle(&mut rt);
+    assert_eq!(rt.selected_text().as_deref(), Some("Checked, it reads well."));
+    let (from, to) = (middle(&rt, "card-text", 0.0), middle(&rt, "card-reply-1-text", 0.3));
+    drag(&mut rt, from, &[(from.0 + 10.0, from.1), to]);
+    settle(&mut rt);
+    // Who said what goes with it.
+    let selected = rt.selected_text().unwrap_or_default();
+    let thread = "Please check this sentence.\nAccepted by Ben\nBen · 2026-11-16 15:00\nChecked, it reads well.\nAnna · 2026-11-16 15:10\n";
+    assert!(selected.starts_with(thread), "{selected:?}");
+    assert_eq!(card_lines(&rt).len(), want.len(), "the card stays open");
+}
+
+#[test]
+fn the_tooltip_says_how_many_replies_a_comment_has() {
+    let mut rt = comments_app();
+    // A text box's own words are on the page: its tooltip doesn't repeat them.
+    let at = over_comment(&rt, 0, TEXT_BOX_WITH_A_REPLY, 0);
+    assert_eq!(tooltip_at(&mut rt, at).as_deref(), Some("Ben · 2026-11-16 16:10\n1 reply"));
+    let at = over_comment(&rt, 0, ZOES_NOTE, 0);
+    assert!(!tooltip_at(&mut rt, at).unwrap().contains("repl"), "no row without replies");
+}
+
+#[test]
+fn a_text_box_reacts_only_with_replies() {
+    let mut rt = comments_app();
+    // The text box without replies, at 72..192 x 352..377 (y down).
+    let at = over_page(&rt, 0, 132.0, 364.0);
+    assert_ne!(cursor_at(&mut rt, at), Cursor::Pointer, "its words are on the page already");
+    let at = over_comment(&rt, 0, TEXT_BOX_WITH_A_REPLY, 0);
+    assert_eq!(cursor_at(&mut rt, at), Cursor::Pointer);
+    click_comment(&mut rt, 0, TEXT_BOX_WITH_A_REPLY);
+    assert_eq!(card_lines(&rt), ["Ben · 2026-11-16 16:10", "More words on the page.", "Anna · 2026-11-16 16:15", "A reply to the text box."]);
+}
+
+#[test]
+fn grouped_comments_act_as_the_groups_first() {
+    let mut rt = comments_app();
+    // The note to the highlight's right, its group's second member.
+    let note = over_comment(&rt, 0, GROUPED_HIGHLIGHT, 1);
+    assert_eq!(cursor_at(&mut rt, note), Cursor::Pointer);
+    let head = "Anna · 2026-11-16 16:20\nThe highlight and the note are one comment.";
+    assert_eq!(tooltip_at(&mut rt, note).as_deref(), Some(head), "the head's tooltip, not the note's own text");
+    rt.pointer_move(note.0, note.1);
+    rt.frame(1.0 / 60.0);
+    click(&mut rt, note, 1);
+    settle(&mut rt);
+    assert_eq!(card_lines(&rt), ["Anna · 2026-11-16 16:20", "The highlight and the note are one comment."]);
+    let labels: Vec<String> = rt.accessibility_tree().nodes.iter().filter_map(|(_, n)| n.label().map(str::to_string)).collect();
+    assert_eq!(labels.iter().filter(|l| l.as_str() == "Note by Anna").count(), 1, "the grouped note isn't a comment of its own: {labels:?}");
+}
+
+#[test]
+fn assistive_tech_reads_the_review_states_and_replies_in_the_card() {
+    let mut rt = comments_app();
+    assert!(rt.accessibility_action("comment0-0-0", rune::accesskit::Action::Click, None));
+    settle(&mut rt);
+    let tree = rt.accessibility_tree();
+    let (group, _) = tree.nodes.iter().find(|(_, n)| n.role() == rune::accesskit::Role::Group && n.label() == Some("Note by Anna")).expect("the card");
+    // Every text under the card's group, in the tree's order.
+    let mut texts = Vec::new();
+    let mut stack = vec![*group];
+    while let Some(id) = stack.pop() {
+        let node = &tree.nodes.iter().find(|(i, _)| *i == id).unwrap().1;
+        texts.extend(node.label().or(node.value()).map(str::to_string));
+        stack.extend(node.children().iter().rev());
+    }
+    for want in ["Accepted by Ben", "Ben · 2026-11-16 15:00", "Checked, it reads well.", "Anna · 2026-11-16 15:10", "Thank you, then it stays."] {
+        assert!(texts.iter().any(|t| t == want), "{want} in {texts:?}");
+    }
+}

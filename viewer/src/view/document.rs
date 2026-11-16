@@ -135,20 +135,24 @@ fn link_el(s: &State, id: LinkId, link: &Link, quad: usize) -> El {
 }
 
 /// Comment `id`'s quad `quad` (`comment`) over its page (see [`annotation_el`]), with its tooltip:
-/// who wrote it and when, then the start of its text; none while its card is open, which says
-/// all that. The first quad also stands for the comment in the accessibility tree, named by its
-/// kind and author, its text the description; the card it opens anchors to it.
+/// who wrote it and when, the start of its text and how many replies it has; none while its card
+/// is open, which says all that. The first quad also stands for the comment in the accessibility
+/// tree, named by its kind and author, its text the description; the card it opens anchors to it.
 fn comment_el(s: &State, id: CommentId, comment: &Comment, quad: usize) -> El {
     let e = annotation_el(s, AnnotationId::Comment(id), comment.area[quad].bounds()).key(comments::element_key(id, quad));
-    let e = if quad == 0 { e.role("button").label(comments::name(comment)).description(comment.text.clone()) } else { e.a11y_hidden() };
+    let e = match (quad, &comment.text) {
+        (0, Some(text)) => e.role("button").label(comments::name(comment)).description(text.clone()),
+        (0, None) => e.role("button").label(comments::name(comment)),
+        _ => e.a11y_hidden(),
+    };
     if s.card == Some(id) {
         return e;
     }
-    let e = match comments::byline(comment) {
-        Some(byline) => e.help(byline),
+    let mut rows = comments::tooltip_rows(comment).into_iter();
+    match rows.next() {
+        Some(first) => rows.fold(e.help(first), El::help_row),
         None => e,
-    };
-    e.help_row(comments::tooltip_text(comment))
+    }
 }
 
 /// An element of annotation `id` over its page, covering `area` (page points): it takes presses

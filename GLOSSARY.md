@@ -101,9 +101,18 @@ _Avoid_: Sticky note, text annotation
 A comment that marks words of the page's text: a highlight, an underline, a squiggly underline or a strike-out.
 _Avoid_: Text markup
 
+**Text box**:
+A comment whose text is written onto the page itself, in a box.
+_Avoid_: Free text, typewriter text
+
 **Reply**:
 A comment that answers another comment; it shows in that comment's card, never on the page.
 _Avoid_: Response, answer
+
+**Group**:
+Comments a reviewer joined so that they act as one; the first is the group's head, and the
+others take its text and replies.
+_Avoid_: Set, bundle
 
 **Review state**:
 A reviewer's verdict on a comment: Accepted, Rejected, Cancelled or Completed.

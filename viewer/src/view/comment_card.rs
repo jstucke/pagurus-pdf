@@ -1,6 +1,7 @@
 //! The comment card (see the glossary): beside the comment it belongs to, on its right, or on
-//! its left when there's no room, with who wrote it and when, a close button and the comment's
-//! whole text, which the reader can select and copy. Taller than the window allows, it scrolls.
+//! its left when there's no room, with who wrote it and when, a close button, the comment's
+//! whole text, its review states ("Accepted by Ben") and its replies, each with who wrote it and
+//! when; the texts the reader can select and copy. Taller than the window allows, it scrolls.
 //! It moves with its comment, and doesn't show while that's out of view (it stays open). It
 //! isn't modal: the document keeps its keys, and a press on a page closes it.
 
@@ -26,9 +27,26 @@ pub(super) fn comment_card(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let Some((id, comment)) = s.card.and_then(|id| Some((id, s.comment(id)?))) else { return };
     let close = IconButton::new(k.glyph.close).variant(IconButtonVariant::Ghost).label("Close").on_press(State::close_card).build(k).key("card-close");
     // Who wrote it and when, where the document says; the close button stays on the right.
-    let byline = comments::byline(comment).map(|b| text(b).key("card-byline").font(k.ty.body_medium).color(k.c.text_strong).wrap());
+    let byline = comments::byline(comment.author.as_deref(), comment.date).map(|b| byline_el(k, b, "card-byline"));
     let header = row().key("card-header").w_full().gap(8.0).center_y().child(col().grow(1.0).children(byline)).child(close);
-    let body = text(comment.text.clone()).key("card-text").font(k.ty.body).color(k.c.text_base).wrap().w_full().selectable(true);
+    // Its text, the reviewers' verdicts, then the replies, each under a hairline; one selection,
+    // so a drag runs from the text on through the replies, with who wrote each.
+    let mut body = col().w_full().gap(8.0).selection_group(true).children(comment.text.clone().map(|t| text_el(k, t, "card-text")));
+    for (n, state) in comment.review_states.iter().enumerate() {
+        body = body.child(text(comments::review_line(state)).key(format!("card-state-{n}")).font(k.ty.body_medium).color(k.c.text_muted).wrap().w_full().selectable(true));
+    }
+    for (n, reply) in comment.replies.iter().enumerate() {
+        let byline = comments::byline(reply.author.as_deref(), reply.date).map(|b| byline_el(k, b, format!("card-reply-{n}-byline")).selectable(true));
+        let reply = col()
+            .key(format!("card-reply-{n}"))
+            .w_full()
+            .gap(4.0)
+            .pt(8.0)
+            .border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_muted)
+            .children(byline)
+            .child(text_el(k, reply.text.clone(), format!("card-reply-{n}-text")));
+        body = body.child(reply);
+    }
     let card = col()
         .key("card")
         .role("group")
@@ -38,11 +56,21 @@ pub(super) fn comment_card(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .padding(12.0)
         .gap(8.0)
         .child(header)
-        .child(popover::fit_scroll(col().w_full().child(body)));
+        .child(popover::fit_scroll(body));
     // At most as tall as the window, inside which Rune keeps it; its text scrolls beyond that.
     let window_h = TOOLBAR_H + s.viewport[1];
     // Presses on the card stay on it, rather than reaching the page under it (which would close it).
     let surface = col().key("card-surface").min_h(0.0).max_h(window_h - 2.0 * MARGIN).on_press(|_: &mut State| {}).child(card);
     let anchor = comments::element_key(id, 0);
     layer.push(popover::anchored(k, popover::raised(k, surface, k.radius.md), &anchor, Placement::RightStart, GAP));
+}
+
+/// Who wrote something in the card and when (see [`comments::byline`]).
+fn byline_el(k: &Kit, byline: String, key: impl Into<String>) -> El {
+    text(byline).key(key).font(k.ty.body_medium).color(k.c.text_strong).wrap()
+}
+
+/// A comment's or a reply's text in the card: wrapped, and selectable to copy.
+fn text_el(k: &Kit, content: String, key: impl Into<String>) -> El {
+    text(content).key(key).font(k.ty.body).color(k.c.text_base).wrap().w_full().selectable(true)
 }

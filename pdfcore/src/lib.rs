@@ -7,7 +7,8 @@
 //! - [`Document::text`] builds a page's text layer for selection ([`text::TextPage`]),
 //! - [`Document::links`] reads a page's links and where they lead ([`links::Link`]): places in
 //!   the document, or web addresses,
-//! - [`Document::comments`] reads a page's comments that react ([`comments::Comment`]),
+//! - [`Document::comments`] reads a page's comments that react ([`comments::Comment`]), with
+//!   their replies and review states,
 //! - [`Document::outline`] reads the outline ([`outline::OutlineEntry`]), and
 //!   [`Document::opens_with_outline`] whether the document asks to show it.
 //!
@@ -38,7 +39,7 @@ use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
 
 pub use hayro::kurbo::{Point, Rect};
-pub use comments::{Comment, CommentKind, Date};
+pub use comments::{Comment, CommentKind, Date, Reply, ReviewState, Verdict};
 pub use links::{Action, Destination, Link, Quad, WebAddress};
 pub use outline::OutlineEntry;
 pub use text::TextPage;
@@ -137,8 +138,8 @@ impl Document {
         self.resolver().links(index)
     }
 
-    /// The comments of page `index` that react (not hidden, with text), in its annotation order,
-    /// in the page's own points.
+    /// The comments of page `index` that react (not hidden, with text, replies or review states;
+    /// grouped ones as one), with their replies, in its annotation order, in the page's own points.
     pub fn comments(&self, index: usize) -> Vec<Comment> {
         comments::read(&self.pdf.pages()[index])
     }

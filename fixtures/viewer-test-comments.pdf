@@ -1,6 +1,6 @@
 %PDF-1.7
 1 0 obj
-<< /Type /Catalog /Pages 2 0 R /Outlines 45 0 R >>
+<< /Type /Catalog /Pages 2 0 R /Outlines 63 0 R >>
 endobj
 2 0 obj
 << /Type /Pages /Kids [5 0 R 7 0 R 9 0 R 11 0 R 13 0 R 15 0 R] /Count 6 >>
@@ -12,10 +12,10 @@ endobj
 << /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>
 endobj
 5 0 obj
-<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F2 3 0 R /F3 4 0 R >> >> /Contents 6 0 R /Annots [17 0 R 19 0 R 21 0 R 23 0 R 25 0 R 27 0 R 29 0 R 31 0 R 33 0 R 37 0 R 39 0 R 41 0 R 43 0 R] >>
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F2 3 0 R /F3 4 0 R >> >> /Contents 6 0 R /Annots [17 0 R 19 0 R 21 0 R 23 0 R 25 0 R 27 0 R 29 0 R 31 0 R 33 0 R 37 0 R 39 0 R 41 0 R 43 0 R 45 0 R 47 0 R 49 0 R 51 0 R 53 0 R 55 0 R 57 0 R 59 0 R 61 0 R] >>
 endobj
 6 0 obj
-<< /Length 839 >>
+<< /Length 1022 >>
 stream
 BT /F2 20 Tf 1 0 0 1 72 712 Tm (Comments) Tj ET
 BT /F3 11 Tf 1 0 0 1 72 680 Tm (A note with a reply sits to the right of this line.) Tj ET
@@ -26,6 +26,8 @@ BT /F3 11 Tf 1 0 0 1 72 590 Tm (A plain highlight without text is only colour.) 
 BT /F3 11 Tf 1 0 0 1 72 530 Tm (Above: a note by Zoe in several lines, one without an author, and a hidden one.) Tj ET
 BT /F3 11 Tf 1 0 0 1 72 500 Tm (A link to page 2, with a comment drawn over its middle.) Tj ET
 BT /F3 11 Tf 1 0 0 1 72 480 Tm (A comment, with a link to page 3 drawn over its middle.) Tj ET
+BT /F3 11 Tf 1 0 0 1 72 455 Tm (Below: a text box without replies, and one with a reply.) Tj ET
+BT /F3 11 Tf 1 0 0 1 72 395 Tm (A highlight grouped with the note to its right.) Tj ET
 endstream
 endobj
 7 0 obj
@@ -208,62 +210,162 @@ stream
 endstream
 endobj
 45 0 obj
-<< /Type /Outlines /First 46 0 R /Last 46 0 R /Count 1 >>
+<< /Type /Annot /Subtype /Text /Rect [540 674 560 694] /P 5 0 R /IRT 19 0 R /T (Anna) /M (D:20261116151000+01'00') /Contents (Thank you, then it stays.) /Name /Comment /C [1 0.8 0] /F 28 /AP << /N 46 0 R >> >>
 endobj
 46 0 obj
-<< /Title (Comments) /Parent 45 0 R /Dest [5 0 R /Fit] >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] /Resources << /ExtGState << /GS0 << /BM /Multiply >> >> >> /Length 26 >>
+stream
+1 0.8 0 rg 0 0 20 20 re f
+endstream
+endobj
+47 0 obj
+<< /Type /Annot /Subtype /Text /Rect [500 674 520 694] /P 5 0 R /IRT 17 0 R /T <FEFF005A006F00EB> /M (D:20261116153000+01'00') /State (Rejected) /StateModel (Review) /Contents (Rejected set by Zoe) /F 30 /AP << /N 48 0 R >> >>
+endobj
+48 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] /Resources << /ExtGState << /GS0 << /BM /Multiply >> >> >> /Length 1 >>
+stream
+
+endstream
+endobj
+49 0 obj
+<< /Type /Annot /Subtype /Text /Rect [500 674 520 694] /P 5 0 R /IRT 17 0 R /T (Ben) /M (D:20261116154000+01'00') /State (Accepted) /StateModel (Review) /Contents (Accepted set by Ben) /F 30 /AP << /N 50 0 R >> >>
+endobj
+50 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] /Resources << /ExtGState << /GS0 << /BM /Multiply >> >> >> /Length 1 >>
+stream
+
+endstream
+endobj
+51 0 obj
+<< /Type /Annot /Subtype /Text /Rect [500 674 520 694] /P 5 0 R /IRT 17 0 R /T <FEFF005A006F00EB> /M (D:20261116160000+01'00') /State (None) /StateModel (Review) /Contents (None set by Zoe) /F 30 /AP << /N 52 0 R >> >>
+endobj
+52 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] /Resources << /ExtGState << /GS0 << /BM /Multiply >> >> >> /Length 1 >>
+stream
+
+endstream
+endobj
+53 0 obj
+<< /Type /Annot /Subtype /FreeText /Rect [72 415 192 440] /P 5 0 R /T (Anna) /M (D:20261116160500+01'00') /Contents (Words written onto the page.) /DA (0 g /Helv 10 Tf) /F 4 /AP << /N 54 0 R >> >>
+endobj
+54 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 120 25] /Resources << /ExtGState << /GS0 << /BM /Multiply >> >> >> /Length 59 >>
+stream
+0.95 g 0 0 120 25 re f 0 G 0.5 w 0.25 0.25 119.5 24.5 re S
+endstream
+endobj
+55 0 obj
+<< /Type /Annot /Subtype /FreeText /Rect [210 415 330 440] /P 5 0 R /T (Ben) /M (D:20261116161000+01'00') /Contents (More words on the page.) /DA (0 g /Helv 10 Tf) /F 4 /AP << /N 56 0 R >> >>
+endobj
+56 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 120 25] /Resources << /ExtGState << /GS0 << /BM /Multiply >> >> >> /Length 59 >>
+stream
+0.95 g 0 0 120 25 re f 0 G 0.5 w 0.25 0.25 119.5 24.5 re S
+endstream
+endobj
+57 0 obj
+<< /Type /Annot /Subtype /Text /Rect [335 420 355 440] /P 5 0 R /IRT 55 0 R /T (Anna) /M (D:20261116161500+01'00') /Contents (A reply to the text box.) /Name /Comment /F 28 /AP << /N 58 0 R >> >>
+endobj
+58 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] /Resources << /ExtGState << /GS0 << /BM /Multiply >> >> >> /Length 26 >>
+stream
+0 0.4 1 rg 0 0 20 20 re f
+endstream
+endobj
+59 0 obj
+<< /Type /Annot /Subtype /Highlight /Rect [72 392 161 404] /P 5 0 R /T (Anna) /M (D:20261116162000+01'00') /Contents (The highlight and the note are one comment.) /C [1 0.9 0] /F 4 /QuadPoints [72 404 161 404 72 392 161 392] /AP << /N 60 0 R >> >>
+endobj
+60 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 89 12] /Resources << /ExtGState << /GS0 << /BM /Multiply >> >> >> /Length 35 >>
+stream
+/GS0 gs 1 0.9 0 rg 0 0 89 12 re f
+
+endstream
+endobj
+61 0 obj
+<< /Type /Annot /Subtype /Text /Rect [300 388 320 408] /P 5 0 R /IRT 59 0 R /RT /Group /T (Anna) /M (D:20261116162000+01'00') /Contents (The note's own text.) /Name /Comment /F 28 /AP << /N 62 0 R >> >>
+endobj
+62 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] /Resources << /ExtGState << /GS0 << /BM /Multiply >> >> >> /Length 30 >>
+stream
+0.5 0.3 0.9 rg 0 0 20 20 re f
+endstream
+endobj
+63 0 obj
+<< /Type /Outlines /First 64 0 R /Last 64 0 R /Count 1 >>
+endobj
+64 0 obj
+<< /Title (Comments) /Parent 63 0 R /Dest [5 0 R /Fit] >>
 endobj
 xref
-0 47
+0 65
 0000000000 65535 f 
 0000000009 00000 n 
 0000000075 00000 n 
 0000000165 00000 n 
 0000000267 00000 n 
 0000000366 00000 n 
-0000000603 00000 n 
-0000001492 00000 n 
-0000001656 00000 n 
-0000001784 00000 n 
-0000001932 00000 n 
-0000002065 00000 n 
-0000002214 00000 n 
-0000002347 00000 n 
-0000002496 00000 n 
-0000002629 00000 n 
-0000002778 00000 n 
-0000002911 00000 n 
-0000003127 00000 n 
-0000003310 00000 n 
-0000003533 00000 n 
-0000003716 00000 n 
-0000004333 00000 n 
-0000004563 00000 n 
-0000004807 00000 n 
-0000004999 00000 n 
-0000005241 00000 n 
-0000005429 00000 n 
-0000005637 00000 n 
-0000005829 00000 n 
-0000006139 00000 n 
-0000006326 00000 n 
-0000006502 00000 n 
-0000006689 00000 n 
-0000006848 00000 n 
-0000007029 00000 n 
-0000007275 00000 n 
-0000007467 00000 n 
-0000007604 00000 n 
-0000007762 00000 n 
-0000008005 00000 n 
-0000008199 00000 n 
-0000008435 00000 n 
-0000008629 00000 n 
-0000008767 00000 n 
-0000008925 00000 n 
-0000008999 00000 n 
+0000000666 00000 n 
+0000001739 00000 n 
+0000001903 00000 n 
+0000002031 00000 n 
+0000002179 00000 n 
+0000002312 00000 n 
+0000002461 00000 n 
+0000002594 00000 n 
+0000002743 00000 n 
+0000002876 00000 n 
+0000003025 00000 n 
+0000003158 00000 n 
+0000003374 00000 n 
+0000003557 00000 n 
+0000003780 00000 n 
+0000003963 00000 n 
+0000004580 00000 n 
+0000004810 00000 n 
+0000005054 00000 n 
+0000005246 00000 n 
+0000005488 00000 n 
+0000005676 00000 n 
+0000005884 00000 n 
+0000006076 00000 n 
+0000006386 00000 n 
+0000006573 00000 n 
+0000006749 00000 n 
+0000006936 00000 n 
+0000007095 00000 n 
+0000007276 00000 n 
+0000007522 00000 n 
+0000007714 00000 n 
+0000007851 00000 n 
+0000008009 00000 n 
+0000008252 00000 n 
+0000008446 00000 n 
+0000008682 00000 n 
+0000008876 00000 n 
+0000009014 00000 n 
+0000009172 00000 n 
+0000009398 00000 n 
+0000009581 00000 n 
+0000009824 00000 n 
+0000009981 00000 n 
+0000010211 00000 n 
+0000010368 00000 n 
+0000010603 00000 n 
+0000010760 00000 n 
+0000010973 00000 n 
+0000011190 00000 n 
+0000011398 00000 n 
+0000011615 00000 n 
+0000011827 00000 n 
+0000012010 00000 n 
+0000012274 00000 n 
+0000012466 00000 n 
+0000012685 00000 n 
+0000012872 00000 n 
+0000012946 00000 n 
 trailer
-<< /Size 47 /Root 1 0 R >>
+<< /Size 65 /Root 1 0 R >>
 startxref
-9073
+13020
 %%EOF
