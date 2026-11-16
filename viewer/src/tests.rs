@@ -2116,6 +2116,24 @@ fn a_click_on_a_link_to_a_page_lands_at_its_top_with_the_zoom_unchanged() {
     assert_eq!(shown_text(&rt, "pageno"), "2 / 3");
 }
 
+#[test]
+fn where_links_overlap_the_one_later_in_annotation_order_takes_the_click() {
+    // Over the link to page 2, one to page 3 that the page draws later, so on top. Its element
+    // goes under the first link's, as a comment's will under a link drawn after it: the hit
+    // test, not the stacking of elements, decides.
+    let mut rt = app();
+    let links = &mut rt.state.doc.as_mut().unwrap().pages[0].links;
+    let on_top = pdfcore::Link {
+        action: pdfcore::Action::Jump(pdfcore::Destination { page: 2, left: None, top: None }),
+        order: links.iter().map(|l| l.order).max().unwrap() + 1,
+        ..links[TO_PAGE_2].clone()
+    };
+    links.insert(0, on_top);
+    settle(&mut rt);
+    click_link(&mut rt, TO_PAGE_2 + 1);
+    assert_eq!(shown_text(&rt, "pageno"), "3 / 3");
+}
+
 /// Zoomed to 200 % (wider than the window), page 1's links in view, and the view `right` points
 /// right of the document's left edge; the Select tool.
 fn zoomed_with_the_links_in_view(right: f32) -> Runtime<State> {

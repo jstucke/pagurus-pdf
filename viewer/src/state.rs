@@ -10,10 +10,10 @@ use pdfcore::{Bytes, Document, Link, TextPage, WebAddress};
 use rune_kit::TreeModel;
 use rune::{FileDialogOptions, Pixels, Tx};
 
+use crate::annotations::AnnotationGesture;
 use crate::failure_toast::FailureToast;
 use crate::history::History;
 use crate::layout::{Layout, LayoutKey};
-use crate::links::LinkGesture;
 use crate::navigation::Fit;
 use crate::opener::{FailedOpens, HeadlessOpener, Opener, SystemOpener};
 use crate::outline::{self, Entry};
@@ -81,8 +81,8 @@ pub(crate) struct State {
     pub(crate) drag: DragMode,
     /// The pointer is over a text line (in an extracted text layer), as of its last move.
     pub(crate) over_text: bool,
-    /// The pointer is over a link, as of its last move.
-    pub(crate) over_link: bool,
+    /// The pointer is over an annotation that reacts to it (a link), as of its last move.
+    pub(crate) over_annotation: bool,
     /// Where the pointer last moved over the document, in viewport points.
     pub(crate) pointer: Option<[f32; 2]>,
     /// The tool the reader chose; [`State::current_tool`] is the one in use.
@@ -91,8 +91,8 @@ pub(crate) struct State {
     pub(crate) space_held: bool,
     /// The scroll offset where the pan under way started; `None` when not panning.
     pub(crate) pan_from: Option<[f32; 2]>,
-    /// A pointer gesture that started on a link (see `links`).
-    pub(crate) link_gesture: Option<LinkGesture>,
+    /// A pointer gesture that started on an annotation (see `annotations`).
+    pub(crate) annotation_gesture: Option<AnnotationGesture>,
     /// Where Back and Forward go (see `history`).
     pub(crate) history: History,
     /// The sidebar is open (it shows only with an outline); kept when another document opens.
@@ -145,12 +145,12 @@ pub(crate) fn new_state(headless: bool) -> State {
         sel: None,
         drag: DragMode::None,
         over_text: false,
-        over_link: false,
+        over_annotation: false,
         pointer: None,
         tool: Tool::Select,
         space_held: false,
         pan_from: None,
-        link_gesture: None,
+        annotation_gesture: None,
         history: History::default(),
         sidebar_open: false,
         sidebar_width: SidebarWidth::default(),

@@ -1,0 +1,128 @@
+//! The annotations that react to the pointer (see the glossary; links for now): which one is
+//! under a document point, and the gesture a press on one starts, with either tool.
+//!
+//! Each such annotation has elements over its page (for presses, its tooltip and assistive tech),
+//! whose drags come here in doc points. Which annotation a press is on is the hit test's call,
+//! not the element's: where annotations overlap, the one the page draws last (latest in its
+//! annotation order) takes it, and a press on an element but off its annotation (the corner of a
+//! quad at an angle) is the page's.
+//!
+//! A press on an annotation waits: released before it moves past Rune's drag threshold, it's a
+//! click on the annotation (a link is followed) and leaves the selection alone; moved further,
+//! it becomes the tool's drag (it selects or pans) from where it was pressed. Middle drags pan
+//! at once, as anywhere on the page.
+
+use rune::drag_out::DRAG_THRESHOLD;
+use rune::{Drag, Phase, PointerButton, Tx};
+
+use crate::links::LinkId;
+use crate::state::State;
+
+/// An annotation of the open document that reacts to the pointer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AnnotationId {
+    Link(LinkId),
+}
+
+/// Where a pointer gesture that started on an annotation's element has got to. `element` is the
+/// annotation whose element takes the gesture's events, and so has to stay built until it ends;
+/// the annotation pressed on (`on`) can be another, on top of it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum AnnotationGesture {
+    /// Pressed with the primary button on annotation `on`, and not moved past the drag threshold
+    /// yet; `down` is the press, in doc points.
+    Pressed { element: AnnotationId, on: AnnotationId, down: Drag },
+    /// The tool's drag (or a middle-button pan), started on an annotation.
+    Dragging { element: AnnotationId },
+    /// Released over the element, which Rune presses next: that press does nothing, as the
+    /// release already did what it would.
+    Released,
+}
+
+impl AnnotationId {
+    /// The page it's on.
+    pub(crate) fn page(self) -> usize {
+        match self {
+            AnnotationId::Link(id) => id.page,
+        }
+    }
+}
+
+impl AnnotationGesture {
+    /// The annotation whose element takes the events of a press or drag under way.
+    pub(crate) fn element(self) -> Option<AnnotationId> {
+        match self {
+            AnnotationGesture::Pressed { element, .. } | AnnotationGesture::Dragging { element } => Some(element),
+            AnnotationGesture::Released => None,
+        }
+    }
+}
+
+impl State {
+    /// The annotation under doc point (x, y), if any: of several, the one latest in the page's
+    /// annotation order, which the page draws on top.
+    pub(crate) fn annotation_at(&self, x: f32, y: f32) -> Option<AnnotationId> {
+        let (page, p) = self.hit(x, y)?;
+        let links = &self.doc.as_ref()?.pages.get(page)?.links;
+        let (index, _) = links.iter().enumerate().filter(|(_, l)| l.contains(p)).max_by_key(|(_, l)| l.order)?;
+        Some(AnnotationId::Link(LinkId { page, index }))
+    }
+
+    /// A drag on an element of annotation `element`, in doc points; `inside` when the pointer is
+    /// over that element.
+    pub(crate) fn on_annotation_drag(&mut self, element: AnnotationId, d: &mut Drag, inside: bool, tx: &mut Tx) {
+        match (d.phase, self.annotation_gesture) {
+            (Phase::Down, _) => {
+                let Some(on) = self.annotation_at(d.x, d.y) else {
+                    // On the element but off any annotation: the page's drag.
+                    self.annotation_gesture = None;
+                    return self.on_doc_drag(d, tx);
+                };
+                if tx.button() == PointerButton::Primary {
+                    self.annotation_gesture = Some(AnnotationGesture::Pressed { element, on, down: *d });
+                    return;
+                }
+                self.annotation_gesture = Some(AnnotationGesture::Dragging { element });
+            }
+            (Phase::Move, Some(AnnotationGesture::Pressed { mut down, .. })) => {
+                if d.dx.hypot(d.dy) < DRAG_THRESHOLD {
+                    return;
+                }
+                // Moved on: the tool's drag, from the press.
+                self.annotation_gesture = Some(AnnotationGesture::Dragging { element });
+                self.on_doc_drag(&mut down, tx);
+            }
+            (Phase::Up, gesture) => {
+                // Rune presses the element after a release over it, but not after a cancel.
+                let released = inside && !d.cancelled();
+                self.annotation_gesture = released.then_some(AnnotationGesture::Released);
+                if let Some(AnnotationGesture::Pressed { on, .. }) = gesture {
+                    if released {
+                        self.activate(on, !tx.mods().primary(), tx);
+                    }
+                    return;
+                }
+            }
+            (Phase::Move, _) => {}
+        }
+        self.on_doc_drag(d, tx);
+    }
+
+    /// A press on an element of annotation `id`: from assistive tech, which activates it as a
+    /// plain click does (a web address asks), or right after a pointer release, which
+    /// [`State::on_annotation_drag`] has handled.
+    pub(crate) fn press_annotation(&mut self, id: AnnotationId, tx: &mut Tx) {
+        if let Some(AnnotationGesture::Released) = self.annotation_gesture.take() {
+            return;
+        }
+        self.activate(id, true, tx);
+    }
+
+    /// Does what a click on annotation `id` does. `ask` is false for a Ctrl+click, which opens a
+    /// link's web address without asking first.
+    fn activate(&mut self, id: AnnotationId, ask: bool, tx: &mut Tx) {
+        match id {
+            AnnotationId::Link(link) => self.follow_link(link, ask, tx),
+        }
+    }
+}

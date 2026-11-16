@@ -109,7 +109,7 @@ impl State {
         }
     }
 
-    /// The pointer moved to doc point (x, y): note whether it's over a text line or a link.
+    /// The pointer moved to doc point (x, y): note whether it's over a text line or an annotation.
     pub(crate) fn pointer_moved(&mut self, x: f32, y: f32, tx: &mut Tx) {
         let [sx, sy] = self.scroll.get();
         self.pointer = Some([x - sx, y - sy]);
@@ -120,15 +120,15 @@ impl State {
 
     /// Hit-tests the pointer's last position again, as the content may have moved or changed
     /// under it (a scroll, a zoom, another document, a page's text and links arriving). True
-    /// when `over_text` or `over_link` changed.
+    /// when `over_text` or `over_annotation` changed.
     pub(crate) fn update_hover(&mut self) -> bool {
         let [sx, sy] = self.scroll.get();
         let at = self.pointer.map(|[x, y]| (x + sx, y + sy));
         let hit = at.and_then(|(x, y)| self.hit(x, y));
         let over_text = hit.is_some_and(|(page, p)| self.page_text(page).is_some_and(|t| t.in_line(p)));
-        let over_link = at.is_some_and(|(x, y)| self.link_at(x, y).is_some());
-        let changed = (over_text, over_link) != (self.over_text, self.over_link);
-        (self.over_text, self.over_link) = (over_text, over_link);
+        let over_annotation = at.is_some_and(|(x, y)| self.annotation_at(x, y).is_some());
+        let changed = (over_text, over_annotation) != (self.over_text, self.over_annotation);
+        (self.over_text, self.over_annotation) = (over_text, over_annotation);
         changed
     }
 

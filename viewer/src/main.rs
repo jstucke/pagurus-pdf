@@ -8,6 +8,7 @@
 //! [`layout`]). Pages render on background threads at the zoom times the screen's scale; while a
 //! zoom gesture runs, the old images stretch, and sharp ones replace them once it settles.
 
+mod annotations;
 mod failure_toast;
 mod history;
 mod layout;

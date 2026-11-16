@@ -66,6 +66,10 @@ pub struct Link {
     /// `/QuadPoints`), or its `/Rect` as the only one.
     pub quads: Vec<Quad>,
     pub action: Action,
+    /// Its place in the page's annotation order: its index in the page's `/Annots`, every
+    /// annotation counted from 0. Where a link and a comment overlap, the later one is drawn on
+    /// top.
+    pub order: usize,
 }
 
 impl Link {
@@ -134,18 +138,16 @@ impl<'a> Resolver<'a> {
     /// Page `page`'s links that lead somewhere, in the order the page lists them.
     pub(crate) fn links(&self, page: usize) -> Vec<Link> {
         let page = &self.pages[page];
-        let Some(annots) = page.raw().get::<Array<'_>>(b"Annots") else { return Vec::new() };
         let to_page = page_transform(page);
-        annots
-            .iter::<Dict<'_>>()
-            .filter(|a| a.get::<Name<'_>>(b"Subtype").is_some_and(|s| s.as_ref() == b"Link"))
-            .filter_map(|a| {
+        annotations(page)
+            .filter(|(_, a)| a.get::<Name<'_>>(b"Subtype").is_some_and(|s| s.as_ref() == b"Link"))
+            .filter_map(|(order, a)| {
                 let rect = a.get::<hayro::hayro_syntax::object::Rect>(b"Rect")?;
                 let rect = Rect::new(rect.x0, rect.y0, rect.x1, rect.y1).abs();
                 let action = self.action(&a)?;
                 let quads = quads(&a, rect).unwrap_or_else(|| vec![Quad::from_rect(rect)]);
                 let quads = quads.into_iter().map(|q| Quad::new(q.corners.map(|p| to_page * p))).collect();
-                Some(Link { quads, action })
+                Some(Link { quads, action, order })
             })
             .collect()
     }
@@ -232,6 +234,12 @@ impl<'a> Resolver<'a> {
         let (left, top) = if sideways { (top.map(|_| p.x), left.map(|_| p.y)) } else { (left.map(|_| p.x), top.map(|_| p.y)) };
         Some(Destination { page, left, top })
     }
+}
+
+/// Page `page`'s annotations in the page's annotation order (its `/Annots`, in which each is
+/// drawn over the ones before it), each with its place in that order, counting from 0.
+pub(crate) fn annotations<'a>(page: &Page<'a>) -> impl Iterator<Item = (usize, Dict<'a>)> {
+    page.raw().get::<Array<'a>>(b"Annots").into_iter().flat_map(|annots| annots.iter::<Dict<'a>>().enumerate())
 }
 
 /// Link annotation `annot`'s `/QuadPoints`, in the PDF's user space: eight numbers per quad,
@@ -376,8 +384,9 @@ pub(crate) mod tests {
 
     /// A two-page PDF, both pages 612 x 792 points and turned by `rotate` degrees.
     /// `catalog` adds entries to the catalog, and `objects` are objects 7, 8, ... Page 1 has one
-    /// link annotation per entry of `links`, each `/Rect [72 700 200 715]` (unless it gives its
-    /// own) plus that entry's text. In all three, `{p2}` stands for the second page's reference.
+    /// annotation per entry of `links`, in their order: a link (unless the entry gives its own
+    /// `/Subtype`) with `/Rect [72 700 200 715]` (unless it gives its own), plus that entry's
+    /// text. In all three, `{p2}` stands for the second page's reference.
     pub(crate) fn pdf_with(catalog: &str, objects: &[&str], links: &[impl AsRef<str>], rotate: u32) -> Document {
         let first = 7 + objects.len();
         let annots: Vec<String> = (0..links.len()).map(|k| format!("{} 0 R", first + k)).collect();
@@ -391,8 +400,9 @@ pub(crate) mod tests {
         ];
         all.extend(objects.iter().map(|o| o.to_string()));
         for l in links.iter().map(AsRef::as_ref) {
+            let subtype = if l.contains("/Subtype") { "" } else { "/Subtype /Link " };
             let rect = if l.contains("/Rect") { "" } else { "/Rect [72 700 200 715] " };
-            all.push(format!("<< /Type /Annot /Subtype /Link {rect}{l} >>"));
+            all.push(format!("<< /Type /Annot {subtype}{rect}{l} >>"));
         }
         let mut pdf = String::from("%PDF-1.7\n");
         let mut offsets = Vec::new();
@@ -668,6 +678,16 @@ pub(crate) mod tests {
         let uris: Vec<&str> = uris.iter().map(String::as_str).collect();
         let doc = pdf_with_uris(&uris);
         assert_eq!(addresses(&doc), ["https://example.com/straße", "https://example.com/é", "https://example.com/€•é", "https://example.com/x"]);
+    }
+
+    #[test]
+    fn links_know_their_place_among_all_the_pages_annotations() {
+        // A note, a link that leads nowhere, a link, a highlight, a link: every annotation
+        // counts, whether or not it makes a link.
+        let annots = ["/Subtype /Text /Contents (A note)", "/Dest (missing)", "/Dest [{p2} /Fit]", "/Subtype /Highlight", "/Dest [{p2} /FitH 700]"];
+        let doc = pdf_with("", &[], &annots, 0);
+        let order: Vec<usize> = doc.links(0).iter().map(|l| l.order).collect();
+        assert_eq!(order, [2, 4]);
     }
 
     #[test]

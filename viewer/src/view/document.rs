@@ -4,9 +4,10 @@
 
 #[cfg(target_os = "macos")]
 use rune::MagnifyEvent;
-use pdfcore::{Action, Link};
+use pdfcore::{Action, Link, Rect};
 use rune::{Color, Cursor, Drag, El, PointerButton, ScrollPos, Shape, Tx, WheelEvent, canvas, el};
 
+use crate::annotations::AnnotationId;
 use crate::links::LinkId;
 use crate::schedule::AHEAD;
 use crate::selection::{DragMode, page_range};
@@ -21,7 +22,7 @@ pub(super) fn document(s: &State, doc: &Doc) -> El {
     let sel = s.sel.filter(|x| !x.is_empty()).map(|x| x.ordered());
     let cursor = if s.panning() {
         Cursor::Grabbing
-    } else if s.over_link && s.drag == DragMode::None {
+    } else if s.over_annotation && s.drag == DragMode::None {
         Cursor::Pointer
     } else {
         match s.gesture_tool() {
@@ -38,7 +39,7 @@ pub(super) fn document(s: &State, doc: &Doc) -> El {
         // Middle drags pan here instead of starting Rune's middle-click autoscroll.
         .pointer_buttons([PointerButton::Middle])
         .on_drag(|s: &mut State, d: &mut Drag, tx: &mut Tx| s.on_doc_drag(d, tx));
-    let pressed = s.link_gesture.and_then(|g| g.link());
+    let pressed = s.annotation_gesture.and_then(|g| g.element());
     for i in lay.shown.clone() {
         let slot = &doc.pages[i];
         let [x, y, w, h] = lay.rects[i];
@@ -67,7 +68,7 @@ pub(super) fn document(s: &State, doc: &Doc) -> El {
         // so that the gesture's events keep coming.
         for (index, link) in slot.links.iter().enumerate() {
             let id = LinkId { page: i, index };
-            if near || pressed == Some(id) {
+            if near || pressed == Some(AnnotationId::Link(id)) {
                 for quad in 0..link.quads.len() {
                     page = page.child(link_el(s, id, link, quad));
                 }
@@ -101,33 +102,41 @@ pub(super) fn document(s: &State, doc: &Doc) -> El {
     viewport.child(content)
 }
 
-/// Link `id`'s quad `quad` (`link`) over its page: it takes presses and drags there, which go
-/// to [`State::on_link_drag`] in doc points, and carries the link's tooltip. The first quad
-/// also stands for the link in the accessibility tree; the others would only repeat it. The
-/// element is the quad's bounds: a quad at an angle (rare) shows the tooltip in their corners,
-/// though a press there is the page's (see [`State::on_link_drag`]).
+/// Link `id`'s quad `quad` (`link`) over its page (see [`annotation_el`]), with the link's
+/// tooltip. The first quad also stands for the link in the accessibility tree; the others would
+/// only repeat it. The element is the quad's bounds: a quad at an angle (rare) shows the tooltip
+/// in their corners, though a press there is on whatever is under it (see `annotations`).
 fn link_el(s: &State, id: LinkId, link: &Link, quad: usize) -> El {
-    let a = link.quads[quad].bounds();
-    let z = s.zoom;
     // Named by where it leads; the tooltip says so too, and how to open a web address at once.
     let (label, help, row) = match &link.action {
         Action::Jump(dest) => (format!("Link to page {}", dest.page + 1), format!("Page {}", dest.page + 1), None),
         Action::Open(address) => (address.as_str().to_string(), address.as_str().to_string(), Some(super::OPEN_AT_ONCE)),
     };
-    let e = el()
-        .key(format!("link{}-{}-{quad}", id.page, id.index))
-        .absolute(a.x0 as f32 * z, a.y0 as f32 * z)
-        .size((a.x1 - a.x0) as f32 * z, (a.y1 - a.y0) as f32 * z);
+    let e = annotation_el(s, AnnotationId::Link(id), link.quads[quad].bounds())
+        .key(format!("link{}-{}-{quad}", id.page, id.index));
     let e = if quad == 0 { e.role("link").label(label) } else { e.a11y_hidden() };
     let e = e.help(help);
-    let e = if let Some(row) = row { e.help_row(row) } else { e };
-    e.pointer_buttons([PointerButton::Middle])
-        .on_background_press_tx(move |s: &mut State, tx| s.press_link(id, tx))
+    if let Some(row) = row { e.help_row(row) } else { e }
+}
+
+/// An element of annotation `id` over its page, covering `area` (page points): it takes presses
+/// and drags there, which go to [`State::on_annotation_drag`] in doc points.
+fn annotation_el(s: &State, id: AnnotationId, area: Rect) -> El {
+    // Where it starts on its page at zoom `z`.
+    let start = move |z: f32| [area.x0 as f32 * z, area.y0 as f32 * z];
+    let [x, y] = start(s.zoom);
+    el().absolute(x, y)
+        .size((area.x1 - area.x0) as f32 * s.zoom, (area.y1 - area.y0) as f32 * s.zoom)
+        .pointer_buttons([PointerButton::Middle])
+        .on_background_press_tx(move |s: &mut State, tx| s.press_annotation(id, tx))
         .on_drag(move |s: &mut State, d: &mut Drag, tx: &mut Tx| {
             let inside = (0.0..=d.w).contains(&d.x) && (0.0..=d.h).contains(&d.y);
-            if let Some([x, y]) = s.link_origin(id, quad) {
+            // From the element's points to the doc element's.
+            if let Some(page) = s.layout().map(|lay| lay.rects[id.page()]) {
+                let [x, y] = start(s.zoom);
+                let [x, y] = [page[0] + x, page[1] + y];
                 (d.x, d.y, d.start_x, d.start_y) = (d.x + x, d.y + y, d.start_x + x, d.start_y + y);
             }
-            s.on_link_drag(id, d, inside, tx);
+            s.on_annotation_drag(id, d, inside, tx);
         })
 }
