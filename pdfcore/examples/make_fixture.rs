@@ -383,6 +383,7 @@ fn comment_pages() -> Vec<(Vec<Line>, [f32; 2], Placement)> {
                 (BODY, 11.0, 72.0, 340.0, "A red circle goes around these two lines,"),
                 (BODY, 11.0, 72.0, 326.0, "with a comment on the circle only."),
                 (BODY, 11.0, 72.0, 262.0, "Above: an ink stroke with a comment. Below: a filled square with one."),
+                (BODY, 11.0, 72.0, 180.0, "Right of the square: an attached file with a comment, and one without."),
             ],
             [612.0, 792.0],
             Placement::Upright,
@@ -404,7 +405,8 @@ fn filler_page(text: &'static str) -> (Vec<Line>, [f32; 2], Placement) {
 /// An annotation of the comments document, a comment as Acrobat writes one or a link: its page
 /// (0-based), its `/Subtype`, its `/Rect` and `/QuadPoints` (one rectangle per line, none for the
 /// `/Rect` alone; PDF points, as the page shows), further entries (`{aN}` stands for annotation
-/// N's reference, `{pN}` for page N's), and its appearance: content drawn from the rect's
+/// N's reference, `{pN}` for page N's, `{fN}` for embedded file N's in [`EMBEDDED_FILES`]),
+/// and its appearance: content drawn from the rect's
 /// bottom-left in a form as large as the rect, or none to have one drawn for its kind over its
 /// quads (see [`text_mark`]; nothing for a link, which has no quads).
 struct FixtureAnnotation {
@@ -426,9 +428,10 @@ struct FixtureAnnotation {
 /// middle, and a highlight with text with a link drawn over its middle. On page 2, turned
 /// sideways: a highlight with text. Back on page 1: Anna's answer to Ben's reply, and three
 /// review states of her note (see [`REJECTED_BY_ZOE`]); a text box without replies and one with
-/// a reply; a highlight heading a group with a note; and three drawings with text that react
-/// only near their stroke: a red circle around a paragraph, an ink stroke and a filled square.
-const ANNOTATIONS: [FixtureAnnotation; 26] = [
+/// a reply; a highlight heading a group with a note; three drawings with text that react
+/// only near their stroke: a red circle around a paragraph, an ink stroke and a filled square;
+/// and two file attachments: one with a name, a size and a text, one with just a name.
+const ANNOTATIONS: [FixtureAnnotation; 28] = [
     FixtureAnnotation {
         page: 0,
         subtype: "Text",
@@ -602,7 +605,32 @@ const ANNOTATIONS: [FixtureAnnotation; 26] = [
         entries: "/T (Ben) /M (D:20261116164000+01'00') /Contents (A filled square.) /IC [0.7 0.85 1] /C [0 0 0.6] /BS << /W 1 >> /F 4",
         appearance: "0.7 0.85 1 rg 0 0 0.6 RG 1 w 0.5 0.5 59 49 re B",
     },
+    FixtureAnnotation {
+        page: 0,
+        subtype: "FileAttachment",
+        rect: [160.0, 215.0, 176.0, 235.0],
+        quads: &[],
+        entries: "/T (Anna) /M (D:20261116164500+01'00') /Contents (Next year's budget, for the meeting.) /Name /Paperclip \
+/FS << /Type /Filespec /F (budget.xlsx) /UF (budget.xlsx) /EF << /F {f0} >> >> /F 28",
+        appearance: ATTACHMENT,
+    },
+    FixtureAnnotation {
+        page: 0,
+        subtype: "FileAttachment",
+        rect: [200.0, 215.0, 216.0, 235.0],
+        quads: &[],
+        entries: "/T (Ben) /M (D:20261116165000+01'00') /Name /Paperclip /FS << /Type /Filespec /F (notes.txt) /EF << /F {f1} >> >> /F 28",
+        appearance: ATTACHMENT,
+    },
 ];
+
+/// The files the attachments carry: the entries of each one's stream dictionary, and its data
+/// (which the viewer never reads). The budget says how large it is; the notes don't.
+const EMBEDDED_FILES: [(&str, &str); 2] =
+    [("/Subtype /application#2Fvnd.openxmlformats-officedocument.spreadsheetml.sheet /Params << /Size 12345 >>", "Not a spreadsheet."), ("", "Notes.")];
+
+/// An attachment's appearance: a grey paper with a darker edge.
+const ATTACHMENT: &str = "0.85 g 0.3 G 1 w 2.5 0.5 11 19 re B";
 
 /// The red circle's appearance: an ellipse 1.5 points wide inside its 360 x 44 rect, in four
 /// Bézier curves.
@@ -648,11 +676,13 @@ fn text_mark(subtype: &str, quads: &[[f32; 4]]) -> String {
 fn comments() -> Vec<String> {
     let pages = comment_pages();
     // Objects: 1 catalog, 2 page tree, 3-4 fonts, then a page and its content per page, then
-    // each annotation and its appearance, then the outline's root and entry.
+    // each annotation and its appearance, then the embedded files, then the outline's root and
+    // entry.
     let page_ref = |i: usize| format!("{} 0 R", 5 + 2 * i);
     let first = 5 + 2 * pages.len();
     let annot = |k: usize| format!("{} 0 R", first + 2 * k);
-    let outline = first + 2 * ANNOTATIONS.len();
+    let file = |n: usize| format!("{} 0 R", first + 2 * ANNOTATIONS.len() + n);
+    let outline = first + 2 * ANNOTATIONS.len() + EMBEDDED_FILES.len();
     assert!(ANNOTATIONS.iter().all(|c| c.page < pages.len()), "every annotation is on a page");
     let kids: Vec<String> = (0..pages.len()).map(page_ref).collect();
     let with_pages = |s: &str| with_page_refs(s, &kids);
@@ -677,8 +707,9 @@ fn comments() -> Vec<String> {
         let (_, size, placement) = &pages[c.page];
         let [x0, y0, x1, y1] = placement.rect(c.rect, size[1]);
         let mut entries = with_pages(c.entries);
-        for j in 0..ANNOTATIONS.len() {
-            entries = entries.replace(&format!("{{a{j}}}"), &annot(j));
+        let refs = (0..ANNOTATIONS.len()).map(|j| (format!("{{a{j}}}"), annot(j))).chain((0..EMBEDDED_FILES.len()).map(|n| (format!("{{f{n}}}"), file(n))));
+        for (placeholder, reference) in refs {
+            entries = entries.replace(&placeholder, &reference);
         }
         // The quads in the page's own space; each one's corners as Acrobat writes them (see
         // `main`), and relative to the rect for the appearance.
@@ -705,6 +736,9 @@ fn comments() -> Vec<String> {
             appearance.len() + 1,
             appearance
         ));
+    }
+    for (dict, data) in EMBEDDED_FILES {
+        objects.push(format!("<< /Type /EmbeddedFile {dict} /Length {} >>\nstream\n{data}\nendstream", data.len() + 1));
     }
     assert_eq!(objects.len() + 1, outline);
     objects.extend(outline_objects(&[entry("Comments", Some("/Dest [{p1} /Fit]"), false, &[])], outline, &with_pages));

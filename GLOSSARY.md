@@ -88,8 +88,8 @@ _Avoid_: Bookmark, chapter, node
 ### Comments
 
 **Comment**:
-An annotation a person added for readers, such as a note, a highlight, a text box, a drawing or
-a stamp, usually with an author, a date and text. Links, form fields and signature fields are
+An annotation a person added for readers, such as a note, a highlight, a text box, a drawing, an
+attachment or a stamp, usually with an author, a date and text. Links, form fields and signature fields are
 annotations but not comments.
 _Avoid_: Markup annotation, remark
 
@@ -110,6 +110,11 @@ A comment drawn with a pen: a line, rectangle, oval, polygon, polyline or freeha
 only near its stroke, and inside it only when it's a filled shape.
 _Avoid_: Shape annotation, ink annotation, markup
 
+**Attachment**:
+A comment shown on the page as an icon that carries a file; its card names the file and its
+size. The viewer never opens or saves the file.
+_Avoid_: File attachment annotation, paperclip
+
 **Reply**:
 A comment that answers another comment; it shows in that comment's card, never on the page.
 _Avoid_: Response, answer
@@ -124,7 +129,8 @@ A reviewer's verdict on a comment: Accepted, Rejected, Cancelled or Completed.
 _Avoid_: Status
 
 **Comment card**:
-The panel that opens beside a comment and shows its author, date, text, review states and replies.
+The panel that opens beside a comment and shows its author, date, the file it carries (an
+attachment's), its text, review states and replies.
 _Avoid_: Popup, bubble, balloon
 
 ### Navigation

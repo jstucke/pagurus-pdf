@@ -3,8 +3,9 @@
 //! strike-out, a plain highlight without text, a note by Zoë in five lines, a note without an
 //! author and a hidden note, then a link to page 2 with a highlight drawn over its middle and a
 //! highlight with a link to page 3 drawn over its middle, a text box without replies and one with
-//! a reply, a highlight grouped with a note, and three drawings with text: a red circle around a
-//! paragraph, an ink stroke and a filled square; page 2, turned sideways, a highlight. Anna's note
+//! a reply, a highlight grouped with a note, three drawings with text: a red circle around a
+//! paragraph, an ink stroke and a filled square, and two attached files, one with a size and a
+//! text, one with just its name; page 2, turned sideways, a highlight. Anna's note
 //! has two replies (one answering the other) and review states.
 //! Pages 3 to 6 make the document long. Its outline has one entry, leading to page 1.
 
@@ -25,6 +26,10 @@ const HIGHLIGHT_UNDER_A_LINK: usize = 7;
 const TEXT_BOX_WITH_A_REPLY: usize = 8;
 /// The highlight heading a group with a note: its area's second quad is the note's.
 const GROUPED_HIGHLIGHT: usize = 9;
+/// Anna's attached budget, with its size and a text.
+const ATTACHED_BUDGET: usize = 13;
+/// Ben's attached notes, with just their name.
+const ATTACHED_NOTES: usize = 14;
 
 /// The viewer on the comments document.
 fn comments_app() -> Runtime<State> {
@@ -239,6 +244,8 @@ fn assistive_tech_finds_comments_by_kind_and_author_and_opens_their_cards() {
         "Oval by Ben",
         "Freehand drawing by Anna",
         "Rectangle by Ben",
+        "Attachment by Anna",
+        "Attachment by Ben",
         "Highlight by Anna",
     ];
     assert_eq!(names, want);
@@ -717,3 +724,19 @@ fn a_click_on_an_ink_stroke_or_inside_a_filled_square_opens_its_card() {
     assert_eq!(card(&rt), Some(("Ben · 2026-11-16 16:40".into(), "A filled square.".into())));
 }
 
+
+#[test]
+fn an_attachments_card_names_the_file_it_carries_above_its_text() {
+    let mut rt = comments_app();
+    // Without a size, just the name; without a text, nothing under it. A file name is enough
+    // to react. (Ben's first: Anna's card, on her attachment's right, covers his.)
+    let at = over_comment(&rt, 0, ATTACHED_NOTES, 0);
+    assert_eq!(cursor_at(&mut rt, at), Cursor::Pointer);
+    click_comment(&mut rt, 0, ATTACHED_NOTES);
+    assert_eq!(card_lines(&rt), ["Ben · 2026-11-16 16:50", "Attached file: notes.txt"]);
+    click_comment(&mut rt, 0, ATTACHED_BUDGET);
+    assert_eq!(card_lines(&rt), ["Anna · 2026-11-16 16:45", "Attached file: budget.xlsx (12 KB)", "Next year's budget, for the meeting."]);
+    let tree = rt.accessibility_tree();
+    let group = tree.nodes.iter().find(|(_, n)| n.role() == rune::accesskit::Role::Group && n.label() == Some("Attachment by Anna"));
+    assert!(group.is_some(), "the card is named after the attachment");
+}

@@ -41,7 +41,7 @@ use hayro::{PixmapSettings, RenderCache, RenderSettings};
 
 pub use hayro::kurbo::{Point, Rect};
 pub use area::Area;
-pub use comments::{Comment, CommentKind, Date, Reply, ReviewState, Verdict};
+pub use comments::{Attachment, Comment, CommentKind, Date, Reply, ReviewState, Verdict};
 pub use links::{Action, Destination, Link, Quad, WebAddress};
 pub use outline::OutlineEntry;
 pub use text::TextPage;

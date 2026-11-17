@@ -1,5 +1,6 @@
 //! The comment card (see the glossary): beside the comment it belongs to, on its right, or on
-//! its left when there's no room, with who wrote it and when, a close button, the comment's
+//! its left when there's no room, with who wrote it and when, a close button, the file an
+//! attachment carries (its name and size only: the viewer never opens or saves it), the comment's
 //! whole text, its review states ("Accepted by Ben") and its replies, each with who wrote it and
 //! when; the texts the reader can select and copy. Taller than the window allows, it scrolls.
 //! It moves with its comment, and doesn't show while that's out of view (it stays open). It
@@ -29,11 +30,13 @@ pub(super) fn comment_card(s: &State, k: &Kit, layer: &mut Vec<El>) {
     // Who wrote it and when, where the document says; the close button stays on the right.
     let byline = comments::byline(comment.author.as_deref(), comment.date).map(|b| byline_el(k, b, "card-byline"));
     let header = row().key("card-header").w_full().gap(8.0).center_y().child(col().grow(1.0).children(byline)).child(close);
-    // Its text, the reviewers' verdicts, then the replies, each under a hairline; one selection,
-    // so a drag runs from the text on through the replies, with who wrote each.
-    let mut body = col().w_full().gap(8.0).selection_group(true).children(comment.text.clone().map(|t| text_el(k, t, "card-text")));
+    // The file it carries, its text, the reviewers' verdicts, then the replies, each under a
+    // hairline; one selection, so a drag runs from the text on through the replies, with who
+    // wrote each.
+    let attachment = comment.attachment.as_ref().map(|a| line_el(k, comments::attachment_line(a), "card-attachment"));
+    let mut body = col().w_full().gap(8.0).selection_group(true).children(attachment).children(comment.text.clone().map(|t| text_el(k, t, "card-text")));
     for (n, state) in comment.review_states.iter().enumerate() {
-        body = body.child(text(comments::review_line(state)).key(format!("card-state-{n}")).font(k.ty.body_medium).color(k.c.text_muted).wrap().w_full().selectable(true));
+        body = body.child(line_el(k, comments::review_line(state), format!("card-state-{n}")));
     }
     for (n, reply) in comment.replies.iter().enumerate() {
         let byline = comments::byline(reply.author.as_deref(), reply.date).map(|b| byline_el(k, b, format!("card-reply-{n}-byline")).selectable(true));
@@ -68,6 +71,12 @@ pub(super) fn comment_card(s: &State, k: &Kit, layer: &mut Vec<El>) {
 /// Who wrote something in the card and when (see [`comments::byline`]).
 fn byline_el(k: &Kit, byline: String, key: impl Into<String>) -> El {
     text(byline).key(key).font(k.ty.body_medium).color(k.c.text_strong).wrap()
+}
+
+/// A line in the card about the comment, as the file it carries or a review state: quieter than
+/// its text, and selectable with it.
+fn line_el(k: &Kit, line: String, key: impl Into<String>) -> El {
+    text(line).key(key).font(k.ty.body_medium).color(k.c.text_muted).wrap().w_full().selectable(true)
 }
 
 /// A comment's or a reply's text in the card: wrapped, and selectable to copy.

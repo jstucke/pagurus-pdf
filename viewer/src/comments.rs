@@ -2,7 +2,7 @@
 //! name, tooltip, bylines and review states), and the comment card that a click on one opens. A click or
 //! drag on one goes through `annotations`, as a link's does.
 
-use pdfcore::{Comment, CommentKind, Date, Point, Rect, ReviewState, Verdict};
+use pdfcore::{Attachment, Comment, CommentKind, Date, Point, Rect, ReviewState, Verdict};
 
 use crate::position::Position;
 use crate::state::State;
@@ -41,6 +41,7 @@ pub(crate) fn name(comment: &Comment) -> String {
         CommentKind::Polygon => "Polygon",
         CommentKind::PolyLine => "Polyline",
         CommentKind::Ink => "Freehand drawing",
+        CommentKind::Attachment => "Attachment",
     };
     match &comment.author {
         Some(author) => format!("{kind} by {author}"),
@@ -81,6 +82,12 @@ pub(crate) fn tooltip_rows(comment: &Comment) -> Vec<String> {
     let byline = byline(comment.author.as_deref(), comment.date);
     let text = comment.text.as_deref().filter(|_| comment.kind != CommentKind::TextBox).map(tooltip_text);
     [byline, text, replies].into_iter().flatten().collect()
+}
+
+/// An attachment's line in the card, naming the file it carries: "Attached file: budget.xlsx
+/// (12 KB)", or without the size when the document doesn't give it.
+pub(crate) fn attachment_line(attachment: &Attachment) -> String {
+    format!("Attached file: {attachment}")
 }
 
 /// The start of a comment's text `text` for its tooltip: at most [`TOOLTIP_LINES`] lines and

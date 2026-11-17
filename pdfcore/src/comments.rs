@@ -11,7 +11,7 @@
 
 use std::fmt;
 
-use hayro::hayro_syntax::object::{Array, Dict, MaybeRef, Name, ObjRef, String as PdfString};
+use hayro::hayro_syntax::object::{Array, Dict, MaybeRef, Name, ObjRef, Stream, String as PdfString};
 use hayro::hayro_syntax::page::Page;
 use hayro::kurbo::{Affine, Point, Rect};
 
@@ -47,6 +47,8 @@ pub enum CommentKind {
     PolyLine,
     /// A freehand drawing (`/Ink`), in one or more strokes of the pen.
     Ink,
+    /// A file attachment (`/FileAttachment`): an icon that carries a file (see [`Attachment`]).
+    Attachment,
 }
 
 impl CommentKind {
@@ -65,13 +67,14 @@ impl CommentKind {
             b"Polygon" => CommentKind::Polygon,
             b"PolyLine" => CommentKind::PolyLine,
             b"Ink" => CommentKind::Ink,
+            b"FileAttachment" => CommentKind::Attachment,
             _ => return None,
         })
     }
 }
 
 /// A comment that reacts to the reader: it isn't hidden, and has text (unless it's a text box),
-/// replies or review states.
+/// replies or review states, or (an attachment) a file name.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Comment {
     /// What kind of comment it is.
@@ -83,6 +86,8 @@ pub struct Comment {
     /// What it says (`/Contents`), its lines a `\n` apart, without spaces around it; None if it
     /// says nothing.
     pub text: Option<String>,
+    /// The file it carries, if it's an attachment that names one.
+    pub attachment: Option<Attachment>,
     /// Each reviewer's latest verdict on it, in date order (see [`ReviewState`]).
     pub review_states: Vec<ReviewState>,
     /// The replies to it and to its replies, in date order (undated ones last, in the page's
@@ -101,6 +106,34 @@ impl Comment {
     /// strokes (see [`Area::contains`])?
     pub fn contains(&self, p: Point, tolerance: f64) -> bool {
         self.area.contains(p, tolerance)
+    }
+}
+
+/// The file an attachment comment carries, as its file specification names it. Never its
+/// content: the viewer neither reads, opens nor saves an attached file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Attachment {
+    /// The file's name: the file specification's `/UF`, else its `/F` (or the file specification
+    /// itself, when it's just a name).
+    pub name: String,
+    /// Its size in bytes, if the document says (the embedded file's `/Params /Size`).
+    pub size: Option<u64>,
+}
+
+impl fmt::Display for Attachment {
+    /// Its name and size, rounded, in B, KB or MB (1024 to the next): "budget.xlsx (12 KB)";
+    /// without a size just the name.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        const KB: u64 = 1024;
+        const MB: u64 = KB * KB;
+        let Some(size) = self.size else { return write!(f, "{}", self.name) };
+        // Kilobytes up to what rounds to 1023 KB: 1024 KB is 1 MB.
+        let (unit, name) = match size {
+            0..KB => (1, "B"),
+            size if size < MB - KB / 2 => (KB, "KB"),
+            _ => (MB, "MB"),
+        };
+        write!(f, "{} ({} {name})", self.name, (size as f64 / unit as f64).round())
     }
 }
 
@@ -253,8 +286,9 @@ pub(crate) fn read(page: &Page<'_>) -> Vec<Comment> {
             }
             let (review_states, replies) = review_states_and_replies(&annots, &group);
             let text = contents(&a.dict);
-            let reacts = (text.is_some() && kind != CommentKind::TextBox) || !replies.is_empty() || !review_states.is_empty();
-            reacts.then(|| Comment { kind, author: text_entry(&a.dict, b"T"), date: a.date, text, review_states, replies, area, order: a.order })
+            let attachment = if kind == CommentKind::Attachment { attachment(&a.dict) } else { None };
+            let reacts = (text.is_some() && kind != CommentKind::TextBox) || attachment.is_some() || !replies.is_empty() || !review_states.is_empty();
+            reacts.then(|| Comment { kind, author: text_entry(&a.dict, b"T"), date: a.date, text, attachment, review_states, replies, area, order: a.order })
         })
         .collect()
 }
@@ -272,7 +306,7 @@ fn area(annot: &Dict<'_>, kind: CommentKind, to_page: Affine) -> Option<Area> {
     let on_page = |points: Vec<Point>| -> Vec<Point> { points.into_iter().map(|p| to_page * p).collect() };
     let vertices = || points(&annot.get::<Array<'_>>(b"Vertices")?);
     Some(match kind {
-        CommentKind::Note | CommentKind::TextBox => Area::quads(rect_area(annot, to_page)?),
+        CommentKind::Note | CommentKind::TextBox | CommentKind::Attachment => Area::quads(rect_area(annot, to_page)?),
         CommentKind::Highlight | CommentKind::Underline | CommentKind::Squiggly | CommentKind::StrikeOut => Area::quads(quad_area(annot, to_page)?),
         CommentKind::Line => {
             let ends = points(&annot.get::<Array<'_>>(b"L")?)?;
@@ -420,6 +454,18 @@ fn review_states_and_replies(annots: &[Annotation<'_>], group: &[usize]) -> (Vec
     }
     let states = verdicts.into_iter().filter_map(|(author, verdict)| Some(ReviewState { verdict: verdict?, author })).collect();
     (states, replies)
+}
+
+/// The file attachment `annot` carries (see [`Attachment`]), if its file specification (`/FS`)
+/// names one. Of the embedded file only its stream's dictionary is read, never its data.
+fn attachment(annot: &Dict<'_>) -> Option<Attachment> {
+    let Some(fs) = annot.get::<Dict<'_>>(b"FS") else {
+        return Some(Attachment { name: text_entry(annot, b"FS")?, size: None });
+    };
+    let name = text_entry(&fs, b"UF").or_else(|| text_entry(&fs, b"F"))?;
+    let file = fs.get::<Dict<'_>>(b"EF").and_then(|ef| ef.get::<Stream<'_>>(b"F").or_else(|| ef.get::<Stream<'_>>(b"UF")));
+    let size = file.and_then(|f| f.dict().get::<Dict<'_>>(b"Params")?.get::<i64>(b"Size")).and_then(|s| u64::try_from(s).ok());
+    Some(Attachment { name, size })
 }
 
 /// The name or text string under `key` in `annot` (writers use either for a review state).
@@ -908,6 +954,79 @@ mod tests {
         assert_eq!(got[1].text.as_deref(), Some("Headless"));
     }
 
+    /// Page 1's comments where that is one file attachment with `entries`, its file
+    /// specification able to point at an embedded file whose stream has `file` (dictionary
+    /// entries) as `8 0 R`.
+    fn attachments(entries: &str, file: &str) -> Vec<Comment> {
+        let note = "<< /Type /Annot /Subtype /Text /Rect [0 0 20 20] /Contents (Not on the page) >>";
+        let file = format!("<< /Type /EmbeddedFile {file} /Length 9 >>\nstream\nNot read.\nendstream");
+        pdf_with("", &[note, &file], &[format!("/Subtype /FileAttachment /Rect [72 700 88 720] {entries}")], 0).comments(0)
+    }
+
+    /// The name of the file (see [`Attachment::name`]) that an attachment whose file
+    /// specification is `fs` carries.
+    fn attached_name(fs: &str) -> Option<String> {
+        attachments(&format!("/FS {fs}"), "").into_iter().next()?.attachment.map(|a| a.name)
+    }
+
+    #[test]
+    fn an_attachment_is_named_by_its_file_specification() {
+        let got = attachments("/T (Anna) /Contents (The budget.) /FS << /Type /Filespec /F (budget.xlsx) >>", "");
+        assert_eq!(got.len(), 1);
+        assert_eq!((got[0].kind, got[0].text.as_deref()), (CommentKind::Attachment, Some("The budget.")));
+        assert_eq!(got[0].area.part_bounds(), [crate::Rect::new(72.0, 72.0, 88.0, 92.0)], "its rect");
+        // The name in Unicode (`/UF`) comes first; both are text strings.
+        let both = format!("<< /Type /Filespec /F (Zoe.txt) /UF {} >>", utf16("Zoë.txt"));
+        assert_eq!(attached_name(&both).as_deref(), Some("Zoë.txt"));
+        assert_eq!(attached_name(&format!("<< /F {} >>", utf16("Zoë.txt"))).as_deref(), Some("Zoë.txt"));
+        // A file specification can be just the name.
+        assert_eq!(attached_name("(plain.pdf)").as_deref(), Some("plain.pdf"));
+    }
+
+    /// How the file an attachment carries shows, its embedded file's stream having `file`.
+    fn attached(file: &str) -> String {
+        let got = attachments("/FS << /F (budget.xlsx) /EF << /F 8 0 R >> >>", file);
+        got[0].attachment.as_ref().expect("an attachment").to_string()
+    }
+
+    #[test]
+    fn an_attachment_shows_its_name_and_size_in_bytes_kilobytes_or_megabytes() {
+        assert_eq!(attached("/Params << /Size 12345 >>"), "budget.xlsx (12 KB)");
+        assert_eq!(attached("/Params << /Size 0 >>"), "budget.xlsx (0 B)");
+        assert_eq!(attached("/Params << /Size 1023 >>"), "budget.xlsx (1023 B)");
+        assert_eq!(attached("/Params << /Size 1024 >>"), "budget.xlsx (1 KB)");
+        assert_eq!(attached("/Params << /Size 1535 >>"), "budget.xlsx (1 KB)");
+        assert_eq!(attached("/Params << /Size 1536 >>"), "budget.xlsx (2 KB)");
+        assert_eq!(attached("/Params << /Size 5000000 >>"), "budget.xlsx (5 MB)");
+        // What would round to 1024 KB is 1 MB.
+        assert_eq!(attached("/Params << /Size 1048063 >>"), "budget.xlsx (1023 KB)");
+        assert_eq!(attached("/Params << /Size 1048064 >>"), "budget.xlsx (1 MB)");
+        assert_eq!(attached("/Params << /Size 1048575 >>"), "budget.xlsx (1 MB)");
+        assert_eq!(attached("/Params << /Size 3221225472 >>"), "budget.xlsx (3072 MB)");
+        // Without a size, or one that isn't one, just the name. The stream's own length isn't
+        // the file's size: it may be compressed.
+        assert_eq!(attached(""), "budget.xlsx");
+        assert_eq!(attached("/Params << >>"), "budget.xlsx");
+        assert_eq!(attached("/Params << /Size -1 >>"), "budget.xlsx");
+        assert_eq!(attached("/Params << /Size (12) >>"), "budget.xlsx");
+        // Not embedded: there's a name but no file to have a size.
+        let got = attachments("/FS << /F (budget.xlsx) >>", "/Params << /Size 12345 >>");
+        assert_eq!(got[0].attachment.as_ref().unwrap().to_string(), "budget.xlsx");
+    }
+
+    #[test]
+    fn an_attachment_reacts_with_text_or_a_file_name() {
+        let named = attachments("/FS << /F (budget.xlsx) >>", "");
+        assert_eq!(named.len(), 1, "a file name is enough");
+        assert_eq!(named[0].text, None);
+        let unnamed = attachments("/Contents (A file without a name.) /FS << /F () /UF ( ) >>", "");
+        assert_eq!((unnamed.len(), unnamed[0].attachment.as_ref()), (1, None), "its text is enough");
+        assert_eq!(attachments("/FS << /F () >>", ""), [], "neither");
+        assert_eq!(attachments("", ""), [], "no file specification at all");
+        // Other comments have no attachment line.
+        assert_eq!(note("/FS << /F (budget.xlsx) >>").attachment, None);
+    }
+
     #[test]
     fn the_fixtures_comments_that_react_are_its_shown_ones_with_something_to_say() {
         let doc = open("viewer-test-comments.pdf");
@@ -918,7 +1037,7 @@ mod tests {
         let s = |x: &str| Some(x.to_string());
         // Not the replies, the review states, the plain highlight, the hidden note, the text box
         // without replies or the grouped note; the two highlights after the notes overlap links,
-        // and the last one takes in its group's note. Then the drawings.
+        // and the last one takes in its group's note. Then the drawings, and the attachments.
         assert_eq!(
             summary(0),
             [
@@ -935,8 +1054,14 @@ mod tests {
                 (Circle, s("Ben"), s("2026-11-16 16:30"), 1),
                 (Ink, s("Anna"), s("2026-11-16 16:35"), 1),
                 (Square, s("Ben"), s("2026-11-16 16:40"), 1),
+                (Attachment, s("Anna"), s("2026-11-16 16:45"), 1),
+                (Attachment, s("Ben"), s("2026-11-16 16:50"), 1),
             ]
         );
+        // The attachments: one with a size and a text, one with just its name.
+        let attached = |k: usize| doc.comments(0)[k].attachment.as_ref().map(|a| a.to_string());
+        assert_eq!((attached(13), doc.comments(0)[13].text.as_deref()), (s("budget.xlsx (12 KB)"), Some("Next year's budget, for the meeting.")));
+        assert_eq!((attached(14), doc.comments(0)[14].text.as_deref()), (s("notes.txt"), None));
         // The circle's paragraph is inside it, not on it; the square's middle is on it, filled.
         let words = doc.text(0);
         let inside: String = words.glyphs.iter().filter(|g| g.bbox().center().y > 440.0 && g.bbox().center().y < 470.0).map(|g| g.text.as_str()).collect();
