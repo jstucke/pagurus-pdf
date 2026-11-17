@@ -379,6 +379,10 @@ fn comment_pages() -> Vec<(Vec<Line>, [f32; 2], Placement)> {
                 (BODY, 11.0, 72.0, 480.0, "A comment, with a link to page 3 drawn over its middle."),
                 (BODY, 11.0, 72.0, 455.0, "Below: a text box without replies, and one with a reply."),
                 (BODY, 11.0, 72.0, 395.0, "A highlight grouped with the note to its right."),
+                // Inside the red circle (see `CIRCLE`), page: selectable, no comment.
+                (BODY, 11.0, 72.0, 340.0, "A red circle goes around these two lines,"),
+                (BODY, 11.0, 72.0, 326.0, "with a comment on the circle only."),
+                (BODY, 11.0, 72.0, 262.0, "Above: an ink stroke with a comment. Below: a filled square with one."),
             ],
             [612.0, 792.0],
             Placement::Upright,
@@ -422,8 +426,9 @@ struct FixtureAnnotation {
 /// middle, and a highlight with text with a link drawn over its middle. On page 2, turned
 /// sideways: a highlight with text. Back on page 1: Anna's answer to Ben's reply, and three
 /// review states of her note (see [`REJECTED_BY_ZOE`]); a text box without replies and one with
-/// a reply; and a highlight heading a group with a note.
-const ANNOTATIONS: [FixtureAnnotation; 23] = [
+/// a reply; a highlight heading a group with a note; and three drawings with text that react
+/// only near their stroke: a red circle around a paragraph, an ink stroke and a filled square.
+const ANNOTATIONS: [FixtureAnnotation; 26] = [
     FixtureAnnotation {
         page: 0,
         subtype: "Text",
@@ -573,7 +578,36 @@ const ANNOTATIONS: [FixtureAnnotation; 23] = [
         entries: "/IRT {a21} /RT /Group /T (Anna) /M (D:20261116162000+01'00') /Contents (The note's own text.) /Name /Comment /F 28",
         appearance: "0.5 0.3 0.9 rg 0 0 20 20 re f",
     },
+    FixtureAnnotation {
+        page: 0,
+        subtype: "Circle",
+        rect: [12.0, 314.0, 372.0, 358.0],
+        quads: &[],
+        entries: "/T (Ben) /M (D:20261116163000+01'00') /Contents (Is this paragraph needed?) /C [1 0 0] /BS << /W 1.5 >> /F 4",
+        appearance: CIRCLE,
+    },
+    FixtureAnnotation {
+        page: 0,
+        subtype: "Ink",
+        rect: [70.0, 278.0, 224.0, 302.0],
+        quads: &[],
+        entries: "/T (Anna) /M (D:20261116163500+01'00') /Contents (Drawn with a pen.) /InkList [[72 290 102 300 132 280 162 300 192 280 222 290]] /C [0 0 0.8] /BS << /W 2 >> /F 4",
+        appearance: "0 0 0.8 RG 2 w 1 J 1 j 2 12 m 32 22 l 62 2 l 92 22 l 122 2 l 152 12 l S",
+    },
+    FixtureAnnotation {
+        page: 0,
+        subtype: "Square",
+        rect: [72.0, 200.0, 132.0, 250.0],
+        quads: &[],
+        entries: "/T (Ben) /M (D:20261116164000+01'00') /Contents (A filled square.) /IC [0.7 0.85 1] /C [0 0 0.6] /BS << /W 1 >> /F 4",
+        appearance: "0.7 0.85 1 rg 0 0 0.6 RG 1 w 0.5 0.5 59 49 re B",
+    },
 ];
+
+/// The red circle's appearance: an ellipse 1.5 points wide inside its 360 x 44 rect, in four
+/// Bézier curves.
+const CIRCLE: &str = "1 0 0 RG 1.5 w 359.25 22 m 359.25 33.74 279 43.25 180 43.25 c 81 43.25 0.75 33.74 0.75 22 c \
+0.75 10.26 81 0.75 180 0.75 c 279 0.75 359.25 10.26 359.25 22 c S";
 
 /// The review states of Anna's note, as Acrobat writes them (hidden replies, each saying what
 /// it set): Zoë rejects it, Ben accepts it, then Zoë takes hers back (`None`).

@@ -13,9 +13,10 @@ use std::fmt;
 
 use hayro::hayro_syntax::object::{Array, Dict, MaybeRef, Name, ObjRef, String as PdfString};
 use hayro::hayro_syntax::page::Page;
-use hayro::kurbo::{Affine, Point};
+use hayro::kurbo::{Affine, Point, Rect};
 
-use crate::links::{Quad, annotations, page_transform, quad_area, rect_area};
+use crate::area::{Area, Stroke};
+use crate::links::{annot_rect, annotations, page_transform, quad_area, rect_area};
 use crate::text_string::text_string;
 
 /// What kind of comment it is: its annotation's subtype.
@@ -34,6 +35,18 @@ pub enum CommentKind {
     Squiggly,
     /// A text mark that strikes words out.
     StrikeOut,
+    /// A straight line (`/Line`).
+    Line,
+    /// A rectangle (`/Square`).
+    Square,
+    /// An ellipse (`/Circle`).
+    Circle,
+    /// A closed shape of straight sides (`/Polygon`).
+    Polygon,
+    /// Straight lines joined end to end (`/PolyLine`).
+    PolyLine,
+    /// A freehand drawing (`/Ink`), in one or more strokes of the pen.
+    Ink,
 }
 
 impl CommentKind {
@@ -46,6 +59,12 @@ impl CommentKind {
             b"Underline" => CommentKind::Underline,
             b"Squiggly" => CommentKind::Squiggly,
             b"StrikeOut" => CommentKind::StrikeOut,
+            b"Line" => CommentKind::Line,
+            b"Square" => CommentKind::Square,
+            b"Circle" => CommentKind::Circle,
+            b"Polygon" => CommentKind::Polygon,
+            b"PolyLine" => CommentKind::PolyLine,
+            b"Ink" => CommentKind::Ink,
             _ => return None,
         })
     }
@@ -70,16 +89,18 @@ pub struct Comment {
     /// annotation order).
     pub replies: Vec<Reply>,
     /// The area that takes the pointer, in page points: a text mark's quads (one per line its
-    /// words take), else its `/Rect`; then those of the comments grouped with it.
-    pub area: Vec<Quad>,
+    /// words take), a drawing's strokes, else its `/Rect`; then those of the comments grouped
+    /// with it.
+    pub area: Area,
     /// Its place in the page's annotation order (see [`crate::Link::order`]).
     pub order: usize,
 }
 
 impl Comment {
-    /// Is page point `p` on the comment?
-    pub fn contains(&self, p: Point) -> bool {
-        self.area.iter().any(|q| q.contains(p))
+    /// Is page point `p` on the comment: on its area, or within `tolerance` page points of its
+    /// strokes (see [`Area::contains`])?
+    pub fn contains(&self, p: Point, tolerance: f64) -> bool {
+        self.area.contains(p, tolerance)
     }
 }
 
@@ -243,12 +264,90 @@ fn kind_of(annot: &Dict<'_>) -> Option<CommentKind> {
     CommentKind::of(annot.get::<Name<'_>>(b"Subtype")?.as_ref())
 }
 
-/// The area of `annot`, a comment of `kind` (see [`Comment::area`]); None without a `/Rect`.
-fn area(annot: &Dict<'_>, kind: CommentKind, to_page: Affine) -> Option<Vec<Quad>> {
-    match kind {
-        CommentKind::Note | CommentKind::TextBox => rect_area(annot, to_page),
-        CommentKind::Highlight | CommentKind::Underline | CommentKind::Squiggly | CommentKind::StrikeOut => quad_area(annot, to_page),
+/// The area of `annot`, a comment of `kind` (see [`Comment::area`]); None without a `/Rect`, or
+/// for a drawing without what it draws.
+fn area(annot: &Dict<'_>, kind: CommentKind, to_page: Affine) -> Option<Area> {
+    let width = border_width(annot);
+    let filled = || annot.get::<Array<'_>>(b"IC").is_some_and(|c| c.iter::<f64>().next().is_some());
+    let on_page = |points: Vec<Point>| -> Vec<Point> { points.into_iter().map(|p| to_page * p).collect() };
+    let vertices = || points(&annot.get::<Array<'_>>(b"Vertices")?);
+    Some(match kind {
+        CommentKind::Note | CommentKind::TextBox => Area::quads(rect_area(annot, to_page)?),
+        CommentKind::Highlight | CommentKind::Underline | CommentKind::Squiggly | CommentKind::StrikeOut => Area::quads(quad_area(annot, to_page)?),
+        CommentKind::Line => {
+            let ends = points(&annot.get::<Array<'_>>(b"L")?)?;
+            if ends.len() != 2 {
+                return None;
+            }
+            Area::strokes(vec![Stroke::open(on_page(ends), width)])
+        }
+        CommentKind::Polygon => Area::strokes(vec![Stroke::closed(on_page(vertices()?), filled(), width)]),
+        CommentKind::PolyLine => Area::strokes(vec![Stroke::open(on_page(vertices()?), width)]),
+        CommentKind::Ink => {
+            let paths = annot.get::<Array<'_>>(b"InkList")?;
+            let strokes: Vec<Stroke> = paths.iter::<Array<'_>>().filter_map(|path| Some(Stroke::open(on_page(points(&path)?), width))).collect();
+            if strokes.is_empty() {
+                return None;
+            }
+            Area::strokes(strokes)
+        }
+        CommentKind::Square | CommentKind::Circle => {
+            let r = outline_rect(annot, width)?;
+            let points = match kind {
+                CommentKind::Circle => ellipse(r),
+                _ => vec![Point::new(r.x0, r.y0), Point::new(r.x1, r.y0), Point::new(r.x1, r.y1), Point::new(r.x0, r.y1)],
+            };
+            Area::strokes(vec![Stroke::closed(on_page(points), filled(), width)])
+        }
+    })
+}
+
+/// How wide `annot`'s strokes are: its border style's `/W`; without a border style, the width
+/// in its `/Border` array; else 1.
+fn border_width(annot: &Dict<'_>) -> f64 {
+    match annot.get::<Dict<'_>>(b"BS") {
+        Some(style) => style.get::<f64>(b"W"),
+        None => annot.get::<Array<'_>>(b"Border").and_then(|b| b.iter::<f64>().nth(2)),
     }
+    .unwrap_or(1.0)
+}
+
+/// The points in `arr`, a flat list of x and y; None unless it's all numbers, in pairs, at least one.
+fn points(arr: &Array<'_>) -> Option<Vec<Point>> {
+    let nums: Vec<f64> = arr.iter::<f64>().collect();
+    if nums.is_empty() || nums.len() != arr.raw_iter().count() || !nums.len().is_multiple_of(2) {
+        return None;
+    }
+    Some(nums.as_chunks::<2>().0.iter().map(|[x, y]| Point::new(*x, *y)).collect())
+}
+
+/// How many points of an ellipse its outline goes through.
+const ELLIPSE_POINTS: usize = 64;
+
+/// Where a square's or circle's outline `width` wide runs, in the PDF's user space: the middle of
+/// its stroke, inside its `/Rect` by what `/RD` says lies between them (if it says so sensibly),
+/// and by half the width. None without a `/Rect`.
+fn outline_rect(annot: &Dict<'_>, width: f64) -> Option<Rect> {
+    let rect = annot_rect(annot)?;
+    let rd: Vec<f64> = annot.get::<Array<'_>>(b"RD").map_or_else(Vec::new, |a| a.iter::<f64>().collect());
+    let [left, bottom, right, top] = match rd.as_slice() {
+        &[l, b, r, t] if [l, b, r, t].iter().all(|d| *d >= 0.0) && l + r < rect.width() && b + t < rect.height() => [l, b, r, t],
+        _ => [0.0; 4],
+    };
+    let inner = Rect::new(rect.x0 + left, rect.y0 + bottom, rect.x1 - right, rect.y1 - top);
+    let half = (width / 2.0).min(inner.width() / 2.0).min(inner.height() / 2.0).max(0.0);
+    Some(inner.inset(-half))
+}
+
+/// The points of the ellipse inside `r`, from its top clockwise (in the PDF's user space, y up).
+fn ellipse(r: Rect) -> Vec<Point> {
+    let (c, rx, ry) = (r.center(), r.width() / 2.0, r.height() / 2.0);
+    (0..ELLIPSE_POINTS)
+        .map(|k| {
+            let a = std::f64::consts::TAU * k as f64 / ELLIPSE_POINTS as f64;
+            Point::new(c.x + rx * a.sin(), c.y + ry * a.cos())
+        })
+        .collect()
 }
 
 /// When `annot` was last changed (`/M`), else made (`/CreationDate`), if it says.
@@ -514,7 +613,7 @@ mod tests {
 
     /// The bounds of each quad of `comment`'s area.
     fn bounds(comment: &Comment) -> Vec<crate::Rect> {
-        comment.area.iter().map(Quad::bounds).collect()
+        comment.area.part_bounds()
     }
 
     /// A highlight over the end of one line (x 200..300, y 702..715) and the start of the next
@@ -526,9 +625,9 @@ mod tests {
         let got = comments_of(&[TWO_LINES, "/Subtype /Text /Contents (A note) /Rect [400 674 420 694] /QuadPoints [400 690 410 690 400 680 410 680]"], 0);
         // Page points are y down from 792.
         assert_eq!(bounds(&got[0]), [crate::Rect::new(200.0, 77.0, 300.0, 90.0), crate::Rect::new(72.0, 99.0, 150.0, 112.0)]);
-        assert!(got[0].contains(Point::new(250.0, 83.0)) && got[0].contains(Point::new(100.0, 105.0)), "on its words");
-        assert!(!got[0].contains(Point::new(250.0, 95.0)), "the gap between the lines");
-        assert!(!got[0].contains(Point::new(100.0, 83.0)), "the first line before it");
+        assert!(got[0].contains(Point::new(250.0, 83.0), 0.0) && got[0].contains(Point::new(100.0, 105.0), 0.0), "on its words");
+        assert!(!got[0].contains(Point::new(250.0, 95.0), 0.0), "the gap between the lines");
+        assert!(!got[0].contains(Point::new(100.0, 83.0), 0.0), "the first line before it");
         assert_eq!(bounds(&got[1]), [crate::Rect::new(400.0, 98.0, 420.0, 118.0)], "a note's quads count for nothing");
     }
 
@@ -545,8 +644,144 @@ mod tests {
         // Turned clockwise: shown, the page's own x runs down and its own y right.
         let got = comments_of(&[TWO_LINES, "/Subtype /Text /Contents (A note) /Rect [400 674 420 694]"], 90);
         assert_eq!(bounds(&got[0]), [crate::Rect::new(702.0, 200.0, 715.0, 300.0), crate::Rect::new(680.0, 72.0, 693.0, 150.0)]);
-        assert!(!got[0].contains(Point::new(698.0, 250.0)), "between the lines");
+        assert!(!got[0].contains(Point::new(698.0, 250.0), 0.0), "between the lines");
         assert_eq!(bounds(&got[1]), [crate::Rect::new(674.0, 400.0, 694.0, 420.0)]);
+    }
+
+    /// The one comment `entries` (with text) make.
+    fn comment_with_text(entries: &str) -> Comment {
+        let mut got = comments_of(&[format!("{entries} /Contents (Drawn)")], 0);
+        assert_eq!(got.len(), 1, "{entries}");
+        got.remove(0)
+    }
+
+    #[test]
+    fn a_line_reacts_only_near_its_stroke() {
+        // From (100, 92) to (200, 92) in page points, 1 point wide (the default).
+        let line = comment_with_text("/Subtype /Line /L [100 700 200 700]");
+        assert_eq!(line.kind, CommentKind::Line);
+        assert!(line.contains(Point::new(150.0, 92.4), 0.0), "on the stroke");
+        assert!(!line.contains(Point::new(150.0, 96.0), 0.0), "beside it");
+        assert!(line.contains(Point::new(150.0, 96.0), 4.0), "beside it, within the tolerance");
+        assert!(line.contains(Point::new(203.0, 92.0), 4.0) && !line.contains(Point::new(205.0, 92.0), 4.0), "past its end");
+        // A wider stroke reaches further.
+        let wide = comment_with_text("/Subtype /Line /L [100 700 200 700] /BS << /W 6 >>");
+        assert!(wide.contains(Point::new(150.0, 94.9), 0.0) && !wide.contains(Point::new(150.0, 95.1), 0.0));
+        // The old `/Border` counts only without a border style, which is 1 wide unless it says.
+        let border = comment_with_text("/Subtype /Line /L [100 700 200 700] /Border [0 0 6]");
+        assert!(border.contains(Point::new(150.0, 94.9), 0.0));
+        let style_first = comment_with_text("/Subtype /Line /L [100 700 200 700] /Border [0 0 6] /BS << /S /D >>");
+        assert!(!style_first.contains(Point::new(150.0, 94.9), 0.0));
+    }
+
+    #[test]
+    fn a_square_or_circle_reacts_on_its_outline_and_inside_only_when_filled() {
+        // In page points the rect is 100..200 x 92..192; strokes 2 points wide, their middle a
+        // point inside it.
+        for subtype in ["Square", "Circle"] {
+            let entries = format!("/Subtype /{subtype} /Rect [100 600 200 700] /BS << /W 2 >>");
+            let outline = comment_with_text(&entries);
+            assert!(outline.contains(Point::new(150.0, 93.0), 0.0), "{subtype}: the top of its outline");
+            assert!(outline.contains(Point::new(101.0, 142.0), 0.0), "{subtype}: the left of its outline");
+            assert!(!outline.contains(Point::new(150.0, 142.0), 4.0), "{subtype}: inside");
+            let filled = comment_with_text(&format!("{entries} /IC [1 0.9 0.6]"));
+            assert!(filled.contains(Point::new(150.0, 142.0), 0.0), "{subtype}: filled, inside");
+            assert!(!filled.contains(Point::new(150.0, 80.0), 4.0), "{subtype}: filled, outside");
+            // An empty colour array is no colour.
+            let empty = comment_with_text(&format!("{entries} /IC []"));
+            assert!(!empty.contains(Point::new(150.0, 142.0), 0.0), "{subtype}: /IC []");
+        }
+        // The circle's outline is an ellipse: its rect's corner is off it, the middle of its
+        // right side on it.
+        let circle = comment_with_text("/Subtype /Circle /Rect [100 600 300 700] /IC [1 0 0]");
+        assert!(!circle.contains(Point::new(102.0, 94.0), 4.0), "the rect's corner");
+        assert!(circle.contains(Point::new(299.5, 142.0), 0.0), "the ellipse's right end");
+        assert!(circle.contains(Point::new(200.0, 92.5), 0.0), "the ellipse's top");
+        // Where the document says the drawing sits inside the rect (`/RD`), the outline is there.
+        let inset = comment_with_text("/Subtype /Square /Rect [100 600 200 700] /RD [10 10 10 10] /BS << /W 0 >>");
+        assert!(inset.contains(Point::new(150.0, 102.0), 0.0) && !inset.contains(Point::new(150.0, 92.0), 4.0), "inset by 10");
+    }
+
+    #[test]
+    fn a_polygon_is_closed_a_polyline_open_and_ink_its_strokes() {
+        // A triangle from (100, 92) to (200, 92) to (150, 192), in page points.
+        let vertices = "/Vertices [100 700 200 700 150 600]";
+        let polygon = comment_with_text(&format!("/Subtype /Polygon {vertices}"));
+        let polyline = comment_with_text(&format!("/Subtype /PolyLine {vertices}"));
+        assert_eq!((polygon.kind, polyline.kind), (CommentKind::Polygon, CommentKind::PolyLine));
+        let closing_side = Point::new(125.0, 142.0);
+        assert!(polygon.contains(closing_side, 0.0) && !polyline.contains(closing_side, 4.0), "from the last vertex back to the first");
+        assert!(polyline.contains(Point::new(175.0, 142.0), 0.0), "a side both have");
+        assert!(!polygon.contains(Point::new(150.0, 120.0), 4.0), "inside, not filled");
+        let filled = comment_with_text(&format!("/Subtype /Polygon {vertices} /IC [0 0 1]"));
+        assert!(filled.contains(Point::new(150.0, 120.0), 0.0), "inside, filled");
+
+        // Two strokes of the pen, apart: on each, not between them.
+        let ink = comment_with_text("/Subtype /Ink /InkList [[100 700 200 700] [100 600 150 650 200 600]]");
+        assert_eq!(ink.kind, CommentKind::Ink);
+        assert!(ink.contains(Point::new(150.0, 92.0), 0.0) && ink.contains(Point::new(150.0, 142.0), 0.0) && ink.contains(Point::new(200.0, 192.0), 0.0));
+        assert!(!ink.contains(Point::new(150.0, 120.0), 4.0), "between them");
+        // A dot is a stroke too; a path that isn't pairs of numbers counts for nothing.
+        let dot = comment_with_text("/Subtype /Ink /InkList [[100 700] [1 2 3] [1 /x]]");
+        assert!(dot.contains(Point::new(103.0, 92.0), 3.0) && !dot.contains(Point::new(105.0, 92.0), 3.0));
+    }
+
+    #[test]
+    fn on_a_page_turned_sideways_a_stroke_reacts_where_it_shows() {
+        // Turned clockwise: the page's own x runs down, its own y right.
+        let got = comments_of(&["/Subtype /Line /L [100 700 200 700] /Contents (Sideways)"], 90);
+        assert!(got[0].contains(Point::new(700.0, 150.0), 0.0) && !got[0].contains(Point::new(700.0, 205.0), 4.0));
+    }
+
+    #[test]
+    fn boxes_along_a_stroke_cover_stretches_of_it_grown_by_the_tolerance() {
+        // 100 points long: five stretches of 20, each a point wide (the stroke's half width and
+        // the tolerance on either side).
+        let line = comment_with_text("/Subtype /Line /L [100 700 200 700]");
+        let want: Vec<crate::Rect> = (0..5).map(|k| crate::Rect::new(99.0 + 20.0 * k as f64, 91.0, 101.0 + 20.0 * k as f64 + 20.0, 93.0)).collect();
+        assert_eq!(line.area.boxes(0.5, 24.0), want);
+        // Round a corner: the stretch that turns it takes in both sides.
+        let corner = comment_with_text("/Subtype /PolyLine /Vertices [100 700 110 700 110 690] /BS << /W 0 >>");
+        assert_eq!(corner.area.boxes(1.0, 24.0), [crate::Rect::new(99.0, 91.0, 111.0, 103.0)]);
+        // A filled shape in bands across it, each as wide as the shape in it; a quad its bounds,
+        // whatever the tolerance.
+        let filled = comment_with_text("/Subtype /Square /Rect [100 600 200 700] /IC [1 0 0] /BS << /W 0 >>");
+        let bands: Vec<crate::Rect> = (0..5).map(|k| crate::Rect::new(98.0, 90.0 + 20.0 * k as f64, 202.0, 114.0 + 20.0 * k as f64)).collect();
+        assert_eq!(filled.area.boxes(2.0, 24.0), bands);
+        let ellipse = comment_with_text("/Subtype /Circle /Rect [100 600 300 700] /IC [1 0 0] /BS << /W 0 >>");
+        let boxes = ellipse.area.boxes(0.0, 24.0);
+        for corner in [Point::new(105.0, 97.0), Point::new(295.0, 97.0), Point::new(105.0, 187.0), Point::new(295.0, 187.0)] {
+            assert!(!boxes.iter().any(|b| b.contains(corner)), "the rect's corner {corner:?} is off the ellipse");
+        }
+        for p in [Point::new(200.0, 142.0), Point::new(101.0, 142.0), Point::new(200.0, 93.0), Point::new(200.0, 191.0)] {
+            assert!(boxes.iter().any(|b| b.contains(p)), "{p:?} on the ellipse");
+        }
+        let note = comment_with_text("/Subtype /Text /Rect [100 600 120 620]");
+        assert_eq!(note.area.boxes(2.0, 24.0), [crate::Rect::new(100.0, 172.0, 120.0, 192.0)]);
+        // Every point of a circle's outline is in one of its boxes.
+        let circle = comment_with_text("/Subtype /Circle /Rect [100 600 300 700] /BS << /W 0 >>");
+        let boxes = circle.area.boxes(0.0, 24.0);
+        assert_eq!(boxes.len(), 21, "about 484 points round, in 24-point stretches at most");
+        for k in 0..360 {
+            let a = (k as f64).to_radians();
+            let p = Point::new(200.0 + 99.9 * a.cos(), 142.0 + 49.9 * a.sin());
+            assert!(boxes.iter().any(|b| b.inflate(0.1, 0.1).contains(p)), "{p:?}");
+        }
+    }
+
+    #[test]
+    fn drawings_without_what_they_draw_or_without_text_dont_react() {
+        let annots = [
+            "/Subtype /Line /Contents (No ends)",
+            "/Subtype /Line /L [100 700 200] /Contents (Three numbers)",
+            "/Subtype /Polygon /Contents (No vertices)",
+            "/Subtype /PolyLine /Vertices [] /Contents (None)",
+            "/Subtype /Ink /Contents (No strokes)",
+            "/Subtype /Ink /InkList [[1 2 3]] /Contents (Not a point)",
+            "/Subtype /Ink /InkList [[100 700 200 700]]",
+            "/Subtype /Circle /Rect [100 600 200 700]",
+        ];
+        assert_eq!(comments_of(&annots, 0), []);
     }
 
     #[test]
@@ -668,7 +903,7 @@ mod tests {
         assert_eq!(got.len(), 2);
         assert_eq!((got[0].kind, got[0].text.as_deref()), (CommentKind::Highlight, Some("The head")));
         assert_eq!(bounds(&got[0]), [crate::Rect::new(72.0, 77.0, 200.0, 92.0), crate::Rect::new(300.0, 72.0, 320.0, 92.0), crate::Rect::new(400.0, 72.0, 420.0, 92.0)]);
-        assert!(got[0].contains(Point::new(310.0, 80.0)), "on the member");
+        assert!(got[0].contains(Point::new(310.0, 80.0), 0.0), "on the member");
         assert_eq!(replies(&got[0]), ["Ben: A reply", "Kim: On the member"]);
         assert_eq!(got[1].text.as_deref(), Some("Headless"));
     }
@@ -677,13 +912,13 @@ mod tests {
     fn the_fixtures_comments_that_react_are_its_shown_ones_with_something_to_say() {
         let doc = open("viewer-test-comments.pdf");
         let summary = |page: usize| -> Vec<(CommentKind, Option<String>, Option<String>, usize)> {
-            doc.comments(page).into_iter().map(|c| (c.kind, c.author, c.date.map(|d| d.to_string()), c.area.len())).collect()
+            doc.comments(page).into_iter().map(|c| (c.kind, c.author, c.date.map(|d| d.to_string()), c.area.part_bounds().len())).collect()
         };
         use CommentKind::*;
         let s = |x: &str| Some(x.to_string());
         // Not the replies, the review states, the plain highlight, the hidden note, the text box
         // without replies or the grouped note; the two highlights after the notes overlap links,
-        // and the last one takes in its group's note.
+        // and the last one takes in its group's note. Then the drawings.
         assert_eq!(
             summary(0),
             [
@@ -697,8 +932,17 @@ mod tests {
                 (Highlight, s("Anna"), s("2026-11-16 15:25"), 1),
                 (TextBox, s("Ben"), s("2026-11-16 16:10"), 1),
                 (Highlight, s("Anna"), s("2026-11-16 16:20"), 2),
+                (Circle, s("Ben"), s("2026-11-16 16:30"), 1),
+                (Ink, s("Anna"), s("2026-11-16 16:35"), 1),
+                (Square, s("Ben"), s("2026-11-16 16:40"), 1),
             ]
         );
+        // The circle's paragraph is inside it, not on it; the square's middle is on it, filled.
+        let words = doc.text(0);
+        let inside: String = words.glyphs.iter().filter(|g| g.bbox().center().y > 440.0 && g.bbox().center().y < 470.0).map(|g| g.text.as_str()).collect();
+        assert_eq!(inside, "Aredcirclegoesaroundthesetwolines,withacommentonthecircleonly.");
+        assert!(words.glyphs.iter().all(|g| !doc.comments(0)[10].contains(g.bbox().center(), 4.0)), "no word of it is on the circle");
+        assert!(doc.comments(0)[12].contains(Point::new(102.0, 567.0), 0.0), "the square's middle");
         let note = &doc.comments(0)[0];
         assert_eq!(replies(note), ["Ben: Checked, it reads well.", "Anna: Thank you, then it stays."]);
         assert_eq!(states(note), ["Accepted by Ben"], "Zoë took hers back");
@@ -707,7 +951,7 @@ mod tests {
         assert_eq!(summary(1), [(Highlight, s("Anna"), s("2026-11-16 14:20"), 1)]);
         // Shown sideways, the highlight's word is where the page's text layer has it.
         let words = doc.text(1);
-        let on: String = words.glyphs.iter().filter(|g| doc.comments(1)[0].contains(g.bbox().center())).map(|g| g.text.as_str()).collect();
+        let on: String = words.glyphs.iter().filter(|g| doc.comments(1)[0].contains(g.bbox().center(), 0.0)).map(|g| g.text.as_str()).collect();
         assert_eq!(on, "highlight");
     }
 }

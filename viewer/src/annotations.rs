@@ -64,13 +64,15 @@ impl AnnotationGesture {
 
 impl State {
     /// The annotation under doc point (x, y), if any: of several, the one latest in the page's
-    /// annotation order, which the page draws on top.
+    /// annotation order, which the page draws on top. A drawing is under it near its stroke (see
+    /// [`State::stroke_tolerance`]), and inside only if it's filled.
     pub(crate) fn annotation_at(&self, x: f32, y: f32) -> Option<AnnotationId> {
         let (page, p) = self.hit(x, y)?;
         let slot = self.doc.as_ref()?.pages.get(page)?;
         let links = slot.links.iter().enumerate().filter(|(_, l)| l.contains(p));
         let links = links.map(|(index, l)| (l.order, AnnotationId::Link(LinkId { page, index })));
-        let comments = slot.comments.iter().enumerate().filter(|(_, c)| c.contains(p));
+        let tolerance = self.stroke_tolerance();
+        let comments = slot.comments.iter().enumerate().filter(|(_, c)| c.contains(p, tolerance));
         let comments = comments.map(|(index, c)| (c.order, AnnotationId::Comment(CommentId { page, index })));
         links.chain(comments).max_by_key(|(order, _)| *order).map(|(_, id)| id)
     }

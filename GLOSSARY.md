@@ -105,6 +105,11 @@ _Avoid_: Text markup
 A comment whose text is written onto the page itself, in a box.
 _Avoid_: Free text, typewriter text
 
+**Drawing**:
+A comment drawn with a pen: a line, rectangle, oval, polygon, polyline or freehand ink. It reacts
+only near its stroke, and inside it only when it's a filled shape.
+_Avoid_: Shape annotation, ink annotation, markup
+
 **Reply**:
 A comment that answers another comment; it shows in that comment's card, never on the page.
 _Avoid_: Response, answer

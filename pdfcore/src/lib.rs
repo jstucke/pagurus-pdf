@@ -21,6 +21,7 @@
 //! Geometry in the text layer uses `kurbo` types (re-exported as [`Point`] and [`Rect`], and in [`text`]);
 //! nothing else of hayro is part of this interface.
 
+mod area;
 pub mod comments;
 pub mod links;
 pub mod outline;
@@ -39,6 +40,7 @@ use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
 
 pub use hayro::kurbo::{Point, Rect};
+pub use area::Area;
 pub use comments::{Comment, CommentKind, Date, Reply, ReviewState, Verdict};
 pub use links::{Action, Destination, Link, Quad, WebAddress};
 pub use outline::OutlineEntry;

@@ -2,7 +2,7 @@
 //! name, tooltip, bylines and review states), and the comment card that a click on one opens. A click or
 //! drag on one goes through `annotations`, as a link's does.
 
-use pdfcore::{Comment, CommentKind, Date, Point, ReviewState, Verdict};
+use pdfcore::{Comment, CommentKind, Date, Point, Rect, ReviewState, Verdict};
 
 use crate::position::Position;
 use crate::state::State;
@@ -20,6 +20,10 @@ pub(crate) struct CommentId {
 const TOOLTIP_LINES: usize = 3;
 /// About how many characters of a comment's text its tooltip shows at most.
 const TOOLTIP_CHARS: usize = 300;
+/// How near a drawing's stroke the pointer is on it, in screen points.
+const STROKE_TOLERANCE: f32 = 4.0;
+/// How long a stretch of a stroke one element over the page covers at most, in page points.
+const STRETCH: f64 = 24.0;
 
 /// What `comment` is called, for assistive tech and the card: its kind and author ("Highlight
 /// by Anna"), or its kind alone.
@@ -31,6 +35,12 @@ pub(crate) fn name(comment: &Comment) -> String {
         CommentKind::Underline => "Underline",
         CommentKind::Squiggly => "Squiggly underline",
         CommentKind::StrikeOut => "Strike-out",
+        CommentKind::Line => "Line",
+        CommentKind::Square => "Rectangle",
+        CommentKind::Circle => "Oval",
+        CommentKind::Polygon => "Polygon",
+        CommentKind::PolyLine => "Polyline",
+        CommentKind::Ink => "Freehand drawing",
     };
     match &comment.author {
         Some(author) => format!("{kind} by {author}"),
@@ -90,15 +100,39 @@ fn tooltip_text(text: &str) -> String {
     text
 }
 
-/// The key of comment `id`'s element over its quad `quad`; the card anchors to quad 0's.
-pub(crate) fn element_key(id: CommentId, quad: usize) -> String {
-    format!("comment{}-{}-{quad}", id.page, id.index)
+/// The key of comment `id`'s element `k` (see [`State::comment_boxes`]).
+pub(crate) fn element_key(id: CommentId, k: usize) -> String {
+    format!("comment{}-{}-{k}", id.page, id.index)
+}
+
+/// The key of the element that comment `id`'s card opens beside (see [`card_anchor`]).
+pub(crate) fn card_anchor_key(id: CommentId) -> String {
+    format!("comment{}-{}-card", id.page, id.index)
+}
+
+/// What `comment`'s card opens beside, in page points: its first part (the first line of a
+/// text mark's words, an icon's rect, or a drawing's first stroke as a whole), so that the card
+/// covers none of it.
+pub(crate) fn card_anchor(comment: &Comment) -> Option<Rect> {
+    comment.area.part_bounds().first().copied()
 }
 
 impl State {
     /// Comment `id`, if the open document has it (and its page's comments are read).
     pub(crate) fn comment(&self, id: CommentId) -> Option<&Comment> {
         self.doc.as_ref()?.pages.get(id.page)?.comments.get(id.index)
+    }
+
+    /// How near a drawing's stroke a page point is on it at the current zoom, in page points.
+    pub(crate) fn stroke_tolerance(&self) -> f64 {
+        f64::from(STROKE_TOLERANCE / self.zoom)
+    }
+
+    /// Where `comment`'s elements over its page go, in page points: one per quad of its words or
+    /// rect, and along a drawing's stroke one per stretch of it (about [`STRETCH`] long), grown by
+    /// the tolerance, so its tooltip and presses come only near the stroke.
+    pub(crate) fn comment_boxes(&self, comment: &Comment) -> Vec<Rect> {
+        comment.area.boxes(self.stroke_tolerance(), STRETCH)
     }
 
     /// Opens comment `id`'s card (closing any other).
@@ -111,12 +145,12 @@ impl State {
         self.card = None;
     }
 
-    /// The open card shows: its comment's top (that of its first quad) is in the viewport. Out
+    /// The open card shows: its comment's top (that of its [`card_anchor`]) is in the viewport. Out
     /// of it, Rune would keep the card at the window's edge, over the toolbar and over pages it
     /// isn't about; it stays open and shows again when its comment scrolls back.
     pub(crate) fn card_shows(&self) -> bool {
         let Some(id) = self.card else { return false };
-        let Some(top) = self.comment(id).and_then(|c| c.area.first()).map(|q| q.bounds()) else { return false };
+        let Some(top) = self.comment(id).and_then(card_anchor) else { return false };
         let at = |x: f64| self.viewport_point(Position { page: id.page, point: Point::new(x, top.y0) });
         let (Some([x0, y]), Some([x1, _])) = (at(top.x0), at(top.x1)) else { return false };
         let [w, h] = self.viewport;

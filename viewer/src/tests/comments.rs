@@ -3,7 +3,8 @@
 //! strike-out, a plain highlight without text, a note by Zoë in five lines, a note without an
 //! author and a hidden note, then a link to page 2 with a highlight drawn over its middle and a
 //! highlight with a link to page 3 drawn over its middle, a text box without replies and one with
-//! a reply, and a highlight grouped with a note; page 2, turned sideways, a highlight. Anna's note
+//! a reply, a highlight grouped with a note, and three drawings with text: a red circle around a
+//! paragraph, an ink stroke and a filled square; page 2, turned sideways, a highlight. Anna's note
 //! has two replies (one answering the other) and review states.
 //! Pages 3 to 6 make the document long. Its outline has one entry, leading to page 1.
 
@@ -30,14 +31,15 @@ fn comments_app() -> Runtime<State> {
     app_on(COMMENTS)
 }
 
-/// The bounds of quad `q` of page `page`'s comment `k`, in page points.
-fn comment_quad(rt: &Runtime<State>, page: usize, k: usize, q: usize) -> pdfcore::Rect {
-    rt.state.doc.as_ref().unwrap().pages[page].comments[k].area[q].bounds()
+/// The bounds of element `e` of page `page`'s comment `k` (a quad of its words, or its rect),
+/// in page points.
+fn element_bounds(rt: &Runtime<State>, page: usize, k: usize, e: usize) -> pdfcore::Rect {
+    rt.state.comment_boxes(&rt.state.doc.as_ref().unwrap().pages[page].comments[k])[e]
 }
 
-/// Window point in the middle of quad `q` of page `page`'s comment `k`.
-fn over_comment(rt: &Runtime<State>, page: usize, k: usize, q: usize) -> (f32, f32) {
-    let r = comment_quad(rt, page, k, q);
+/// Window point in the middle of element `e` of page `page`'s comment `k`.
+fn over_comment(rt: &Runtime<State>, page: usize, k: usize, e: usize) -> (f32, f32) {
+    let r = element_bounds(rt, page, k, e);
     over_page(rt, page, ((r.x0 + r.x1) / 2.0) as f32, ((r.y0 + r.y1) / 2.0) as f32)
 }
 
@@ -51,9 +53,9 @@ fn the_pointing_hand_shows_over_comments_that_react_with_either_tool() {
     for tool in ["v", "h"] {
         type_key(&mut rt, tool, Mods::default());
         for k in [ANNAS_NOTE, TWO_LINE_HIGHLIGHT, UNDERLINE, STRIKE_OUT, ZOES_NOTE, NOTE_WITHOUT_AUTHOR] {
-            for q in 0..rt.state.doc.as_ref().unwrap().pages[0].comments[k].area.len() {
-                let at = over_comment(&rt, 0, k, q);
-                assert_eq!(cursor_at(&mut rt, at), Cursor::Pointer, "comment {k}, quad {q}, tool {tool}");
+            for e in 0..rt.state.comment_boxes(&rt.state.doc.as_ref().unwrap().pages[0].comments[k]).len() {
+                let at = over_comment(&rt, 0, k, e);
+                assert_eq!(cursor_at(&mut rt, at), Cursor::Pointer, "comment {k}, element {e}, tool {tool}");
             }
         }
     }
@@ -234,6 +236,9 @@ fn assistive_tech_finds_comments_by_kind_and_author_and_opens_their_cards() {
         "Highlight by Anna",
         "Text box by Ben",
         "Highlight by Anna",
+        "Oval by Ben",
+        "Freehand drawing by Anna",
+        "Rectangle by Ben",
         "Highlight by Anna",
     ];
     assert_eq!(names, want);
@@ -502,9 +507,9 @@ fn where_a_comment_and_a_link_overlap_the_one_drawn_on_top_reacts() {
     key(&mut rt, Key::Escape);
 
     // A link to page 3 drawn over the middle of a highlight: its start is the highlight's.
-    let start = start_of(&rt, comment_quad(&rt, 0, HIGHLIGHT_UNDER_A_LINK, 0));
+    let start = start_of(&rt, element_bounds(&rt, 0, HIGHLIGHT_UNDER_A_LINK, 0));
     assert_eq!(tooltip_at(&mut rt, start).as_deref(), Some("Anna · 2026-11-16 15:25\nUnder the link."));
-    let r = comment_quad(&rt, 0, HIGHLIGHT_UNDER_A_LINK, 0);
+    let r = element_bounds(&rt, 0, HIGHLIGHT_UNDER_A_LINK, 0);
     let middle = over_page(&rt, 0, 200.0, ((r.y0 + r.y1) / 2.0) as f32);
     assert_eq!(cursor_at(&mut rt, middle), Cursor::Pointer);
     assert_eq!(tooltip_at(&mut rt, middle).as_deref(), Some("Page 3"));
@@ -638,3 +643,77 @@ fn assistive_tech_reads_the_review_states_and_replies_in_the_card() {
         assert!(texts.iter().any(|t| t == want), "{want} in {texts:?}");
     }
 }
+
+/// The red circle's right end, on its stroke (page 1, page points, y down). The stroke runs
+/// through 192 ± 179.25 x 456 ± 21.25.
+const CIRCLE_RIGHT: (f32, f32) = (371.25, 456.0);
+/// Inside the red circle, on the first line of the paragraph there.
+const INSIDE_THE_CIRCLE: (f32, f32) = (150.0, 450.0);
+
+#[test]
+fn a_circle_reacts_on_its_stroke_and_inside_it_is_page() {
+    let mut rt = comments_app();
+    let at = over_page(&rt, 0, CIRCLE_RIGHT.0, CIRCLE_RIGHT.1);
+    assert_eq!(cursor_at(&mut rt, at), Cursor::Pointer, "on the stroke");
+    assert_eq!(tooltip_at(&mut rt, at).as_deref(), Some("Ben · 2026-11-16 16:30\nIs this paragraph needed?"));
+    // Within 4 screen points of it, whatever the zoom; not 7 away. Zoomed in once, then twice.
+    for _ in 0..2 {
+        command(&mut rt, '=');
+        settle(&mut rt);
+        let z = rt.state.zoom;
+        let near = over_page(&rt, 0, CIRCLE_RIGHT.0 + 3.0 / z, CIRCLE_RIGHT.1);
+        let far = over_page(&rt, 0, CIRCLE_RIGHT.0 + 7.0 / z, CIRCLE_RIGHT.1);
+        assert_eq!(cursor_at(&mut rt, near), Cursor::Pointer, "3 points away at zoom {z}");
+        assert_ne!(cursor_at(&mut rt, far), Cursor::Pointer, "7 points away at zoom {z}");
+    }
+    command(&mut rt, '0');
+    settle(&mut rt);
+    let inside = over_page(&rt, 0, INSIDE_THE_CIRCLE.0, INSIDE_THE_CIRCLE.1);
+    assert_eq!(cursor_at(&mut rt, inside), Cursor::Text, "the I-beam over the words inside");
+    assert_eq!(tooltip_at(&mut rt, inside), None, "no tooltip inside");
+    click(&mut rt, inside, 1);
+    settle(&mut rt);
+    assert_eq!(card(&rt), None, "a click inside opens nothing");
+    let at = over_page(&rt, 0, CIRCLE_RIGHT.0, CIRCLE_RIGHT.1);
+    rt.pointer_move(at.0, at.1);
+    rt.frame(1.0 / 60.0);
+    click(&mut rt, at, 1);
+    settle(&mut rt);
+    assert_eq!(card(&rt), Some(("Ben · 2026-11-16 16:30".into(), "Is this paragraph needed?".into())));
+    // Beside the circle, not over the words inside it.
+    let card = rt.presented("card").expect("the card drawn").0;
+    let (left, right) = (over_page(&rt, 0, 12.0, 456.0), over_page(&rt, 0, 372.0, 456.0));
+    assert!(card[0] >= right.0 || card[0] + card[2] <= left.0, "beside the circle: {card:?}, circle {left:?}..{right:?}");
+}
+
+#[test]
+fn a_drag_inside_a_circle_selects_its_words() {
+    let mut rt = comments_app();
+    let (from, to) = (over_page(&rt, 0, 74.0, 450.0), over_page(&rt, 0, 200.0, 464.0));
+    drag(&mut rt, from, &[(from.0 + 20.0, from.1), to]);
+    settle(&mut rt);
+    assert_eq!(card(&rt), None);
+    let selected = copied(&mut rt);
+    assert!(selected.starts_with("A red circle goes around these two lines,\nwith a"), "selected: {selected:?}");
+}
+
+#[test]
+fn a_click_on_an_ink_stroke_or_inside_a_filled_square_opens_its_card() {
+    let mut rt = comments_app();
+    // Between its first two points, (72, 502) and (102, 492); a point under the second is off it.
+    let off = over_page(&rt, 0, 102.0, 502.0);
+    assert_ne!(cursor_at(&mut rt, off), Cursor::Pointer, "beside the stroke");
+    let on = over_page(&rt, 0, 87.0, 497.0);
+    rt.pointer_move(on.0, on.1);
+    rt.frame(1.0 / 60.0);
+    click(&mut rt, on, 1);
+    settle(&mut rt);
+    assert_eq!(card(&rt), Some(("Anna · 2026-11-16 16:35".into(), "Drawn with a pen.".into())));
+    // The square's middle, at 72..132 x 542..592.
+    let middle = over_page(&rt, 0, 102.0, 567.0);
+    assert_eq!(cursor_at(&mut rt, middle), Cursor::Pointer);
+    click(&mut rt, middle, 1);
+    settle(&mut rt);
+    assert_eq!(card(&rt), Some(("Ben · 2026-11-16 16:40".into(), "A filled square.".into())));
+}
+

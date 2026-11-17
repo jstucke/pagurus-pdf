@@ -61,7 +61,7 @@ pub(super) fn comment_card(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let window_h = TOOLBAR_H + s.viewport[1];
     // Presses on the card stay on it, rather than reaching the page under it (which would close it).
     let surface = col().key("card-surface").min_h(0.0).max_h(window_h - 2.0 * MARGIN).on_press(|_: &mut State| {}).child(card);
-    let anchor = comments::element_key(id, 0);
+    let anchor = comments::card_anchor_key(id);
     layer.push(popover::anchored(k, popover::raised(k, surface, k.radius.md), &anchor, Placement::RightStart, GAP));
 }
 

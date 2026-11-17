@@ -251,19 +251,19 @@ pub(crate) fn annotations<'a>(page: &Page<'a>) -> impl Iterator<Item = (usize, D
 /// Annotation `annot`'s `/Rect` in page points (`to_page` takes its page's user space there),
 /// as a quad. None without one.
 pub(crate) fn rect_area(annot: &Dict<'_>, to_page: Affine) -> Option<Vec<Quad>> {
-    Some(vec![Quad::from_rect(rect(annot)?).transformed(to_page)])
+    Some(vec![Quad::from_rect(annot_rect(annot)?).transformed(to_page)])
 }
 
 /// Annotation `annot`'s area in page points: its `/QuadPoints` (one quad per line its words
 /// take), or its `/Rect` if they're missing or don't fit it. None without a `/Rect`.
 pub(crate) fn quad_area(annot: &Dict<'_>, to_page: Affine) -> Option<Vec<Quad>> {
-    let rect = rect(annot)?;
+    let rect = annot_rect(annot)?;
     let quads = quads(annot, rect).unwrap_or_else(|| vec![Quad::from_rect(rect)]);
     Some(quads.into_iter().map(|q| q.transformed(to_page)).collect())
 }
 
 /// Annotation `annot`'s `/Rect`, in the PDF's user space, whichever way round its corners come.
-fn rect(annot: &Dict<'_>) -> Option<Rect> {
+pub(crate) fn annot_rect(annot: &Dict<'_>) -> Option<Rect> {
     let r = annot.get::<hayro::hayro_syntax::object::Rect>(b"Rect")?;
     Some(Rect::new(r.x0, r.y0, r.x1, r.y1).abs())
 }

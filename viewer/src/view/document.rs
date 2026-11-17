@@ -80,7 +80,11 @@ pub(super) fn document(s: &State, doc: &Doc) -> El {
         for (index, comment) in slot.comments.iter().enumerate() {
             let id = CommentId { page: i, index };
             if near || pressed == Some(AnnotationId::Comment(id)) {
-                annots.push((comment.order, (0..comment.area.len()).map(|q| comment_el(s, id, comment, q)).collect()));
+                let mut els: Vec<El> = s.comment_boxes(comment).into_iter().enumerate().map(|(k, bounds)| comment_el(s, id, comment, k, bounds)).collect();
+                if let (true, Some(anchor)) = (s.card == Some(id), comments::card_anchor(comment)) {
+                    els.insert(0, card_anchor_el(s, id, anchor));
+                }
+                annots.push((comment.order, els));
             }
         }
         annots.sort_by_key(|(order, _)| *order);
@@ -134,13 +138,14 @@ fn link_el(s: &State, id: LinkId, link: &Link, quad: usize) -> El {
     if let Some(row) = row { e.help_row(row) } else { e }
 }
 
-/// Comment `id`'s quad `quad` (`comment`) over its page (see [`annotation_el`]), with its tooltip:
-/// who wrote it and when, the start of its text and how many replies it has; none while its card
-/// is open, which says all that. The first quad also stands for the comment in the accessibility
-/// tree, named by its kind and author, its text the description; the card it opens anchors to it.
-fn comment_el(s: &State, id: CommentId, comment: &Comment, quad: usize) -> El {
-    let e = annotation_el(s, AnnotationId::Comment(id), comment.area[quad].bounds()).key(comments::element_key(id, quad));
-    let e = match (quad, &comment.text) {
+/// Comment `id`'s element `k` (`comment`) over its page, covering `bounds` (see [`annotation_el`] and
+/// [`State::comment_boxes`]), with its tooltip: who wrote it and when, the start of its text and
+/// how many replies it has; none while its card is open, which says all that. The first element
+/// also stands for the comment in the accessibility tree, named by its kind and author, its text
+/// the description; the card it opens anchors to it.
+fn comment_el(s: &State, id: CommentId, comment: &Comment, k: usize, bounds: Rect) -> El {
+    let e = annotation_el(s, AnnotationId::Comment(id), bounds).key(comments::element_key(id, k));
+    let e = match (k, &comment.text) {
         (0, Some(text)) => e.role("button").label(comments::name(comment)).description(text.clone()),
         (0, None) => e.role("button").label(comments::name(comment)),
         _ => e.a11y_hidden(),
@@ -153,6 +158,14 @@ fn comment_el(s: &State, id: CommentId, comment: &Comment, quad: usize) -> El {
         Some(first) => rows.fold(e.help(first), El::help_row),
         None => e,
     }
+}
+
+/// What comment `id`'s card opens beside: an element over `area` (page points) that takes
+/// nothing, so that the comment's own elements can be stretches of a drawing (see
+/// [`comments::card_anchor`]).
+fn card_anchor_el(s: &State, id: CommentId, area: Rect) -> El {
+    let [x, y] = [area.x0 as f32 * s.zoom, area.y0 as f32 * s.zoom];
+    el().key(comments::card_anchor_key(id)).absolute(x, y).size(area.width() as f32 * s.zoom, area.height() as f32 * s.zoom).a11y_hidden()
 }
 
 /// An element of annotation `id` over its page, covering `area` (page points): it takes presses
