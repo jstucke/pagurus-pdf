@@ -172,19 +172,27 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
+/// The window's close button: nothing can be unsaved yet, so it always closes. The Save /
+/// Discard / Cancel prompt answers here once documents can change (ADR 0004).
+fn close_request(_: &mut State, _: &mut Tx) -> bool {
+    true
+}
+
 fn main() {
     // Keep the MangoHud overlay (a Vulkan layer that `MANGOHUD=1` loads into every Vulkan app)
     // out of the viewer: with NVIDIA's driver, its exit handler closes an X display whose
     // NV-CONTROL extension lives in libXNVCtrl, already unloaded by then, and the process
     // segfaults on exit. DISABLE_MANGOHUD is the off switch in MangoHud's layer manifest.
     // SAFETY: no other thread exists yet; Rune creates the Vulkan instance (where the loader
-    // reads the variable) and every thread inside `rune::run`.
+    // reads the variable) and every thread inside `App::run`.
     unsafe { std::env::set_var("DISABLE_MANGOHUD", "1") };
-    rune::run(AppSpec {
+    rune::App::new(AppSpec {
         setup: Some(setup),
         poll: Some(poll),
         on_key: Some(on_key),
         min_size: Some((480.0, 360.0)),
         ..AppSpec::new("Pagurus PDF", WINDOW, init, view)
-    });
+    })
+    .on_close_request(close_request)
+    .run();
 }
