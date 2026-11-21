@@ -384,6 +384,9 @@ fn comment_pages() -> Vec<(Vec<Line>, [f32; 2], Placement)> {
                 (BODY, 11.0, 72.0, 326.0, "with a comment on the circle only."),
                 (BODY, 11.0, 72.0, 262.0, "Above: an ink stroke with a comment. Below: a filled square with one."),
                 (BODY, 11.0, 72.0, 180.0, "Right of the square: an attached file with a comment, and one without."),
+                (BODY, 11.0, 72.0, 150.0, "Below: a stamp with a comment. Right: a caret, and a word replaced."),
+                (BODY, 11.0, 250.0, 120.0, "A caret:"),
+                (BODY, 11.0, 250.0, 100.0, "In room twelve."),
             ],
             [612.0, 792.0],
             Placement::Upright,
@@ -430,8 +433,10 @@ struct FixtureAnnotation {
 /// review states of her note (see [`REJECTED_BY_ZOE`]); a text box without replies and one with
 /// a reply; a highlight heading a group with a note; three drawings with text that react
 /// only near their stroke: a red circle around a paragraph, an ink stroke and a filled square;
-/// and two file attachments: one with a name, a size and a text, one with just a name.
-const ANNOTATIONS: [FixtureAnnotation; 28] = [
+/// two file attachments: one with a name, a size and a text, one with just a name; and a
+/// stamp, a caret and a "Replace text" mark (a caret heading a group with a strike-out over a
+/// word, as Acrobat writes one), each with text.
+const ANNOTATIONS: [FixtureAnnotation; 32] = [
     FixtureAnnotation {
         page: 0,
         subtype: "Text",
@@ -622,7 +627,44 @@ const ANNOTATIONS: [FixtureAnnotation; 28] = [
         entries: "/T (Ben) /M (D:20261116165000+01'00') /Name /Paperclip /FS << /Type /Filespec /F (notes.txt) /EF << /F {f1} >> >> /F 28",
         appearance: ATTACHMENT,
     },
+    FixtureAnnotation {
+        page: 0,
+        subtype: "Stamp",
+        rect: [72.0, 95.0, 172.0, 135.0],
+        quads: &[],
+        entries: "/T (Ben) /M (D:20261116165500+01'00') /Name /Approved /Contents (Approved for print.) /F 4",
+        appearance: "0.9 1 0.9 rg 0 0.5 0 RG 2 w 1 1 98 38 re B",
+    },
+    FixtureAnnotation {
+        page: 0,
+        subtype: "Caret",
+        rect: [287.0, 114.0, 297.0, 126.0],
+        quads: &[],
+        entries: "/T (Anna) /M (D:20261116170000+01'00') /Contents (Something goes in here.) /Sy /P /F 4",
+        appearance: CARET,
+    },
+    // "In room twelve.": the caret after "twelve" (x 288..317) holds the new word, the strike-out
+    // through it is grouped under the caret.
+    FixtureAnnotation {
+        page: 0,
+        subtype: "Caret",
+        rect: [314.0, 88.0, 324.0, 98.0],
+        quads: &[],
+        entries: "/T (Anna) /M (D:20261116170500+01'00') /Contents (fourteen) /F 4",
+        appearance: CARET,
+    },
+    FixtureAnnotation {
+        page: 0,
+        subtype: "StrikeOut",
+        rect: [287.0, 97.0, 318.0, 109.0],
+        quads: &[[287.5, 97.0, 317.5, 109.0]],
+        entries: "/IRT {a30} /RT /Group /T (Anna) /M (D:20261116170500+01'00') /F 4",
+        appearance: "",
+    },
 ];
+
+/// A caret's appearance: a blue wedge pointing up, as wide and tall as its rect (10 x 10 or 12).
+const CARET: &str = "0 0 0.8 rg 0 0 m 5 10 l 10 0 l f";
 
 /// The files the attachments carry: the entries of each one's stream dictionary, and its data
 /// (which the viewer never reads). The budget says how large it is; the notes don't.

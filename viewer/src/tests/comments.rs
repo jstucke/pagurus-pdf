@@ -5,7 +5,8 @@
 //! highlight with a link to page 3 drawn over its middle, a text box without replies and one with
 //! a reply, a highlight grouped with a note, three drawings with text: a red circle around a
 //! paragraph, an ink stroke and a filled square, and two attached files, one with a size and a
-//! text, one with just its name; page 2, turned sideways, a highlight. Anna's note
+//! text, one with just its name, a stamp, an inserted text, and a replaced text (a struck-out word);
+//! page 2, turned sideways, a highlight. Anna's note
 //! has two replies (one answering the other) and review states.
 //! Pages 3 to 6 make the document long. Its outline has one entry, leading to page 1.
 
@@ -30,6 +31,13 @@ const GROUPED_HIGHLIGHT: usize = 9;
 const ATTACHED_BUDGET: usize = 13;
 /// Ben's attached notes, with just their name.
 const ATTACHED_NOTES: usize = 14;
+/// Ben's "Approved" stamp.
+const STAMP: usize = 15;
+/// Anna's inserted text, where something goes in.
+const INSERTED_TEXT: usize = 16;
+/// Anna's replaced text, "fourteen" for "twelve": its area's first quad is its caret, the second
+/// the struck-out word.
+const REPLACED_TEXT: usize = 17;
 
 /// The viewer on the comments document.
 fn comments_app() -> Runtime<State> {
@@ -246,6 +254,9 @@ fn assistive_tech_finds_comments_by_kind_and_author_and_opens_their_cards() {
         "Rectangle by Ben",
         "Attachment by Anna",
         "Attachment by Ben",
+        "Stamp by Ben",
+        "Inserted text by Anna",
+        "Replaced text by Anna",
         "Highlight by Anna",
     ];
     assert_eq!(names, want);
@@ -255,8 +266,7 @@ fn assistive_tech_finds_comments_by_kind_and_author_and_opens_their_cards() {
     settle(&mut rt);
     assert_eq!(card(&rt), Some(("Anna · 2026-11-16 14:03".into(), "Please check this sentence.".into())));
     let tree = rt.accessibility_tree();
-    let group = tree.nodes.iter().find(|(_, n)| n.role() == rune::accesskit::Role::Group && n.label() == Some("Note by Anna"));
-    assert!(group.is_some(), "the card is a group named after its comment");
+    assert!(card_group(&tree, "Note by Anna").is_some(), "the card is a group named after its comment");
     let close = tree.nodes.iter().any(|(_, n)| n.role() == rune::accesskit::Role::Button && n.label() == Some("Close"));
     assert!(close, "with its close button");
 }
@@ -311,6 +321,12 @@ fn card_beside(rt: &Runtime<State>, k: usize, when: &str) -> ([f32; 4], [f32; 4]
     assert!(card[0] >= right && card[0] - right < 20.0, "{when}: right of the comment: {card:?} {comment:?}");
     assert!((card[1] - comment[1]).abs() < 13.0, "{when}: level with its top: {card:?} {comment:?}");
     (comment, card)
+}
+
+/// The comment card's group in the accessibility tree `tree`, if it's named `name` (after its
+/// comment: "Note by Anna").
+fn card_group<'a>(tree: &'a rune::accesskit::TreeUpdate, name: &str) -> Option<&'a (rune::accesskit::NodeId, rune::accesskit::Node)> {
+    tree.nodes.iter().find(|(_, n)| n.role() == rune::accesskit::Role::Group && n.label() == Some(name))
 }
 
 /// Whether window point `at` is on the open card.
@@ -637,7 +653,7 @@ fn assistive_tech_reads_the_review_states_and_replies_in_the_card() {
     assert!(rt.accessibility_action("comment0-0-0", rune::accesskit::Action::Click, None));
     settle(&mut rt);
     let tree = rt.accessibility_tree();
-    let (group, _) = tree.nodes.iter().find(|(_, n)| n.role() == rune::accesskit::Role::Group && n.label() == Some("Note by Anna")).expect("the card");
+    let (group, _) = card_group(&tree, "Note by Anna").expect("the card");
     // Every text under the card's group, in the tree's order.
     let mut texts = Vec::new();
     let mut stack = vec![*group];
@@ -737,6 +753,34 @@ fn an_attachments_card_names_the_file_it_carries_above_its_text() {
     click_comment(&mut rt, 0, ATTACHED_BUDGET);
     assert_eq!(card_lines(&rt), ["Anna · 2026-11-16 16:45", "Attached file: budget.xlsx (12 KB)", "Next year's budget, for the meeting."]);
     let tree = rt.accessibility_tree();
-    let group = tree.nodes.iter().find(|(_, n)| n.role() == rune::accesskit::Role::Group && n.label() == Some("Attachment by Anna"));
-    assert!(group.is_some(), "the card is named after the attachment");
+    assert!(card_group(&tree, "Attachment by Anna").is_some(), "the card is named after the attachment");
+}
+
+#[test]
+fn stamps_inserted_and_replaced_texts_react_and_say_what_they_are() {
+    let mut rt = comments_app();
+    // They're at the bottom of page 1, below the window at first.
+    wheel_settled(&mut rt, -360.0);
+    // The replaced text reacts on the word it strikes out too.
+    let on = [(STAMP, 0, "Ben · 2026-11-16 16:55\nApproved for print."), (INSERTED_TEXT, 0, "Anna · 2026-11-16 17:00\nSomething goes in here."), (REPLACED_TEXT, 1, "Anna · 2026-11-16 17:05\nfourteen")];
+    for (k, e, tooltip) in on {
+        let at = over_comment(&rt, 0, k, e);
+        assert_eq!(cursor_at(&mut rt, at), Cursor::Pointer, "comment {k}, element {e}");
+        assert_eq!(tooltip_at(&mut rt, at).as_deref(), Some(tooltip), "comment {k}, element {e}");
+    }
+    // From the right: each card opens on its comment's right, over what's there.
+    for (k, name, text) in [(REPLACED_TEXT, "Replaced text by Anna", "fourteen"), (INSERTED_TEXT, "Inserted text by Anna", "Something goes in here."), (STAMP, "Stamp by Ben", "Approved for print.")] {
+        click_comment(&mut rt, 0, k);
+        assert_eq!(card(&rt).map(|(_, t)| t).as_deref(), Some(text), "{name}");
+        card_beside(&rt, k, name);
+        assert!(card_group(&rt.accessibility_tree(), name).is_some(), "the card is named {name}");
+    }
+    // A click on the struck-out word opens the replaced text's card beside its caret.
+    key(&mut rt, Key::Escape);
+    settle(&mut rt);
+    let at = over_comment(&rt, 0, REPLACED_TEXT, 1);
+    click(&mut rt, at, 1);
+    settle(&mut rt);
+    assert_eq!(card(&rt).map(|(_, t)| t).as_deref(), Some("fourteen"));
+    card_beside(&rt, REPLACED_TEXT, "clicked on the struck-out word");
 }

@@ -89,7 +89,7 @@ _Avoid_: Bookmark, chapter, node
 
 **Comment**:
 An annotation a person added for readers, such as a note, a highlight, a text box, a drawing, an
-attachment or a stamp, usually with an author, a date and text. Links, form fields and signature fields are
+attachment, a stamp or an inserted or replaced text, usually with an author, a date and text. Links, form fields and signature fields are
 annotations but not comments.
 _Avoid_: Markup annotation, remark
 
@@ -114,6 +114,20 @@ _Avoid_: Shape annotation, ink annotation, markup
 A comment shown on the page as an icon that carries a file; its card names the file and its
 size. The viewer never opens or saves the file.
 _Avoid_: File attachment annotation, paperclip
+
+**Stamp**:
+A comment put on the page like a rubber stamp: a label such as "Approved" or "Draft", or a
+picture.
+_Avoid_: Rubber stamp annotation
+
+**Inserted text**:
+A comment that marks, with a small wedge, where text is to go in; its text is what goes there.
+_Avoid_: Caret, insertion mark
+
+**Replaced text**:
+Inserted text grouped with a strike-out: the struck-out words are to be replaced by its text. It
+reacts on both, as one comment.
+_Avoid_: Replace text, text edit
 
 **Reply**:
 A comment that answers another comment; it shows in that comment's card, never on the page.

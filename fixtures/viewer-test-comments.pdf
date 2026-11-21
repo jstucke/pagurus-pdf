@@ -1,6 +1,6 @@
 %PDF-1.7
 1 0 obj
-<< /Type /Catalog /Pages 2 0 R /Outlines 75 0 R >>
+<< /Type /Catalog /Pages 2 0 R /Outlines 83 0 R >>
 endobj
 2 0 obj
 << /Type /Pages /Kids [5 0 R 7 0 R 9 0 R 11 0 R 13 0 R 15 0 R] /Count 6 >>
@@ -12,10 +12,10 @@ endobj
 << /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>
 endobj
 5 0 obj
-<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F2 3 0 R /F3 4 0 R >> >> /Contents 6 0 R /Annots [17 0 R 19 0 R 21 0 R 23 0 R 25 0 R 27 0 R 29 0 R 31 0 R 33 0 R 37 0 R 39 0 R 41 0 R 43 0 R 45 0 R 47 0 R 49 0 R 51 0 R 53 0 R 55 0 R 57 0 R 59 0 R 61 0 R 63 0 R 65 0 R 67 0 R 69 0 R 71 0 R] >>
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F2 3 0 R /F3 4 0 R >> >> /Contents 6 0 R /Annots [17 0 R 19 0 R 21 0 R 23 0 R 25 0 R 27 0 R 29 0 R 31 0 R 33 0 R 37 0 R 39 0 R 41 0 R 43 0 R 45 0 R 47 0 R 49 0 R 51 0 R 53 0 R 55 0 R 57 0 R 59 0 R 61 0 R 63 0 R 65 0 R 67 0 R 69 0 R 71 0 R 73 0 R 75 0 R 77 0 R 79 0 R] >>
 endobj
 6 0 obj
-<< /Length 1396 >>
+<< /Length 1608 >>
 stream
 BT /F2 20 Tf 1 0 0 1 72 712 Tm (Comments) Tj ET
 BT /F3 11 Tf 1 0 0 1 72 680 Tm (A note with a reply sits to the right of this line.) Tj ET
@@ -32,6 +32,9 @@ BT /F3 11 Tf 1 0 0 1 72 340 Tm (A red circle goes around these two lines,) Tj ET
 BT /F3 11 Tf 1 0 0 1 72 326 Tm (with a comment on the circle only.) Tj ET
 BT /F3 11 Tf 1 0 0 1 72 262 Tm (Above: an ink stroke with a comment. Below: a filled square with one.) Tj ET
 BT /F3 11 Tf 1 0 0 1 72 180 Tm (Right of the square: an attached file with a comment, and one without.) Tj ET
+BT /F3 11 Tf 1 0 0 1 72 150 Tm (Below: a stamp with a comment. Right: a caret, and a word replaced.) Tj ET
+BT /F3 11 Tf 1 0 0 1 250 120 Tm (A caret:) Tj ET
+BT /F3 11 Tf 1 0 0 1 250 100 Tm (In room twelve.) Tj ET
 endstream
 endobj
 7 0 obj
@@ -323,7 +326,7 @@ stream
 endstream
 endobj
 69 0 obj
-<< /Type /Annot /Subtype /FileAttachment /Rect [160 215 176 235] /P 5 0 R /T (Anna) /M (D:20261116164500+01'00') /Contents (Next year's budget, for the meeting.) /Name /Paperclip /FS << /Type /Filespec /F (budget.xlsx) /UF (budget.xlsx) /EF << /F 73 0 R >> >> /F 28 /AP << /N 70 0 R >> >>
+<< /Type /Annot /Subtype /FileAttachment /Rect [160 215 176 235] /P 5 0 R /T (Anna) /M (D:20261116164500+01'00') /Contents (Next year's budget, for the meeting.) /Name /Paperclip /FS << /Type /Filespec /F (budget.xlsx) /UF (budget.xlsx) /EF << /F 81 0 R >> >> /F 28 /AP << /N 70 0 R >> >>
 endobj
 70 0 obj
 << /Type /XObject /Subtype /Form /BBox [0 0 16 20] /Resources << /ExtGState << /GS0 << /BM /Multiply >> >> >> /Length 36 >>
@@ -332,7 +335,7 @@ stream
 endstream
 endobj
 71 0 obj
-<< /Type /Annot /Subtype /FileAttachment /Rect [200 215 216 235] /P 5 0 R /T (Ben) /M (D:20261116165000+01'00') /Name /Paperclip /FS << /Type /Filespec /F (notes.txt) /EF << /F 74 0 R >> >> /F 28 /AP << /N 72 0 R >> >>
+<< /Type /Annot /Subtype /FileAttachment /Rect [200 215 216 235] /P 5 0 R /T (Ben) /M (D:20261116165000+01'00') /Name /Paperclip /FS << /Type /Filespec /F (notes.txt) /EF << /F 82 0 R >> >> /F 28 /AP << /N 72 0 R >> >>
 endobj
 72 0 obj
 << /Type /XObject /Subtype /Form /BBox [0 0 16 20] /Resources << /ExtGState << /GS0 << /BM /Multiply >> >> >> /Length 36 >>
@@ -341,104 +344,149 @@ stream
 endstream
 endobj
 73 0 obj
+<< /Type /Annot /Subtype /Stamp /Rect [72 95 172 135] /P 5 0 R /T (Ben) /M (D:20261116165500+01'00') /Name /Approved /Contents (Approved for print.) /F 4 /AP << /N 74 0 R >> >>
+endobj
+74 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 100 40] /Resources << /ExtGState << /GS0 << /BM /Multiply >> >> >> /Length 43 >>
+stream
+0.9 1 0.9 rg 0 0.5 0 RG 2 w 1 1 98 38 re B
+endstream
+endobj
+75 0 obj
+<< /Type /Annot /Subtype /Caret /Rect [287 114 297 126] /P 5 0 R /T (Anna) /M (D:20261116170000+01'00') /Contents (Something goes in here.) /Sy /P /F 4 /AP << /N 76 0 R >> >>
+endobj
+76 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 10 12] /Resources << /ExtGState << /GS0 << /BM /Multiply >> >> >> /Length 33 >>
+stream
+0 0 0.8 rg 0 0 m 5 10 l 10 0 l f
+endstream
+endobj
+77 0 obj
+<< /Type /Annot /Subtype /Caret /Rect [314 88 324 98] /P 5 0 R /T (Anna) /M (D:20261116170500+01'00') /Contents (fourteen) /F 4 /AP << /N 78 0 R >> >>
+endobj
+78 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Resources << /ExtGState << /GS0 << /BM /Multiply >> >> >> /Length 33 >>
+stream
+0 0 0.8 rg 0 0 m 5 10 l 10 0 l f
+endstream
+endobj
+79 0 obj
+<< /Type /Annot /Subtype /StrikeOut /Rect [287 97 318 109] /P 5 0 R /IRT 77 0 R /RT /Group /T (Anna) /M (D:20261116170500+01'00') /F 4 /QuadPoints [287.5 109 317.5 109 287.5 97 317.5 97] /AP << /N 80 0 R >> >>
+endobj
+80 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 31 12] /Resources << /ExtGState << /GS0 << /BM /Multiply >> >> >> /Length 35 >>
+stream
+0.8 0 0 RG 1 w 0.5 6 m 30.5 6 l S
+
+endstream
+endobj
+81 0 obj
 << /Type /EmbeddedFile /Subtype /application#2Fvnd.openxmlformats-officedocument.spreadsheetml.sheet /Params << /Size 12345 >> /Length 19 >>
 stream
 Not a spreadsheet.
 endstream
 endobj
-74 0 obj
+82 0 obj
 << /Type /EmbeddedFile  /Length 7 >>
 stream
 Notes.
 endstream
 endobj
-75 0 obj
-<< /Type /Outlines /First 76 0 R /Last 76 0 R /Count 1 >>
+83 0 obj
+<< /Type /Outlines /First 84 0 R /Last 84 0 R /Count 1 >>
 endobj
-76 0 obj
-<< /Title (Comments) /Parent 75 0 R /Dest [5 0 R /Fit] >>
+84 0 obj
+<< /Title (Comments) /Parent 83 0 R /Dest [5 0 R /Fit] >>
 endobj
 xref
-0 77
+0 85
 0000000000 65535 f 
 0000000009 00000 n 
 0000000075 00000 n 
 0000000165 00000 n 
 0000000267 00000 n 
 0000000366 00000 n 
-0000000701 00000 n 
-0000002148 00000 n 
-0000002312 00000 n 
-0000002440 00000 n 
-0000002588 00000 n 
-0000002721 00000 n 
-0000002870 00000 n 
-0000003003 00000 n 
-0000003152 00000 n 
-0000003285 00000 n 
-0000003434 00000 n 
-0000003567 00000 n 
-0000003783 00000 n 
-0000003966 00000 n 
-0000004189 00000 n 
-0000004372 00000 n 
-0000004989 00000 n 
-0000005219 00000 n 
-0000005463 00000 n 
-0000005655 00000 n 
-0000005897 00000 n 
-0000006085 00000 n 
-0000006293 00000 n 
-0000006485 00000 n 
-0000006795 00000 n 
-0000006982 00000 n 
-0000007158 00000 n 
-0000007345 00000 n 
-0000007504 00000 n 
-0000007685 00000 n 
-0000007931 00000 n 
-0000008123 00000 n 
-0000008260 00000 n 
-0000008418 00000 n 
-0000008661 00000 n 
-0000008855 00000 n 
-0000009091 00000 n 
-0000009285 00000 n 
-0000009423 00000 n 
-0000009581 00000 n 
-0000009807 00000 n 
-0000009990 00000 n 
-0000010233 00000 n 
-0000010390 00000 n 
-0000010620 00000 n 
-0000010777 00000 n 
-0000011012 00000 n 
-0000011169 00000 n 
-0000011382 00000 n 
-0000011599 00000 n 
-0000011807 00000 n 
-0000012024 00000 n 
-0000012236 00000 n 
-0000012419 00000 n 
-0000012683 00000 n 
-0000012875 00000 n 
-0000013094 00000 n 
-0000013281 00000 n 
-0000013494 00000 n 
-0000013811 00000 n 
-0000014074 00000 n 
-0000014304 00000 n 
-0000014525 00000 n 
-0000014730 00000 n 
-0000015035 00000 n 
-0000015228 00000 n 
-0000015463 00000 n 
-0000015656 00000 n 
-0000015849 00000 n 
-0000015926 00000 n 
-0000016000 00000 n 
+0000000729 00000 n 
+0000002388 00000 n 
+0000002552 00000 n 
+0000002680 00000 n 
+0000002828 00000 n 
+0000002961 00000 n 
+0000003110 00000 n 
+0000003243 00000 n 
+0000003392 00000 n 
+0000003525 00000 n 
+0000003674 00000 n 
+0000003807 00000 n 
+0000004023 00000 n 
+0000004206 00000 n 
+0000004429 00000 n 
+0000004612 00000 n 
+0000005229 00000 n 
+0000005459 00000 n 
+0000005703 00000 n 
+0000005895 00000 n 
+0000006137 00000 n 
+0000006325 00000 n 
+0000006533 00000 n 
+0000006725 00000 n 
+0000007035 00000 n 
+0000007222 00000 n 
+0000007398 00000 n 
+0000007585 00000 n 
+0000007744 00000 n 
+0000007925 00000 n 
+0000008171 00000 n 
+0000008363 00000 n 
+0000008500 00000 n 
+0000008658 00000 n 
+0000008901 00000 n 
+0000009095 00000 n 
+0000009331 00000 n 
+0000009525 00000 n 
+0000009663 00000 n 
+0000009821 00000 n 
+0000010047 00000 n 
+0000010230 00000 n 
+0000010473 00000 n 
+0000010630 00000 n 
+0000010860 00000 n 
+0000011017 00000 n 
+0000011252 00000 n 
+0000011409 00000 n 
+0000011622 00000 n 
+0000011839 00000 n 
+0000012047 00000 n 
+0000012264 00000 n 
+0000012476 00000 n 
+0000012659 00000 n 
+0000012923 00000 n 
+0000013115 00000 n 
+0000013334 00000 n 
+0000013521 00000 n 
+0000013734 00000 n 
+0000014051 00000 n 
+0000014314 00000 n 
+0000014544 00000 n 
+0000014765 00000 n 
+0000014970 00000 n 
+0000015275 00000 n 
+0000015468 00000 n 
+0000015703 00000 n 
+0000015896 00000 n 
+0000016089 00000 n 
+0000016290 00000 n 
+0000016481 00000 n 
+0000016671 00000 n 
+0000016838 00000 n 
+0000017028 00000 n 
+0000017254 00000 n 
+0000017446 00000 n 
+0000017639 00000 n 
+0000017716 00000 n 
+0000017790 00000 n 
 trailer
-<< /Size 77 /Root 1 0 R >>
+<< /Size 85 /Root 1 0 R >>
 startxref
-16074
+17864
 %%EOF

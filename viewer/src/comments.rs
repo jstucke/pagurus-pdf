@@ -41,6 +41,9 @@ pub(crate) fn name(comment: &Comment) -> String {
         CommentKind::Polygon => "Polygon",
         CommentKind::PolyLine => "Polyline",
         CommentKind::Ink => "Freehand drawing",
+        CommentKind::Stamp => "Stamp",
+        CommentKind::InsertedText => "Inserted text",
+        CommentKind::ReplacedText => "Replaced text",
         CommentKind::Attachment => "Attachment",
     };
     match &comment.author {

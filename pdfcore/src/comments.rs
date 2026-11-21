@@ -47,6 +47,15 @@ pub enum CommentKind {
     PolyLine,
     /// A freehand drawing (`/Ink`), in one or more strokes of the pen.
     Ink,
+    /// A stamp (`/Stamp`): a picture or label put on the page, such as "Approved" or "Draft".
+    Stamp,
+    /// Inserted text (`/Caret`): a wedge that marks where text is to go in; its text is what goes
+    /// there.
+    InsertedText,
+    /// Replaced text: inserted text heading a group with a shown strike-out (as Acrobat writes
+    /// "Replace text"), the struck-out words to be replaced by its text. No subtype is this kind:
+    /// [`Document::comments`](crate::Document::comments) tells it by the group.
+    ReplacedText,
     /// A file attachment (`/FileAttachment`): an icon that carries a file (see [`Attachment`]).
     Attachment,
 }
@@ -67,6 +76,8 @@ impl CommentKind {
             b"Polygon" => CommentKind::Polygon,
             b"PolyLine" => CommentKind::PolyLine,
             b"Ink" => CommentKind::Ink,
+            b"Stamp" => CommentKind::Stamp,
+            b"Caret" => CommentKind::InsertedText,
             b"FileAttachment" => CommentKind::Attachment,
             _ => return None,
         })
@@ -281,9 +292,11 @@ pub(crate) fn read(page: &Page<'_>) -> Vec<Comment> {
             // The group it heads: itself, then its members.
             let group: Vec<usize> = std::iter::once(head).chain((0..annots.len()).filter(|&m| annots[m].member() && head_of(&annots, m) == Some(head))).collect();
             let mut area = area(&a.dict, kind, to_page)?;
-            for member in group[1..].iter().map(|&m| &annots[m]).filter(|m| m.shown()) {
-                area.extend(kind_of(&member.dict).and_then(|k| self::area(&member.dict, k, to_page)).unwrap_or_default());
+            let members: Vec<(&Annotation<'_>, Option<CommentKind>)> = group[1..].iter().map(|&m| &annots[m]).filter(|m| m.shown()).map(|m| (m, kind_of(&m.dict))).collect();
+            for (member, k) in &members {
+                area.extend(k.and_then(|k| self::area(&member.dict, k, to_page)).unwrap_or_default());
             }
+            let kind = if kind == CommentKind::InsertedText && members.iter().any(|(_, k)| *k == Some(CommentKind::StrikeOut)) { CommentKind::ReplacedText } else { kind };
             let (review_states, replies) = review_states_and_replies(&annots, &group);
             let text = contents(&a.dict);
             let attachment = if kind == CommentKind::Attachment { attachment(&a.dict) } else { None };
@@ -306,7 +319,7 @@ fn area(annot: &Dict<'_>, kind: CommentKind, to_page: Affine) -> Option<Area> {
     let on_page = |points: Vec<Point>| -> Vec<Point> { points.into_iter().map(|p| to_page * p).collect() };
     let vertices = || points(&annot.get::<Array<'_>>(b"Vertices")?);
     Some(match kind {
-        CommentKind::Note | CommentKind::TextBox | CommentKind::Attachment => Area::quads(rect_area(annot, to_page)?),
+        CommentKind::Note | CommentKind::TextBox | CommentKind::Stamp | CommentKind::InsertedText | CommentKind::ReplacedText | CommentKind::Attachment => Area::quads(rect_area(annot, to_page)?),
         CommentKind::Highlight | CommentKind::Underline | CommentKind::Squiggly | CommentKind::StrikeOut => Area::quads(quad_area(annot, to_page)?),
         CommentKind::Line => {
             let ends = points(&annot.get::<Array<'_>>(b"L")?)?;
@@ -577,6 +590,51 @@ mod tests {
         let kinds: Vec<CommentKind> = comments_of(&annots, 0).iter().map(|c| c.kind).collect();
         use CommentKind::*;
         assert_eq!(kinds, [Note, Highlight, Underline, Squiggly, StrikeOut]);
+    }
+
+    #[test]
+    fn stamps_and_inserted_texts_with_text_are_comments_on_their_rect() {
+        let got = comments_of(
+            &[
+                "/Subtype /Stamp /Name /Approved /Contents (Signed off) /Rect [72 600 222 650]",
+                "/Subtype /Caret /Contents (a missing word) /Rect [300 700 310 712]",
+                // Without text, a stamp or an inserted text is just page.
+                "/Subtype /Stamp /Name /Draft /Rect [72 500 222 550]",
+                "/Subtype /Caret /Rect [300 600 310 612]",
+            ],
+            0,
+        );
+        let kinds: Vec<CommentKind> = got.iter().map(|c| c.kind).collect();
+        assert_eq!(kinds, [CommentKind::Stamp, CommentKind::InsertedText]);
+        assert_eq!(bounds(&got[0]), [crate::Rect::new(72.0, 142.0, 222.0, 192.0)]);
+        assert_eq!(bounds(&got[1]), [crate::Rect::new(300.0, 80.0, 310.0, 92.0)]);
+    }
+
+    #[test]
+    fn inserted_text_heading_a_strike_out_is_replaced_text_taking_in_the_struck_words() {
+        // As Acrobat writes "Replace text": the inserted text (`/Caret`) holds the new words, the
+        // strike-out over the old ones is grouped under it.
+        let got = comments_of(
+            &[
+                "/Subtype /Caret /T (Anna) /Contents (fourteen) /Rect [118 698 128 710]",
+                "/Subtype /StrikeOut /T (Anna) /IRT 8 0 R /RT /Group /Rect [72 700 120 712]",
+                // Grouped with something else, or with a hidden strike-out, it stays inserted text.
+                "/Subtype /Caret /Contents (here) /Rect [300 698 310 710]",
+                "/Subtype /Text /IRT 10 0 R /RT /Group /Rect [320 698 340 718]",
+                "/Subtype /Caret /Contents (there) /Rect [300 598 310 610]",
+                "/Subtype /StrikeOut /IRT 12 0 R /RT /Group /Rect [250 600 300 612] /F 2",
+                // A strike-out heading it, the other way round, stays a strike-out.
+                "/Subtype /StrikeOut /Contents (Gone) /Rect [72 500 120 512]",
+                "/Subtype /Caret /IRT 14 0 R /RT /Group /Rect [118 498 128 510]",
+            ],
+            0,
+        );
+        let kinds: Vec<(CommentKind, Option<&str>)> = got.iter().map(|c| (c.kind, c.text.as_deref())).collect();
+        use CommentKind::*;
+        assert_eq!(kinds, [(ReplacedText, Some("fourteen")), (InsertedText, Some("here")), (InsertedText, Some("there")), (StrikeOut, Some("Gone"))]);
+        assert_eq!(bounds(&got[2]), [crate::Rect::new(300.0, 182.0, 310.0, 194.0)], "the hidden strike-out adds nothing");
+        assert_eq!(bounds(&got[0]), [crate::Rect::new(118.0, 82.0, 128.0, 94.0), crate::Rect::new(72.0, 80.0, 120.0, 92.0)]);
+        assert!(got[0].contains(Point::new(90.0, 86.0), 0.0), "on the struck words");
     }
 
     #[test]
@@ -1037,7 +1095,8 @@ mod tests {
         let s = |x: &str| Some(x.to_string());
         // Not the replies, the review states, the plain highlight, the hidden note, the text box
         // without replies or the grouped note; the two highlights after the notes overlap links,
-        // and the last one takes in its group's note. Then the drawings, and the attachments.
+        // and the last one takes in its group's note. Then the drawings, the attachments, a
+        // stamp, an inserted text, and a replaced text (a struck-out word).
         assert_eq!(
             summary(0),
             [
@@ -1056,8 +1115,17 @@ mod tests {
                 (Square, s("Ben"), s("2026-11-16 16:40"), 1),
                 (Attachment, s("Anna"), s("2026-11-16 16:45"), 1),
                 (Attachment, s("Ben"), s("2026-11-16 16:50"), 1),
+                (Stamp, s("Ben"), s("2026-11-16 16:55"), 1),
+                (InsertedText, s("Anna"), s("2026-11-16 17:00"), 1),
+                (ReplacedText, s("Anna"), s("2026-11-16 17:05"), 2),
             ]
         );
+        // The replaced text's text is the new word; it takes in the word it strikes out.
+        let replaced = &doc.comments(0)[17];
+        assert_eq!(replaced.text.as_deref(), Some("fourteen"));
+        let words = doc.text(0);
+        let struck: String = words.glyphs.iter().filter(|g| replaced.contains(g.bbox().center(), 0.0)).map(|g| g.text.as_str()).collect();
+        assert_eq!(struck, "twelve");
         // The attachments: one with a size and a text, one with just its name.
         let attached = |k: usize| doc.comments(0)[k].attachment.as_ref().map(|a| a.to_string());
         assert_eq!((attached(13), doc.comments(0)[13].text.as_deref()), (s("budget.xlsx (12 KB)"), Some("Next year's budget, for the meeting.")));
