@@ -13,7 +13,7 @@ use std::fmt;
 
 use hayro::hayro_syntax::object::{Array, Dict, MaybeRef, Name, ObjRef, Stream, String as PdfString};
 use hayro::hayro_syntax::page::Page;
-use hayro::kurbo::{Affine, Point, Rect};
+use hayro::kurbo::{Affine, Point, Rect, Vec2};
 
 use crate::area::{Area, Stroke};
 use crate::links::{annot_rect, annotations, page_transform, quad_area, rect_area};
@@ -323,10 +323,10 @@ fn area(annot: &Dict<'_>, kind: CommentKind, to_page: Affine) -> Option<Area> {
         CommentKind::Highlight | CommentKind::Underline | CommentKind::Squiggly | CommentKind::StrikeOut => Area::quads(quad_area(annot, to_page)?),
         CommentKind::Line => {
             let ends = points(&annot.get::<Array<'_>>(b"L")?)?;
-            if ends.len() != 2 {
+            let [a, b] = ends.as_slice() else {
                 return None;
-            }
-            Area::strokes(vec![Stroke::open(on_page(ends), width)])
+            };
+            Area::strokes(line_strokes(annot, *a, *b).into_iter().map(|pts| Stroke::open(on_page(pts), width)).collect())
         }
         CommentKind::Polygon => Area::strokes(vec![Stroke::closed(on_page(vertices()?), filled(), width)]),
         CommentKind::PolyLine => Area::strokes(vec![Stroke::open(on_page(vertices()?), width)]),
@@ -347,6 +347,31 @@ fn area(annot: &Dict<'_>, kind: CommentKind, to_page: Affine) -> Option<Area> {
             Area::strokes(vec![Stroke::closed(on_page(points), filled(), width)])
         }
     })
+}
+
+/// The strokes of a line annotation in the PDF's user space: the line from `a` to `b` (`/L`),
+/// or with leader lines (`/LL` non-zero, optionally `/LLE` and `/LLO`) the offset line first,
+/// then the two leader lines (ISO 32000-1 12.5.6.7, Table 175 & Figure 60; unchanged in
+/// ISO 32000-2 Table 178).
+fn line_strokes(annot: &Dict<'_>, a: Point, b: Point) -> Vec<Vec<Point>> {
+    let num = |k: &[u8]| annot.get::<f64>(k).filter(|v| v.is_finite()).unwrap_or(0.0);
+    let ll = num(b"LL");
+    let d = b - a;
+    let len = d.hypot();
+    if ll == 0.0 || len == 0.0 {
+        return vec![vec![a, b]];
+    }
+    let lle = num(b"LLE").max(0.0);
+    let llo = num(b"LLO").max(0.0);
+    // Positive `/LL` means the leader lines hang clockwise from the drawn line back toward `/L`,
+    // so the drawn line sits counterclockwise (`(-d.y, d.x)`) from `a -> b`; negative `/LL` flips
+    // to the clockwise side.
+    let side = Vec2::new(-d.y, d.x) * (ll.signum() / len);
+    let leader = ll.abs();
+    let offset = side * (llo + leader);
+    let start = side * llo;
+    let end = side * (llo + leader + lle);
+    vec![vec![a + offset, b + offset], vec![a + start, a + end], vec![b + start, b + end]]
 }
 
 /// How wide `annot`'s strokes are: its border style's `/W`; without a border style, the width
@@ -779,6 +804,59 @@ mod tests {
     }
 
     #[test]
+    fn a_line_with_leader_lines_reacts_on_its_offset_line_and_leaders_not_on_l() {
+        // `/L` runs left-to-right at y = 600 (page y = 192). Positive `/LL` offsets counterclockwise
+        // (up, smaller page y): offset line at y = 600 + 5 + 30 = 635 (page y = 157); leader lines
+        // at x = 100 and x = 200 from y = 605 (page y = 187) to y = 645 (page y = 147).
+        let pos = comment_with_text("/Subtype /Line /L [100 600 200 600] /LL 30 /LLE 10 /LLO 5 /BS << /W 2 >>");
+        assert_eq!(pos.area.part_bounds().len(), 3, "offset line and two leader lines");
+        assert!(pos.contains(Point::new(150.0, 157.0), 0.0), "on the offset line");
+        assert!(pos.contains(Point::new(150.0, 157.9), 0.0) && !pos.contains(Point::new(150.0, 158.1), 0.0), "stroke width on offset line");
+        assert!(pos.contains(Point::new(100.0, 172.0), 0.0) && pos.contains(Point::new(200.0, 172.0), 0.0), "on both leader lines");
+        assert!(pos.contains(Point::new(100.0, 148.0), 0.0) && !pos.contains(Point::new(100.0, 145.5), 0.0), "on the extension, not past it");
+        assert!(pos.contains(Point::new(100.9, 172.0), 0.0) && !pos.contains(Point::new(101.1, 172.0), 0.0), "stroke width on leader line");
+        assert!(!pos.contains(Point::new(150.0, 192.0), 4.0), "not on /L");
+        assert!(!pos.contains(Point::new(100.0, 192.0), 3.0), "not in the /LLO gap");
+        assert!(!pos.contains(Point::new(150.0, 172.0), 4.0), "not between the leaders");
+
+        // Negative `/LL` offsets clockwise (down, larger page y): offset line at y = 600 - 5 - 30 = 565
+        // (page y = 227); leader lines from y = 595 (page y = 197) to y = 555 (page y = 237).
+        let neg = comment_with_text("/Subtype /Line /L [100 600 200 600] /LL -30 /LLE 10 /LLO 5 /BS << /W 2 >>");
+        assert_eq!(neg.area.part_bounds().len(), 3);
+        assert!(neg.contains(Point::new(150.0, 227.0), 0.0), "negative /LL: on the offset line");
+        assert!(neg.contains(Point::new(100.0, 212.0), 0.0) && neg.contains(Point::new(200.0, 212.0), 0.0), "negative /LL: on leader line");
+        assert!(neg.contains(Point::new(200.0, 236.0), 0.0) && !neg.contains(Point::new(200.0, 238.5), 0.0), "negative /LL: extension");
+        assert!(!neg.contains(Point::new(150.0, 192.0), 4.0), "negative /LL: not on /L");
+        assert!(!neg.contains(Point::new(100.0, 192.0), 3.0), "negative /LL: not in /LLO gap");
+
+        // Without `/LLE` and `/LLO`: leader lines run from `/L` straight to the offset line.
+        let bare = comment_with_text("/Subtype /Line /L [100 600 200 600] /LL 30 /BS << /W 0 >>");
+        assert!(bare.contains(Point::new(150.0, 162.0), 0.0), "offset line at y = 630 (page y = 162)");
+        assert!(bare.contains(Point::new(100.0, 192.0), 0.0), "leader starts right at /L");
+        assert!(!bare.contains(Point::new(100.0, 160.0), 0.5), "no extension past the offset line");
+
+        // Negative `/LLE` and `/LLO` are invalid per spec and count as 0.
+        let clamped = comment_with_text("/Subtype /Line /L [100 600 200 600] /LL 30 /LLE -10 /LLO -5 /BS << /W 0 >>");
+        assert_eq!(clamped.area, bare.area);
+
+        // Diagonal line: (100, 600) -> (130, 640), length 50, unit (0.6, 0.8), ccw normal (-0.8, 0.6).
+        // With /LL 20 /LLO 5 /LLE 10: offset line (80, 615) -> (110, 655) (page: (80, 177) -> (110, 137));
+        // leader 1 (96, 603) -> (72, 621) (page: (96, 189) -> (72, 171)).
+        let diag = comment_with_text("/Subtype /Line /L [100 600 130 640] /LL 20 /LLO 5 /LLE 10 /BS << /W 0 >>");
+        assert!(diag.contains(Point::new(95.0, 157.0), 0.01), "midpoint of diagonal offset line");
+        assert!(diag.contains(Point::new(72.0, 171.0), 0.01), "far end of diagonal leader extension");
+        assert!(!diag.contains(Point::new(115.0, 172.0), 4.0), "midpoint of diagonal /L is off");
+
+        // `/LL 0` (even with `/LLE` and `/LLO`) stays a single stroke on `/L`; zero-length `/L` stays a dot.
+        let zero_ll = comment_with_text("/Subtype /Line /L [100 600 200 600] /LL 0 /LLE 10 /LLO 5");
+        assert_eq!(zero_ll.area.part_bounds().len(), 1);
+        assert!(zero_ll.contains(Point::new(150.0, 192.0), 0.0));
+        let dot = comment_with_text("/Subtype /Line /L [100 600 100 600] /LL 30 /BS << /W 2 >>");
+        assert_eq!(dot.area.part_bounds().len(), 1);
+        assert!(dot.contains(Point::new(100.0, 192.0), 0.0));
+    }
+
+    #[test]
     fn a_square_or_circle_reacts_on_its_outline_and_inside_only_when_filled() {
         // In page points the rect is 100..200 x 92..192; strokes 2 points wide, their middle a
         // point inside it.
@@ -833,8 +911,24 @@ mod tests {
     #[test]
     fn on_a_page_turned_sideways_a_stroke_reacts_where_it_shows() {
         // Turned clockwise: the page's own x runs down, its own y right.
-        let got = comments_of(&["/Subtype /Line /L [100 700 200 700] /Contents (Sideways)"], 90);
+        let got = comments_of(
+            &[
+                "/Subtype /Line /L [100 700 200 700] /Contents (Sideways)",
+                "/Subtype /Line /L [100 600 200 600] /LL 30 /LLE 10 /LLO 5 /BS << /W 0 >> /Contents (Sideways leader)",
+                "/Subtype /Line /L [100 600 200 600] /LL -30 /BS << /W 0 >> /Contents (Sideways negative bare)",
+            ],
+            90,
+        );
         assert!(got[0].contains(Point::new(700.0, 150.0), 0.0) && !got[0].contains(Point::new(700.0, 205.0), 4.0));
+        // PDF (100..200, 635) turns to page (635, 100..200); leaders run along x = 605..645 at y = 100 and 200.
+        assert!(got[1].contains(Point::new(635.0, 150.0), 0.0), "rotated offset line");
+        assert!(got[1].contains(Point::new(620.0, 100.0), 0.0) && got[1].contains(Point::new(645.0, 200.0), 0.0), "rotated leader lines");
+        assert!(!got[1].contains(Point::new(600.0, 150.0), 4.0), "rotated /L is off");
+        // Negative `/LL` without `/LLE` or `/LLO`: PDF (100..200, 570) -> page (570, 100..200), leaders along x = 570..600.
+        assert!(got[2].contains(Point::new(570.0, 150.0), 0.0), "rotated negative offset line");
+        assert!(got[2].contains(Point::new(585.0, 100.0), 0.0) && got[2].contains(Point::new(600.0, 200.0), 0.0), "rotated negative bare leader");
+        assert!(!got[2].contains(Point::new(565.0, 100.0), 0.5), "no extension without /LLE");
+        assert!(!got[2].contains(Point::new(600.0, 150.0), 4.0), "rotated negative /L is off");
     }
 
     #[test]
@@ -1096,7 +1190,7 @@ mod tests {
         // Not the replies, the review states, the plain highlight, the hidden note, the text box
         // without replies or the grouped note; the two highlights after the notes overlap links,
         // and the last one takes in its group's note. Then the drawings, the attachments, a
-        // stamp, an inserted text, and a replaced text (a struck-out word).
+        // stamp, an inserted text, a replaced text (a struck-out word) and a dimension line.
         assert_eq!(
             summary(0),
             [
@@ -1118,8 +1212,15 @@ mod tests {
                 (Stamp, s("Ben"), s("2026-11-16 16:55"), 1),
                 (InsertedText, s("Anna"), s("2026-11-16 17:00"), 1),
                 (ReplacedText, s("Anna"), s("2026-11-16 17:05"), 2),
+                (Line, s("Ben"), s("2026-11-16 17:10"), 3),
             ]
         );
+        // The dimension line is drawn at PDF y = 70 (page y = 722), not at `/L` (y = 40 / page 752).
+        let dim = &doc.comments(0)[18];
+        assert_ne!(colour_at(132, 70), [255, 255, 255], "the offset line's stroke is drawn");
+        assert_ne!(colour_at(72, 60), [255, 255, 255], "the leader line's stroke is drawn");
+        assert_eq!(colour_at(132, 40), [255, 255, 255], "nothing drawn at /L");
+        assert!(dim.contains(Point::new(132.0, 722.0), 0.0) && !dim.contains(Point::new(132.0, 752.0), 4.0));
         // The replaced text's text is the new word; it takes in the word it strikes out.
         let replaced = &doc.comments(0)[17];
         assert_eq!(replaced.text.as_deref(), Some("fourteen"));

@@ -5,7 +5,8 @@
 //! highlight with a link to page 3 drawn over its middle, a text box without replies and one with
 //! a reply, a highlight grouped with a note, three drawings with text: a red circle around a
 //! paragraph, an ink stroke and a filled square, and two attached files, one with a size and a
-//! text, one with just its name, a stamp, an inserted text, and a replaced text (a struck-out word);
+//! text, one with just its name, a stamp, an inserted text, a replaced text (a struck-out word)
+//! and a dimension line with leader lines;
 //! page 2, turned sideways, a highlight. Anna's note
 //! has two replies (one answering the other) and review states.
 //! Pages 3 to 6 make the document long. Its outline has one entry, leading to page 1.
@@ -257,6 +258,7 @@ fn assistive_tech_finds_comments_by_kind_and_author_and_opens_their_cards() {
         "Stamp by Ben",
         "Inserted text by Anna",
         "Replaced text by Anna",
+        "Line by Ben",
         "Highlight by Anna",
     ];
     assert_eq!(names, want);
@@ -805,4 +807,36 @@ fn stamps_inserted_and_replaced_texts_react_and_say_what_they_are() {
     settle(&mut rt);
     assert_eq!(card(&rt).map(|(_, t)| t).as_deref(), Some("fourteen"));
     card_beside(&rt, REPLACED_TEXT, "clicked on the struck-out word");
+}
+
+#[test]
+fn a_line_with_leader_lines_reacts_where_its_drawn_not_on_l() {
+    let mut rt = comments_app();
+    // At the bottom of page 1: `/L` sits at page y = 752 (x 72..192); the offset line is drawn at
+    // page y = 722, its two leader lines at x = 72 and 192 from page y = 746 up to 716.
+    wheel_settled(&mut rt, -360.0);
+    let on_l = over_page(&rt, 0, 132.0, 752.0);
+    assert_ne!(cursor_at(&mut rt, on_l), Cursor::Pointer, "not on /L");
+    assert_eq!(tooltip_at(&mut rt, on_l), None, "no tooltip on /L");
+    let in_gap = over_page(&rt, 0, 72.0, 752.0);
+    assert_ne!(cursor_at(&mut rt, in_gap), Cursor::Pointer, "not in the /LLO gap");
+
+    click(&mut rt, on_l, 1);
+    settle(&mut rt);
+    assert_eq!(card(&rt), None, "a click on /L opens nothing");
+
+    let on_offset = over_page(&rt, 0, 132.0, 722.0);
+    let on_leader = over_page(&rt, 0, 72.0, 734.0);
+    let on_extension = over_page(&rt, 0, 192.0, 718.0);
+    for (where_at, at) in [("offset line", on_offset), ("leader line", on_leader), ("extension", on_extension)] {
+        assert_eq!(cursor_at(&mut rt, at), Cursor::Pointer, "{where_at}");
+        assert_eq!(tooltip_at(&mut rt, at).as_deref(), Some("Ben · 2026-11-16 17:10\n120 pt wide."), "{where_at}");
+    }
+    click(&mut rt, on_offset, 1);
+    settle(&mut rt);
+    assert_eq!(card(&rt), Some(("Ben · 2026-11-16 17:10".into(), "120 pt wide.".into())));
+    // Beside the whole offset line (anchored to the first stroke, x 72..192 at page y = 722).
+    let card = rt.presented("card").expect("the card drawn").0;
+    let right = over_page(&rt, 0, 192.0, 722.0);
+    assert!(card[0] >= right.0 && card[0] - right.0 < 20.0, "right of the offset line: {card:?} {right:?}");
 }

@@ -433,10 +433,11 @@ struct FixtureAnnotation {
 /// review states of her note (see [`REJECTED_BY_ZOE`]); a text box without replies and one with
 /// a reply; a highlight heading a group with a note; three drawings with text that react
 /// only near their stroke: a red circle around a paragraph, an ink stroke and a filled square;
-/// two file attachments: one with a name, a size and a text, one with just a name; and a
+/// two file attachments: one with a name, a size and a text, one with just a name; a
 /// stamp, a caret and a "Replace text" mark (a caret heading a group with a strike-out over a
-/// word, as Acrobat writes one), each with text.
-const ANNOTATIONS: [FixtureAnnotation; 32] = [
+/// word, as Acrobat writes one), each with text; and a dimension line with leader lines (`/LL`,
+/// `/LLE` and `/LLO`).
+const ANNOTATIONS: [FixtureAnnotation; 33] = [
     FixtureAnnotation {
         page: 0,
         subtype: "Text",
@@ -661,7 +662,21 @@ const ANNOTATIONS: [FixtureAnnotation; 32] = [
         entries: "/IRT {a30} /RT /Group /T (Anna) /M (D:20261116170500+01'00') /F 4",
         appearance: "",
     },
+    // A dimension line below the stamp: `/L` sits at y = 40, positive `/LL 24` with `/LLO 6` and
+    // `/LLE 6` puts the drawn line at y = 70 and its two leader lines from y = 46 to y = 76.
+    FixtureAnnotation {
+        page: 0,
+        subtype: "Line",
+        rect: [70.0, 44.0, 194.0, 78.0],
+        quads: &[],
+        entries: "/T (Ben) /M (D:20261116171000+01'00') /Contents (120 pt wide.) /L [72 40 192 40] /LL 24 /LLE 6 /LLO 6 /IT /LineDimension /C [0 0.4 0.4] /BS << /W 1.5 >> /F 4",
+        appearance: DIMENSION_LINE,
+    },
 ];
+
+/// The dimension line's appearance in its 124 x 34 rect (origin at 70, 44): the offset line at
+/// y = 26 (PDF 70) and the two leader lines from y = 2 to 32 (PDF 46..76) at x = 2 and 122.
+const DIMENSION_LINE: &str = "0 0.4 0.4 RG 1.5 w 2 26 m 122 26 l 2 2 m 2 32 l 122 2 m 122 32 l S";
 
 /// A caret's appearance: a blue wedge pointing up, as wide and tall as its rect (10 x 10 or 12).
 const CARET: &str = "0 0 0.8 rg 0 0 m 5 10 l 10 0 l f";
