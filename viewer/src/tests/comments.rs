@@ -481,6 +481,32 @@ fn opening_a_document_even_by_dropping_it_onto_the_card_closes_the_card() {
 }
 
 #[test]
+fn a_pan_with_the_hand_tool_or_the_middle_button_closes_the_card() {
+    type Gesture = fn(&mut Runtime<State>, (f32, f32), &[(f32, f32)]);
+    let pan_closes_card = |rt: &mut Runtime<State>, gesture: Gesture, what: &str| {
+        let before = drawn(rt, 0);
+        let from = over_page(rt, 0, 500.0, 400.0);
+        assert!(!on_card(rt, from), "the press lands on the page outside the card");
+        gesture(rt, from, &[(from.0, from.1 - 40.0), (from.0, from.1 - 80.0)]);
+        settle(rt);
+        assert_eq!(card(rt), None, "{what} closes the card");
+        let after = drawn(rt, 0);
+        assert!(after[1] < before[1] - 50.0, "the view panned: {before:?} -> {after:?}");
+    };
+
+    let mut rt = comments_app();
+    click_comment(&mut rt, 0, ZOES_NOTE);
+    type_key(&mut rt, "h", Mods::default());
+    assert!(card(&rt).is_some(), "switching to the Hand tool keeps the card");
+    pan_closes_card(&mut rt, drag, "a Hand-tool pan");
+
+    type_key(&mut rt, "v", Mods::default());
+    click_comment(&mut rt, 0, ZOES_NOTE);
+    assert!(card(&rt).is_some(), "reopened");
+    pan_closes_card(&mut rt, middle_drag, "a middle-button pan");
+}
+
+#[test]
 fn opening_and_closing_a_card_leaves_the_history_alone() {
     let mut rt = comments_app();
     // To the last page and back: Back goes to the last page.
