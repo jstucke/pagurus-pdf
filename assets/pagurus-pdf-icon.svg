@@ -1,0 +1,153 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Pagurus PDF Logo Mockup 2 - Page House App Icon">
+  <defs>
+    <linearGradient id="bgSquircle" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1E3557"/>
+      <stop offset="55%" stop-color="#13233D"/>
+      <stop offset="100%" stop-color="#0B1526"/>
+    </linearGradient>
+    <radialGradient id="ambientGlow" cx="50%" cy="46%" r="48%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="pageGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="72%" stop-color="#F8FAFC"/>
+      <stop offset="100%" stop-color="#DFE7F1"/>
+    </linearGradient>
+    <linearGradient id="backPageGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#CBD5E1"/>
+      <stop offset="100%" stop-color="#94A3B8"/>
+    </linearGradient>
+    <linearGradient id="redBanner" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FF4757"/>
+      <stop offset="100%" stop-color="#D41E33"/>
+    </linearGradient>
+    <linearGradient id="crabCoral" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#FF9B63"/>
+      <stop offset="52%" stop-color="#FF683B"/>
+      <stop offset="100%" stop-color="#DF3B1D"/>
+    </linearGradient>
+    <linearGradient id="crabShade" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#E84E27"/>
+      <stop offset="100%" stop-color="#B52710"/>
+    </linearGradient>
+    <linearGradient id="doorInterior" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#1E1428"/>
+      <stop offset="100%" stop-color="#3A1E30"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Modern App Icon Squircle Backdrop -->
+  <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#bgSquircle)"/>
+  <!-- Crisp subtle inner specular border -->
+  <rect x="28" y="28" width="456" height="456" rx="104" fill="none" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="3"/>
+  <!-- Soft radial backlight -->
+  <circle cx="256" cy="238" r="215" fill="url(#ambientGlow)"/>
+
+  <!-- Ground shadow inside app icon -->
+  <ellipse cx="256" cy="422" rx="154" ry="22" fill="#040A14" opacity="0.55"/>
+
+  <!-- TILTED PDF DOCUMENT HOUSE (Modern Clean Layered Vector, zero unsupported filters!) -->
+  <g id="pdf-house" transform="rotate(8 256 224)">
+    <!-- Pure vector drop shadow behind document -->
+    <path d="M 150 96 L 314 96 L 382 164 L 382 346 C 382 362, 370 374, 354 374 L 150 374 C 134 374, 122 362, 122 346 L 122 124 C 122 108, 134 96, 150 96 Z" fill="#050B16" opacity="0.45" transform="translate(8, 18)"/>
+
+    <!-- Back stacked sheet peeking out for crisp 3D depth -->
+    <rect x="142" y="88" width="234" height="270" rx="26" fill="url(#backPageGrad)" transform="translate(14, 10)"/>
+
+    <!-- Main PDF Document Sheet with Dog-Ear Fold -->
+    <path d="M 150 76 L 306 76 L 372 142 L 372 326 C 372 342, 360 354, 344 354 L 150 354 C 134 354, 122 342, 122 326 L 122 104 C 122 88, 134 76, 150 76 Z" fill="url(#pageGrad)"/>
+
+    <!-- Subtle folded corner cast shadow -->
+    <path d="M 304 82 L 304 134 C 304 146, 314 156, 326 156 L 372 156 L 372 142 Z" fill="#94A3B8" opacity="0.32"/>
+    <!-- Dog-ear folded corner flap -->
+    <path d="M 306 76 L 306 124 C 306 134, 314 142, 324 142 L 372 142 Z" fill="#DCE5F0"/>
+
+    <!-- Bold Floating Red PDF Ribbon Banner -->
+    <!-- Clean subtle ribbon wrap-under fold tucked directly at page left edge -->
+    <path d="M 112 167 L 122 167 L 122 182 Z" fill="#8C1322"/>
+    <!-- Shadow below red ribbon -->
+    <rect x="110" y="114" width="184" height="62" rx="16" fill="#0F172A" opacity="0.16" transform="translate(0, 6)"/>
+    <!-- Red ribbon body -->
+    <rect x="106" y="108" width="184" height="62" rx="16" fill="url(#redBanner)"/>
+
+    <!-- Crisp White Vector "PDF" Letters -->
+    <g transform="translate(142, 123)" fill="none" stroke="#FFFFFF" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">
+      <!-- P -->
+      <path d="M 0 32 L 0 0 L 15 0 C 26 0, 26 17, 15 17 L 0 17"/>
+      <!-- D -->
+      <path d="M 42 32 L 42 0 L 54 0 C 71 0, 71 32, 54 32 Z"/>
+      <!-- F -->
+      <path d="M 88 32 L 88 0 L 111 0 M 88 16 L 105 16"/>
+    </g>
+
+    <!-- Clean Minimalist Document Content Details (framed cleanly above doorway) -->
+    <rect x="150" y="188" width="124" height="13" rx="6.5" fill="#CBD5E1"/>
+    <rect x="150" y="212" width="102" height="13" rx="6.5" fill="#CBD5E1"/>
+    <rect x="288" y="184" width="60" height="48" rx="11" fill="#FFE4E6"/>
+    <circle cx="308" cy="202" r="6.5" fill="#FB7185"/>
+    <path d="M 297 222 L 311 209 L 322 218 L 331 206 L 339 222 Z" fill="#F43F5E"/>
+
+    <!-- Cozy Arched Doorway Centered Symmetrically behind Crab! -->
+    <path d="M 164 354 L 164 306 C 164 252, 208 232, 250 232 C 292 232, 336 252, 336 306 L 336 354 Z" fill="url(#doorInterior)"/>
+    <!-- Crisp inner doorway arch rim highlight -->
+    <path d="M 164 354 L 164 306 C 164 252, 208 232, 250 232 C 292 232, 336 252, 336 306 L 336 354" fill="none" stroke="#CBD5E1" stroke-width="5.5" stroke-linecap="round"/>
+  </g>
+
+  <!-- SLEEK MODERN FLAT-SHADED HAPPY HERMIT CRAB PEEKING OUT FRONT -->
+  <g id="kawaii-crab">
+    <!-- Cute tapered legs stepping happily beneath the PDF house -->
+    <path d="M 164 366 C 140 382, 128 400, 130 416 C 132 424, 146 424, 152 412 C 158 398, 166 386, 182 376 Z" fill="url(#crabShade)"/>
+    <path d="M 304 364 C 328 380, 342 398, 340 414 C 338 422, 324 422, 318 410 C 312 396, 302 386, 286 376 Z" fill="url(#crabShade)"/>
+    <path d="M 206 382 C 198 400, 198 416, 206 426 C 212 434, 224 430, 224 418 C 224 404, 226 392, 230 380 Z" fill="url(#crabCoral)"/>
+    <path d="M 264 380 C 272 398, 274 414, 266 424 C 260 432, 248 428, 248 416 C 248 402, 246 390, 242 378 Z" fill="url(#crabCoral)"/>
+
+    <!-- Playful short antennae -->
+    <path d="M 192 292 C 178 274, 156 270, 142 280" fill="none" stroke="#FF7B47" stroke-width="6.5" stroke-linecap="round"/>
+    <path d="M 278 292 C 292 274, 314 270, 328 280" fill="none" stroke="#FF7B47" stroke-width="6.5" stroke-linecap="round"/>
+
+    <!-- Cute sturdy eye stalks -->
+    <path d="M 202 292 C 198 274, 196 260, 198 248" fill="none" stroke="#FF6B3D" stroke-width="16" stroke-linecap="round"/>
+    <path d="M 268 292 C 272 274, 274 260, 272 248" fill="none" stroke="#FF6B3D" stroke-width="16" stroke-linecap="round"/>
+
+    <!-- Plump symmetrical front-peeking crab body -->
+    <path d="M 158 342 C 158 296, 192 276, 235 276 C 278 276, 312 296, 312 342 C 312 384, 276 398, 235 398 C 194 398, 158 384, 158 342 Z" fill="url(#crabCoral)"/>
+    <!-- Bottom cel-shadow on belly -->
+    <path d="M 164 358 C 180 388, 290 388, 306 358 C 296 388, 268 398, 235 398 C 202 398, 174 388, 164 358 Z" fill="#C42C12" opacity="0.28"/>
+    <!-- Warm soft top highlight -->
+    <ellipse cx="235" cy="300" rx="38" ry="12" fill="#FFC5A1" opacity="0.48"/>
+
+    <!-- Super Joyful Modern Cartoon Eyes -->
+    <g id="modern-eyes">
+      <circle cx="196" cy="242" r="24" fill="#FFFFFF"/>
+      <circle cx="196" cy="242" r="24" fill="none" stroke="#13233D" stroke-width="4"/>
+      <circle cx="198" cy="242" r="14" fill="#131B2E"/>
+      <circle cx="192" cy="236" r="5.5" fill="#FFFFFF"/>
+      <circle cx="204" cy="248" r="2.8" fill="#FFFFFF"/>
+
+      <circle cx="274" cy="242" r="24" fill="#FFFFFF"/>
+      <circle cx="274" cy="242" r="24" fill="none" stroke="#13233D" stroke-width="4"/>
+      <circle cx="272" cy="242" r="14" fill="#131B2E"/>
+      <circle cx="266" cy="236" r="5.5" fill="#FFFFFF"/>
+      <circle cx="278" cy="248" r="2.8" fill="#FFFFFF"/>
+    </g>
+
+    <!-- Rosy joyful cheeks -->
+    <ellipse cx="186" cy="342" rx="15" ry="9" fill="#FF2E54" opacity="0.38"/>
+    <ellipse cx="284" cy="342" rx="15" ry="9" fill="#FF2E54" opacity="0.38"/>
+
+    <!-- Big cheerful beaming smile -->
+    <path d="M 202 338 C 214 368, 256 368, 268 338 C 252 345, 218 345, 202 338 Z" fill="#3B1120"/>
+    <path d="M 218 356 C 228 350, 242 350, 252 356 C 242 363, 228 363, 218 356 Z" fill="#FF6B81"/>
+
+    <!-- Big Happy Waving Left Claw (asymmetric Pagurus large claw!) -->
+    <path d="M 164 354 C 134 358, 114 344, 108 320" fill="none" stroke="#DF3E1E" stroke-width="19" stroke-linecap="round"/>
+    <path d="M 106 332 C 72 326, 62 290, 74 260 C 84 236, 106 230, 116 244 C 120 252, 114 268, 108 274 C 122 266, 136 250, 146 260 C 160 270, 152 308, 136 324 C 126 334, 116 334, 106 332 Z" fill="url(#crabCoral)"/>
+    <path d="M 86 268 C 83 284, 88 298, 98 310" fill="none" stroke="#FFC9A8" stroke-width="6.5" stroke-linecap="round"/>
+
+    <!-- Cute Smaller Right Claw raised cheerfully / steadying the PDF house -->
+    <path d="M 306 354 C 332 356, 352 346, 362 328" fill="none" stroke="#DF3E1E" stroke-width="16" stroke-linecap="round"/>
+    <path d="M 364 340 C 392 336, 404 308, 394 284 C 386 266, 368 262, 360 274 C 356 280, 360 292, 364 298 C 354 290, 342 280, 334 288 C 324 298, 330 324, 344 336 C 350 342, 358 342, 364 340 Z" fill="url(#crabCoral)"/>
+    <path d="M 382 292 C 384 304, 380 316, 372 324" fill="none" stroke="#FFC9A8" stroke-width="5.5" stroke-linecap="round"/>
+  </g>
+</svg>

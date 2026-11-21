@@ -5,3 +5,5 @@ planned.md
 CLAUDE.local.md
 # Specs and tickets (local issue tracker), kept out of git.
 .scratch/
+# Draft logo mockups, kept out of git.
+assets/mockups/
