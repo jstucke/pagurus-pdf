@@ -141,12 +141,12 @@ fn link_el(s: &State, id: LinkId, link: &Link, quad: usize) -> El {
 /// Comment `id`'s element `k` (`comment`) over its page, covering `bounds` (see [`annotation_el`] and
 /// [`State::comment_boxes`]), with its tooltip: who wrote it and when, the start of its text and
 /// how many replies it has; none while its card is open, which says all that. The first element
-/// also stands for the comment in the accessibility tree, named by its kind and author, its text
-/// the description; the card it opens anchors to it.
+/// also stands for the comment in the accessibility tree, named by its kind and author, the file
+/// it carries and its text the description; the card it opens anchors to it.
 fn comment_el(s: &State, id: CommentId, comment: &Comment, k: usize, bounds: Rect) -> El {
     let e = annotation_el(s, AnnotationId::Comment(id), bounds).key(comments::element_key(id, k));
-    let e = match (k, &comment.text) {
-        (0, Some(text)) => e.role("button").label(comments::name(comment)).description(text.clone()),
+    let e = match (k, comments::description(comment)) {
+        (0, Some(description)) => e.role("button").label(comments::name(comment)).description(description),
         (0, None) => e.role("button").label(comments::name(comment)),
         _ => e.a11y_hidden(),
     };

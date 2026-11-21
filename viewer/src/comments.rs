@@ -52,6 +52,13 @@ pub(crate) fn name(comment: &Comment) -> String {
     }
 }
 
+/// What assistive tech reads for `comment` after its [`name`]: the file it carries (see
+/// [`attachment_line`]), then its text on the next line, as in the card; None if it has neither.
+pub(crate) fn description(comment: &Comment) -> Option<String> {
+    let lines: Vec<String> = [comment.attachment.as_ref().map(attachment_line), comment.text.clone()].into_iter().flatten().collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
 /// Who wrote a comment or a reply and when ("Anna · 2026-11-16 14:03"), as far as the document
 /// says (`author`, `date`); None if it says neither.
 pub(crate) fn byline(author: Option<&str>, date: Option<Date>) -> Option<String> {
@@ -73,9 +80,10 @@ pub(crate) fn review_line(state: &ReviewState) -> String {
     }
 }
 
-/// The rows of `comment`'s tooltip, those there are: its byline, the start of its text (see
-/// [`tooltip_text`]; not a text box's, which is on the page already), and how many replies it
-/// has ("2 replies", "1 reply").
+/// The rows of `comment`'s tooltip, those there are: its byline, the file it carries (see
+/// [`attachment_line`]), the start of its text (see [`tooltip_text`]; not a text box's, which is
+/// on the page already), and how many replies it has ("2 replies", "1 reply"). The file comes
+/// before the text, as in the card.
 pub(crate) fn tooltip_rows(comment: &Comment) -> Vec<String> {
     let replies = match comment.replies.len() {
         0 => None,
@@ -83,8 +91,9 @@ pub(crate) fn tooltip_rows(comment: &Comment) -> Vec<String> {
         n => Some(format!("{n} replies")),
     };
     let byline = byline(comment.author.as_deref(), comment.date);
+    let attachment = comment.attachment.as_ref().map(attachment_line);
     let text = comment.text.as_deref().filter(|_| comment.kind != CommentKind::TextBox).map(tooltip_text);
-    [byline, text, replies].into_iter().flatten().collect()
+    [byline, attachment, text, replies].into_iter().flatten().collect()
 }
 
 /// An attachment's line in the card, naming the file it carries: "Attached file: budget.xlsx

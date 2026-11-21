@@ -757,6 +757,28 @@ fn an_attachments_card_names_the_file_it_carries_above_its_text() {
 }
 
 #[test]
+fn resting_on_an_attachment_names_the_file_it_carries() {
+    let mut rt = comments_app();
+    // In the card's order: the file, then the text.
+    let at = over_comment(&rt, 0, ATTACHED_BUDGET, 0);
+    assert_eq!(tooltip_at(&mut rt, at).as_deref(), Some("Anna · 2026-11-16 16:45\nAttached file: budget.xlsx (12 KB)\nNext year's budget, for the meeting."));
+    let at = over_comment(&rt, 0, ATTACHED_NOTES, 0);
+    assert_eq!(tooltip_at(&mut rt, at).as_deref(), Some("Ben · 2026-11-16 16:50\nAttached file: notes.txt"));
+}
+
+#[test]
+fn assistive_tech_names_the_file_an_attachment_carries() {
+    let rt = comments_app();
+    let tree = rt.accessibility_tree();
+    let description = |name: &str| {
+        let mut buttons = tree.nodes.iter().filter(|(_, n)| n.role() == rune::accesskit::Role::Button && n.label() == Some(name));
+        buttons.next().and_then(|(_, n)| n.description()).map(str::to_string)
+    };
+    assert_eq!(description("Attachment by Anna").as_deref(), Some("Attached file: budget.xlsx (12 KB)\nNext year's budget, for the meeting."));
+    assert_eq!(description("Attachment by Ben").as_deref(), Some("Attached file: notes.txt"));
+}
+
+#[test]
 fn stamps_inserted_and_replaced_texts_react_and_say_what_they_are() {
     let mut rt = comments_app();
     // They're at the bottom of page 1, below the window at first.
