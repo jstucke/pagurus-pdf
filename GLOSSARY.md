@@ -98,7 +98,7 @@ A comment shown on the page as a small icon that holds text.
 _Avoid_: Sticky note, text annotation
 
 **Text mark**:
-A comment that marks words of the page's text: a highlight, an underline, a squiggly underline or a strike-out.
+A comment that marks words of the page's text: a highlight, an underline, a squiggly underline or a strike-out. A reader makes one from a selection.
 _Avoid_: Text markup
 
 **Text box**:
@@ -144,7 +144,8 @@ _Avoid_: Status
 
 **Comment card**:
 The panel that opens beside a comment and shows its author, date, the file it carries (an
-attachment's), its text, review states and replies.
+attachment's), its text, review states and replies. The reader can change the text there, a text
+mark's colour, or delete the comment.
 _Avoid_: Popup, bubble, balloon
 
 ### Navigation
@@ -158,6 +159,16 @@ The places a reader left by jumping in the open document; Back returns to the on
 _Avoid_: Navigation stack, back stack
 
 **Sidebar**:
-The panel beside the pages, to their left; it shows the outline. The reader drags its edge to
-make it wider or narrower.
+The panel beside the pages, to their left; it switches between page thumbnails and the outline.
+The reader drags its edge to make it wider or narrower.
 _Avoid_: Panel, drawer, outline view
+
+**Thumbnail**:
+A small preview of a page in the sidebar, used to jump to a page and to select, reorder, rotate or delete pages.
+_Avoid_: Miniature, page preview, tile
+
+### Editing
+
+**Read-only**:
+A document that cannot be changed in a given way—because it is encrypted (no edits) or carries a certifying signature (no page edits; comments only if the signature permits them).
+_Avoid_: Locked, protected
