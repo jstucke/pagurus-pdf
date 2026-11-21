@@ -93,9 +93,9 @@ pub(super) fn toolbar(s: &State, t: &tok::Theme) -> El {
         .fill(t.card)
         .border_sides([0.0, 0.0, 1.0, 0.0], t.separator);
     if s.doc.is_some() {
-        // Pressed while the sidebar shows; disabled without an outline to show.
-        let sidebar = action_icon_button(&SIDEBAR, "Sidebar (F9)", "sidebar", s.has_outline(), t, |s, _| s.toggle_sidebar());
-        bar = bar.child(toggle(sidebar, s.sidebar_shown(), t)).child(el().w(space::S2));
+        // Pressed while the sidebar shows.
+        let sidebar = icon_button(&SIDEBAR, "Sidebar (F9)", "sidebar", s.sidebar_shown(), t).on_press(|s: &mut State| s.toggle_sidebar());
+        bar = bar.child(sidebar).child(el().w(space::S2));
     }
     bar = bar.child(button("Open…", "open", t).on_press_tx(|s: &mut State, tx| s.ask_open(tx)));
     let Some(doc) = &s.doc else { return bar };

@@ -1,15 +1,63 @@
-//! The sidebar's width (see the glossary): the reader's, set by dragging the sidebar's edge,
-//! kept across documents. In a narrow window it shows at most half the window, without
-//! changing the reader's width, so it widens again with the window. The logic is after
-//! rune-kit's split view grip (`PaneState`), without its collapsing and peeking.
+//! The sidebar (see the glossary): whether it shows, which of its tabs, Pages or Outline, and its
+//! width.
+//!
+//! It shows while it's open and a document is; its open state and the tab the reader chose stay
+//! as another document opens. The Outline tab shows only for a document with an outline: without
+//! one the sidebar shows Pages, and the reader's choice comes back with the next document that
+//! has one. A document that asks to open with its outline shown (`/PageMode /UseOutlines`) opens
+//! the sidebar on Outline.
+//!
+//! Its width is the reader's, set by dragging the sidebar's edge, kept across documents. In a
+//! narrow window it shows at most half the window, without changing the reader's width, so it
+//! widens again with the window. The logic is after rune-kit's split view grip (`PaneState`),
+//! without its collapsing and peeking.
+
+use crate::state::State;
 
 /// The narrowest and widest the reader can make the sidebar, in points.
 pub(crate) const MIN_W: f32 = 160.0;
-pub(crate) const MAX_W: f32 = 480.0;
+pub(crate) const MAX_W: f32 = 640.0;
 /// Its width to start with.
 const START_W: f32 = 240.0;
 /// Points one increment from assistive technology widens it by.
 pub(crate) const STEP: f32 = 8.0;
+
+
+/// What the sidebar shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SidebarTab {
+    /// The pages' thumbnails (see `crate::pages`).
+    #[default]
+    Pages,
+    /// The outline's tree (see `crate::outline`).
+    Outline,
+}
+
+impl State {
+    /// Is the sidebar showing: open, with a document?
+    pub(crate) fn sidebar_shown(&self) -> bool {
+        self.sidebar_open && self.doc.is_some()
+    }
+
+    /// The tab the sidebar shows: the reader's, but Pages for a document without an outline.
+    pub(crate) fn sidebar_tab(&self) -> SidebarTab {
+        if self.has_outline() { self.sidebar_tab } else { SidebarTab::Pages }
+    }
+
+    /// The sidebar button and F9: shows or hides the sidebar, if a document is open.
+    pub(crate) fn toggle_sidebar(&mut self) {
+        if self.doc.is_some() {
+            self.sidebar_open = !self.sidebar_open;
+        }
+    }
+
+    /// The reader chose `tab` in the switcher (Outline only with an outline to show).
+    pub(crate) fn choose_sidebar_tab(&mut self, tab: SidebarTab) {
+        if tab == SidebarTab::Pages || self.has_outline() {
+            self.sidebar_tab = tab;
+        }
+    }
+}
 
 pub(crate) struct SidebarWidth {
     /// The reader's width, within `MIN_W..=MAX_W`.

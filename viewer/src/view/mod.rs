@@ -9,6 +9,7 @@ mod kit;
 mod link_dialog;
 mod link_toast;
 mod outline;
+mod pages;
 mod sidebar;
 mod toolbar;
 

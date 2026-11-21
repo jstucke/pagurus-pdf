@@ -1,12 +1,14 @@
-//! The sidebar: the outline's tree (`outline.rs`), and the grip at its right edge that drags it
-//! wider or narrower (its width is in `crate::sidebar`).
+//! The sidebar: the switcher between its tabs, then the pages' thumbnails (`pages.rs`) or the
+//! outline's tree (`outline.rs`), and the grip at its right edge that drags it wider or narrower
+//! (its width is in `crate::sidebar`).
 
 use rune::tok::{self, space};
 use rune::{Cursor, Drag, El, Phase, col, el};
-use rune_kit::Kit;
+use rune_kit::{Kit, SegmentedControl};
 
 use super::outline::tree;
-use crate::sidebar::{MAX_W, MIN_W, STEP};
+use super::pages::thumbnails;
+use crate::sidebar::{MAX_W, MIN_W, STEP, SidebarTab};
 use crate::state::State;
 
 /// The grip's width: it sits inside the sidebar's edge, as rune-kit's does.
@@ -25,8 +27,28 @@ pub(super) fn sidebar(s: &State, window_w: f32, k: &Kit, t: &tok::Theme) -> El {
         .pr(GRIP)
         .fill(t.card)
         .border_sides([0.0, 1.0, 0.0, 0.0], t.separator)
-        .child(tree(s, k))
+        .gap(space::S1)
+        .child(switcher(s, k))
+        .child(match s.sidebar_tab() {
+            // The room inside the padding and the grip.
+            SidebarTab::Pages => thumbnails(s, shown - space::S1 - GRIP, k),
+            SidebarTab::Outline => tree(s, k),
+        })
         .child(grip(shown, window_w))
+}
+
+/// The switcher between the tabs, Pages and Outline; Outline is disabled without an outline.
+fn switcher(s: &State, k: &Kit) -> El {
+    let tabs = [SidebarTab::Pages, SidebarTab::Outline];
+    let chosen = tabs.iter().position(|&t| t == s.sidebar_tab());
+    let mut control = SegmentedControl::new(&["Pages", "Outline"], chosen)
+        .label("Sidebar")
+        .width(None)
+        .on_pick(move |s: &mut State, i, _| s.choose_sidebar_tab(tabs[i]));
+    if !s.has_outline() {
+        control = control.segment_state(1, rune_kit::State::Disabled);
+    }
+    control.build(k).key("sidebar-tabs")
 }
 
 /// The grip, with the sidebar `shown` points wide; to assistive technology a separator whose

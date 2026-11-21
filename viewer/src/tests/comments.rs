@@ -449,7 +449,7 @@ fn a_page_turn_in_single_page_and_a_view_mode_change_close_the_card() {
     key(&mut rt, Key::Home);
     settle(&mut rt);
     click_comment(&mut rt, 0, ZOES_NOTE);
-    open_sidebar(&mut rt);
+    open_outline(&mut rt);
     click_entry(&mut rt, "Comments");
     assert!(card(&rt).is_some(), "the outline's jump to page 1");
     click_on(&mut rt, "back");
@@ -573,7 +573,7 @@ fn where_a_comment_and_a_link_overlap_the_one_drawn_on_top_reacts() {
 #[test]
 fn esc_in_the_outline_closes_the_card_before_it_leaves_the_outline() {
     let mut rt = comments_app();
-    open_sidebar(&mut rt);
+    open_outline(&mut rt);
     click_comment(&mut rt, 0, ZOES_NOTE);
     // The tree has the focus after a click on its entry, which jumps to page 1's top.
     click_entry(&mut rt, "Comments");
@@ -587,6 +587,20 @@ fn esc_in_the_outline_closes_the_card_before_it_leaves_the_outline() {
     press_key(&mut rt, Key::Escape);
     press_key(&mut rt, Key::Down);
     assert!(rt.state.scroll.get()[1] > scroll[1], "back in the document");
+}
+
+#[test]
+fn esc_in_the_pages_list_closes_the_card_before_anything_else() {
+    let mut rt = comments_app();
+    open_sidebar(&mut rt);
+    click_comment(&mut rt, 0, ZOES_NOTE);
+    // The list has the focus after a click on a thumbnail, which jumps to page 1's top.
+    click_on(&mut rt, "thumb0");
+    settle(&mut rt);
+    assert!(card(&rt).is_some(), "a jump in Continuous keeps the card");
+    press_key(&mut rt, Key::Escape);
+    assert_eq!(card(&rt), None);
+    assert!(rt.elements().into_iter().any(|e| e.key.as_deref() == Some("thumbnails") && e.focused), "the list keeps the keys");
 }
 
 /// The card's texts, top to bottom as they show.

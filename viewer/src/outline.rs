@@ -5,9 +5,8 @@
 //! address asks about it, as a web link does, but only on a click, Enter or Space (Ctrl+click
 //! opens it at once): moving the cursor onto it with the keys does nothing.
 //!
-//! The sidebar shows only while it's open and the document has an outline. Its open state
-//! stays as another document opens; a document that asks to open with its outline shown
-//! (`/PageMode /UseOutlines`) opens it.
+//! The sidebar shows it on its Outline tab (see `crate::sidebar`); a document that asks to open
+//! with its outline shown (`/PageMode /UseOutlines`) opens the sidebar on it.
 //!
 //! The tree is one focus stop: it keeps the keys it uses (moving, opening and closing, typing a
 //! title's first letters, Space) until Esc or a click on a page; the rest go on to the window.
@@ -52,18 +51,6 @@ impl State {
     /// Does the open document have an outline?
     pub(crate) fn has_outline(&self) -> bool {
         self.doc.is_some() && !self.outline.is_empty()
-    }
-
-    /// Is the sidebar showing: open, with an outline to show?
-    pub(crate) fn sidebar_shown(&self) -> bool {
-        self.sidebar_open && self.has_outline()
-    }
-
-    /// The sidebar button and F9: shows or hides the sidebar, if there's an outline to show.
-    pub(crate) fn toggle_sidebar(&mut self) {
-        if self.has_outline() {
-            self.sidebar_open = !self.sidebar_open;
-        }
     }
 
     /// A pointer gesture on entry `id`'s row: notes a release over it, which Rune presses

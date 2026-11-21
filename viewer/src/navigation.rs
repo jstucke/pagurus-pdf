@@ -228,6 +228,9 @@ impl State {
     /// in one frame, before the viewport reports where it scrolled to: `scroll` takes the new
     /// offset now, so the next one starts from here, not from the last frame's offset.
     pub(crate) fn jump_to(&mut self, x: f32, y: f32, tx: &mut Tx) {
+        // Where the viewport stops, so the view is known to be there before it reports it.
+        let [mx, my] = self.max_scroll();
+        let (x, y) = (x.clamp(0.0, mx), y.clamp(0.0, my));
         tx.scroll_to_instant("viewport", x, y);
         self.scroll.set([x, y]);
     }

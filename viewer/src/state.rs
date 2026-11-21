@@ -18,12 +18,13 @@ use crate::layout::{Layout, LayoutKey};
 use crate::navigation::Fit;
 use crate::opener::{FailedOpens, HeadlessOpener, Opener, SystemOpener};
 use crate::outline::{self, Entry};
+use crate::pages::{SelectedPages, ThumbsInView};
 use crate::selection::{DragMode, Selection};
-use crate::sidebar::SidebarWidth;
+use crate::sidebar::{SidebarTab, SidebarWidth};
 use crate::tool::Tool;
 use crate::view_mode::ViewMode;
 use crate::wheel::WheelBuild;
-use crate::worker::Workers;
+use crate::worker::{Kind, Workers};
 use crate::{TOOLBAR_H, WINDOW};
 
 /// The viewer's state for one page of the open document.
@@ -31,6 +32,8 @@ pub(crate) struct Page {
     /// Size in points.
     pub(crate) size: [f32; 2],
     pub(crate) pixels: Pixels,
+    /// Its thumbnail's image (see `pages`), at the thumbnail's size.
+    pub(crate) thumb: Pixels,
     pub(crate) text: Option<Arc<TextPage>>,
     pub(crate) text_failed: bool,
     /// The page's links, read with its text (and kept: they're small).
@@ -99,10 +102,17 @@ pub(crate) struct State {
     pub(crate) annotation_gesture: Option<AnnotationGesture>,
     /// Where Back and Forward go (see `history`).
     pub(crate) history: History,
-    /// The sidebar is open (it shows only with an outline); kept when another document opens.
+    /// The sidebar is open (see `sidebar`); kept when another document opens.
     pub(crate) sidebar_open: bool,
+    /// The sidebar tab the reader chose (see [`State::sidebar_tab`]); kept when another
+    /// document opens.
+    pub(crate) sidebar_tab: SidebarTab,
     /// The sidebar's width (see `sidebar`); kept when another document opens.
     pub(crate) sidebar_width: SidebarWidth,
+    /// The pages selected in the Pages view (see `pages`).
+    pub(crate) selected_pages: SelectedPages,
+    /// The thumbnails' rows in view, as the grid last reported them.
+    pub(crate) thumbs_in_view: ThumbsInView,
     /// The open document's outline, as the sidebar's tree shows it (empty without one).
     pub(crate) outline: TreeModel<Entry>,
     /// How many of the tree's rows a PageUp or PageDown moves by: a screen of them.
@@ -124,7 +134,7 @@ pub(crate) struct State {
     pub(crate) failure_toast: Option<FailureToast>,
     pub(crate) title: Option<String>,
     /// Jobs last handed to the workers, to resubmit only when they change.
-    pub(crate) submitted: Vec<(usize, bool, u32)>,
+    pub(crate) submitted: Vec<(usize, Kind, u32)>,
     /// Ctrl+C waits for the text of selected pages that haven't been extracted yet.
     pub(crate) copy_pending: bool,
     /// The page layout and what it was computed for, computed once per change.
@@ -163,7 +173,10 @@ pub(crate) fn new_state(headless: bool) -> State {
         annotation_gesture: None,
         history: History::default(),
         sidebar_open: false,
+        sidebar_tab: SidebarTab::default(),
         sidebar_width: SidebarWidth::default(),
+        selected_pages: SelectedPages::default(),
+        thumbs_in_view: ThumbsInView::default(),
         outline: outline::tree(Vec::new()),
         outline_page_rows: 1,
         outline_released: None,
@@ -204,7 +217,7 @@ impl State {
         }
         let max_w = sizes.iter().map(|s| s[0]).fold(1.0, f32::max);
         let max_h = sizes.iter().map(|s| s[1]).fold(1.0, f32::max);
-        let pages = sizes.into_iter().map(|size| Page { size, pixels: Pixels::new(), text: None, text_failed: false, links: Vec::new(), comments: Vec::new() }).collect();
+        let pages = sizes.into_iter().map(|size| Page { size, pixels: Pixels::new(), thumb: Pixels::new(), text: None, text_failed: false, links: Vec::new(), comments: Vec::new() }).collect();
         self.doc = Some(Doc { id, name: name.clone(), bytes, pages, max_w, max_h });
         self.error = None;
         self.sel = None;
@@ -212,16 +225,21 @@ impl State {
         self.outline = outline::tree(entries);
         if asks_for_outline && !self.outline.is_empty() {
             self.sidebar_open = true;
+            self.sidebar_tab = SidebarTab::Outline;
         }
         self.asking_to_open = None;
         self.card = None;
         self.copy_pending = false;
         self.page = 0;
+        self.selected_pages = SelectedPages::only(0);
+        // The grid reports the new document's rows once it's laid out.
+        self.thumbs_in_view = ThumbsInView::default();
         self.submitted.clear();
         self.set_fit(self.view_mode.fit());
         self.title = Some(format!("{name} – Pagurus PDF"));
         if let Some(tx) = tx {
             tx.scroll_to_instant("viewport", 0.0, 0.0);
+            tx.scroll_to_instant(crate::pages::SCROLL, 0.0, 0.0);
         }
     }
 

@@ -1,4 +1,4 @@
-//! Background page work: rendering and text extraction off the UI thread.
+//! Background page work: rendering, thumbnails and text extraction off the UI thread.
 //!
 //! The UI posts the jobs it wants, most urgent first, with [`Workers::submit`], which replaces
 //! whatever hadn't started yet, so scrolling through a long document never builds a backlog.
@@ -18,15 +18,26 @@ use rune::{Pixels, Waker};
 
 pub enum Job {
     Render { page: usize, scale: f32, pixels: Pixels },
+    /// A page's thumbnail: a render into the thumbnail's own image.
+    Thumb { page: usize, scale: f32, pixels: Pixels },
     Text { page: usize },
 }
 
+/// What a job makes of its page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Render,
+    Thumb,
+    Text,
+}
+
 impl Job {
-    /// What the job is for, ignoring the scale: (page, is text).
-    fn key(&self) -> (usize, bool) {
+    /// What the job is for, ignoring the scale.
+    fn key(&self) -> (usize, Kind) {
         match self {
-            Job::Render { page, .. } => (*page, false),
-            Job::Text { page } => (*page, true),
+            Job::Render { page, .. } => (*page, Kind::Render),
+            Job::Thumb { page, .. } => (*page, Kind::Thumb),
+            Job::Text { page } => (*page, Kind::Text),
         }
     }
 }
@@ -48,7 +59,7 @@ struct Queue {
     doc: Option<(u64, Bytes)>,
     jobs: VecDeque<Job>,
     /// Jobs a thread is working on now, with their document; a resubmission skips them.
-    running: Vec<(u64, (usize, bool))>,
+    running: Vec<(u64, (usize, Kind))>,
     texts: Vec<TextDone>,
 }
 
@@ -118,7 +129,7 @@ impl Workers {
     pub fn start_render_for_test(&self, page: usize) {
         let mut q = self.shared.lock();
         let id = q.doc.as_ref().expect("a document").0;
-        q.running.push((id, (page, false)));
+        q.running.push((id, (page, Kind::Render)));
     }
 
     /// Tests: the pretend render of `page` finished.
@@ -126,7 +137,7 @@ impl Workers {
     pub fn finish_render_for_test(&self, page: usize) {
         let mut q = self.shared.lock();
         let id = q.doc.as_ref().expect("a document").0;
-        finish(&mut q, (id, (page, false)));
+        finish(&mut q, (id, (page, Kind::Render)));
     }
 
     pub fn take_texts(&self) -> Vec<TextDone> {
@@ -207,7 +218,7 @@ fn worker(shared: &Shared) {
 /// and comments.
 fn run(doc: &Document, renderer: &Renderer<'_>, id: u64, job: Job) -> Option<TextDone> {
     match job {
-        Job::Render { page, scale, pixels } => {
+        Job::Render { page, scale, pixels } | Job::Thumb { page, scale, pixels } => {
             // hayro is young: a page that makes it panic stays blank instead of killing the thread.
             if let Ok(r) = catch_unwind(AssertUnwindSafe(|| renderer.render(page, scale))) {
                 pixels.set(r.width, r.height, r.rgba);
@@ -224,13 +235,13 @@ fn run(doc: &Document, renderer: &Renderer<'_>, id: u64, job: Job) -> Option<Tex
 }
 
 /// Keys of the current document's jobs that are running.
-fn running_keys(q: &Queue) -> Vec<(usize, bool)> {
+fn running_keys(q: &Queue) -> Vec<(usize, Kind)> {
     let doc = q.doc.as_ref().map(|d| d.0);
     q.running.iter().filter(|(id, _)| Some(*id) == doc).map(|(_, key)| *key).collect()
 }
 
 /// A job finished: forget it (and only it: the same page of another document may be running).
-fn finish(q: &mut Queue, key: (u64, (usize, bool))) {
+fn finish(q: &mut Queue, key: (u64, (usize, Kind))) {
     if let Some(i) = q.running.iter().position(|k| *k == key) {
         q.running.swap_remove(i);
     }
@@ -248,7 +259,7 @@ mod tests {
     fn a_page_being_rendered_is_skipped_and_reported() {
         let w = Workers::sync(Arc::new(|| {}));
         w.shared.lock().doc = Some((1, Arc::new(Vec::new())));
-        w.shared.lock().running.push((1, (0, false)));
+        w.shared.lock().running.push((1, (0, Kind::Render)));
         let skipped = w.submit(vec![
             Job::Render { page: 0, scale: 3.0, pixels: Pixels::new() },
             Job::Render { page: 1, scale: 3.0, pixels: Pixels::new() },
@@ -258,11 +269,20 @@ mod tests {
     }
 
     #[test]
+    fn a_pages_thumbnail_renders_alongside_its_page() {
+        let w = Workers::sync(Arc::new(|| {}));
+        w.shared.lock().doc = Some((1, Arc::new(Vec::new())));
+        w.shared.lock().running.push((1, (0, Kind::Render)));
+        let skipped = w.submit(vec![Job::Thumb { page: 0, scale: 0.3, pixels: Pixels::new() }]);
+        assert_eq!(skipped, 0, "a thumbnail isn't the page's render");
+    }
+
+    #[test]
     fn an_old_documents_job_finishing_leaves_the_new_ones_running_entry() {
         let mut q = queue(2);
-        q.running.push((1, (0, false))); // document 1's page 0, started before the switch
-        q.running.push((2, (0, false))); // document 2's page 0
-        finish(&mut q, (1, (0, false)));
-        assert_eq!(running_keys(&q), vec![(0, false)], "document 2's page 0 still counts as running");
+        q.running.push((1, (0, Kind::Render))); // document 1's page 0, started before the switch
+        q.running.push((2, (0, Kind::Render))); // document 2's page 0
+        finish(&mut q, (1, (0, Kind::Render)));
+        assert_eq!(running_keys(&q), vec![(0, Kind::Render)], "document 2's page 0 still counts as running");
     }
 }

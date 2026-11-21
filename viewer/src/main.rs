@@ -17,6 +17,7 @@ mod links;
 mod navigation;
 mod opener;
 mod outline;
+mod pages;
 mod pan;
 mod position;
 mod schedule;
@@ -108,6 +109,8 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         s.page = page;
         changed = true;
     }
+    // Moved by a scroll, or a page key or link that set it.
+    changed |= s.follow_page(s.page);
     // Seen every frame, so a move away and back between two wheel events counts too.
     s.drop_stale_wheel_build();
     changed
@@ -147,6 +150,7 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         let single = s.view_mode == ViewMode::SinglePage;
         match e.key {
             Key::Escape if s.sel.is_some() => s.sel = None,
+            Key::Escape if s.clear_selected_pages() => {}
             // Checked before the plain Left and Right page keys.
             Key::Left if e.mods.alt => s.go_back(tx),
             Key::Right if e.mods.alt => s.go_forward(tx),

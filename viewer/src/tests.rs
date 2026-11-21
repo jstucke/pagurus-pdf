@@ -17,6 +17,7 @@ use rune::{Cursor, Env, Mods, PointerButton, Runtime, WheelEvent};
 const SAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test.pdf");
 
 mod comments;
+mod pages;
 
 /// The viewer on the test document, headless at 2x, settled.
 fn app() -> Runtime<State> {
@@ -3141,6 +3142,14 @@ fn open_sidebar(rt: &mut Runtime<State>) {
     assert!(sidebar_shown(rt));
 }
 
+/// Opens the sidebar on its Outline tab.
+fn open_outline(rt: &mut Runtime<State>) {
+    open_sidebar(rt);
+    click_on(rt, "segment1");
+    settle(rt);
+    assert!(overlay(rt, "outline").is_some(), "the outline shows");
+}
+
 /// The tree's rows, top to bottom: the titles of the entries that show.
 fn tree_rows(rt: &Runtime<State>) -> Vec<String> {
     let (_, inside) = overlay(rt, "outline").expect("the tree");
@@ -3194,7 +3203,7 @@ fn the_sidebar_is_hidden_when_a_document_opens_and_the_button_and_f9_show_and_hi
     let mut rt = app();
     assert!(!sidebar_shown(&rt));
     assert_eq!(sidebar_button(&rt), Some((false, false)));
-    open_sidebar(&mut rt);
+    open_outline(&mut rt);
     assert_eq!(sidebar_button(&rt), Some((true, false)), "pressed while it shows");
     let [x, _, w, _] = rt.presented("sidebar-pane").unwrap().0;
     assert_eq!((x, w), (0.0, 240.0), "on the left, 240 points wide");
@@ -3221,7 +3230,7 @@ fn the_sidebar_button_comes_first_and_names_its_key() {
 fn fit_width_follows_the_space_beside_the_sidebar() {
     let mut rt = app();
     let zoom = rt.state.zoom;
-    open_sidebar(&mut rt);
+    open_outline(&mut rt);
     assert!(rt.state.zoom < zoom, "narrower: {} < {zoom}", rt.state.zoom);
     let page = drawn(&rt, 0);
     assert!(page[0] > 240.0, "the page right of the sidebar: {page:?}");
@@ -3232,14 +3241,14 @@ fn fit_width_follows_the_space_beside_the_sidebar() {
 #[test]
 fn the_outline_starts_with_its_entries_open_or_closed_as_the_document_says() {
     let mut rt = app();
-    open_sidebar(&mut rt);
+    open_outline(&mut rt);
     assert_eq!(tree_rows(&rt), STARTING_ROWS);
 }
 
 #[test]
 fn a_click_on_a_title_jumps_to_its_place_and_leaves_it_open_or_closed() {
     let mut rt = app();
-    open_sidebar(&mut rt);
+    open_outline(&mut rt);
     click_entry(&mut rt, "3 Conclusions");
     assert_eq!(shown_text(&rt, "pageno"), "3 / 3");
     // Where the page's link to the same named place lands (page 3 is near the end, so the view
@@ -3259,7 +3268,7 @@ fn a_click_on_a_title_jumps_to_its_place_and_leaves_it_open_or_closed() {
 #[test]
 fn a_click_on_a_triangle_opens_or_closes_its_entry_without_jumping() {
     let mut rt = app();
-    open_sidebar(&mut rt);
+    open_outline(&mut rt);
     let scroll = rt.state.scroll.get();
     click_triangle(&mut rt, "2 Second Page");
     assert_eq!(tree_rows(&rt)[3], "Copying across pages keeps the order the pages come in");
@@ -3272,7 +3281,7 @@ fn a_click_on_a_triangle_opens_or_closes_its_entry_without_jumping() {
 #[test]
 fn an_entry_that_leads_nowhere_only_selects() {
     let mut rt = app();
-    open_sidebar(&mut rt);
+    open_outline(&mut rt);
     let scroll = rt.state.scroll.get();
     click_entry(&mut rt, "Appendix");
     assert_eq!(rt.state.outline.cursor(), Some("2"), "selected");
@@ -3283,7 +3292,7 @@ fn an_entry_that_leads_nowhere_only_selects() {
 #[test]
 fn a_title_that_doesnt_fit_ends_in_an_ellipsis_with_the_whole_title_as_its_tooltip() {
     let mut rt = app();
-    open_sidebar(&mut rt);
+    open_outline(&mut rt);
     click_triangle(&mut rt, "2 Second Page");
     let title = "Copying across pages keeps the order the pages come in";
     let [x, _, w, h] = drawn_row(&rt, title);
@@ -3298,7 +3307,7 @@ fn a_title_that_doesnt_fit_ends_in_an_ellipsis_with_the_whole_title_as_its_toolt
 #[test]
 fn up_and_down_move_through_the_tree_and_jump_and_one_back_returns_to_before_the_browse() {
     let mut rt = scrolled_in();
-    open_sidebar(&mut rt);
+    open_outline(&mut rt);
     let before = rt.state.scroll.get();
     click_entry(&mut rt, "Viewer Test Document");
     press_key(&mut rt, Key::Down);
@@ -3320,7 +3329,7 @@ fn up_and_down_move_through_the_tree_and_jump_and_one_back_returns_to_before_the
 #[test]
 fn a_scroll_between_two_tree_jumps_makes_them_two_jumps() {
     let mut rt = app();
-    open_sidebar(&mut rt);
+    open_outline(&mut rt);
     let start = rt.state.scroll.get();
     click_entry(&mut rt, "2 Second Page");
     press_key(&mut rt, Key::Escape);
@@ -3336,7 +3345,7 @@ fn a_scroll_between_two_tree_jumps_makes_them_two_jumps() {
 #[test]
 fn a_tree_jump_after_another_jump_is_a_jump_of_its_own() {
     let mut rt = app();
-    open_sidebar(&mut rt);
+    open_outline(&mut rt);
     click_entry(&mut rt, "2 Second Page");
     let second = rt.state.scroll.get();
     // Home, a jump that isn't the tree's.
@@ -3351,7 +3360,7 @@ fn a_tree_jump_after_another_jump_is_a_jump_of_its_own() {
 #[test]
 fn right_and_left_open_and_close_entries_and_home_end_and_typing_move_far() {
     let mut rt = app();
-    open_sidebar(&mut rt);
+    open_outline(&mut rt);
     click_entry(&mut rt, "2 Second Page");
     press_key(&mut rt, Key::Right);
     assert_eq!(tree_rows(&rt).len(), 7, "opened");
@@ -3370,15 +3379,15 @@ fn right_and_left_open_and_close_entries_and_home_end_and_typing_move_far() {
 
 #[test]
 fn page_down_and_page_up_move_by_a_screen_of_rows() {
-    // A window short enough for three rows: a screen is two of them.
+    // A window short enough for three rows under the switcher: a screen is two of them.
     let mut s = new_state(true);
     s.open(Path::new(SAMPLE), None);
-    let mut rt = Runtime::new(s, view, (WINDOW.0, 140.0), Env { system_dark: true, scale: 2.0 });
+    let mut rt = Runtime::new(s, view, (WINDOW.0, 172.0), Env { system_dark: true, scale: 2.0 });
     rt.poll = Some(poll);
     rt.on_key = Some(on_key);
     setup(&mut rt.state, Arc::new(|| {}));
     settle(&mut rt);
-    open_sidebar(&mut rt);
+    open_outline(&mut rt);
     click_entry(&mut rt, "Viewer Test Document");
     press_key(&mut rt, Key::PageDown);
     assert_eq!(rt.state.outline.cursor(), Some("1"), "2 Second Page, two rows down");
@@ -3394,7 +3403,7 @@ fn page_down_and_page_up_move_by_a_screen_of_rows() {
 #[test]
 fn the_tree_keeps_the_keys_until_esc() {
     let mut rt = app();
-    open_sidebar(&mut rt);
+    open_outline(&mut rt);
     click_entry(&mut rt, "Viewer Test Document");
     let scroll = rt.state.scroll.get();
     press_key(&mut rt, Key::Down);
@@ -3414,7 +3423,7 @@ fn the_tree_keeps_the_keys_until_esc() {
 #[test]
 fn a_click_on_a_page_takes_the_keys_back_from_the_tree() {
     let mut rt = app();
-    open_sidebar(&mut rt);
+    open_outline(&mut rt);
     click_entry(&mut rt, "Viewer Test Document");
     let v = rect(&rt, "viewport");
     click(&mut rt, (v[0] + v[2] / 2.0, v[1] + 40.0), 1);
@@ -3435,7 +3444,7 @@ fn a_click_on_a_page_takes_the_keys_back_from_the_tree() {
 #[test]
 fn in_the_tree_f9_alt_left_ctrl_c_and_the_mouse_buttons_still_work() {
     let mut rt = app();
-    open_sidebar(&mut rt);
+    open_outline(&mut rt);
     let start = rt.state.scroll.get();
     click_entry(&mut rt, "3 Conclusions");
     let landed = rt.state.scroll.get();
@@ -3463,7 +3472,7 @@ fn in_the_tree_f9_alt_left_ctrl_c_and_the_mouse_buttons_still_work() {
 #[test]
 fn space_in_the_tree_is_the_trees_even_with_no_entry_chosen() {
     let mut rt = app();
-    open_sidebar(&mut rt);
+    open_outline(&mut rt);
     // The triangle focuses the tree without choosing an entry (rune-kit's model passes Space on
     // then; it doesn't reach the window's keys).
     click_triangle(&mut rt, "2 Second Page");
@@ -3482,22 +3491,20 @@ fn a_document_that_asks_for_its_outline_opens_with_the_sidebar_and_the_open_stat
     press_key(&mut rt, Key::Function(9));
     open_document(&mut rt, Path::new(SAMPLE));
     assert!(!sidebar_shown(&rt), "closed stays closed");
-    open_sidebar(&mut rt);
+    open_outline(&mut rt);
     let none = without_outline();
     open_document(&mut rt, &none);
-    assert!(!sidebar_shown(&rt), "never shown without an outline");
-    assert_eq!(sidebar_button(&rt), Some((false, true)), "disabled");
-    press_key(&mut rt, Key::Function(9));
-    assert!(!sidebar_shown(&rt), "F9 does nothing");
-    open_document(&mut rt, Path::new(SAMPLE));
     assert!(sidebar_shown(&rt), "open stays open");
+    assert!(overlay(&rt, "thumbnails").is_some(), "on Pages, without an outline");
+    open_document(&mut rt, Path::new(SAMPLE));
+    assert!(overlay(&rt, "outline").is_some(), "the reader's Outline again");
     std::fs::remove_file(none).ok();
 }
 
 #[test]
 fn another_documents_tree_starts_with_its_own_open_entries() {
     let mut rt = app();
-    open_sidebar(&mut rt);
+    open_outline(&mut rt);
     click_triangle(&mut rt, "2 Second Page");
     click_entry(&mut rt, "3 Conclusions");
     open_document(&mut rt, Path::new(SAMPLE));
@@ -3519,7 +3526,7 @@ fn without_a_document_there_is_no_sidebar_button() {
 #[test]
 fn assistive_tech_reads_the_outline_as_a_tree_with_levels_and_open_entries() {
     let mut rt = app();
-    open_sidebar(&mut rt);
+    open_outline(&mut rt);
     let tree = rt.accessibility_tree();
     let (_, outline) = tree.nodes.iter().find(|(_, n)| n.author_id() == Some("outline")).expect("the tree");
     assert_eq!((outline.role(), outline.label()), (rune::accesskit::Role::Tree, Some("Outline")));
@@ -3566,7 +3573,7 @@ fn drag_grip(rt: &mut Runtime<State>, dx: f32) {
 #[test]
 fn the_grip_sits_at_the_sidebars_edge_with_the_column_resize_cursor() {
     let mut rt = app();
-    open_sidebar(&mut rt);
+    open_outline(&mut rt);
     let [x, _, w, _] = rt.presented("sidebar-grip").unwrap().0;
     assert!(x < 240.0 && x + w >= 240.0 - 0.5, "at the sidebar's right edge: {x} + {w}");
     let at = over_grip(&rt);
@@ -3576,7 +3583,7 @@ fn the_grip_sits_at_the_sidebars_edge_with_the_column_resize_cursor() {
 #[test]
 fn dragging_the_grip_resizes_the_sidebar_and_fit_width_follows() {
     let mut rt = app();
-    open_sidebar(&mut rt);
+    open_outline(&mut rt);
     let zoom = rt.state.zoom;
     drag_grip(&mut rt, 100.0);
     assert_eq!(sidebar_width(&rt), 340.0);
@@ -3594,7 +3601,7 @@ fn fit_page_follows_the_sidebars_width() {
     click_on(&mut rt, "singlepage");
     key(&mut rt, Key::End);
     resize(&mut rt, 900.0, WINDOW.1);
-    open_sidebar(&mut rt);
+    open_outline(&mut rt);
     // The landscape page in the room beside a 240-point sidebar: (900 - 240 - 2 * 20) / 792.
     assert!((rt.state.zoom - 0.783).abs() < 0.002, "{}", rt.state.zoom);
     drag_grip(&mut rt, 100.0);
@@ -3604,24 +3611,25 @@ fn fit_page_follows_the_sidebars_width() {
 }
 
 #[test]
-fn the_sidebar_is_never_narrower_than_160_or_wider_than_480_points() {
+fn the_sidebar_is_never_narrower_than_160_or_wider_than_640_points() {
     let mut rt = app();
-    open_sidebar(&mut rt);
+    resize(&mut rt, 1400.0, WINDOW.1);
+    open_outline(&mut rt);
     drag_grip(&mut rt, -200.0);
     assert_eq!(sidebar_width(&rt), 160.0);
-    drag_grip(&mut rt, 400.0);
-    assert_eq!(sidebar_width(&rt), 480.0);
+    drag_grip(&mut rt, 600.0);
+    assert_eq!(sidebar_width(&rt), 640.0);
+    resize(&mut rt, 1800.0, WINDOW.1);
+    assert_eq!(sidebar_width(&rt), 640.0, "not wider in a wider window: the drag went no further");
     resize(&mut rt, 1400.0, WINDOW.1);
-    assert_eq!(sidebar_width(&rt), 480.0, "not wider in a wider window: the drag went no further");
-    resize(&mut rt, WINDOW.0, WINDOW.1);
     drag_grip(&mut rt, -10.0);
-    assert_eq!(sidebar_width(&rt), 470.0, "a drag back narrows it at once");
+    assert_eq!(sidebar_width(&rt), 630.0, "a drag back narrows it at once");
 }
 
 #[test]
 fn in_a_narrow_window_the_sidebar_takes_at_most_half_and_widens_again_with_the_window() {
     let mut rt = app();
-    open_sidebar(&mut rt);
+    open_outline(&mut rt);
     drag_grip(&mut rt, 160.0);
     assert_eq!(sidebar_width(&rt), 400.0);
     resize(&mut rt, 600.0, WINDOW.1);
@@ -3636,7 +3644,7 @@ fn in_a_narrow_window_the_sidebar_takes_at_most_half_and_widens_again_with_the_w
 #[test]
 fn a_drag_in_a_narrow_window_starts_from_the_width_that_shows() {
     let mut rt = app();
-    open_sidebar(&mut rt);
+    open_outline(&mut rt);
     drag_grip(&mut rt, 160.0);
     resize(&mut rt, 600.0, WINDOW.1);
     drag_grip(&mut rt, -20.0);
@@ -3648,7 +3656,7 @@ fn a_drag_in_a_narrow_window_starts_from_the_width_that_shows() {
 #[test]
 fn a_drag_past_half_the_window_keeps_a_width_the_reader_saw() {
     let mut rt = app();
-    open_sidebar(&mut rt);
+    open_outline(&mut rt);
     drag_grip(&mut rt, 160.0);
     resize(&mut rt, 600.0, WINDOW.1);
     drag_grip(&mut rt, 50.0);
@@ -3667,7 +3675,7 @@ fn a_drag_past_half_the_window_keeps_a_width_the_reader_saw() {
 #[test]
 fn the_sidebars_width_carries_over_to_the_next_document() {
     let mut rt = app();
-    open_sidebar(&mut rt);
+    open_outline(&mut rt);
     drag_grip(&mut rt, 60.0);
     open_document(&mut rt, Path::new(OUTLINE_OPEN));
     assert_eq!(sidebar_width(&rt), 300.0);
@@ -3679,7 +3687,7 @@ fn the_sidebars_width_carries_over_to_the_next_document() {
 #[test]
 fn escape_during_a_drag_puts_the_width_back() {
     let mut rt = app();
-    open_sidebar(&mut rt);
+    open_outline(&mut rt);
     let (x, y) = over_grip(&rt);
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
@@ -3697,13 +3705,13 @@ fn escape_during_a_drag_puts_the_width_back() {
 #[test]
 fn assistive_tech_reads_the_grip_as_a_separator_with_the_width_and_steps_it() {
     let mut rt = app();
-    open_sidebar(&mut rt);
+    open_outline(&mut rt);
     let grip = |rt: &Runtime<State>| {
         let tree = rt.accessibility_tree();
         let (_, n) = tree.nodes.iter().find(|(_, n)| n.author_id() == Some("sidebar-grip")).expect("the grip in the tree");
         (n.role(), n.label().map(str::to_string), n.numeric_value(), n.min_numeric_value(), n.max_numeric_value())
     };
-    assert_eq!(grip(&rt), (rune::accesskit::Role::Splitter, Some("Resize sidebar".into()), Some(240.0), Some(160.0), Some(480.0)));
+    assert_eq!(grip(&rt), (rune::accesskit::Role::Splitter, Some("Resize sidebar".into()), Some(240.0), Some(160.0), Some(500.0)), "at most half the window");
     assert!(rt.accessibility_action("sidebar-grip", rune::accesskit::Action::Increment, None));
     settle(&mut rt);
     assert_eq!(sidebar_width(&rt), 248.0);
@@ -3725,7 +3733,7 @@ const WEB_ENTRY_ADDRESS: &str = "https://example.com/pagurus-pdf";
 /// The viewer recording what it's asked to open, with the sidebar shown.
 fn tree_recording() -> (Runtime<State>, Rc<RefCell<Vec<String>>>) {
     let (mut rt, opened) = app_recording();
-    open_sidebar(&mut rt);
+    open_outline(&mut rt);
     (rt, opened)
 }
 
@@ -3791,7 +3799,7 @@ fn moving_onto_a_web_address_entry_with_the_keys_opens_nothing_and_doesnt_jump()
 #[test]
 fn resting_on_a_web_address_entry_shows_its_address_and_how_to_open_it_at_once() {
     let mut rt = app();
-    open_sidebar(&mut rt);
+    open_outline(&mut rt);
     let at = over_title(&rt, WEB_ENTRY);
     let tooltip = Some(format!("{WEB_ENTRY}\n{WEB_ENTRY_ADDRESS}\nCtrl+click to open"));
     assert_eq!(tooltip_at(&mut rt, at), tooltip, "the title, then the address");

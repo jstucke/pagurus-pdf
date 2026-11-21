@@ -62,7 +62,7 @@ impl History {
     }
 }
 
-fn same_place(a: Position, b: Position) -> bool {
+pub(crate) fn same_place(a: Position, b: Position) -> bool {
     a.page == b.page && (a.point - b.point).hypot() < SAME_PLACE
 }
 

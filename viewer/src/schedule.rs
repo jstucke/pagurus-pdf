@@ -1,10 +1,12 @@
-//! Background work for the open document: which pages to render and extract, in what order,
-//! and which far-away images and text layers to release.
+//! Background work for the open document: which pages to render and extract, which thumbnails
+//! to render (after the pages, while the sidebar shows them), in what order, and which far-away
+//! images and text layers to release.
 
 use rune::Pixels;
 
+use crate::pages::thumb_scale;
 use crate::state::State;
-use crate::worker::Job;
+use crate::worker::{Job, Kind};
 
 /// Pages this far beyond the visible ones are rendered ahead; twice as far, released.
 pub(crate) const AHEAD: usize = 2;
@@ -37,6 +39,7 @@ impl State {
         let settled = self.now - self.zoom_at >= SETTLE;
         let device = self.scale.get().max(1.0);
         let zoom = self.zoom;
+        let thumbs = self.pages_shown().then(|| self.thumbs_in_view.clone());
         let Some(doc) = self.doc.as_mut() else { return false };
         let n = doc.pages.len();
 
@@ -52,13 +55,13 @@ impl State {
             let slot = &doc.pages[i];
             if slot.text.is_none() && !slot.text_failed {
                 jobs.push(Job::Text { page: i });
-                sig.push((i, true, 0));
+                sig.push((i, Kind::Text, 0));
             }
         }
         // A pending copy's pages come after what's on screen.
         for &i in copying.iter().filter(|i| !order.contains(i)) {
             jobs.push(Job::Text { page: i });
-            sig.push((i, true, 0));
+            sig.push((i, Kind::Text, 0));
         }
         for &i in &order {
             let slot = &doc.pages[i];
@@ -66,7 +69,21 @@ impl State {
             let have = slot.rendered_scale();
             if have == 0.0 || (settled && (have - want).abs() / want > 0.15) {
                 jobs.push(Job::Render { page: i, scale: want, pixels: slot.pixels.clone() });
-                sig.push((i, false, (want * 100.0) as u32));
+                sig.push((i, Kind::Render, (want * 100.0) as u32));
+            }
+        }
+        // Thumbnails come after every page, so they never hold up reading.
+        if let Some(thumbs) = &thumbs {
+            for i in thumbs.wanted(n) {
+                let slot = &doc.pages[i];
+                // Measured along the page's longer side, as the scale is fitted.
+                let want = thumb_scale(slot.size) * device;
+                let (w, h) = slot.thumb.size();
+                let have = w.max(h) as f32 / slot.size[0].max(slot.size[1]).max(1.0);
+                if have == 0.0 || (have - want).abs() / want > 0.15 {
+                    jobs.push(Job::Thumb { page: i, scale: want, pixels: slot.thumb.clone() });
+                    sig.push((i, Kind::Thumb, (want * 100.0) as u32));
+                }
             }
         }
         if sig != self.submitted {
@@ -90,6 +107,19 @@ impl State {
             }
             if !self.copy_pending {
                 slot.text = None;
+            }
+        }
+        // And thumbnails well away from the grid's view, while it shows.
+        if let Some(thumbs) = &thumbs {
+            let keep = thumbs.kept();
+            for (i, slot) in doc.pages.iter_mut().enumerate() {
+                if keep.contains(&i) {
+                    continue;
+                }
+                if slot.thumb.size().0 > 0 {
+                    slot.thumb = Pixels::new();
+                    released = true;
+                }
             }
         }
         released
