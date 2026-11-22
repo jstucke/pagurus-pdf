@@ -1,4 +1,4 @@
-//! The page tree as structural edits (delete today; reorder and insert to come) rewrite it: flat,
+//! The page tree as structural edits (delete and reorder today; insert to come) rewrite it: flat,
 //! every page a kid of the root `/Pages` node.
 //!
 //! [`read`] walks the tree from the catalog's `/Pages` the way hayro does (so its leaves are

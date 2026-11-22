@@ -21,6 +21,7 @@ mod delete;
 mod edits;
 mod pages;
 mod read_only;
+mod reorder;
 mod save;
 
 /// The viewer on the test document, headless at 2x, settled.

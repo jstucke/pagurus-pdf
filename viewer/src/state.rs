@@ -19,7 +19,7 @@ use crate::layout::{Layout, LayoutKey};
 use crate::navigation::Fit;
 use crate::opener::{FailedOpens, HeadlessOpener, Opener, SystemOpener};
 use crate::outline::{self, Entry};
-use crate::pages::{SelectedPages, ThumbMenu, ThumbsInView};
+use crate::pages::{SelectedPages, ThumbGesture, ThumbMenu, ThumbsInView};
 use crate::save::{SavePrompt, file_name};
 use crate::selection::{DragMode, Selection};
 use crate::sidebar::{SidebarTab, SidebarWidth};
@@ -170,6 +170,12 @@ pub(crate) struct State {
     pub(crate) thumb_menu: Option<ThumbMenu>,
     /// The thumbnails' rows in view, as the grid last reported them.
     pub(crate) thumbs_in_view: ThumbsInView,
+    /// The thumbnails' scroll viewport rect `[x, y, w, h]` in window points.
+    pub(crate) thumb_viewport: [f32; 4],
+    /// The thumbnails' scroll offset, written by its viewport as it scrolls.
+    pub(crate) thumb_scroll: Rc<Cell<[f32; 2]>>,
+    /// A pointer press or drag-reorder gesture under way on a thumbnail.
+    pub(crate) thumb_gesture: Option<ThumbGesture>,
     /// The open document's outline, as the sidebar's tree shows it (empty without one).
     pub(crate) outline: TreeModel<Entry>,
     /// How many of the tree's rows a PageUp or PageDown moves by: a screen of them.
@@ -241,6 +247,9 @@ pub(crate) fn new_state(headless: bool) -> State {
         selected_pages: SelectedPages::default(),
         thumb_menu: None,
         thumbs_in_view: ThumbsInView::default(),
+        thumb_viewport: [0.0; 4],
+        thumb_scroll: Rc::new(Cell::new([0.0, 0.0])),
+        thumb_gesture: None,
         outline: outline::tree(Vec::new()),
         outline_page_rows: 1,
         outline_released: None,
@@ -318,7 +327,7 @@ impl State {
         self.copy_pending = false;
         self.page = 0;
         self.selected_pages = SelectedPages::only(0);
-        self.thumb_menu = None;
+        self.clear_thumb_transient();
         // The grid reports the new document's rows once it's laid out.
         self.thumbs_in_view = ThumbsInView::default();
         self.submitted.clear();

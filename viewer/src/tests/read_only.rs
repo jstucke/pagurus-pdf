@@ -84,9 +84,26 @@ fn page_actions_are_read_only(path: &str, tip: &str) {
     settle(&mut rt);
     rt.update(|s, tx| s.delete_pages(vec![0], tx));
     settle(&mut rt);
-    // Nor does Delete in the thumbnails.
+    rt.update(|s, tx| {
+        s.reorder_pages(vec![1, 0], tx);
+    });
+    settle(&mut rt);
+    // Nor do Delete, Ctrl+Shift+Arrows, or dragging a thumbnail.
+    let ids_before: Vec<_> = rt.state.doc.as_ref().unwrap().pages.iter().map(|p| p.id).collect();
     click_thumb(&mut rt, 0, Mods::default());
     press_key(&mut rt, Key::Delete);
+    rt.key(KeyEvent { key: Key::Down, mods: Mods { cmd: true, ctrl: true, shift: true, ..Mods::default() } });
+    settle(&mut rt);
+    let t0 = rt.presented("thumb0").expect("thumb0 drawn").0;
+    let t1 = rt.presented("thumb1").expect("thumb1 drawn").0;
+    rt.pointer_down(t0[0] + t0[2] / 2.0, t0[1] + t0[3] / 2.0);
+    rt.pointer_move(t1[0] + t1[2] / 2.0, t1[1] + t1[3] * 0.8);
+    settle(&mut rt);
+    assert!(rt.presented("thumb-drop-indicator").is_none(), "no drop indicator on read-only");
+    rt.pointer_up(t1[0] + t1[2] / 2.0, t1[1] + t1[3] * 0.8);
+    settle(&mut rt);
+    let ids_after: Vec<_> = rt.state.doc.as_ref().unwrap().pages.iter().map(|p| p.id).collect();
+    assert_eq!(ids_after, ids_before, "pages stayed in order");
     assert_eq!(sizes(&rt), before);
     assert!(!rt.state.can_undo());
 }

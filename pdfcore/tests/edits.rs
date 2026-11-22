@@ -299,6 +299,35 @@ fn updated_item(base: &[u8], pdf: &[u8], title: &str) -> Option<String> {
     tail.lines().find(|l| l.contains(&format!("/Title ({title})"))).map(str::to_string)
 }
 
+/// Every outline entry in `doc`, depth-first, as `(title, page)` (`None` for headings or web
+/// links).
+fn outline_pages(doc: &Document) -> Vec<(String, Option<usize>)> {
+    fn walk(es: &[pdfcore::OutlineEntry], out: &mut Vec<(String, Option<usize>)>) {
+        for e in es {
+            let page = match &e.action {
+                Some(pdfcore::Action::Jump(d)) => Some(d.page),
+                _ => None,
+            };
+            out.push((e.title.clone(), page));
+            walk(&e.children, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(&doc.outline(), &mut out);
+    out
+}
+
+/// The destination page numbers (0-based) of internal links on `page` of `doc`.
+fn jump_pages(doc: &Document, page: usize) -> Vec<usize> {
+    doc.links(page)
+        .into_iter()
+        .filter_map(|l| match l.action {
+            pdfcore::Action::Jump(d) => Some(d.page),
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
 fn outline_entries_leading_to_a_deleted_page_stay_as_headings_with_their_entries_under_them() {
     let base = fixture(TABLE);
@@ -312,22 +341,7 @@ fn outline_entries_leading_to_a_deleted_page_stay_as_headings_with_their_entries
         assert!(heading.contains(kept), "{kept}: {heading}");
     }
     assert_eq!(updated_item(&base, &out, "1 Introduction"), None, "an entry for a kept page stays as it was");
-    let titles = |d: &Document| {
-        fn walk(es: &[pdfcore::OutlineEntry], out: &mut Vec<(String, Option<usize>)>) {
-            for e in es {
-                let page = match &e.action {
-                    Some(pdfcore::Action::Jump(d)) => Some(d.page),
-                    _ => None,
-                };
-                out.push((e.title.clone(), page));
-                walk(&e.children, out);
-            }
-        }
-        let mut out = Vec::new();
-        walk(&d.outline(), &mut out);
-        out
-    };
-    let after = titles(&Document::open(out.clone()).unwrap());
+    let after = outline_pages(&Document::open(out.clone()).unwrap());
     assert_eq!(after.len(), 7, "every entry still there: {after:?}");
     assert!(after.contains(&("3 Conclusions".to_string(), Some(1))), "page 3 is page 2 now: {after:?}");
     qpdf_check(&out, "deleted-outline.pdf");
@@ -341,18 +355,9 @@ fn outline_entries_leading_to_a_deleted_page_stay_as_headings_with_their_entries
 #[test]
 fn links_to_a_deleted_page_lead_nowhere_and_the_others_follow_their_pages() {
     let base = fixture(TABLE);
-    let pages = |d: &Document| {
-        d.links(0)
-            .into_iter()
-            .filter_map(|l| match l.action {
-                pdfcore::Action::Jump(d) => Some(d.page),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(pages(&Document::open(base.clone()).unwrap()), [1, 2, 1, 2, 1]);
+    assert_eq!(jump_pages(&Document::open(base.clone()).unwrap(), 0), [1, 2, 1, 2, 1]);
     let after = Document::open(apply_edits(&base, &[delete(&[1])]).unwrap()).unwrap();
-    assert_eq!(pages(&after), [1, 1], "the links to page 3, now page 2");
+    assert_eq!(jump_pages(&after, 0), [1, 1], "the links to page 3, now page 2");
 }
 
 #[test]
@@ -429,4 +434,102 @@ fn a_null_entry_inherits_as_if_it_werent_there() {
     let out = apply_edits(&base, &[delete(&[0])]).unwrap();
     qpdf_check(&out, "deleted-null.pdf");
     assert_eq!(Document::open(out).unwrap().page_sizes(), [[800.0, 600.0]]);
+}
+
+fn reorder(new_order: &[usize]) -> Edit {
+    Edit::ReorderPages { new_order: new_order.to_vec() }
+}
+
+#[test]
+fn reordering_pages_moves_their_content_sizes_and_renders_on_xref_table() {
+    let base = fixture(TABLE);
+    let before = Document::open(base.clone()).unwrap();
+    let before_sizes = before.page_sizes();
+    let before_texts: Vec<String> = (0..3).map(|i| before.text(i).text().to_string()).collect();
+    let before_grey: Vec<_> = (0..3).map(|i| grey(&before, i)).collect();
+
+    let out = apply_edits(&base, &[reorder(&[2, 0, 1])]).unwrap();
+    qpdf_check(&out, "reordered-table.pdf");
+    let after = Document::open(out).unwrap();
+    assert_eq!(after.page_count(), 3);
+    assert_eq!(after.page_sizes(), [before_sizes[2], before_sizes[0], before_sizes[1]]);
+    assert_eq!(after.text(0).text(), before_texts[2]);
+    assert_eq!(after.text(1).text(), before_texts[0]);
+    assert_eq!(after.text(2).text(), before_texts[1]);
+    assert_eq!(grey(&after, 0), before_grey[2]);
+    assert_eq!(grey(&after, 1), before_grey[0]);
+    assert_eq!(grey(&after, 2), before_grey[1]);
+}
+
+#[test]
+fn reordering_a_nested_xref_stream_document_keeps_inherited_attributes_and_passes_qpdf() {
+    let base = fixture(STREAM);
+    let before = Document::open(base.clone()).unwrap();
+    let out = apply_edits(&base, &[reorder(&[1, 0])]).unwrap();
+    qpdf_check(&out, "reordered-stream.pdf");
+    let tail = String::from_utf8_lossy(&out[base.len()..]).into_owned();
+    assert!(tail.contains("/Type /XRef") && !tail.contains("trailer"), "an xref stream update:\n{tail}");
+    let after = Document::open(out).unwrap();
+    assert_eq!(after.page_sizes(), [[792.0, 612.0], [612.0, 792.0]], "inherited rotation kept on moved page");
+    assert_eq!(after.text(0).text(), before.text(1).text());
+    assert_eq!(after.text(1).text(), before.text(0).text());
+    assert_eq!(grey(&after, 0), grey(&before, 1));
+    assert_eq!(grey(&after, 1), grey(&before, 0));
+    // Page 1 (now page 2) had a link to page 2 (now page 1).
+    assert_eq!(jump_pages(&after, 1), [0], "link followed the moved page");
+}
+
+#[test]
+fn outline_entries_and_links_follow_moved_pages_without_rewriting_them() {
+    let base = fixture(TABLE);
+    // Original pages [0, 1, 2] -> [2, 0, 1]: old 0 -> 1, old 1 -> 2, old 2 -> 0.
+    let out = apply_edits(&base, &[reorder(&[2, 0, 1])]).unwrap();
+    qpdf_check(&out, "reordered-outline.pdf");
+    // No outline items needed rewriting because every page kept its object reference.
+    assert_eq!(updated_item(&base, &out, "1 Introduction"), None);
+    assert_eq!(updated_item(&base, &out, "2 Second Page"), None);
+    assert_eq!(updated_item(&base, &out, "3 Conclusions"), None);
+
+    let after = Document::open(out).unwrap();
+    let entries = outline_pages(&after);
+    assert!(entries.contains(&("1 Introduction".to_string(), Some(1))), "old page 1 -> 2: {entries:?}");
+    assert!(entries.contains(&("2 Second Page".to_string(), Some(2))), "old page 2 -> 3: {entries:?}");
+    // "3 Conclusions" uses a named destination pointing to old page 3 (now page 1).
+    assert!(entries.contains(&("3 Conclusions".to_string(), Some(0))), "named dest followed: {entries:?}");
+
+    // Old page 1 (now index 1) had links to [1, 2, 1, 2, 1] -> now [2, 0, 2, 0, 2].
+    assert_eq!(jump_pages(&after, 1), [2, 0, 2, 0, 2]);
+}
+
+#[test]
+fn invalid_reorders_are_refused_and_identity_or_chained_edits_compose() {
+    let base = fixture(TABLE);
+    assert_eq!(apply_edits(&base, &[reorder(&[0, 1, 3])]), Err(pdfcore::EditError::NoSuchPage(3)));
+    assert_eq!(apply_edits(&base, &[reorder(&[0, 1])]), Err(pdfcore::EditError::BadOrder));
+    assert_eq!(apply_edits(&base, &[reorder(&[0, 0, 1])]), Err(pdfcore::EditError::BadOrder));
+    assert_eq!(apply_edits(&base, &[reorder(&[])]), Err(pdfcore::EditError::BadOrder));
+    // After a delete leaves 2 pages, a reorder must match the shortened page count.
+    assert_eq!(apply_edits(&base, &[delete(&[1]), reorder(&[0, 1, 2])]), Err(pdfcore::EditError::NoSuchPage(2)));
+    assert_eq!(apply_edits(&base, &[delete(&[1]), reorder(&[0, 0])]), Err(pdfcore::EditError::BadOrder));
+    // Identity reorder writes no update.
+    assert!(apply_edits(&base, &[reorder(&[0, 1, 2])]).unwrap() == base);
+    // Delete followed by reorder indexes into the shortened order.
+    let before = Document::open(base.clone()).unwrap();
+    let del_reord = apply_edits(&base, &[delete(&[1]), reorder(&[1, 0])]).unwrap();
+    let after_dr = Document::open(del_reord.clone()).unwrap();
+    assert_eq!(after_dr.page_count(), 2);
+    assert_eq!(after_dr.text(0).text(), before.text(2).text());
+    assert_eq!(after_dr.text(1).text(), before.text(0).text());
+    qpdf_check(&del_reord, "deleted-then-reordered.pdf");
+    // Reorder then rotate then delete composes in one incremental update.
+    let out = apply_edits(&base, &[reorder(&[2, 1, 0]), rotate(&[0], 90), delete(&[1])]).unwrap();
+    let after = Document::open(out.clone()).unwrap();
+    assert_eq!(after.page_count(), 2);
+    // Page 0 is old page 2 rotated +90; page 1 is old page 0.
+    let sizes = before.page_sizes();
+    assert_eq!(after.page_sizes(), [[sizes[2][1], sizes[2][0]], sizes[0]]);
+    assert_eq!(after.text(1).text(), before.text(0).text());
+    qpdf_check(&out, "reordered-chained.pdf");
+    let tail = &out[base.len()..];
+    assert_eq!(tail.windows(9).filter(|w| w == b"startxref").count(), 1, "one update");
 }

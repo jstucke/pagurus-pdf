@@ -116,6 +116,8 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= s.follow_page(s.page);
     // Seen every frame, so a move away and back between two wheel events counts too.
     s.drop_stale_wheel_build();
+    // Clear any leftover thumbnail-release marker after the frame's press queue has drained.
+    s.clear_released_thumb_gesture();
     changed
 }
 

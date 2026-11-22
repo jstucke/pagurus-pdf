@@ -25,6 +25,10 @@ pub enum Edit {
     /// Delete pages `pages`. At least one page must remain. Outline entries that lead to a
     /// deleted page stay as headings, leading nowhere; links to one lead nowhere either.
     DeletePages { pages: Vec<usize> },
+    /// Put the pages in the order `new_order`: a permutation of `0..page_count`, where page `i`
+    /// of the result was page `new_order[i]`. Every page keeps its object reference, so outline
+    /// entries and links follow their pages.
+    ReorderPages { new_order: Vec<usize> },
 }
 
 impl Edit {
@@ -32,6 +36,7 @@ impl Edit {
     fn is_empty(&self) -> bool {
         match self {
             Edit::RotatePages { pages, .. } | Edit::DeletePages { pages } => pages.is_empty(),
+            Edit::ReorderPages { .. } => false,
         }
     }
 }
@@ -47,6 +52,8 @@ pub enum EditError {
     BadRotation(i32),
     /// Deleting the pages would leave none.
     NoPagesLeft,
+    /// A reorder isn't a permutation of the document's pages.
+    BadOrder,
     /// The document is encrypted; editing encrypted documents isn't supported.
     Encrypted,
     /// The document's cross-reference data is damaged, so an update can't be appended to it.
@@ -60,6 +67,7 @@ impl fmt::Display for EditError {
             EditError::NoSuchPage(p) => write!(f, "The document has no page {}.", p + 1),
             EditError::BadRotation(d) => write!(f, "Pages turn in quarter turns, not by {d}°."),
             EditError::NoPagesLeft => f.write_str("A document keeps at least one page."),
+            EditError::BadOrder => f.write_str("A page reorder must list every page once."),
             EditError::Encrypted => f.write_str("Editing encrypted PDFs isn't supported yet."),
             EditError::Damaged => f.write_str("This PDF is too damaged to change."),
         }
@@ -94,7 +102,6 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
     let mut rotated = BTreeSet::new();
     // The base document's pages, in the order the edits leave them.
     let mut order: Vec<usize> = (0..pages.len()).collect();
-    let mut structural = false;
     for edit in edits {
         match edit {
             Edit::RotatePages { pages: which, delta_deg } => {
@@ -118,11 +125,20 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
                 if which.len() >= order.len() {
                     return Err(EditError::NoPagesLeft);
                 }
-                structural |= !which.is_empty();
                 order = order.into_iter().enumerate().filter(|(i, _)| !which.contains(i)).map(|(_, p)| p).collect();
+            }
+            Edit::ReorderPages { new_order } => {
+                if let Some(&p) = new_order.iter().find(|&&p| p >= order.len()) {
+                    return Err(EditError::NoSuchPage(p));
+                }
+                if new_order.len() != order.len() || new_order.iter().collect::<BTreeSet<_>>().len() != order.len() {
+                    return Err(EditError::BadOrder);
+                }
+                order = new_order.iter().map(|&p| order[p]).collect();
             }
         }
     }
+    let structural = !order.iter().copied().eq(0..pages.len());
     let kept: BTreeSet<usize> = order.iter().copied().collect();
     let mut update = Update::default();
     // The page dictionaries to write, by base page number.
@@ -136,7 +152,9 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
             }
         }
         let deleted: BTreeSet<usize> = (0..pages.len()).filter(|p| !kept.contains(p)).collect();
-        headings_for_deleted(&pdf, &deleted, &mut update);
+        if !deleted.is_empty() {
+            headings_for_deleted(&pdf, &deleted, &mut update);
+        }
     }
     for p in rotated.intersection(&kept) {
         let dict = changed.entry(*p).or_insert_with(|| Dict::from_hayro(pages[*p].raw()));

@@ -7,7 +7,7 @@
 use std::borrow::Cow;
 
 use rune::tok::{self, radius, space, type_};
-use rune::{Color, El, GrowthSpec, ScrollSpec, col, el, row, text};
+use rune::{Color, Cursor, Drag, El, GrowthSpec, ScrollPos, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Kit, MenuItem, context_menu};
 
 use super::icons::{ROTATE_LEFT, ROTATE_RIGHT, TRASH};
@@ -16,7 +16,7 @@ use crate::edit::Rotation;
 
 use crate::pages::{
     CELL_GAP, CELL_H, CELL_PAD, CELL_W, LIST, NUMBER_GAP, NUMBER_H, ROW_H, SCROLL, THUMB, ThumbsInView, columns,
-    row_key, thumb_size,
+    grid_width, row_key, thumb_size,
 };
 use crate::state::State;
 
@@ -105,6 +105,9 @@ fn thumb_menu(s: &State, list: El, k: &Kit, layer: &mut Vec<El>) -> El {
         .min_h(0.0)
 }
 
+/// Thickness of the drag-reorder insertion indicator, in points.
+const INDICATOR: f32 = 3.0;
+
 /// The thumbnails, in `width` points of the sidebar, with the context menu open on one in
 /// `layer`.
 fn thumbnails(s: &State, width: f32, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -113,11 +116,41 @@ fn thumbnails(s: &State, width: f32, k: &Kit, layer: &mut Vec<El>) -> El {
     let rows_n = n.div_ceil(cols);
     let kit = k.clone();
     // The grid is centred; a short last row starts at its left edge, under the others.
-    let grid_w = cols as f32 * (CELL_W + CELL_GAP) - CELL_GAP;
+    let grid_w = grid_width(cols);
     let build = move |s: &State, r: usize| -> El {
+        let drag = s.thumb_drag();
         let mut cells = row().w(grid_w).gap(CELL_GAP);
         for i in r * cols..((r + 1) * cols).min(s.page_count()) {
-            cells = cells.child(thumbnail(s, i, &kit));
+            let dimmed = drag.is_some_and(|(moving, _)| moving.contains(&i));
+            cells = cells.child(thumbnail(s, i, dimmed, &kit));
+        }
+        // Always drawn on `target.row` (the hovered row) so virtual rows never clip or unmount it:
+        // in one column, at the row's top edge when `slot == row` and in its bottom gap otherwise;
+        // in several columns, vertically at column edge `target.col`.
+        if let Some((_, Some(target))) = drag
+            && target.row == r
+        {
+            let bar = |x: f32, y: f32, w: f32, h: f32| {
+                el().key("thumb-drop-indicator")
+                    .a11y_hidden()
+                    .absolute(x, y)
+                    .size(w, h)
+                    .fill(kit.c.border_focus)
+                    .radius(INDICATOR / 2.0)
+            };
+            if cols == 1 {
+                let y = if target.slot == r { 0.0 } else { CELL_H + (CELL_GAP - INDICATOR) / 2.0 };
+                cells = cells.child(bar(0.0, y, CELL_W, INDICATOR));
+            } else {
+                let x = if target.col == 0 {
+                    0.0
+                } else if target.col == cols {
+                    grid_w - INDICATOR
+                } else {
+                    target.col as f32 * (CELL_W + CELL_GAP) - (CELL_GAP + INDICATOR) / 2.0
+                };
+                cells = cells.child(bar(x, 0.0, INDICATOR, CELL_H));
+            }
         }
         row().key(row_key(cols, r)).w_full().h(ROW_H).pb(CELL_GAP).justify_center().child(cells)
     };
@@ -133,8 +166,22 @@ fn thumbnails(s: &State, width: f32, k: &Kit, layer: &mut Vec<El>) -> El {
             s.thumbs_in_view = view;
             changed
         });
-    let viewport =
-        col().key(SCROLL).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(rows);
+    let thumb_scroll = s.thumb_scroll.clone();
+    let mut viewport = col()
+        .key(SCROLL)
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec { stick_bottom: false })
+        .on_layout_tx(|s: &mut State, r, tx| {
+            s.thumb_viewport = r;
+            tx.live_only();
+        })
+        .on_scroll_offset(move |p: ScrollPos| thumb_scroll.set(p.offset))
+        .child(rows);
+    if s.thumb_drag().is_some() {
+        viewport = viewport.cursor(Cursor::Grabbing);
+    }
     // Focus stays on the list; the thumbnail the arrows move from is what a screen reader follows.
     let list = col()
         .key(LIST)
@@ -155,7 +202,7 @@ const SELECTED: Color = Color { r: 0.22, g: 0.47, b: 1.0, a: 0.22 };
 
 /// Page `i`'s thumbnail: its image, centred in the box, and its number below, in a badge on the
 /// page the reader is on. A selected one is highlighted, its image outlined.
-fn thumbnail(s: &State, i: usize, k: &Kit) -> El {
+fn thumbnail(s: &State, i: usize, dimmed: bool, k: &Kit) -> El {
     let Some(doc) = &s.doc else { return el() };
     let page = &doc.pages[i];
     let selected = s.selected_pages.contains(i);
@@ -180,7 +227,7 @@ fn thumbnail(s: &State, i: usize, k: &Kit) -> El {
         .role("option")
         .label(format!("Page {} of {}", i + 1, doc.pages.len()))
         .focus_selected(selected)
-        .on_press_tx(move |s: &mut State, tx| s.press_thumbnail(i, tx))
+        .on_press_tx(move |s: &mut State, tx| s.on_thumb_press(i, tx))
         .on_secondary_press(move |s: &mut State, at, _| s.open_thumb_menu(i, at))
         .w(CELL_W)
         .h(CELL_H)
@@ -191,8 +238,14 @@ fn thumbnail(s: &State, i: usize, k: &Kit) -> El {
         .radius(radius::MD)
         .child(col().size(THUMB, THUMB).center().child(image))
         .child(number);
+    if s.page_edits_blocked().is_none() {
+        cell = cell.on_drag(move |s: &mut State, d: &mut Drag, tx: &mut Tx| s.on_thumb_drag(i, d, tx));
+    }
     if selected {
         cell = cell.fill(SELECTED);
+    }
+    if dimmed {
+        cell = cell.opacity(0.45);
     }
     cell
 }

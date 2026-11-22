@@ -11,7 +11,7 @@ use super::*;
 use crate::edit::PageId;
 
 /// The pages' ids, in order.
-fn ids(rt: &Runtime<State>) -> Vec<PageId> {
+pub(super) fn ids(rt: &Runtime<State>) -> Vec<PageId> {
     rt.state.doc.as_ref().unwrap().pages.iter().map(|p| p.id).collect()
 }
 
@@ -119,7 +119,7 @@ fn menu_disabled(rt: &Runtime<State>) -> Vec<bool> {
 }
 
 /// Where page `page`'s links lead, as page numbers (0-based).
-fn link_pages(rt: &Runtime<State>, page: usize) -> Vec<usize> {
+pub(super) fn link_pages(rt: &Runtime<State>, page: usize) -> Vec<usize> {
     let doc = rt.state.doc.as_ref().unwrap();
     doc.pages[page]
         .links

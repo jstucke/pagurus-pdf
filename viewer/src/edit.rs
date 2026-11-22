@@ -9,16 +9,18 @@
 //! comments) and drops it only for the pages it changed. While there are applied edits, the
 //! window title starts with `• `.
 //!
-//! The page actions (rotate, delete) act on the selected pages, or on the page the reader is on
-//! when none are selected.
+//! The page actions (rotate, delete, reorder) act on the selected pages, or on the page the
+//! reader is on when none are selected.
 //!
-//! Deleting pages asks nothing (undo puts them back) and never deletes the last one. The pages
-//! kept keep what the viewer has for them; their links are read again, as the pages they lead
-//! to have other numbers now (a link to a deleted page leads nowhere, as does an outline entry,
-//! which stays as a heading). The text selection clears, the history forgets only places on the
-//! deleted pages, and the comment card closes only if its page went. The page now where the
-//! first deleted one was is selected, and the view goes there if its page went. Undoing a delete
-//! selects the pages it brings back.
+//! Deleting or reordering pages asks nothing (undo puts them back) and never deletes the last
+//! one. The pages kept keep what the viewer has for them (no re-render); their links are read
+//! again, as the pages they lead to have other numbers now (a link to a deleted page leads
+//! nowhere, as does an outline entry, which stays as a heading). The text selection clears, the
+//! history forgets only places on deleted pages and remaps moved ones, and the comment card
+//! closes only if its page went (otherwise moving with it). After a delete, the page now where
+//! the first deleted one was is selected, and the view goes there if its page went; undoing a
+//! delete selects the pages it brings back. After a reorder, the moved pages stay selected and
+//! the view follows the current page.
 //!
 //! A read-only document (see the glossary) takes no edit its restrictions forbid: the page
 //! actions are disabled, saying why ([`State::page_edits_blocked`]), and an edit asked for
@@ -141,16 +143,18 @@ const EVERY_PAGE: &str = "Can't delete every page";
 /// Does `restrictions` allow `edit`?
 fn allowed(restrictions: EditRestrictions, edit: &Edit) -> bool {
     match edit {
-        Edit::RotatePages { .. } | Edit::DeletePages { .. } => restrictions.can_edit_pages(),
+        Edit::RotatePages { .. } | Edit::DeletePages { .. } | Edit::ReorderPages { .. } => {
+            restrictions.can_edit_pages()
+        }
     }
 }
 
-/// The pages `edit` changes, so a rebuild drops only their cached contents (a deleted page
-/// isn't changed: it goes, and comes back as it was).
+/// The pages `edit` changes, so a rebuild drops only their cached contents (deleted and reordered
+/// pages aren't changed: they go, move, and come back as they were).
 fn changed_pages(edit: &Edit) -> &[usize] {
     match edit {
         Edit::RotatePages { pages, .. } => pages,
-        Edit::DeletePages { .. } => &[],
+        Edit::DeletePages { .. } | Edit::ReorderPages { .. } => &[],
     }
 }
 
@@ -163,6 +167,9 @@ fn page_ids(base: &[PageId], edits: &[Edit]) -> Vec<PageId> {
             Edit::DeletePages { pages } => {
                 let gone: BTreeSet<usize> = pages.iter().copied().collect();
                 ids = ids.into_iter().enumerate().filter(|(i, _)| !gone.contains(i)).map(|(_, id)| id).collect();
+            }
+            Edit::ReorderPages { new_order } => {
+                ids = new_order.iter().map(|&p| ids[p]).collect();
             }
         }
     }
@@ -235,6 +242,23 @@ impl State {
         self.edit(Edit::RotatePages { pages, delta_deg: rotation.degrees() }, tx);
     }
 
+    /// Reorders the open document's pages to `new_order`, unless it's a no-op or read-only.
+    /// Returns whether the edit succeeded.
+    pub(crate) fn reorder_pages(&mut self, new_order: Vec<usize>, tx: &mut Tx) -> bool {
+        if self.page_edits_blocked().is_some()
+            || new_order.len() != self.page_count()
+            || new_order.iter().enumerate().all(|(i, &p)| i == p)
+        {
+            return false;
+        }
+        if !self.edit(Edit::ReorderPages { new_order }, tx) {
+            return false;
+        }
+        let cols = self.thumbs_in_view.cols.max(1);
+        tx.scroll_into_view_in(SCROLL, row_key(cols, self.selected_pages.cursor() / cols));
+        true
+    }
+
     /// Undoes the last applied edit, if any.
     pub(crate) fn undo(&mut self, tx: &mut Tx) {
         self.step_edit(false, tx);
@@ -253,7 +277,7 @@ impl State {
         let last = self.page_count().saturating_sub(1);
         self.page = moved(self.page).or(slot).unwrap_or(0).min(last);
         self.sel = None;
-        self.thumb_menu = None;
+        self.clear_thumb_transient();
         self.history.remap(moved);
         match self.card.map(|c| (c, moved(c.page))) {
             Some((mut c, Some(page))) => {
@@ -267,6 +291,8 @@ impl State {
             self.selected_pages = SelectedPages::of(came_back, self.page);
         } else if let Some(slot) = slot {
             self.selected_pages = SelectedPages::of(&[slot], self.page);
+        } else {
+            self.selected_pages.remap(moved, self.page);
         }
     }
 
@@ -282,19 +308,21 @@ impl State {
 
     /// Adds `edit` after the applied edits (dropping any undone ones) and shows the result,
     /// keeping the view where it was. If the edit can't be made, or the document doesn't allow
-    /// it, the document stays as it was.
-    fn edit(&mut self, edit: Edit, tx: &mut Tx) {
-        let Some(doc) = self.doc.as_mut() else { return };
+    /// it, the document stays as it was. Returns whether the rebuild succeeded.
+    fn edit(&mut self, edit: Edit, tx: &mut Tx) -> bool {
+        let Some(doc) = self.doc.as_mut() else { return false };
         if !allowed(doc.restrictions, &edit) {
-            return;
+            return false;
         }
         let changed = changed_pages(&edit).to_vec();
         let (target, undone, prev_saved) = doc.edits.push(edit);
-        if !self.rebuild(target, &changed, tx)
-            && let Some(doc) = self.doc.as_mut()
-        {
-            doc.edits.rollback(undone, prev_saved);
+        if !self.rebuild(target, &changed, tx) {
+            if let Some(doc) = self.doc.as_mut() {
+                doc.edits.rollback(undone, prev_saved);
+            }
+            return false;
         }
+        true
     }
 
     /// Rebuilds the open document with its first `applied` edits, invalidating only `changed`
