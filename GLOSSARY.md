@@ -85,6 +85,10 @@ _Avoid_: Bookmarks, table of contents, TOC
 One titled item of the outline; it can hold further entries and starts open or closed as the document says.
 _Avoid_: Bookmark, chapter, node
 
+**Attached file**:
+A file the document as a whole carries, not tied to a page. The reader can add or remove one, or save a copy of it, but the viewer never opens it. Not an **Attachment**, which is a comment on a page.
+_Avoid_: Embedded file, document attachment, portfolio
+
 ### Comments
 
 **Comment**:
@@ -159,7 +163,7 @@ The places a reader left by jumping in the open document; Back returns to the on
 _Avoid_: Navigation stack, back stack
 
 **Sidebar**:
-The panel beside the pages, to their left; it switches between page thumbnails and the outline.
+The panel beside the pages, to their left; it switches between page thumbnails, the outline and the attached files.
 The reader drags its edge to make it wider or narrower.
 _Avoid_: Panel, drawer, outline view
 
