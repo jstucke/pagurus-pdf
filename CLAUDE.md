@@ -5,8 +5,9 @@
 - `pdfcore` is the only crate that depends on hayro; others use only `pdfcore`'s own types.
 - Text-layer changes: compare before/after with the `inspect` example (`pdfcore/README.md`).
 - Cargo isn't on PATH in non-interactive shells: `export PATH="$HOME/.cargo/bin:$PATH"`.
-- Formatting: `cargo fmt` (`rustfmt.toml`, width 120); the `.githooks/pre-commit` hook refuses
-  unformatted commits. Per clone: `git config core.hooksPath .githooks` and
+- Formatting: `cargo fmt` (`rustfmt.toml`, width 120). The `.githooks/pre-commit` hook refuses
+  a commit if the code isn't formatted, clippy warns, or a staged `make_fixture.rs` writes
+  fixtures that aren't staged. Per clone: `git config core.hooksPath .githooks` and
   `git config blame.ignoreRevsFile .git-blame-ignore-revs`.
 - Rune docs: `crates/rune/README.md` and `examples/` in github.com/anomalyco/rune at the rev
   pinned in Cargo.toml; clone it to look up APIs.
