@@ -7,7 +7,7 @@ use super::pages::{SIX_PAGES, click_thumb, ctrl, open_pages, selected, shift};
 use super::*;
 
 /// Every page's size in points, as the viewer has it.
-fn sizes(rt: &Runtime<State>) -> Vec<[f32; 2]> {
+pub(super) fn sizes(rt: &Runtime<State>) -> Vec<[f32; 2]> {
     rt.state.doc.as_ref().unwrap().pages.iter().map(|p| p.size).collect()
 }
 
@@ -16,13 +16,13 @@ fn turned([w, h]: [f32; 2]) -> [f32; 2] {
     [h, w]
 }
 
-fn press(rt: &mut Runtime<State>, key: &str) {
+pub(super) fn press(rt: &mut Runtime<State>, key: &str) {
     click_on(rt, key);
     settle(rt);
 }
 
 /// Right-clicks thumbnail `i`, opening its context menu.
-fn right_click_thumb(rt: &mut Runtime<State>, i: usize) {
+pub(super) fn right_click_thumb(rt: &mut Runtime<State>, i: usize) {
     let [x, y, w, h] = rt.presented(&format!("thumb{i}")).unwrap_or_else(|| panic!("thumbnail {i} drawn")).0;
     rt.secondary_down(x + w / 2.0, y + h / 2.0);
     rt.secondary_up(x + w / 2.0, y + h / 2.0);
@@ -30,7 +30,7 @@ fn right_click_thumb(rt: &mut Runtime<State>, i: usize) {
 }
 
 /// The context menu's items as assistive technology reads them.
-fn menu_items(rt: &Runtime<State>) -> Vec<String> {
+pub(super) fn menu_items(rt: &Runtime<State>) -> Vec<String> {
     let tree = rt.accessibility_tree();
     tree.nodes.iter().filter(|(_, n)| n.role() == rune::accesskit::Role::MenuItem).filter_map(|(_, n)| n.label().map(str::to_string)).collect()
 }
@@ -190,7 +190,7 @@ fn while_a_thumbnails_context_menu_is_open_the_window_keys_do_nothing() {
 
 /// Toolbar button `key` as assistive technology reads it: its role, name, and whether it's
 /// disabled.
-fn toolbar_button(rt: &Runtime<State>, key: &str) -> (rune::accesskit::Role, String, bool) {
+pub(super) fn toolbar_button(rt: &Runtime<State>, key: &str) -> (rune::accesskit::Role, String, bool) {
     let tree = rt.accessibility_tree();
     let (_, n) = tree.nodes.iter().find(|(_, n)| n.author_id() == Some(key)).unwrap_or_else(|| panic!("{key} in the tree"));
     (n.role(), n.label().unwrap_or_default().to_string(), n.is_disabled())

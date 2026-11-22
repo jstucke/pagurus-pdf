@@ -12,7 +12,8 @@
 - Tests use `fixtures/viewer-test.pdf`; extend `pdfcore/examples/make_fixture.rs` for new cases.
   It also writes `viewer-test-comments.pdf` (comments), `viewer-test-outline-open.pdf` and
   `viewer-test-xref-stream.pdf` (xref stream, object stream: edits on the other xref kind): new
-  pages go there, as tests check the main file's page count and full text.
+  pages go there, as tests check the main file's page count and full text. Read-only cases:
+  `viewer-test-encrypted.pdf`, `-certified.pdf`, `-certified-comments.pdf`, `-signed.pdf`.
   `sample-PDFs/` is local and untracked.
 - Roadmap and feature findings: `planned.md` (untracked).
 

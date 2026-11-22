@@ -25,6 +25,14 @@
 //! dictionaries sit compressed in an object stream, with a page that inherits `/Rotate 90`
 //! from its page tree node, a link and a note.
 //!
+//! The read-only documents, two pages each, the second turned sideways:
+//! - `fixtures/viewer-test-encrypted.pdf`, encrypted with an owner password only, so it opens
+//!   with the empty user password (see [`encrypted`]);
+//! - `fixtures/viewer-test-certified.pdf` and `fixtures/viewer-test-certified-comments.pdf`,
+//!   with a certifying (DocMDP) signature allowing no changes (`/P 1`) or comments (`/P 3`), and
+//!   `fixtures/viewer-test-signed.pdf`, with an approval signature only (see [`signed`]). The
+//!   signatures' contents are zeros: what's checked is what they allow, not that they're valid.
+//!
 //! Pages 2 and 3 show exactly as if they were plain 612 x 792 and 792 x 612 pages: the lines and
 //! links below are given as they show (PDF points, origin bottom-left), and [`Placement`]
 //! takes them into each page's own space.
@@ -347,6 +355,10 @@ fn main() {
     write_pdf(&outline_open(), "viewer-test-outline-open.pdf");
     write_pdf(&comments(), "viewer-test-comments.pdf");
     write_file(&xref_stream(), "viewer-test-xref-stream.pdf");
+    write_file(&encrypted(), "viewer-test-encrypted.pdf");
+    write_pdf(&signed(Some(1)), "viewer-test-certified.pdf");
+    write_pdf(&signed(Some(3)), "viewer-test-certified-comments.pdf");
+    write_pdf(&signed(None), "viewer-test-signed.pdf");
 }
 
 /// The xref stream document: two pages, the first upright with a link to the second and a note,
@@ -883,20 +895,28 @@ fn comments() -> Vec<String> {
 
 /// Writes `objects` (object 1 the catalog) as `fixtures/{name}`.
 fn write_pdf(objects: &[String], name: &str) {
-    let mut pdf = String::from("%PDF-1.7\n");
+    let objects: Vec<Vec<u8>> = objects.iter().map(|o| o.clone().into_bytes()).collect();
+    write_file(&pdf_bytes(&objects, ""), name);
+}
+
+/// A PDF of `objects` (object 1 the catalog), with `trailer` added to its trailer's entries.
+fn pdf_bytes(objects: &[Vec<u8>], trailer: &str) -> Vec<u8> {
+    let mut pdf = b"%PDF-1.7\n".to_vec();
     let mut offsets = Vec::new();
     for (i, body) in objects.iter().enumerate() {
         offsets.push(pdf.len());
-        write!(pdf, "{} 0 obj\n{body}\nendobj\n", i + 1).unwrap();
+        pdf.extend_from_slice(format!("{} 0 obj\n", i + 1).as_bytes());
+        pdf.extend_from_slice(body);
+        pdf.extend_from_slice(b"\nendobj\n");
     }
     let xref = pdf.len();
-    write!(pdf, "xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).unwrap();
+    let mut s = format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
     for off in offsets {
-        writeln!(pdf, "{off:010} 00000 n ").unwrap();
+        writeln!(s, "{off:010} 00000 n ").unwrap();
     }
-    write!(pdf, "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).unwrap();
-
-    write_file(pdf.as_bytes(), name);
+    write!(s, "trailer\n<< /Size {} /Root 1 0 R{trailer} >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).unwrap();
+    pdf.extend_from_slice(s.as_bytes());
+    pdf
 }
 
 /// Writes `bytes` as `fixtures/{name}`.
@@ -905,4 +925,167 @@ fn write_file(bytes: &[u8], name: &str) {
     std::fs::create_dir_all(out.parent().unwrap()).unwrap();
     std::fs::write(&out, bytes).unwrap();
     println!("wrote {}", out.display());
+}
+
+/// The read-only documents' objects 3-8: two pages, the second turned sideways by `/Rotate 90`,
+/// with the first page's annotations `annots` (`""` for none, else ` /Annots [...]`). Objects 1
+/// (the catalog) and 2 (the page tree, kids 4 and 6) are the caller's; 3 and 8 are the fonts,
+/// 4-7 the pages and their contents.
+fn two_pages(title: &'static str, annots: &str) -> Vec<String> {
+    let page1 = content(&[(TITLE, 20.0, 72.0, 712.0, title), (BODY, 11.0, 72.0, 680.0, "The first of two pages.")], "", Placement::Upright, 792.0);
+    let page2 = content(&[(BODY, 11.0, 72.0, 540.0, "The second page, turned sideways.")], "", Placement::Sideways, 612.0);
+    let fonts = "/Resources << /Font << /F2 3 0 R /F3 8 0 R >> >>";
+    vec![
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>".to_string(),
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] {fonts} /Contents 5 0 R{annots} >>"),
+        format!("<< /Length {} >>\nstream\n{page1}endstream", page1.len()),
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Rotate 90 {fonts} /Contents 7 0 R >>"),
+        format!("<< /Length {} >>\nstream\n{page2}endstream", page2.len()),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>".to_string(),
+    ]
+}
+
+/// A signed document: a signature field (10, its own widget, on page 1) whose value is signature
+/// 9. `docmdp` makes it a certifying signature allowing changes of that level (`/P`: 1 none,
+/// 2 forms, 3 forms and comments), named by the catalog's `/Perms /DocMDP`; `None` an approval
+/// signature.
+fn signed(docmdp: Option<u8>) -> Vec<String> {
+    let (title, perms, reference) = match docmdp {
+        Some(p) => (
+            match p {
+                1 => "Certified, no changes",
+                2 => "Certified, forms allowed",
+                _ => "Certified, comments allowed",
+            },
+            " /Perms << /DocMDP 9 0 R >>",
+            format!(
+                " /Reference [<< /Type /SigRef /TransformMethod /DocMDP /TransformParams << /Type /TransformParams /P {p} /V /1.2 >> >>]"
+            ),
+        ),
+        None => ("Signed for approval", "", String::new()),
+    };
+    let mut objects = vec![
+        format!("<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [10 0 R] /SigFlags 3 >>{perms} >>"),
+        "<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>".to_string(),
+    ];
+    objects.extend(two_pages(title, " /Annots [10 0 R]"));
+    let zeros = "0".repeat(64);
+    objects.push(format!(
+        "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /ByteRange [0 0 0 0] /Contents <{zeros}>{reference} >>"
+    ));
+    objects.push("<< /FT /Sig /T (Signature1) /V 9 0 R /Type /Annot /Subtype /Widget /Rect [0 0 0 0] /F 132 /P 4 0 R >>".to_string());
+    objects
+}
+
+/// The padding a password is filled up to 32 bytes with (ISO 32000-1, 7.6.3.3).
+const PASSWORD_PAD: [u8; 32] = [
+    0x28, 0xBF, 0x4E, 0x5E, 0x4E, 0x75, 0x8A, 0x41, 0x64, 0x00, 0x4E, 0x56, 0xFF, 0xFA, 0x01, 0x08, 0x2E, 0x2E, 0x00, 0xB6, 0xD0, 0x68,
+    0x3E, 0x80, 0x2F, 0x0C, 0xA9, 0xFE, 0x64, 0x53, 0x69, 0x7A,
+];
+
+/// The encrypted document: the standard security handler, revision 2 (40-bit RC4), with the
+/// empty user password and owner password `owner`, forbidding changes and comments (`/P -44`),
+/// as files "protected" against editing are. Only its content streams hold encrypted data (it
+/// has no strings).
+fn encrypted() -> Vec<u8> {
+    let id = b"PagurusEncrypted";
+    let p: i32 = -44;
+    // The owner entry: the user password, encrypted with a key from the owner password.
+    let mut owner_pw = b"owner".to_vec();
+    owner_pw.extend_from_slice(&PASSWORD_PAD[..32 - owner_pw.len()]);
+    let o = rc4(&md5(&owner_pw)[..5], &PASSWORD_PAD);
+    // The file key from the (empty) user password, the owner entry, the permissions and the id.
+    let mut input = PASSWORD_PAD.to_vec();
+    input.extend_from_slice(&o);
+    input.extend_from_slice(&p.to_le_bytes());
+    input.extend_from_slice(id);
+    let key = md5(&input)[..5].to_vec();
+    let u = rc4(&key, &PASSWORD_PAD);
+    let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02X}")).collect::<String>();
+
+    let mut objects: Vec<Vec<u8>> = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>".to_vec(),
+    ];
+    for (i, obj) in two_pages("Encrypted, no user password", "").into_iter().enumerate() {
+        let n = i + 3;
+        // A stream's data is encrypted with a key for its object.
+        let obj = match obj.split_once("stream\n") {
+            Some((dict, rest)) => {
+                let data = rest.strip_suffix("endstream").unwrap();
+                let mut object_key = key.clone();
+                object_key.extend_from_slice(&(n as u32).to_le_bytes()[..3]);
+                object_key.extend_from_slice(&[0, 0]);
+                let mut bytes = format!("{dict}stream\n").into_bytes();
+                bytes.extend_from_slice(&rc4(&md5(&object_key)[..10], data.as_bytes()));
+                bytes.extend_from_slice(b"endstream");
+                bytes
+            }
+            None => obj.into_bytes(),
+        };
+        objects.push(obj);
+    }
+    objects.push(format!("<< /Filter /Standard /V 1 /R 2 /Length 40 /O <{}> /U <{}> /P {p} >>", hex(&o), hex(&u)).into_bytes());
+    let encrypt = objects.len();
+    pdf_bytes(&objects, &format!(" /Encrypt {encrypt} 0 R /ID [<{0}> <{0}>]", hex(id)))
+}
+
+/// RC4 of `data` with `key`.
+fn rc4(key: &[u8], data: &[u8]) -> Vec<u8> {
+    let mut s: Vec<u8> = (0..=255).collect();
+    let mut j = 0u8;
+    for i in 0..256 {
+        j = j.wrapping_add(s[i]).wrapping_add(key[i % key.len()]);
+        s.swap(i, j as usize);
+    }
+    let (mut i, mut j) = (0u8, 0u8);
+    data.iter()
+        .map(|&b| {
+            i = i.wrapping_add(1);
+            j = j.wrapping_add(s[i as usize]);
+            s.swap(i as usize, j as usize);
+            b ^ s[s[i as usize].wrapping_add(s[j as usize]) as usize]
+        })
+        .collect()
+}
+
+/// The MD5 digest of `data` (RFC 1321).
+fn md5(data: &[u8]) -> [u8; 16] {
+    const S: [u32; 64] = [
+        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4,
+        11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+    ];
+    let k: Vec<u32> = (0..64).map(|i| ((i as f64 + 1.0).sin().abs() * 4294967296.0) as u32).collect();
+    let mut msg = data.to_vec();
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&((data.len() as u64) * 8).to_le_bytes());
+    let mut h = [0x67452301u32, 0xefcdab89, 0x98badcfe, 0x10325476];
+    for chunk in msg.chunks(64) {
+        let m: Vec<u32> = chunk.chunks(4).map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]])).collect();
+        let [mut a, mut b, mut c, mut d] = h;
+        for i in 0..64 {
+            let (f, g) = match i / 16 {
+                0 => ((b & c) | (!b & d), i),
+                1 => ((d & b) | (!d & c), (5 * i + 1) % 16),
+                2 => (b ^ c ^ d, (3 * i + 5) % 16),
+                _ => (c ^ (b | !d), (7 * i) % 16),
+            };
+            let f = f.wrapping_add(a).wrapping_add(k[i]).wrapping_add(m[g]);
+            a = d;
+            d = c;
+            c = b;
+            b = b.wrapping_add(f.rotate_left(S[i]));
+        }
+        for (x, y) in h.iter_mut().zip([a, b, c, d]) {
+            *x = x.wrapping_add(y);
+        }
+    }
+    let mut out = [0u8; 16];
+    for (i, w) in h.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+    }
+    out
 }

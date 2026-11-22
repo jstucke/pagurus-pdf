@@ -11,8 +11,12 @@
 //!
 //! The page actions (rotate today) act on the selected pages, or on the page the reader is on
 //! when none are selected.
+//!
+//! A read-only document (see the glossary) takes no edit its restrictions forbid: the page
+//! actions are disabled, saying why ([`State::page_edits_blocked`]), and an edit asked for
+//! anyway is ignored.
 
-use pdfcore::{Document, Edit, Point};
+use pdfcore::{Document, Edit, EditRestrictions, Point};
 use rune::Tx;
 
 use crate::position::Position;
@@ -99,6 +103,18 @@ impl EditList {
     }
 }
 
+/// Why the page actions are disabled on an encrypted document.
+const ENCRYPTED: &str = "Can't edit pages of an encrypted PDF yet";
+/// Why they are on a document whose certifying signature forbids page changes.
+const SIGNED: &str = "The document's signature doesn't allow page changes";
+
+/// Does `restrictions` allow `edit`?
+fn allowed(restrictions: EditRestrictions, edit: &Edit) -> bool {
+    match edit {
+        Edit::RotatePages { .. } => restrictions.can_edit_pages(),
+    }
+}
+
 /// The pages `edit` changes, so a rebuild drops only their cached contents.
 fn changed_pages(edit: &Edit) -> &[usize] {
     match edit {
@@ -127,6 +143,16 @@ impl State {
     pub(crate) fn window_title(&self) -> Option<String> {
         let doc = self.doc.as_ref()?;
         Some(format!("{}{} – Pagurus PDF", if self.dirty() { "• " } else { "" }, doc.name))
+    }
+
+    /// Why the open document's pages can't change, to show on the page actions; `None` if they
+    /// can.
+    pub(crate) fn page_edits_blocked(&self) -> Option<&'static str> {
+        match self.doc.as_ref()?.restrictions {
+            EditRestrictions::None | EditRestrictions::HasApprovalSignature => None,
+            EditRestrictions::Encrypted => Some(ENCRYPTED),
+            EditRestrictions::CertifiedDocMdp { .. } => Some(SIGNED),
+        }
     }
 
     /// The pages the page actions act on: the selected ones, or the page the reader is on if
@@ -165,9 +191,13 @@ impl State {
     }
 
     /// Adds `edit` after the applied edits (dropping any undone ones) and shows the result,
-    /// keeping the view where it was. If the edit can't be made, the document stays as it was.
+    /// keeping the view where it was. If the edit can't be made, or the document doesn't allow
+    /// it, the document stays as it was.
     fn edit(&mut self, edit: Edit, tx: &mut Tx) {
         let Some(doc) = self.doc.as_mut() else { return };
+        if !allowed(doc.restrictions, &edit) {
+            return;
+        }
         let changed = changed_pages(&edit).to_vec();
         let (target, undone) = doc.edits.push(edit);
         if !self.rebuild(target, &changed, tx)

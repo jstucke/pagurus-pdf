@@ -6,7 +6,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use pdfcore::{Bytes, Comment, Document, Link, TextPage, WebAddress};
+use pdfcore::{Bytes, Comment, Document, EditRestrictions, Link, TextPage, WebAddress};
 use rune_kit::TreeModel;
 use rune::{FileDialogOptions, Pixels, Tx};
 
@@ -74,6 +74,8 @@ pub(crate) struct Doc {
     /// The bytes the pages show: the original ones with the edits applied.
     pub(crate) bytes: Bytes,
     pub(crate) pages: Vec<Page>,
+    /// What the document allows to change (encrypted and certified ones are read-only).
+    pub(crate) restrictions: EditRestrictions,
     /// Widest page, in points.
     pub(crate) max_w: f32,
     /// Tallest page, in points.
@@ -233,8 +235,8 @@ impl State {
                 return;
             }
         };
-        let (sizes, entries, asks_for_outline) = match Document::open(bytes.clone()) {
-            Ok(d) => (d.page_sizes(), d.outline(), d.opens_with_outline()),
+        let (sizes, entries, asks_for_outline, restrictions) = match Document::open(bytes.clone()) {
+            Ok(d) => (d.page_sizes(), d.outline(), d.opens_with_outline(), d.restrictions()),
             Err(e) => {
                 self.error = Some(format!("{name}: {e}"));
                 return;
@@ -249,7 +251,7 @@ impl State {
         let first_id = self.next_page_id;
         self.next_page_id += sizes.len() as u64;
         let pages = (first_id..).zip(sizes).map(|(id, size)| Page { id: PageId(id), size, pixels: Pixels::new(), thumb: Pixels::new(), text: None, text_failed: false, links: Vec::new(), comments: Vec::new() }).collect();
-        self.doc = Some(Doc { id, name, base_bytes: bytes.clone(), edits: EditList::default(), bytes, pages, max_w, max_h });
+        self.doc = Some(Doc { id, name, base_bytes: bytes.clone(), edits: EditList::default(), bytes, pages, restrictions, max_w, max_h });
         self.error = None;
         self.sel = None;
         self.history = History::default();

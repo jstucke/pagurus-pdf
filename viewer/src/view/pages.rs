@@ -20,33 +20,57 @@ use crate::state::State;
 /// The Pages tab in `width` points of the sidebar: the action strip and the thumbnails. The
 /// open context menu goes in `layer`.
 pub(super) fn pages_tab(s: &State, width: f32, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
-    col().key("pages-tab").w_full().grow(1.0).min_h(0.0).gap(space::S1).child(action_strip(t)).child(thumbnails(s, width, k, layer))
+    col().key("pages-tab").w_full().grow(1.0).min_h(0.0).gap(space::S1).child(action_strip(s, t)).child(thumbnails(s, width, k, layer))
 }
 
-/// The buttons for the page actions, which act on the selected pages (see `crate::edit`).
-fn action_strip(t: &tok::Theme) -> El {
+/// The buttons for the page actions, which act on the selected pages (see `crate::edit`). On a
+/// read-only document they're disabled, their tooltip saying why.
+fn action_strip(s: &State, t: &tok::Theme) -> El {
     let rotate = |rotation| move |s: &mut State, tx: &mut rune::Tx| s.rotate_pages(s.pages_to_act_on(), rotation, tx);
+    let blocked = s.page_edits_blocked();
+    let button = |icon_, name, key, press| {
+        let b = action_icon_button(icon_, name, key, blocked.is_none(), t, press);
+        match blocked {
+            Some(why) => b.help(why),
+            None => b,
+        }
+    };
     row()
         .key("page-actions")
         .role("toolbar")
         .label("Page actions")
         .w_full()
         .gap(space::S1)
-        .child(action_icon_button(&ROTATE_LEFT, "Rotate left", "rotate-left", true, t, rotate(Rotation::Left)))
-        .child(action_icon_button(&ROTATE_RIGHT, "Rotate right", "rotate-right", true, t, rotate(Rotation::Right)))
+        .child(button(&ROTATE_LEFT, "Rotate left", "rotate-left", rotate(Rotation::Left)))
+        .child(button(&ROTATE_RIGHT, "Rotate right", "rotate-right", rotate(Rotation::Right)))
 }
 
+/// How wide the thumbnails' context menu is on a read-only document, so the reason under each
+/// item shows whole.
+const BLOCKED_MENU_W: f32 = 330.0;
+
 /// The context menu of the thumbnail it's open on, around `list`, with the page actions for
-/// the pages it acts on (see `crate::pages`).
+/// the pages it acts on (see `crate::pages`). On a read-only document they're disabled, a line
+/// under each saying why (a menu item has no tooltip).
 fn thumb_menu(s: &State, list: El, k: &Kit, layer: &mut Vec<El>) -> El {
     let rotate = |rotation| move |s: &mut State, tx: &mut rune::Tx| {
         let pages = s.thumb_menu_pages();
         s.thumb_menu = None;
         s.rotate_pages(pages, rotation, tx);
     };
-    context_menu("thumbmenu", list, s.thumb_menu.map(|m| m.at))
-        .item(MenuItem::new("Rotate left").icon(&ROTATE_LEFT).on_select_tx(rotate(Rotation::Left)))
-        .item(MenuItem::new("Rotate right").icon(&ROTATE_RIGHT).on_select_tx(rotate(Rotation::Right)))
+    let blocked = s.page_edits_blocked();
+    let item = |label, icon_, press| {
+        let item = MenuItem::new(label).icon(icon_).on_select_tx(press);
+        match blocked {
+            Some(why) => item.disabled(true).description(why),
+            None => item,
+        }
+    };
+    let menu = context_menu("thumbmenu", list, s.thumb_menu.map(|m| m.at));
+    // Wide enough for the reason to show whole.
+    let menu = if blocked.is_some() { menu.min_width(BLOCKED_MENU_W) } else { menu };
+    menu.item(item("Rotate left", &ROTATE_LEFT, rotate(Rotation::Left)))
+        .item(item("Rotate right", &ROTATE_RIGHT, rotate(Rotation::Right)))
         .on_close(|s: &mut State| s.thumb_menu = None)
         .build(k, layer)
         .w_full()

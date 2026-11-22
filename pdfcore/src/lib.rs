@@ -11,6 +11,8 @@
 //!   their replies and review states,
 //! - [`Document::outline`] reads the outline ([`outline::OutlineEntry`]), and
 //!   [`Document::opens_with_outline`] whether the document asks to show it,
+//! - [`Document::restrictions`] says what the document allows to change ([`EditRestrictions`]):
+//!   nothing if encrypted, little if certified by a signature,
 //! - [`apply_edits`] changes a document ([`Edit`]): the original bytes plus one incremental
 //!   update, written by our own writer (`writer.rs`, ADR 0003).
 //!
@@ -28,6 +30,7 @@ pub mod comments;
 mod edit;
 pub mod links;
 pub mod outline;
+mod restrictions;
 mod text_string;
 pub mod text;
 mod writer;
@@ -49,6 +52,7 @@ pub use edit::{Edit, EditError, apply_edits};
 pub use comments::{Attachment, Comment, CommentKind, Date, Reply, ReviewState, Verdict};
 pub use links::{Action, Destination, Link, Quad, WebAddress};
 pub use outline::OutlineEntry;
+pub use restrictions::EditRestrictions;
 pub use text::TextPage;
 
 /// A whole PDF file in memory, shared between the UI and render threads.
@@ -160,6 +164,16 @@ impl Document {
     pub fn opens_with_outline(&self) -> bool {
         let catalog = self.resolver().catalog;
         catalog.and_then(|c| c.get::<Name<'_>>(b"PageMode")).is_some_and(|m| m.as_ref() == b"UseOutlines")
+    }
+
+    /// What the document allows to change: nothing if it's encrypted (even with an empty user
+    /// password, which opens without asking), what a certifying signature allows, anything if
+    /// it has approval signatures only (flagged).
+    pub fn restrictions(&self) -> EditRestrictions {
+        // It opened with the empty password; one no file has fails only if it's encrypted. hayro
+        // finds the trailer that says so, damaged or linearized files included.
+        let encrypted = Pdf::new_with_password(self.pdf.data().clone(), restrictions::NO_PASSWORD).is_err();
+        restrictions::read(encrypted, self.pdf.xref())
     }
 
     /// What turns destinations into places in this document.

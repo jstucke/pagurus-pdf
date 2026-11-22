@@ -149,7 +149,8 @@ fn base_xref(base: &[u8]) -> Result<BaseXref, WriteError> {
     if kind == XrefKind::Stream && dict.get::<object::Name<'_>>(b"Type").as_deref() != Some(b"XRef".as_slice()) {
         return Err(WriteError::NoXref);
     }
-    if dict.contains_key(b"Encrypt") {
+    // `/Encrypt null` is no `/Encrypt`.
+    if dict.get_raw::<Object<'_>>(b"Encrypt").is_some_and(|e| !matches!(e, object::MaybeRef::NotRef(Object::Null(_)))) {
         return Err(WriteError::Encrypted);
     }
     let size = dict.get::<i64>(b"Size").and_then(|s| u32::try_from(s).ok()).ok_or(WriteError::NoXref)?;

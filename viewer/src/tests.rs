@@ -19,6 +19,7 @@ const SAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-te
 mod comments;
 mod edits;
 mod pages;
+mod read_only;
 
 /// The viewer on the test document, headless at 2x, settled.
 fn app() -> Runtime<State> {
