@@ -36,7 +36,7 @@ endobj
 << /Type /Annot /Subtype /Link /Rect [70 708 200 723] /Border [0 0 0] /Dest [9 0 R /XYZ 72 712 0] >>
 endobj
 11 0 obj
-<< /Type /Annot /Subtype /Text /Rect [300 700 320 720] /P 3 0 R /T (Bo) /Contents (A note on the merged page) /Popup 12 0 R >>
+<< /Type /Annot /Subtype /Text /Rect [300 700 320 720] /P 3 0 R /T (Bo) /Contents (A note on the merged page) /Name /Comment /C [1 0.8 0] /F 28 /Popup 12 0 R /AP << /N 20 0 R >> >>
 endobj
 12 0 obj
 << /Type /Annot /Subtype /Popup /Rect [320 600 500 700] /Parent 11 0 R >>
@@ -65,8 +65,14 @@ endobj
 19 0 obj
 << /Title (Source two) /Parent 18 0 R /Dest [7 0 R /Fit] >>
 endobj
+20 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] /Length 26 >>
+stream
+1 0.8 0 rg 0 0 20 20 re f
+endstream
+endobj
 xref
-0 20
+0 21
 0000000000 65535 f 
 0000000009 00000 n 
 0000000142 00000 n 
@@ -79,16 +85,17 @@ xref
 0000000953 00000 n 
 0000001058 00000 n 
 0000001175 00000 n 
-0000001318 00000 n 
-0000001408 00000 n 
-0000001513 00000 n 
-0000001640 00000 n 
-0000001763 00000 n 
-0000001837 00000 n 
-0000001926 00000 n 
-0000002067 00000 n 
+0000001372 00000 n 
+0000001462 00000 n 
+0000001567 00000 n 
+0000001694 00000 n 
+0000001817 00000 n 
+0000001891 00000 n 
+0000001980 00000 n 
+0000002121 00000 n 
+0000002197 00000 n 
 trailer
-<< /Size 20 /Root 1 0 R >>
+<< /Size 21 /Root 1 0 R >>
 startxref
-2143
+2321
 %%EOF

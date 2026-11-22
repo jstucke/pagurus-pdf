@@ -421,7 +421,7 @@ fn main() {
 /// The document inserted into others: three pages, A (612 x 792) right under the root, then B
 /// (400 x 500, a media box it inherits from its own node) and C (612 x 792) under a second node.
 /// Every page inherits its font from the root. A's content stream is `/ASCIIHexDecode`-encoded
-/// (copied as it is). A links to C directly and has a note (with its popup, naming A as `/P`), B
+/// (copied as it is). A links to C directly and has a note (with its popup and appearance, naming A as `/P`), B
 /// links to C by the named destination `chapter`, C links back to A with a GoTo action. The
 /// outline: "Source one" (A), "Source chapter" (`chapter`, so C) with "Source two" (B) under it.
 fn merge_source() -> Vec<String> {
@@ -442,7 +442,7 @@ fn merge_source() -> Vec<String> {
         stream(&b),
         "<< /Type /Page /Parent 4 0 R /MediaBox [0 0 612 792] /Contents 14 0 R /Annots [15 0 R] >>".to_string(),
         "<< /Type /Annot /Subtype /Link /Rect [70 708 200 723] /Border [0 0 0] /Dest [9 0 R /XYZ 72 712 0] >>".to_string(),
-        "<< /Type /Annot /Subtype /Text /Rect [300 700 320 720] /P 3 0 R /T (Bo) /Contents (A note on the merged page) /Popup 12 0 R >>".to_string(),
+        "<< /Type /Annot /Subtype /Text /Rect [300 700 320 720] /P 3 0 R /T (Bo) /Contents (A note on the merged page) /Name /Comment /C [1 0.8 0] /F 28 /Popup 12 0 R /AP << /N 20 0 R >> >>".to_string(),
         "<< /Type /Annot /Subtype /Popup /Rect [320 600 500 700] /Parent 11 0 R >>".to_string(),
         "<< /Type /Annot /Subtype /Link /Rect [38 436 180 451] /Border [0 0 0] /Dest (chapter) >>".to_string(),
         stream(&c),
@@ -451,13 +451,14 @@ fn merge_source() -> Vec<String> {
         "<< /Title (Source one) /Parent 16 0 R /Next 18 0 R /Dest [3 0 R /Fit] >>".to_string(),
         "<< /Title (Source chapter) /Parent 16 0 R /Prev 17 0 R /A << /S /GoTo /D (chapter) >> /First 19 0 R /Last 19 0 R /Count 1 >>".to_string(),
         "<< /Title (Source two) /Parent 18 0 R /Dest [7 0 R /Fit] >>".to_string(),
+        note_appearance("1 0.8 0"),
     ]
 }
 
 /// The xref stream document: two pages, the first upright with a link to the second and a note,
 /// the second turned by a `/Rotate 90` it inherits from its own page tree node. Every
-/// dictionary is compressed in one object stream (12); only the content streams, the object
-/// stream and the xref stream (13) are plain objects. `/Info` and `/ID` are in the xref
+/// dictionary is compressed in one object stream (12); only the streams (the pages' contents,
+/// the note's appearance 13, the object stream and the xref stream 14) are plain objects. `/Info` and `/ID` are in the xref
 /// stream's dictionary, as its trailer.
 fn xref_stream() -> Vec<u8> {
     let page1 = content(
@@ -480,7 +481,10 @@ fn xref_stream() -> Vec<u8> {
         (5, "<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>"),
         (6, "<< /Type /Page /Parent 4 0 R /Contents 8 0 R >>"),
         (9, "<< /Type /Annot /Subtype /Link /Rect [70 676 190 692] /Border [0 0 0] /Dest [6 0 R /Fit] >>"),
-        (10, "<< /Type /Annot /Subtype /Text /Rect [300 700 320 720] /T (Anna) /Contents (A note on page one) >>"),
+        (
+            10,
+            "<< /Type /Annot /Subtype /Text /Rect [300 700 320 720] /T (Anna) /Contents (A note on page one) /Name /Comment /C [0 0.4 1] /F 28 /AP << /N 13 0 R >> >>",
+        ),
         (11, "<< /Title (Xref stream fixture) >>"),
     ];
     let mut header = String::new();
@@ -493,13 +497,14 @@ fn xref_stream() -> Vec<u8> {
     let objstm_data = format!("{header}\n{body}");
 
     let mut pdf: Vec<u8> = b"%PDF-1.5\n%\xe2\xe3\xcf\xd3\n".to_vec();
-    let mut offsets = [0usize; 14];
+    let mut offsets = [0usize; 15];
     let mut plain = |pdf: &mut Vec<u8>, n: usize, obj: String| {
         offsets[n] = pdf.len();
         pdf.extend_from_slice(format!("{n} 0 obj\n{obj}\nendobj\n").as_bytes());
     };
     plain(&mut pdf, 7, format!("<< /Length {} >>\nstream\n{page1}endstream", page1.len()));
     plain(&mut pdf, 8, format!("<< /Length {} >>\nstream\n{page2}endstream", page2.len()));
+    plain(&mut pdf, 13, note_appearance("0 0.4 1"));
     plain(
         &mut pdf,
         12,
@@ -517,7 +522,7 @@ fn xref_stream() -> Vec<u8> {
         let (kind, f2, f3) = match compressed.iter().position(|(m, _)| *m == n) {
             Some(index) => (2u8, 12usize, index),
             None if n == 0 => (0, 0, 65535),
-            None if n == 13 => (1, xref_at, 0),
+            None if n == 14 => (1, xref_at, 0),
             None => (1, offset, 0),
         };
         data.push(kind);
@@ -526,7 +531,7 @@ fn xref_stream() -> Vec<u8> {
     }
     pdf.extend_from_slice(
         format!(
-            "13 0 obj\n<< /Type /XRef /Size 14 /W [1 4 2] /Root 1 0 R /Info 11 0 R /ID [<5061677572757320504446> <5061677572757320504446>] /Length {} >>\nstream\n",
+            "14 0 obj\n<< /Type /XRef /Size 15 /W [1 4 2] /Root 1 0 R /Info 11 0 R /ID [<5061677572757320504446> <5061677572757320504446>] /Length {} >>\nstream\n",
             data.len()
         )
         .as_bytes(),
@@ -534,6 +539,16 @@ fn xref_stream() -> Vec<u8> {
     pdf.extend_from_slice(&data);
     pdf.extend_from_slice(format!("\nendstream\nendobj\nstartxref\n{xref_at}\n%%EOF\n").as_bytes());
     pdf
+}
+
+/// A note's appearance: a 20 x 20 square filled with colour `rgb` (as the comments fixture draws
+/// its notes).
+fn note_appearance(rgb: &str) -> String {
+    let data = format!("{rgb} rg 0 0 20 20 re f");
+    format!(
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] /Length {} >>\nstream\n{data}\nendstream",
+        data.len() + 1
+    )
 }
 
 /// A one-page document whose one-entry outline it asks to show when it opens.
