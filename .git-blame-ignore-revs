@@ -1,0 +1,3 @@
+# Formatting-only commits, skipped by `git blame` (git config blame.ignoreRevsFile .git-blame-ignore-revs).
+# Format the code with rustfmt
+540eb3e53ababaa4332625bbff0fd2dc91618a69

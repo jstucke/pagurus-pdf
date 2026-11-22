@@ -1,0 +1,8 @@
+#!/bin/sh
+# Refuses a commit while the code isn't formatted. Turn it on once per clone:
+#   git config core.hooksPath .githooks
+export PATH="$HOME/.cargo/bin:$PATH"
+if ! cargo fmt --check >/dev/null 2>&1; then
+    echo "pre-commit: the code isn't formatted; run 'cargo fmt' and stage the result." >&2
+    exit 1
+fi
