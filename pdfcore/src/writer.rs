@@ -61,6 +61,11 @@ impl Dict {
         }
     }
 
+    /// Removes `key`, if it's there.
+    pub(crate) fn remove(&mut self, key: &[u8]) {
+        self.0.retain(|(k, _)| k != key);
+    }
+
     /// A copy of hayro's dictionary `dict`, with references kept as references.
     pub(crate) fn from_hayro(dict: &object::Dict<'_>) -> Dict {
         // `entries` sorts and drops duplicate keys; the order of a dictionary doesn't matter.

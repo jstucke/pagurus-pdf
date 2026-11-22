@@ -47,7 +47,7 @@ fn menu_entries(rt: &Runtime<State>) -> Vec<(String, Option<String>, bool)> {
 fn page_actions_are_read_only(path: &str, tip: &str) {
     let mut rt = pages_app(path);
     let before = sizes(&rt);
-    for (key, name) in [("rotate-left", "Rotate left"), ("rotate-right", "Rotate right")] {
+    for (key, name) in [("rotate-left", "Rotate left"), ("rotate-right", "Rotate right"), ("delete-pages", "Delete")] {
         assert_eq!(toolbar_button(&rt, key), (Role::Button, name.to_string(), true), "{key} disabled");
         assert_eq!(description(&rt, key).as_deref(), Some(tip), "{key} says why");
         let [x, y, w, h] = rt.presented(key).unwrap_or_else(|| panic!("{key} drawn")).0;
@@ -56,7 +56,7 @@ fn page_actions_are_read_only(path: &str, tip: &str) {
         rt.accessibility_action(key, Action::Click, None);
         settle(&mut rt);
     }
-    assert_eq!(sizes(&rt), before, "nothing rotated");
+    assert_eq!(sizes(&rt), before, "nothing rotated or deleted");
     assert!(!rt.state.dirty());
 
     // The thumbnails still browse.
@@ -69,14 +69,24 @@ fn page_actions_are_read_only(path: &str, tip: &str) {
     let why = Some(tip.to_string());
     assert_eq!(
         menu_entries(&rt),
-        [("Rotate left".to_string(), why.clone(), true), ("Rotate right".to_string(), why, true)]
+        [
+            ("Rotate left".to_string(), why.clone(), true),
+            ("Rotate right".to_string(), why.clone(), true),
+            ("Delete".to_string(), why, true)
+        ]
     );
     press(&mut rt, "thumbmenu-item1");
-    assert_eq!(sizes(&rt), before, "the disabled item rotated nothing");
+    press(&mut rt, "thumbmenu-item2");
+    assert_eq!(sizes(&rt), before, "the disabled items changed nothing");
 
     // Nor does a page edit asked for some other way (a shortcut to come).
     rt.update(|s, tx| s.rotate_pages(vec![0], crate::edit::Rotation::Right, tx));
     settle(&mut rt);
+    rt.update(|s, tx| s.delete_pages(vec![0], tx));
+    settle(&mut rt);
+    // Nor does Delete in the thumbnails.
+    click_thumb(&mut rt, 0, Mods::default());
+    press_key(&mut rt, Key::Delete);
     assert_eq!(sizes(&rt), before);
     assert!(!rt.state.can_undo());
 }
@@ -115,7 +125,11 @@ fn an_approval_signed_pdf_stays_editable_and_is_flagged_for_the_save() {
     right_click_thumb(&mut rt, 1);
     assert_eq!(
         menu_entries(&rt),
-        [("Rotate left".to_string(), None, false), ("Rotate right".to_string(), None, false)]
+        [
+            ("Rotate left".to_string(), None, false),
+            ("Rotate right".to_string(), None, false),
+            ("Delete".to_string(), None, false)
+        ]
     );
-    assert_eq!(menu_items(&rt).len(), 2);
+    assert_eq!(menu_items(&rt).len(), 3);
 }

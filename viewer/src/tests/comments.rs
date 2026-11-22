@@ -117,7 +117,7 @@ fn resting_on_a_comment_shows_who_wrote_it_when_and_the_start_of_its_text() {
 }
 
 /// Clicks page `page`'s comment `k` in the middle of its first quad, and lets the view settle.
-fn click_comment(rt: &mut Runtime<State>, page: usize, k: usize) {
+pub(super) fn click_comment(rt: &mut Runtime<State>, page: usize, k: usize) {
     let at = over_comment(rt, page, k, 0);
     rt.pointer_move(at.0, at.1);
     rt.frame(1.0 / 60.0);
@@ -126,7 +126,7 @@ fn click_comment(rt: &mut Runtime<State>, page: usize, k: usize) {
 }
 
 /// The comment card's byline and text, if it shows.
-fn card(rt: &Runtime<State>) -> Option<(String, String)> {
+pub(super) fn card(rt: &Runtime<State>) -> Option<(String, String)> {
     rt.presented("card")?;
     Some((shown_text(rt, "card-byline"), shown_text(rt, "card-text")))
 }

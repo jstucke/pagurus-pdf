@@ -258,3 +258,175 @@ fn updates_keep_the_first_id_and_mint_a_deterministic_fresh_second_id() {
     assert_ne!(tid_next[1], tid1[1], "chained xref-table update changes second element");
     qpdf_check(&t1_next, "id-table-chained.pdf");
 }
+
+fn delete(pages: &[usize]) -> Edit {
+    Edit::DeletePages { pages: pages.to_vec() }
+}
+
+#[test]
+fn deleting_a_page_drops_it_and_the_others_keep_their_order_and_text() {
+    let base = fixture(TABLE);
+    let before = Document::open(base.clone()).unwrap();
+    let out = apply_edits(&base, &[delete(&[1])]).unwrap();
+    let after = Document::open(out.clone()).unwrap();
+    assert_eq!(after.page_count(), 2);
+    let sizes = before.page_sizes();
+    assert_eq!(after.page_sizes(), [sizes[0], sizes[2]]);
+    assert_eq!(after.text(1).text(), before.text(2).text());
+    qpdf_check(&out, "deleted-table.pdf");
+}
+
+#[test]
+fn deleting_from_a_nested_page_tree_keeps_what_the_other_pages_inherited() {
+    // Page 2 hangs under a node of its own with `/Rotate 90`, and inherits its media box and
+    // fonts from the root.
+    let base = fixture(STREAM);
+    let before = Document::open(base.clone()).unwrap();
+    let out = apply_edits(&base, &[delete(&[0])]).unwrap();
+    qpdf_check(&out, "deleted-stream.pdf");
+    let tail = String::from_utf8_lossy(&out[base.len()..]).into_owned();
+    assert!(tail.contains("/Type /XRef") && !tail.contains("trailer"), "an xref stream update:\n{tail}");
+    let after = Document::open(out).unwrap();
+    assert_eq!(after.page_sizes(), [[792.0, 612.0]], "still turned sideways");
+    assert_eq!(after.text(0).text(), before.text(1).text(), "its fonts still found");
+    assert!(!after.text(0).text().is_empty());
+    assert_eq!(grey(&after, 0), grey(&before, 1), "it renders as it did");
+}
+
+/// The dictionary of the outline item titled `title` that `pdf`'s last update wrote, if it did.
+fn updated_item(base: &[u8], pdf: &[u8], title: &str) -> Option<String> {
+    let tail = String::from_utf8_lossy(&pdf[base.len()..]).into_owned();
+    tail.lines().find(|l| l.contains(&format!("/Title ({title})"))).map(str::to_string)
+}
+
+#[test]
+fn outline_entries_leading_to_a_deleted_page_stay_as_headings_with_their_entries_under_them() {
+    let base = fixture(TABLE);
+    let out = apply_edits(&base, &[delete(&[1])]).unwrap();
+    for title in ["2 Second Page", "Copying across pages keeps the order the pages come in"] {
+        let item = updated_item(&base, &out, title).unwrap_or_else(|| panic!("{title} rewritten"));
+        assert!(!item.contains("/Dest") && !item.contains("/A "), "{title} leads nowhere: {item}");
+    }
+    let heading = updated_item(&base, &out, "2 Second Page").unwrap();
+    for kept in ["/First 32 0 R", "/Last 32 0 R", "/Next 30 0 R", "/Prev 28 0 R", "/Count -1"] {
+        assert!(heading.contains(kept), "{kept}: {heading}");
+    }
+    assert_eq!(updated_item(&base, &out, "1 Introduction"), None, "an entry for a kept page stays as it was");
+    let titles = |d: &Document| {
+        fn walk(es: &[pdfcore::OutlineEntry], out: &mut Vec<(String, Option<usize>)>) {
+            for e in es {
+                let page = match &e.action {
+                    Some(pdfcore::Action::Jump(d)) => Some(d.page),
+                    _ => None,
+                };
+                out.push((e.title.clone(), page));
+                walk(&e.children, out);
+            }
+        }
+        let mut out = Vec::new();
+        walk(&d.outline(), &mut out);
+        out
+    };
+    let after = titles(&Document::open(out.clone()).unwrap());
+    assert_eq!(after.len(), 7, "every entry still there: {after:?}");
+    assert!(after.contains(&("3 Conclusions".to_string(), Some(1))), "page 3 is page 2 now: {after:?}");
+    qpdf_check(&out, "deleted-outline.pdf");
+
+    // A named destination's entry too, for page 3.
+    let out = apply_edits(&base, &[delete(&[2])]).unwrap();
+    let item = updated_item(&base, &out, "3 Conclusions").expect("rewritten");
+    assert!(!item.contains("/Dest") && item.contains("/Next 34 0 R"), "{item}");
+}
+
+#[test]
+fn links_to_a_deleted_page_lead_nowhere_and_the_others_follow_their_pages() {
+    let base = fixture(TABLE);
+    let pages = |d: &Document| {
+        d.links(0)
+            .into_iter()
+            .filter_map(|l| match l.action {
+                pdfcore::Action::Jump(d) => Some(d.page),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(pages(&Document::open(base.clone()).unwrap()), [1, 2, 1, 2, 1]);
+    let after = Document::open(apply_edits(&base, &[delete(&[1])]).unwrap()).unwrap();
+    assert_eq!(pages(&after), [1, 1], "the links to page 3, now page 2");
+}
+
+#[test]
+fn deleting_every_page_is_refused_and_pages_count_as_the_edits_before_left_them() {
+    let base = fixture(TABLE);
+    assert_eq!(apply_edits(&base, &[delete(&[0, 1, 2])]), Err(pdfcore::EditError::NoPagesLeft));
+    assert_eq!(apply_edits(&base, &[delete(&[0]), delete(&[0, 1])]), Err(pdfcore::EditError::NoPagesLeft));
+    assert_eq!(apply_edits(&base, &[delete(&[3])]), Err(pdfcore::EditError::NoSuchPage(3)));
+    assert_eq!(apply_edits(&base, &[delete(&[0]), delete(&[2])]), Err(pdfcore::EditError::NoSuchPage(2)));
+    // Page 1 named twice goes once; then page 3 is page 1, and turns.
+    let before = Document::open(base.clone()).unwrap();
+    let out = apply_edits(&base, &[delete(&[0, 0]), delete(&[0]), rotate(&[0], 90)]).unwrap();
+    let after = Document::open(out.clone()).unwrap();
+    assert_eq!(after.page_count(), 1);
+    assert!(after.text(0).text().contains("3 Conclusions"), "{:?}", after.text(0).text());
+    let [w, h] = before.page_sizes()[2];
+    assert_eq!(after.page_sizes(), [[h, w]]);
+    qpdf_check(&out, "deleted-rotated.pdf");
+    let tail = &out[base.len()..];
+    assert_eq!(tail.windows(9).filter(|w| w == b"startxref").count(), 1, "one update");
+}
+
+/// A PDF of `objects` (object 1 the catalog), with an xref table.
+fn pdf_of(objects: &[&str]) -> Bytes {
+    let mut pdf = String::from("%PDF-1.7\n");
+    let mut offsets = Vec::new();
+    for (i, body) in objects.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf.push_str(&format!("{} 0 obj\n{body}\nendobj\n", i + 1));
+    }
+    let xref = pdf.len();
+    pdf.push_str(&format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1));
+    for off in offsets {
+        pdf.push_str(&format!("{off:010} 00000 n \n"));
+    }
+    pdf.push_str(&format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1));
+    Arc::new(pdf.into_bytes())
+}
+
+#[test]
+fn a_page_keeps_the_crop_box_and_media_box_it_inherited_two_levels_down() {
+    let base = pdf_of(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 600 800] >>",
+        "<< /Type /Page /Parent 2 0 R /Contents 7 0 R >>",
+        "<< /Type /Pages /Parent 2 0 R /Kids [5 0 R] /Count 1 /CropBox [0 0 300 400] >>",
+        "<< /Type /Pages /Parent 4 0 R /Kids [6 0 R] /Count 1 /MediaBox [0 0 500 700] >>",
+        "<< /Type /Page /Parent 5 0 R /Contents 7 0 R >>",
+        "<< /Length 0 >>\nstream\n\nendstream",
+    ]);
+    let before = Document::open(base.clone()).unwrap();
+    assert_eq!(before.page_sizes(), [[600.0, 800.0], [300.0, 400.0]]);
+    let out = apply_edits(&base, &[delete(&[0])]).unwrap();
+    qpdf_check(&out, "deleted-nested.pdf");
+    let tail = String::from_utf8_lossy(&out[base.len()..]).into_owned();
+    assert!(tail.contains("/CropBox [0 0 300 400]") && tail.contains("/MediaBox [0 0 500 700]"), "{tail}");
+    assert_eq!(Document::open(out).unwrap().page_sizes(), [[300.0, 400.0]]);
+}
+
+#[test]
+fn a_null_entry_inherits_as_if_it_werent_there() {
+    // Page 2's node turns it a quarter turn; its own `/Rotate null`, and the node in between's
+    // `/MediaBox null`, are no values.
+    let base = pdf_of(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 600 800] >>",
+        "<< /Type /Page /Parent 2 0 R /Contents 7 0 R >>",
+        "<< /Type /Pages /Parent 2 0 R /Kids [5 0 R] /Count 1 /Rotate 90 >>",
+        "<< /Type /Pages /Parent 4 0 R /Kids [6 0 R] /Count 1 /MediaBox null >>",
+        "<< /Type /Page /Parent 5 0 R /Rotate null /Contents 7 0 R >>",
+        "<< /Length 0 >>\nstream\n\nendstream",
+    ]);
+    assert_eq!(Document::open(base.clone()).unwrap().page_sizes()[1], [800.0, 600.0]);
+    let out = apply_edits(&base, &[delete(&[0])]).unwrap();
+    qpdf_check(&out, "deleted-null.pdf");
+    assert_eq!(Document::open(out).unwrap().page_sizes(), [[800.0, 600.0]]);
+}

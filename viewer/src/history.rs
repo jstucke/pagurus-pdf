@@ -49,6 +49,15 @@ impl History {
         }
     }
 
+    /// The pages moved: each place goes with its page (`moved` gives a page's new number), and
+    /// places on a page that went are forgotten.
+    pub(crate) fn remap(&mut self, moved: impl Fn(usize) -> Option<usize>) {
+        for places in [&mut self.back, &mut self.forward] {
+            places.retain_mut(|p| moved(p.page).map(|page| p.page = page).is_some());
+        }
+        self.tree_run = None;
+    }
+
     /// One step `direction` (Back or Forward) from `here`: the place to go to, if there is one;
     /// `here` becomes the place to step the other way to.
     fn take(&mut self, direction: Direction, here: Position) -> Option<Position> {

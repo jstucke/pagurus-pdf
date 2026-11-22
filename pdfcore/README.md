@@ -4,7 +4,8 @@ The viewer's PDF backend: `Document` (open, page sizes, render via `Renderer`, t
 and where they lead in `links`: destinations, or http, https and mailto web addresses; the
 outline in `outline`, and whether the document asks to show it; what it allows to change,
 `EditRestrictions`: nothing if encrypted, little if certified by a signature), `apply_edits`
-(the edit list, written as one incremental update by our own writer in `writer.rs`, ADR 0003)
+(the edit list: rotating and deleting pages, written as one incremental update by our own writer
+in `writer.rs`, ADR 0003; deleting flattens the page tree, `page_tree.rs`)
 and `text::TextPage` (glyph boxes → lines → blocks → reading order (XY-cut) → carets, words,
 lines, highlight quads, text). The only crate that depends on hayro.
 

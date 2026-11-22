@@ -276,13 +276,13 @@ fn assistive_tech_reads_the_thumbnails_as_a_list_of_pages_with_their_selected_st
 }
 
 /// Presses `k` with `mods` held and lets the view settle.
-fn press_with(rt: &mut Runtime<State>, k: Key, mods: Mods) {
+pub(super) fn press_with(rt: &mut Runtime<State>, k: Key, mods: Mods) {
     rt.key(KeyEvent { key: k, mods });
     settle(rt);
 }
 
 /// Is the Pages view's list focused (taking the keys)?
-fn list_focused(rt: &Runtime<State>) -> bool {
+pub(super) fn list_focused(rt: &Runtime<State>) -> bool {
     rt.elements().into_iter().any(|e| e.key.as_deref() == Some("thumbnails") && e.focused)
 }
 

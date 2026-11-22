@@ -17,6 +17,7 @@ use rune::{Cursor, Env, Mods, PointerButton, Runtime, WheelEvent};
 const SAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test.pdf");
 
 mod comments;
+mod delete;
 mod edits;
 mod pages;
 mod read_only;

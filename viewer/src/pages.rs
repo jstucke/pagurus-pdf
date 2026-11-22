@@ -3,17 +3,17 @@
 //!
 //! The thumbnails are one focus stop, which a click on one focuses. It keeps the keys it uses
 //! until Esc leaves it (after leaving one page of several selected): the arrows move the
-//! selection, jumping to its page, Shift+arrows extend it, and Ctrl+A selects every page; the
-//! rest go on to the window.
+//! selection, jumping to its page, Shift+arrows extend it, Ctrl+A selects every page, and
+//! Delete or Backspace deletes the selected pages; the rest go on to the window.
 //!
 //! A click on a thumbnail selects its page and jumps there; Shift+click selects a range from the
 //! last page clicked, Ctrl+click adds or drops a page (and jumps to it too, to inspect it). A
 //! selection of one page follows the page the reader is on as they scroll; one of several stays
 //! until a plain click or Esc, which leaves the page the reader is on.
 //!
-//! The action strip above the thumbnails rotates the selected pages (or the page the reader is on
-//! when none are); a right-click on a thumbnail opens a context menu with the same actions, for
-//! the selection if the thumbnail is in it, else for its page alone (see `edit`).
+//! The action strip above the thumbnails rotates or deletes the selected pages (or the page the
+//! reader is on when none are); a right-click on a thumbnail opens a context menu with the same
+//! actions, for the selection if the thumbnail is in it, else for its page alone (see `edit`).
 //!
 //! Each thumbnail is a fixed-size cell: the page's image fits a square box, with the page number
 //! below. So the grid's rows are all one height, and its view builds only the rows near
@@ -80,7 +80,7 @@ pub(crate) struct SelectedPages {
     /// The page the arrows move from: the last one clicked or moved to.
     cursor: usize,
     /// The page the reader was on, as the selection last saw it.
-    on: usize,
+    pub(crate) on: usize,
     /// Where a jump from a thumbnail landed: while the view is there, a single selection
     /// doesn't follow the page the reader is on, which near the end of the document can be an
     /// earlier one than the page jumped to.
@@ -91,6 +91,12 @@ impl SelectedPages {
     /// Just page `page`, as when a document opens on it.
     pub(crate) fn only(page: usize) -> SelectedPages {
         SelectedPages { selected: BTreeSet::from([page]), anchor: page, cursor: page, on: page, landed: None }
+    }
+
+    /// Pages `pages` (not empty), the reader on page `on`.
+    pub(crate) fn of(pages: &[usize], on: usize) -> SelectedPages {
+        let first = pages[0];
+        SelectedPages { selected: pages.iter().copied().collect(), anchor: first, cursor: first, on, landed: None }
     }
 
     /// The selected pages, in order.
@@ -214,6 +220,10 @@ impl State {
                 if !self.clear_selected_pages() {
                     tx.blur();
                 }
+                return true;
+            }
+            Key::Delete | Key::Backspace if e.mods == Mods::default() => {
+                self.delete_pages(self.pages_to_act_on(), tx);
                 return true;
             }
             Key::Left if plain => -1,

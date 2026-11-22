@@ -48,6 +48,23 @@ fn add(model: &mut TreeModel<Entry>, parent: Option<&str>, entries: Vec<OutlineE
 }
 
 impl State {
+    /// The outline again, as `entries` say now (their places moved with the pages), its entries
+    /// open or closed and its cursor where they were.
+    pub(crate) fn refresh_outline(&mut self, entries: Vec<OutlineEntry>) {
+        let mut model = tree(entries);
+        let old = &self.outline;
+        // Every entry, those under closed ones too.
+        let mut todo: Vec<&str> = old.children(None).collect();
+        while let Some(id) = todo.pop() {
+            model.set_expanded(id, old.is_expanded(id));
+            todo.extend(old.children(Some(id)));
+        }
+        if let Some(cursor) = old.cursor() {
+            model.select(cursor);
+        }
+        self.outline = model;
+    }
+
     /// Does the open document have an outline?
     pub(crate) fn has_outline(&self) -> bool {
         self.doc.is_some() && !self.outline.is_empty()

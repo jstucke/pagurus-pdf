@@ -10,7 +10,7 @@ use rune::tok::{self, radius, space, type_};
 use rune::{Color, El, GrowthSpec, ScrollSpec, col, el, row, text};
 use rune_kit::{Kit, MenuItem, context_menu};
 
-use super::icons::{ROTATE_LEFT, ROTATE_RIGHT};
+use super::icons::{ROTATE_LEFT, ROTATE_RIGHT, TRASH};
 use super::toolbar::action_icon_button;
 use crate::edit::Rotation;
 
@@ -34,17 +34,24 @@ pub(super) fn pages_tab(s: &State, width: f32, k: &Kit, t: &tok::Theme, layer: &
 }
 
 /// The buttons for the page actions, which act on the selected pages (see `crate::edit`). On a
-/// read-only document they're disabled, their tooltip saying why.
+/// read-only document they're disabled, their tooltip saying why; so is Delete when every page
+/// is selected.
 fn action_strip(s: &State, t: &tok::Theme) -> El {
     let rotate = |rotation| move |s: &mut State, tx: &mut rune::Tx| s.rotate_pages(s.pages_to_act_on(), rotation, tx);
+    let delete = |s: &mut State, tx: &mut rune::Tx| s.delete_pages(s.pages_to_act_on(), tx);
+    let with_reason = |b: El, blocked: Option<&'static str>| match blocked {
+        Some(why) => b.help(why),
+        None => b,
+    };
     let blocked = s.page_edits_blocked();
     let button = |icon_, name, key, press| {
-        let b = action_icon_button(icon_, name, key, blocked.is_none(), t, press);
-        match blocked {
-            Some(why) => b.help(why),
-            None => b,
-        }
+        with_reason(action_icon_button(icon_, name, key, blocked.is_none(), t, press), blocked)
     };
+    let delete_blocked = s.delete_blocked(&s.pages_to_act_on());
+    let delete_button = with_reason(
+        action_icon_button(&TRASH, "Delete", "delete-pages", delete_blocked.is_none(), t, delete),
+        delete_blocked,
+    );
     row()
         .key("page-actions")
         .role("toolbar")
@@ -53,6 +60,7 @@ fn action_strip(s: &State, t: &tok::Theme) -> El {
         .gap(space::S1)
         .child(button(&ROTATE_LEFT, "Rotate left", "rotate-left", rotate(Rotation::Left)))
         .child(button(&ROTATE_RIGHT, "Rotate right", "rotate-right", rotate(Rotation::Right)))
+        .child(delete_button)
 }
 
 /// How wide the thumbnails' context menu is on a read-only document, so the reason under each
@@ -70,19 +78,26 @@ fn thumb_menu(s: &State, list: El, k: &Kit, layer: &mut Vec<El>) -> El {
             s.rotate_pages(pages, rotation, tx);
         }
     };
-    let blocked = s.page_edits_blocked();
-    let item = |label, icon_, press| {
-        let item = MenuItem::new(label).icon(icon_).on_select_tx(press);
-        match blocked {
-            Some(why) => item.disabled(true).description(why),
-            None => item,
-        }
+    let delete = |s: &mut State, tx: &mut rune::Tx| {
+        let pages = s.thumb_menu_pages();
+        s.thumb_menu = None;
+        s.delete_pages(pages, tx);
     };
+    let blocked = s.page_edits_blocked();
+    let with_reason = |item: MenuItem, blocked: Option<&'static str>| match blocked {
+        Some(why) => item.disabled(true).description(why),
+        None => item,
+    };
+    let item = |label, icon_, press| with_reason(MenuItem::new(label).icon(icon_).on_select_tx(press), blocked);
+    // Every page selected leaves Delete disabled, saying why, when nothing else is.
+    let delete_blocked = s.delete_blocked(&s.thumb_menu_pages());
+    let delete_item = with_reason(MenuItem::new("Delete").icon(&TRASH).on_select_tx(delete), delete_blocked);
     let menu = context_menu("thumbmenu", list, s.thumb_menu.map(|m| m.at));
     // Wide enough for the reason to show whole.
-    let menu = if blocked.is_some() { menu.min_width(BLOCKED_MENU_W) } else { menu };
+    let menu = if blocked.or(delete_blocked).is_some() { menu.min_width(BLOCKED_MENU_W) } else { menu };
     menu.item(item("Rotate left", &ROTATE_LEFT, rotate(Rotation::Left)))
         .item(item("Rotate right", &ROTATE_RIGHT, rotate(Rotation::Right)))
+        .item(delete_item)
         .on_close(|s: &mut State| s.thumb_menu = None)
         .build(k, layer)
         .w_full()

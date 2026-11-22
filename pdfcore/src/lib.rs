@@ -30,6 +30,7 @@ pub mod comments;
 mod edit;
 pub mod links;
 pub mod outline;
+mod page_tree;
 mod restrictions;
 pub mod text;
 mod text_string;

@@ -47,6 +47,20 @@ pub(crate) struct Page {
 }
 
 impl Page {
+    /// Page `id`, `size` points big, with nothing made of it yet.
+    pub(crate) fn new(id: PageId, size: [f32; 2]) -> Page {
+        Page {
+            id,
+            size,
+            pixels: Pixels::new(),
+            thumb: Pixels::new(),
+            text: None,
+            text_failed: false,
+            links: Vec::new(),
+            comments: Vec::new(),
+        }
+    }
+
     /// Drops what the viewer has made of the page (images, text, links, comments), for a page
     /// an edit changed; it comes again as for a page never shown.
     pub(crate) fn forget_contents(&mut self) {
@@ -76,6 +90,8 @@ pub(crate) struct Doc {
     pub(crate) base_bytes: Bytes,
     /// The edits made since it opened and the undo/redo cursor (see `edit`).
     pub(crate) edits: EditList,
+    /// The ids of the pages of `base_bytes`, in order (see `edit`).
+    pub(crate) base_ids: Vec<PageId>,
     /// The bytes the pages show: the original ones with the edits applied.
     pub(crate) bytes: Bytes,
     pub(crate) pages: Vec<Page>,
@@ -270,19 +286,8 @@ impl State {
         let [max_w, max_h] = largest(sizes.iter().copied());
         let first_id = self.next_page_id;
         self.next_page_id += sizes.len() as u64;
-        let pages = (first_id..)
-            .zip(sizes)
-            .map(|(id, size)| Page {
-                id: PageId(id),
-                size,
-                pixels: Pixels::new(),
-                thumb: Pixels::new(),
-                text: None,
-                text_failed: false,
-                links: Vec::new(),
-                comments: Vec::new(),
-            })
-            .collect();
+        let pages: Vec<Page> = (first_id..).zip(sizes).map(|(id, size)| Page::new(PageId(id), size)).collect();
+        let base_ids = pages.iter().map(|p| p.id).collect();
         self.doc = Some(Doc {
             id,
             opened_id,
@@ -290,6 +295,7 @@ impl State {
             name,
             base_bytes: bytes.clone(),
             edits: EditList::default(),
+            base_ids,
             bytes,
             pages,
             restrictions,

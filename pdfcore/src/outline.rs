@@ -59,6 +59,27 @@ fn entries<'a>(
     out
 }
 
+/// Every item of the outline whose root is `outlines`, each once, as far down as [`MAX_DEPTH`].
+pub(crate) fn items<'a>(outlines: &Dict<'a>) -> Vec<Dict<'a>> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    // Items still to visit, with their depth.
+    let mut todo: Vec<(Dict<'a>, usize)> = outlines.get::<Dict<'a>>(b"First").map(|d| (d, 0)).into_iter().collect();
+    while let Some((d, depth)) = todo.pop() {
+        if depth > MAX_DEPTH || d.obj_id().is_some_and(|id| !seen.insert(id)) {
+            continue;
+        }
+        if let Some(next) = d.get::<Dict<'a>>(b"Next") {
+            todo.push((next, depth));
+        }
+        if let Some(first) = d.get::<Dict<'a>>(b"First") {
+            todo.push((first, depth + 1));
+        }
+        out.push(d);
+    }
+    out
+}
+
 /// A title on one line: line breaks and other control characters become spaces, and the spaces
 /// around it go.
 fn title(text: &str) -> String {
