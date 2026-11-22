@@ -1,6 +1,7 @@
 //! App tests for changing the document: rotating pages from the Pages view's action strip and
-//! a thumbnail's context menu, the unsaved-changes mark in the title, and what the viewer keeps
-//! for the pages an edit leaves alone.
+//! a thumbnail's context menu, undo and redo (toolbar buttons and Ctrl+Z / Ctrl+Shift+Z), the
+//! unsaved-changes mark in the title, and what the viewer keeps for the pages an edit leaves
+//! alone.
 
 use super::pages::{SIX_PAGES, click_thumb, ctrl, open_pages, selected, shift};
 use super::*;
@@ -185,4 +186,263 @@ fn while_a_thumbnails_context_menu_is_open_the_window_keys_do_nothing() {
     press_key(&mut rt, Key::Function(9));
     press_key(&mut rt, Key::Function(9));
     assert!(sidebar_shown(&rt) && menu_items(&rt).is_empty(), "a closed menu doesn't come back with the sidebar");
+}
+
+/// Toolbar button `key` as assistive technology reads it: its role, name, and whether it's
+/// disabled.
+fn toolbar_button(rt: &Runtime<State>, key: &str) -> (rune::accesskit::Role, String, bool) {
+    let tree = rt.accessibility_tree();
+    let (_, n) = tree.nodes.iter().find(|(_, n)| n.author_id() == Some(key)).unwrap_or_else(|| panic!("{key} in the tree"));
+    (n.role(), n.label().unwrap_or_default().to_string(), n.is_disabled())
+}
+
+#[test]
+fn toolbar_undo_and_redo_buttons_step_an_edit_update_the_title_and_toggle_disabled() {
+    let mut rt = app_on(SIX_PAGES);
+    open_pages(&mut rt);
+    let before = sizes(&rt);
+    let box_of = |rt: &Runtime<State>, key: &str| rt.presented(key).unwrap_or_else(|| panic!("{key} drawn")).0;
+    assert!(box_of(&rt, "open")[0] < box_of(&rt, "undo")[0] && box_of(&rt, "undo")[0] < box_of(&rt, "redo")[0], "Open, Undo, then Redo");
+    assert_eq!(toolbar_button(&rt, "undo"), (rune::accesskit::Role::Button, "Undo (Ctrl+Z)".to_string(), true));
+    assert_eq!(toolbar_button(&rt, "redo"), (rune::accesskit::Role::Button, "Redo (Ctrl+Shift+Z)".to_string(), true));
+    // Disabled buttons do nothing and still expose their tooltips.
+    for (key, tip) in [("undo", "Undo (Ctrl+Z)"), ("redo", "Redo (Ctrl+Shift+Z)")] {
+        let r = box_of(&rt, key);
+        assert_eq!(tooltip_at(&mut rt, (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0)).as_deref(), Some(tip));
+    }
+    press(&mut rt, "undo");
+    assert_eq!(sizes(&rt), before);
+
+    press(&mut rt, "rotate-right");
+    assert_eq!(sizes(&rt)[0], turned(before[0]));
+    assert!(!toolbar_button(&rt, "undo").2, "Undo enabled after an edit");
+    assert!(toolbar_button(&rt, "redo").2, "Redo still disabled");
+    assert_eq!(rt.state.window_title().as_deref(), Some("• viewer-test-comments.pdf – Pagurus PDF"));
+
+    press(&mut rt, "undo");
+    assert_eq!(sizes(&rt), before, "Undo reverted the rotation");
+    assert!(toolbar_button(&rt, "undo").2, "Undo disabled again at the clean state");
+    assert!(!toolbar_button(&rt, "redo").2, "Redo enabled after undoing");
+    assert!(!rt.state.dirty());
+    assert_eq!(rt.state.window_title().as_deref(), Some("viewer-test-comments.pdf – Pagurus PDF"));
+
+    press(&mut rt, "redo");
+    assert_eq!(sizes(&rt)[0], turned(before[0]), "Redo restored the rotation");
+    assert!(!toolbar_button(&rt, "undo").2);
+    assert!(toolbar_button(&rt, "redo").2);
+    assert!(rt.state.dirty());
+    assert_eq!(rt.state.window_title().as_deref(), Some("• viewer-test-comments.pdf – Pagurus PDF"));
+
+    // Assistive technology can operate Undo and Redo directly.
+    assert!(rt.accessibility_action("undo", rune::accesskit::Action::Click, None));
+    settle(&mut rt);
+    assert_eq!(sizes(&rt), before, "a11y Click on Undo");
+    assert!(rt.accessibility_action("redo", rune::accesskit::Action::Click, None));
+    settle(&mut rt);
+    assert_eq!(sizes(&rt)[0], turned(before[0]), "a11y Click on Redo");
+}
+
+#[test]
+fn without_a_document_there_are_no_undo_and_redo_buttons() {
+    let rt = empty_app();
+    assert!(rt.elements().iter().all(|e| !matches!(e.key.as_deref(), Some("undo" | "redo"))));
+}
+
+/// Presses Ctrl+Z (undo) or Ctrl+Shift+Z (redo) and lets the view settle.
+fn undo_key(rt: &mut Runtime<State>) {
+    command(rt, 'z');
+    settle(rt);
+}
+
+fn redo_key(rt: &mut Runtime<State>) {
+    rt.key(KeyEvent { key: Key::Command('z'), mods: Mods { cmd: true, ctrl: true, shift: true, ..Mods::default() } });
+    settle(rt);
+}
+
+#[test]
+fn ctrl_z_and_ctrl_shift_z_undo_and_redo_single_and_batch_rotations_in_one_step_each() {
+    let mut rt = app_on(SIX_PAGES);
+    open_pages(&mut rt);
+    let before = sizes(&rt);
+    // Batch edit: rotate pages 1, 3, 4 together.
+    click_thumb(&mut rt, 0, Mods::default());
+    click_thumb(&mut rt, 2, ctrl());
+    click_thumb(&mut rt, 3, ctrl());
+    press(&mut rt, "rotate-right");
+    let after_batch = sizes(&rt);
+    assert_eq!([after_batch[0], after_batch[2], after_batch[3]], [turned(before[0]), turned(before[2]), turned(before[3])]);
+
+    // Single edit: rotate page 5 (thumbnail list still focused after clicking it).
+    click_thumb(&mut rt, 4, Mods::default());
+    press(&mut rt, "rotate-left");
+    let after_both = sizes(&rt);
+    assert_eq!(after_both[4], turned(before[4]));
+
+    // Ctrl+Z undoes the single rotation; the batch stays and the document is still dirty.
+    undo_key(&mut rt);
+    assert_eq!(sizes(&rt), after_batch);
+    assert!(rt.state.dirty());
+    assert_eq!(rt.state.window_title().as_deref(), Some("• viewer-test-comments.pdf – Pagurus PDF"));
+    assert!(!toolbar_button(&rt, "undo").2 && !toolbar_button(&rt, "redo").2);
+
+    // A second Ctrl+Z undoes the entire 3-page batch in one step and clears the dirty mark.
+    undo_key(&mut rt);
+    assert_eq!(sizes(&rt), before);
+    assert!(!rt.state.dirty());
+    assert_eq!(rt.state.window_title().as_deref(), Some("viewer-test-comments.pdf – Pagurus PDF"));
+    assert!(toolbar_button(&rt, "undo").2 && !toolbar_button(&rt, "redo").2);
+
+    // Extra Ctrl+Z at the clean state does nothing.
+    undo_key(&mut rt);
+    assert_eq!(sizes(&rt), before);
+
+    // Ctrl+Shift+Z redoes the batch as one step, restoring the dirty mark, then the single edit.
+    redo_key(&mut rt);
+    assert_eq!(sizes(&rt), after_batch);
+    assert!(rt.state.dirty());
+    assert_eq!(rt.state.window_title().as_deref(), Some("• viewer-test-comments.pdf – Pagurus PDF"));
+    redo_key(&mut rt);
+    assert_eq!(sizes(&rt), after_both);
+    assert!(!toolbar_button(&rt, "undo").2 && toolbar_button(&rt, "redo").2);
+
+    // Extra Ctrl+Shift+Z at the tip does nothing.
+    redo_key(&mut rt);
+    assert_eq!(sizes(&rt), after_both);
+}
+
+#[test]
+fn making_a_new_edit_after_undoing_clears_the_redo_stack() {
+    let mut rt = app_on(SIX_PAGES);
+    open_pages(&mut rt);
+    let before = sizes(&rt);
+    press(&mut rt, "rotate-right");
+    assert_eq!(sizes(&rt)[0], turned(before[0]));
+    undo_key(&mut rt);
+    assert_eq!(sizes(&rt), before);
+    assert!(!toolbar_button(&rt, "redo").2, "Redo available before the new edit");
+
+    // A failed edit leaves the document and its redo stack intact.
+    rt.update(|s, tx| s.rotate_pages(vec![99], crate::edit::Rotation::Right, tx));
+    settle(&mut rt);
+    assert_eq!(sizes(&rt), before);
+    assert!(!toolbar_button(&rt, "redo").2, "Redo kept after a failed edit");
+
+    // A different edit drops the undone rotation of page 1.
+    click_thumb(&mut rt, 1, Mods::default());
+    press(&mut rt, "rotate-left");
+    let after_new = sizes(&rt);
+    assert_eq!(after_new[0], before[0]);
+    assert_eq!(after_new[1], turned(before[1]));
+    assert!(toolbar_button(&rt, "redo").2, "Redo disabled after truncation");
+
+    redo_key(&mut rt);
+    assert_eq!(sizes(&rt), after_new, "Ctrl+Shift+Z does nothing once truncated");
+
+    undo_key(&mut rt);
+    assert_eq!(sizes(&rt), before);
+    assert!(!rt.state.dirty());
+}
+
+#[test]
+fn ctrl_z_with_alt_or_while_a_context_menu_is_open_does_nothing() {
+    let mut rt = app_on(SIX_PAGES);
+    open_pages(&mut rt);
+    press(&mut rt, "rotate-right");
+    let rotated = sizes(&rt);
+
+    rt.key(KeyEvent { key: Key::Command('z'), mods: Mods { cmd: true, ctrl: true, alt: true, ..Mods::default() } });
+    settle(&mut rt);
+    assert_eq!(sizes(&rt), rotated, "Ctrl+Alt+Z doesn't undo");
+
+    right_click_thumb(&mut rt, 0);
+    undo_key(&mut rt);
+    assert_eq!(sizes(&rt), rotated, "Ctrl+Z does nothing while a context menu is open");
+}
+
+#[test]
+fn undo_and_redo_keep_unchanged_pages_cached_and_rerender_the_changed_page() {
+    let mut rt = app_on(SIX_PAGES);
+    open_pages(&mut rt);
+    let kept = |rt: &Runtime<State>| {
+        let p = &rt.state.doc.as_ref().unwrap().pages[1];
+        (p.id, p.pixels.clone(), p.thumb.clone(), p.text.clone().expect("page 2's text"), p.links.len(), p.comments.len())
+    };
+    press(&mut rt, "rotate-right");
+    let page1 = &rt.state.doc.as_ref().unwrap().pages[0];
+    assert!(page1.pixels.size().0 > page1.pixels.size().1 && page1.thumb.size().0 > page1.thumb.size().1, "page 1 rendered landscape");
+
+    let (id, pixels, thumb, text, links, comments) = kept(&rt);
+    assert!(comments > 0, "page 2 has comments");
+
+    undo_key(&mut rt);
+    let (id2, pixels2, thumb2, text2, links2, comments2) = kept(&rt);
+    assert_eq!(id2, id);
+    assert!(Arc::ptr_eq(&text, &text2), "page 2 text kept across undo");
+    assert_eq!((links2, comments2), (links, comments));
+    let page1 = &rt.state.doc.as_ref().unwrap().pages[0];
+    assert!(page1.pixels.size().0 < page1.pixels.size().1 && page1.thumb.size().0 < page1.thumb.size().1, "page 1 back to portrait");
+    assert!(page1.text.is_some() && !page1.comments.is_empty(), "page 1 text and comments read again after undo");
+
+    redo_key(&mut rt);
+    let (id3, pixels3, thumb3, text3, links3, comments3) = kept(&rt);
+    assert_eq!(id3, id);
+    assert!(Arc::ptr_eq(&text, &text3), "page 2 text kept across redo");
+    assert_eq!((links3, comments3), (links, comments));
+    // The same image handles (same Arc), never dropped or re-rendered: what's set in the old
+    // ones shows in both.
+    pixels.set(3, 3, vec![0; 36]);
+    thumb.set(5, 5, vec![0; 100]);
+    assert_eq!((pixels2.size(), thumb2.size()), ((3, 3), (5, 5)), "page 2 images kept across undo");
+    assert_eq!((pixels3.size(), thumb3.size()), ((3, 3), (5, 5)), "page 2 images kept across redo");
+    let page1 = &rt.state.doc.as_ref().unwrap().pages[0];
+    assert!(page1.pixels.size().0 > page1.pixels.size().1 && page1.thumb.size().0 > page1.thumb.size().1, "page 1 landscape again after redo");
+    assert!(page1.text.is_some() && !page1.comments.is_empty(), "page 1 text and comments read again after redo");
+}
+
+#[test]
+fn undo_and_redo_keep_the_viewed_page_and_thumbnail_selection_in_place() {
+    let mut rt = app_on(SIX_PAGES);
+    open_pages(&mut rt);
+    rt.update(|s, tx| s.go_to_page(1, tx));
+    settle(&mut rt);
+    rt.update(|s, tx| s.scroll_by(-80.0, tx));
+    settle(&mut rt);
+    assert_eq!(rt.state.page, 1);
+    let at = drawn(&rt, 1);
+    right_click_thumb(&mut rt, 0);
+    press(&mut rt, "thumbmenu-item1");
+    assert_eq!(drawn(&rt, 1)[1], at[1], "stayed after rotating page 1");
+    assert_eq!(selected(&rt), [1]);
+
+    undo_key(&mut rt);
+    assert_eq!(rt.state.page, 1);
+    assert_eq!(drawn(&rt, 1)[1], at[1], "stayed after undo");
+    assert_eq!(selected(&rt), [1]);
+
+    redo_key(&mut rt);
+    assert_eq!(rt.state.page, 1);
+    assert_eq!(drawn(&rt, 1)[1], at[1], "stayed after redo");
+    assert_eq!(selected(&rt), [1]);
+}
+
+#[test]
+fn undo_and_redo_preserve_links_on_untouched_pages() {
+    let mut rt = app();
+    let kept = |rt: &Runtime<State>| {
+        let p = &rt.state.doc.as_ref().unwrap().pages[0];
+        (p.id, p.text.clone().expect("page 1's text"), p.links.clone())
+    };
+    let (id, text, links) = kept(&rt);
+    assert!(!links.is_empty(), "page 1 has links");
+    // Rotate page 2, leaving page 1 untouched.
+    rt.update(|s, tx| s.rotate_pages(vec![1], crate::edit::Rotation::Right, tx));
+    settle(&mut rt);
+    undo_key(&mut rt);
+    let (id2, text2, links2) = kept(&rt);
+    assert_eq!((id2, &links2), (id, &links));
+    assert!(Arc::ptr_eq(&text, &text2));
+    redo_key(&mut rt);
+    let (id3, text3, links3) = kept(&rt);
+    assert_eq!((id3, &links3), (id, &links));
+    assert!(Arc::ptr_eq(&text, &text3));
 }

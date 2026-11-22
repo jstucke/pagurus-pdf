@@ -6,13 +6,13 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use pdfcore::{Bytes, Comment, Document, Edit, Link, TextPage, WebAddress};
+use pdfcore::{Bytes, Comment, Document, Link, TextPage, WebAddress};
 use rune_kit::TreeModel;
 use rune::{FileDialogOptions, Pixels, Tx};
 
 use crate::annotations::AnnotationGesture;
 use crate::comments::CommentId;
-use crate::edit::PageId;
+use crate::edit::{EditList, PageId};
 use crate::failure_toast::FailureToast;
 use crate::history::History;
 use crate::layout::{Layout, LayoutKey};
@@ -69,8 +69,8 @@ pub(crate) struct Doc {
     pub(crate) name: String,
     /// The file's bytes as opened, which the edits apply to (see `edit`).
     pub(crate) base_bytes: Bytes,
-    /// The changes made since it opened, in order.
-    pub(crate) edits: Vec<Edit>,
+    /// The edits made since it opened and the undo/redo cursor (see `edit`).
+    pub(crate) edits: EditList,
     /// The bytes the pages show: the original ones with the edits applied.
     pub(crate) bytes: Bytes,
     pub(crate) pages: Vec<Page>,
@@ -249,7 +249,7 @@ impl State {
         let first_id = self.next_page_id;
         self.next_page_id += sizes.len() as u64;
         let pages = (first_id..).zip(sizes).map(|(id, size)| Page { id: PageId(id), size, pixels: Pixels::new(), thumb: Pixels::new(), text: None, text_failed: false, links: Vec::new(), comments: Vec::new() }).collect();
-        self.doc = Some(Doc { id, name, base_bytes: bytes.clone(), edits: Vec::new(), bytes, pages, max_w, max_h });
+        self.doc = Some(Doc { id, name, base_bytes: bytes.clone(), edits: EditList::default(), bytes, pages, max_w, max_h });
         self.error = None;
         self.sel = None;
         self.history = History::default();

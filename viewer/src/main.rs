@@ -134,6 +134,12 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     } else if e.key == Key::Function(9) {
         s.toggle_sidebar();
+    } else if e.is_command('z') && !e.mods.alt {
+        if e.mods.shift {
+            s.redo(tx);
+        } else {
+            s.undo(tx);
+        }
     } else if e.is_command('c') {
         s.copy(tx);
     } else if e.is_command('a') {

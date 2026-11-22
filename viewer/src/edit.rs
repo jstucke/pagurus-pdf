@@ -1,11 +1,13 @@
-//! Changing the open document: its edit list, and the rebuild after each edit.
+//! Changing the open document: its edit list, undo and redo, and the rebuild after each edit.
 //!
-//! The document keeps its original bytes and the edits made since it opened. After an edit,
-//! `pdfcore` builds the original bytes plus one incremental update holding every edit (ADR
-//! 0003), and the viewer reopens that in memory, so the pages show exactly what other viewers
-//! will show. Each page has an id for the session, so a rebuild keeps what the viewer has for
-//! the pages the edit left alone (their images, thumbnails, text, links and comments) and drops
-//! it only for the pages it changed. While there are edits, the window title starts with `• `.
+//! The document keeps its original bytes, the edits made since it opened, and how many of them
+//! are applied (`applied`; the ones past it are what Redo puts back). After an edit, undo, or
+//! redo, `pdfcore` builds the original bytes plus one incremental update holding the applied
+//! edits (ADR 0003), and the viewer reopens that in memory, so the pages show exactly what
+//! other viewers will show. Each page has an id for the session, so a rebuild keeps what the
+//! viewer has for the pages the step left alone (their images, thumbnails, text, links and
+//! comments) and drops it only for the pages it changed. While there are applied edits, the
+//! window title starts with `• `.
 //!
 //! The page actions (rotate today) act on the selected pages, or on the page the reader is on
 //! when none are selected.
@@ -39,10 +41,85 @@ impl Rotation {
     }
 }
 
+/// The edits made to a document and how many are applied (`applied <= edits.len()`;
+/// `edits[applied..]` is the redo stack).
+#[derive(Debug, Default)]
+pub(crate) struct EditList {
+    edits: Vec<Edit>,
+    applied: usize,
+}
+
+impl EditList {
+    /// Are there unsaved changes? (Ticket 06 will compare `applied` against the saved point,
+    /// diverging from `can_undo`.)
+    pub(crate) fn dirty(&self) -> bool {
+        self.applied > 0
+    }
+
+    pub(crate) fn can_undo(&self) -> bool {
+        self.applied > 0
+    }
+
+    pub(crate) fn can_redo(&self) -> bool {
+        self.applied < self.edits.len()
+    }
+
+    /// The first `applied` edits.
+    fn prefix(&self, applied: usize) -> &[Edit] {
+        &self.edits[..applied]
+    }
+
+    /// Next cursor and the edit it steps over when undoing (`forward == false`) or redoing
+    /// (`forward == true`), if a step is available.
+    fn step(&self, forward: bool) -> Option<(usize, &Edit)> {
+        if forward {
+            (self.applied < self.edits.len()).then(|| (self.applied + 1, &self.edits[self.applied]))
+        } else {
+            self.applied.checked_sub(1).map(|target| (target, &self.edits[target]))
+        }
+    }
+
+    /// Drops any undone edits, appends `edit`, and returns the dropped tail so a failed rebuild
+    /// can restore the list as it was.
+    fn push(&mut self, edit: Edit) -> (usize, Vec<Edit>) {
+        let undone = self.edits.split_off(self.applied);
+        self.edits.push(edit);
+        (self.edits.len(), undone)
+    }
+
+    /// Undoes a `push` whose rebuild failed.
+    fn rollback(&mut self, undone: Vec<Edit>) {
+        self.edits.pop();
+        self.edits.extend(undone);
+    }
+
+    fn set_applied(&mut self, applied: usize) {
+        debug_assert!(applied <= self.edits.len());
+        self.applied = applied;
+    }
+}
+
+/// The pages `edit` changes, so a rebuild drops only their cached contents.
+fn changed_pages(edit: &Edit) -> &[usize] {
+    match edit {
+        Edit::RotatePages { pages, .. } => pages,
+    }
+}
+
 impl State {
     /// Does the open document have changes that aren't saved?
     pub(crate) fn dirty(&self) -> bool {
-        self.doc.as_ref().is_some_and(|d| !d.edits.is_empty())
+        self.doc.as_ref().is_some_and(|d| d.edits.dirty())
+    }
+
+    /// Is there an applied edit to undo?
+    pub(crate) fn can_undo(&self) -> bool {
+        self.doc.as_ref().is_some_and(|d| d.edits.can_undo())
+    }
+
+    /// Is there an undone edit to redo?
+    pub(crate) fn can_redo(&self) -> bool {
+        self.doc.as_ref().is_some_and(|d| d.edits.can_redo())
     }
 
     /// The window's title for the open document: its name, after `• ` while it has unsaved
@@ -64,35 +141,68 @@ impl State {
         if pages.is_empty() {
             return;
         }
-        let changed = pages.clone();
-        self.edit(Edit::RotatePages { pages, delta_deg: rotation.degrees() }, &changed, tx);
+        self.edit(Edit::RotatePages { pages, delta_deg: rotation.degrees() }, tx);
     }
 
-    /// Adds `edit`, which changes pages `changed`, to the document's edits and shows the
-    /// result, keeping the view where it was. If the edit can't be made, the document stays as
-    /// it was.
-    fn edit(&mut self, edit: Edit, changed: &[usize], tx: &mut Tx) {
+    /// Undoes the last applied edit, if any.
+    pub(crate) fn undo(&mut self, tx: &mut Tx) {
+        self.step_edit(false, tx);
+    }
+
+    /// Redoes the next undone edit, if any.
+    pub(crate) fn redo(&mut self, tx: &mut Tx) {
+        self.step_edit(true, tx);
+    }
+
+    fn step_edit(&mut self, forward: bool, tx: &mut Tx) {
+        let Some((target, changed)) = self.doc.as_ref().and_then(|d| {
+            let (target, edit) = d.edits.step(forward)?;
+            Some((target, changed_pages(edit).to_vec()))
+        }) else {
+            return;
+        };
+        self.rebuild(target, &changed, tx);
+    }
+
+    /// Adds `edit` after the applied edits (dropping any undone ones) and shows the result,
+    /// keeping the view where it was. If the edit can't be made, the document stays as it was.
+    fn edit(&mut self, edit: Edit, tx: &mut Tx) {
         let Some(doc) = self.doc.as_mut() else { return };
-        doc.edits.push(edit);
-        let rebuilt = pdfcore::apply_edits(&doc.base_bytes, &doc.edits)
+        let changed = changed_pages(&edit).to_vec();
+        let (target, undone) = doc.edits.push(edit);
+        if !self.rebuild(target, &changed, tx)
+            && let Some(doc) = self.doc.as_mut()
+        {
+            doc.edits.rollback(undone);
+        }
+    }
+
+    /// Rebuilds the open document with its first `applied` edits, invalidating only `changed`
+    /// pages and keeping the view where it was. Returns whether the rebuild succeeded.
+    fn rebuild(&mut self, applied: usize, changed: &[usize], tx: &mut Tx) -> bool {
+        let Some(doc) = &self.doc else { return false };
+        let rebuilt = pdfcore::apply_edits(&doc.base_bytes, doc.edits.prefix(applied))
             .and_then(|bytes| Ok((Document::open(bytes.clone()).map_err(pdfcore::EditError::Open)?.page_sizes(), bytes)));
         let (sizes, bytes) = match rebuilt {
             Ok(r) => r,
             Err(e) => {
-                doc.edits.pop();
                 eprintln!("{}: couldn't change the document: {e}", doc.name);
-                return;
+                return false;
             }
         };
         // Where the page the reader is on shows, to keep it there.
         let here = self.position_on(self.page, [0.0, 0.0]);
-        let Some(doc) = self.doc.as_mut() else { return };
+        let Some(doc) = self.doc.as_mut() else { return false };
+        // Today's edits only rotate in place; structural edits (delete, reorder, insert) will
+        // reconcile `doc.pages` by `PageId` here instead of zipping by index.
+        debug_assert_eq!(doc.pages.len(), sizes.len());
         // The pages it changed, by id: the edits to come may move pages.
         let changed_ids: Vec<PageId> = changed.iter().filter_map(|&i| doc.pages.get(i)).map(|p| p.id).collect();
         // A new id: work the old bytes still have under way is dropped as it lands.
         let id = self.next_id;
         self.next_id += 1;
         doc.id = id;
+        doc.edits.set_applied(applied);
         doc.bytes = bytes.clone();
         if let Some(w) = &self.workers {
             w.set_document(id, bytes);
@@ -132,5 +242,6 @@ impl State {
                 self.selected_pages.landed = self.here();
             }
         }
+        true
     }
 }

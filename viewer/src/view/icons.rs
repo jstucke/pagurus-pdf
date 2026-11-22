@@ -27,3 +27,9 @@ pub(super) static ROTATE_LEFT: Icon = Icon { name: "phosphor-arrow-counter-clock
 
 /// Rotate right.
 pub(super) static ROTATE_RIGHT: Icon = Icon { name: "phosphor-arrow-clockwise", view: 256.0, body: r#"<path d="M240,56v48a8,8,0,0,1-8,8H184a8,8,0,0,1,0-16H211.4L184.81,71.64l-.25-.24a80,80,0,1,0-1.67,114.78,8,8,0,0,1,11,11.63A95.44,95.44,0,0,1,128,224h-1.32A96,96,0,1,1,195.75,60L224,85.8V56a8,8,0,1,1,16,0Z" fill="currentColor"/>"# };
+
+/// Undo.
+pub(super) static UNDO: Icon = Icon { name: "phosphor-arrow-u-up-left", view: 256.0, body: r#"<path d="M232,144a64.07,64.07,0,0,1-64,64H80a8,8,0,0,1,0-16h88a48,48,0,0,0,0-96H51.31l34.35,34.34a8,8,0,0,1-11.32,11.32l-48-48a8,8,0,0,1,0-11.32l48-48A8,8,0,0,1,85.66,45.66L51.31,80H168A64.07,64.07,0,0,1,232,144Z" fill="currentColor"/>"# };
+
+/// Redo.
+pub(super) static REDO: Icon = Icon { name: "phosphor-arrow-u-up-right", view: 256.0, body: r#"<path d="M170.34,130.34,204.69,96H88a48,48,0,0,0,0,96h88a8,8,0,0,1,0,16H88A64,64,0,0,1,88,80H204.69L170.34,45.66a8,8,0,0,1,11.32-11.32l48,48a8,8,0,0,1,0,11.32l-48,48a8,8,0,0,1-11.32-11.32Z" fill="currentColor"/>"# };

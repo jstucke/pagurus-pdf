@@ -1,10 +1,10 @@
-//! The toolbar: the sidebar, open, file name, copy progress, tools, view modes, Back and
-//! Forward, page navigation, zoom.
+//! The toolbar: the sidebar, open, undo and redo, file name, copy progress, tools, view modes,
+//! Back and Forward, page navigation, zoom.
 
 use rune::tok::{self, radius, space, type_};
 use rune::{El, Icon, Tx, el, icon, row, text};
 
-use super::icons::{ARROW_LEFT, ARROW_RIGHT, CURSOR_TEXT, FILE, HAND, ROWS, SIDEBAR};
+use super::icons::{ARROW_LEFT, ARROW_RIGHT, CURSOR_TEXT, FILE, HAND, REDO, ROWS, SIDEBAR, UNDO};
 use crate::TOOLBAR_H;
 use crate::navigation::Fit;
 use crate::state::State;
@@ -100,6 +100,9 @@ pub(super) fn toolbar(s: &State, t: &tok::Theme) -> El {
     bar = bar.child(button("Open…", "open", t).on_press_tx(|s: &mut State, tx| s.ask_open(tx)));
     let Some(doc) = &s.doc else { return bar };
     bar = bar
+        .child(el().w(space::S2))
+        .child(action_icon_button(&UNDO, "Undo (Ctrl+Z)", "undo", s.can_undo(), t, |s, tx| s.undo(tx)))
+        .child(action_icon_button(&REDO, "Redo (Ctrl+Shift+Z)", "redo", s.can_redo(), t, |s, tx| s.redo(tx)))
         .child(text(doc.name.clone()).key("name").font(type_::TITLE).color(t.text).truncate().grow(1.0).min_w(0.0).ml(space::S2))
         .child(if s.copy_pending {
             let left = s.missing_text().len();
