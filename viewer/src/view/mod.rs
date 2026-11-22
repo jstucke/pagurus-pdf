@@ -1,13 +1,13 @@
 //! The window's content: toolbar, then the sidebar (while it shows) beside the document, or the
-//! empty state; over them, the open comment card, the toast about a link that didn't open, and
-//! the "Open link?" dialog while it asks.
+//! empty state; over them, the open comment card, the failure toast, and modal dialogs ("Open
+//! link?", save confirmation / unsaved changes).
 
 mod comment_card;
+mod dialog;
 mod document;
+mod failure_toast;
 mod icons;
 mod kit;
-mod link_dialog;
-mod link_toast;
 mod outline;
 mod pages;
 mod sidebar;
@@ -21,10 +21,10 @@ use crate::state::State;
 /// The tooltip row under a web address, on a web link and an outline entry.
 const OPEN_AT_ONCE: &str = "Ctrl+click to open";
 use comment_card::comment_card;
+use dialog::{link_dialog, save_dialog};
 use document::document;
+use failure_toast::failure_toast;
 use kit::kit;
-use link_dialog::link_dialog;
-use link_toast::link_toast;
 use sidebar::sidebar;
 use toolbar::toolbar;
 
@@ -53,12 +53,17 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut layer = Vec::new();
     comment_card(s, &k, &mut layer);
     if let Some(toast) = &s.failure_toast {
-        link_toast(&toast.failed, &k, &mut layer);
+        failure_toast(&toast.content, &k, &mut layer);
     }
     layer.append(&mut sidebar_layer);
-    // Over the toast: the dialog is modal.
+    // Over the toast: the dialogs are modal.
     if let Some(address) = &s.asking_to_open {
         link_dialog(address, &k, &mut layer);
+    }
+    if let Some(prompt) = &s.save_prompt
+        && let Some(doc) = &s.doc
+    {
+        save_dialog(prompt, &doc.name, &k, &mut layer);
     }
     let content = col()
         .w_full()
@@ -78,8 +83,11 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
     rune_kit::root(content, layer)
         .accepts_extensions(&["pdf"])
         .on_drop_files(|s: &mut State, files, tx| {
+            if s.save_prompt.is_some() || s.asking_to_open.is_some() {
+                return;
+            }
             if let Some(f) = files.first() {
-                s.open(f, Some(tx));
+                s.request_open_path(f.clone(), tx);
             }
         })
         .on_key_up(|s: &mut State, e, _| s.space_up(e))

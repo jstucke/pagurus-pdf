@@ -21,6 +21,7 @@ mod outline;
 mod pages;
 mod pan;
 mod position;
+mod save;
 mod schedule;
 mod selection;
 mod sidebar;
@@ -84,7 +85,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         w.run_pending();
     }
     changed |= s.apply_texts();
-    changed |= s.take_failed_opens(tx);
+    changed |= s.poll_failure_toast(tx);
     changed |= s.schedule();
     if s.headless {
         // Headless: finish this frame's work now so snapshots show it.
@@ -119,20 +120,31 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 }
 
 fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
-    // The "Open link?" dialog and a thumbnail's context menu take the keys they use; the
-    // document behind them takes none.
-    if s.asking_to_open.is_some() || s.thumb_menu.is_some() {
-        return false;
+    // Modal dialogs and a thumbnail's context menu take the keys they use; the document behind
+    // them takes none. Consume Ctrl/Cmd+W and Ctrl/Cmd+Q while a modal is open so Rune's macOS
+    // unhandled-Close fallback cannot close the window behind an unsaved-changes dialog.
+    if s.asking_to_open.is_some() || s.thumb_menu.is_some() || s.save_prompt.is_some() {
+        return (e.is_command('w') || e.is_command('q')) && !e.mods.alt && !e.mods.shift;
     }
     // Esc closes the comment card before it does anything else.
     if e.key == Key::Escape && s.card.is_some() {
         s.close_card();
         return true;
     }
-    if e.is_command('o') {
-        s.ask_open(tx);
+    if e.is_command('q') && !e.mods.alt && !e.mods.shift {
+        s.request_quit(tx);
+    } else if e.is_command('w') && !e.mods.alt && !e.mods.shift {
+        s.request_close(tx);
+    } else if e.is_command('o') && !e.mods.alt && !e.mods.shift {
+        s.request_open_dialog(tx);
     } else if s.doc.is_none() {
         return false;
+    } else if e.is_command('s') && !e.mods.alt {
+        if e.mods.shift {
+            s.ask_save_as(tx);
+        } else {
+            s.request_save();
+        }
     } else if e.key == Key::Function(9) {
         s.toggle_sidebar();
     } else if e.is_command('z') && !e.mods.alt {
@@ -185,10 +197,10 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-/// The window's close button: it always closes for now, losing unsaved page edits; the Save /
-/// Discard / Cancel prompt answers here once documents can be saved (ADR 0004).
-fn close_request(_: &mut State, _: &mut Tx) -> bool {
-    true
+/// The window's close button (ADR 0004): returns `true` to close immediately when clean, or
+/// opens the Save / Discard / Cancel prompt and vetoes the close when dirty.
+fn close_request(s: &mut State, _: &mut Tx) -> bool {
+    s.on_close_request()
 }
 
 fn main() {

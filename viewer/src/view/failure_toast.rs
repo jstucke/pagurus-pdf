@@ -1,22 +1,32 @@
-//! The toast saying a web link didn't open: why, and how to fix it, in the kit's toast at the
-//! window's bottom right, with Copy link (so the reader can paste the address into a browser)
-//! and a close button. It goes on its own after `failure_toast::TOAST_SECS`.
+//! Error toasts at the window's bottom right: a web link that didn't open (with Copy link), or
+//! a save that failed. Each goes on its own after `failure_toast::TOAST_SECS`.
 
 use rune::El;
 use rune_kit::{Kit, Toast, ToastRegion};
 
+use crate::failure_toast::ToastContent;
 use crate::opener::{FailedOpen, OpenFailure};
 use crate::state::State;
 
-/// Adds the toast about `failed` to `layer`.
-pub(super) fn link_toast(failed: &FailedOpen, k: &Kit, layer: &mut Vec<El>) {
-    let (title, why) = texts(failed);
-    let toast = Toast::new("linkfailed", title)
-        .icon(k, k.glyph.circle_x)
-        .description(why)
-        .action(k, "Copy link", true, State::copy_failed_link)
-        .on_close(State::close_failure_toast)
-        .build(k)
+/// Adds the failure toast for `content` to `layer`.
+pub(super) fn failure_toast(content: &ToastContent, k: &Kit, layer: &mut Vec<El>) {
+    let toast = match content {
+        ToastContent::FailedLink(failed) => {
+            let (title, why) = link_texts(failed);
+            Toast::new("linkfailed", title)
+                .icon(k, k.glyph.circle_x)
+                .description(why)
+                .action(k, "Copy link", true, State::copy_failed_link)
+                .on_close(State::close_failure_toast)
+                .build(k)
+        }
+        ToastContent::FailedSave { name, error } => Toast::new("savefailed", "Couldn't save the document")
+            .icon(k, k.glyph.circle_x)
+            .description(format!("{name}: {error}"))
+            .on_close(State::close_failure_toast)
+            .build(k),
+    };
+    let toast = toast
         // Presses on the toast are its own: they don't select or follow links behind it.
         .on_background_press(|_: &mut State| {})
         .preserve_focus_on_press(true);
@@ -24,7 +34,7 @@ pub(super) fn link_toast(failed: &FailedOpen, k: &Kit, layer: &mut Vec<El>) {
 }
 
 /// The toast's title, which fits on its one line, and the reason under it.
-fn texts(failed: &FailedOpen) -> (&'static str, String) {
+fn link_texts(failed: &FailedOpen) -> (&'static str, String) {
     const LINK: &str = "Couldn't open the link";
     const SETTINGS: &str = "Choose one in your system settings under Default Applications.";
     match &failed.failure {

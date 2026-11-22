@@ -4,13 +4,17 @@
 //!
 //! The update holds new objects and new versions of changed ones, then an xref section of the
 //! base file's kind: after a traditional xref table, another table and a trailer; after an xref
-//! stream, another xref stream. Either points back to the base's last xref with `/Prev` and
-//! carries its `/Root`, `/Info` and `/ID`. A changed object that lived in a compressed object
+//! stream, another xref stream. Either points back to the base's last xref with `/Prev`, carries
+//! its `/Root` and `/Info`, and writes an `/ID` keeping the base's first element (or minting one
+//! from the base bytes) with a fresh deterministic second element hashed from the update's
+//! objects. A changed object that lived in a compressed object
 //! stream (`/ObjStm`) is written as a plain object, whose entry shadows the old one; the object
 //! stream itself stays as it was. Everything not in the update stays byte for byte.
 
 use std::collections::BTreeMap;
+use std::collections::hash_map::DefaultHasher;
 use std::fmt::Write as _;
+use std::hash::Hasher as _;
 
 use hayro::hayro_syntax::object::{self, FromBytes, MaybeRef, Object, ObjectIdentifier};
 
@@ -23,8 +27,10 @@ pub(crate) enum Value {
     Real(f64),
     /// A name's bytes, without the slash and with `#xx` escapes resolved.
     Name(Vec<u8>),
-    /// A string's bytes.
+    /// A string's bytes, written as a literal string `(...)`.
     String(Vec<u8>),
+    /// A byte string written in hex `<...>`, as PDF `/ID` entries are.
+    HexString(Vec<u8>),
     Array(Vec<Value>),
     Dict(Dict),
     Ref(ObjectIdentifier),
@@ -125,7 +131,8 @@ struct BaseXref {
     size: u32,
     root: ObjectIdentifier,
     info: Option<ObjectIdentifier>,
-    id: Option<Value>,
+    /// The base's `/ID` strings: the permanent first element and optional previous second element.
+    id: Option<(Vec<u8>, Option<Vec<u8>>)>,
 }
 
 /// Reads the base file's last xref section: where `startxref` says it is, and its trailer
@@ -163,7 +170,12 @@ fn base_xref(base: &[u8]) -> Result<BaseXref, WriteError> {
     let id_of = |r: object::ObjRef| ObjectIdentifier::new(r.obj_number, r.gen_number);
     let root = dict.get_ref(b"Root").map(id_of).ok_or(WriteError::NoXref)?;
     let info = dict.get_ref(b"Info").map(id_of);
-    let id = dict.get_raw::<Object<'_>>(b"ID").map(|v| Value::from_hayro(&v));
+    let id = dict.get::<object::Array<'_>>(b"ID").and_then(|a| {
+        let mut strings = a.iter::<object::String<'_>>();
+        let first = strings.next()?.as_bytes().to_vec();
+        let second = strings.next().map(|s| s.as_bytes().to_vec());
+        Some((first, second))
+    });
     Ok(BaseXref { kind, offset, size, root, info, id })
 }
 
@@ -178,6 +190,7 @@ pub(crate) fn append(base: &[u8], update: &Update) -> Result<Vec<u8>, WriteError
     if !matches!(out.last(), Some(b'\n' | b'\r')) {
         out.push(b'\n');
     }
+    let update_start = out.len();
     let mut entries: Vec<(ObjectIdentifier, usize)> = Vec::new();
     for (&id, obj) in &update.objects {
         entries.push((id, out.len()));
@@ -185,6 +198,7 @@ pub(crate) fn append(base: &[u8], update: &Update) -> Result<Vec<u8>, WriteError
     }
     let max = entries.iter().map(|(id, _)| id.obj_number + 1).max().unwrap_or(0);
     let xref_at = out.len();
+    let file_id = next_id(base, &xref, &out[update_start..xref_at]);
     match xref.kind {
         XrefKind::Table => {
             let size = xref.size.max(max);
@@ -198,7 +212,7 @@ pub(crate) fn append(base: &[u8], update: &Update) -> Result<Vec<u8>, WriteError
             }
             out.extend_from_slice(s.as_bytes());
             out.extend_from_slice(b"trailer\n");
-            let mut trailer = trailer_dict(&xref, size);
+            let mut trailer = trailer_dict(&xref, size, &file_id);
             trailer.set(b"Prev", Value::Int(xref.offset as i64));
             write_value(&mut out, &Value::Dict(trailer));
             out.push(b'\n');
@@ -221,7 +235,7 @@ pub(crate) fn append(base: &[u8], update: &Update) -> Result<Vec<u8>, WriteError
             }
             let mut dict = Dict::default();
             dict.set(b"Type", Value::Name(b"XRef".to_vec()));
-            let mut dict = Dict(dict.0.into_iter().chain(trailer_dict(&xref, size).0).collect());
+            let mut dict = Dict(dict.0.into_iter().chain(trailer_dict(&xref, size, &file_id).0).collect());
             dict.set(b"W", Value::Array(vec![Value::Int(1), Value::Int(width as i64), Value::Int(2)]));
             dict.set(b"Index", Value::Array(index));
             dict.set(b"Prev", Value::Int(xref.offset as i64));
@@ -232,17 +246,56 @@ pub(crate) fn append(base: &[u8], update: &Update) -> Result<Vec<u8>, WriteError
     Ok(out)
 }
 
-/// The trailer entries an update carries: `/Size`, and the base's `/Root`, `/Info` and `/ID`.
-fn trailer_dict(xref: &BaseXref, size: u32) -> Dict {
+/// A deterministic (per build) 16-byte file identifier element built from two `DefaultHasher`
+/// runs with distinct prefixes.
+fn hash_id(tag_a: &[u8], tag_b: &[u8], parts: &[&[u8]]) -> Vec<u8> {
+    let run = |tag: &[u8]| {
+        let mut h = DefaultHasher::new();
+        h.write(tag);
+        for part in parts {
+            h.write_usize(part.len());
+            h.write(part);
+        }
+        h.finish().to_be_bytes()
+    };
+    let mut id = Vec::with_capacity(16);
+    id.extend_from_slice(&run(tag_a));
+    id.extend_from_slice(&run(tag_b));
+    id
+}
+
+/// The update's `/ID` pair (ISO 32000-1 §14.4): keeps the base's permanent first element (or
+/// derives one deterministically from `base` if it had none) and hashes the base revision
+/// identity together with `update_bytes` for a fresh second element.
+fn next_id(base: &[u8], xref: &BaseXref, update_bytes: &[u8]) -> [Vec<u8>; 2] {
+    let first = match &xref.id {
+        Some((first, _)) => first.clone(),
+        None => hash_id(b"pagurus-pdf:id:base:0", b"pagurus-pdf:id:base:1", &[base]),
+    };
+    let prev_second = xref.id.as_ref().and_then(|(_, s)| s.as_deref());
+    let base_len = (base.len() as u64).to_be_bytes();
+    let prev_offset = (xref.offset as u64).to_be_bytes();
+    let mut second = hash_id(
+        b"pagurus-pdf:id:update:0",
+        b"pagurus-pdf:id:update:1",
+        &[&first, prev_second.unwrap_or(&[]), &base_len, &prev_offset, update_bytes],
+    );
+    if prev_second == Some(second.as_slice()) {
+        second[0] ^= 0xFF;
+    }
+    [first, second]
+}
+
+/// The trailer entries an update carries: `/Size`, the base's `/Root` and `/Info`, and the
+/// updated `/ID`.
+fn trailer_dict(xref: &BaseXref, size: u32, file_id: &[Vec<u8>; 2]) -> Dict {
     let mut d = Dict::default();
     d.set(b"Size", Value::Int(i64::from(size)));
     d.set(b"Root", Value::Ref(xref.root));
     if let Some(info) = xref.info {
         d.set(b"Info", Value::Ref(info));
     }
-    if let Some(id) = &xref.id {
-        d.set(b"ID", id.clone());
-    }
+    d.set(b"ID", Value::Array(vec![Value::HexString(file_id[0].clone()), Value::HexString(file_id[1].clone())]));
     d
 }
 
@@ -296,6 +349,15 @@ pub(crate) fn write_value(out: &mut Vec<u8>, v: &Value) {
                 }
             }
             out.push(b')');
+        }
+        Value::HexString(s) => {
+            const HEX: &[u8; 16] = b"0123456789abcdef";
+            out.push(b'<');
+            for &b in s {
+                out.push(HEX[(b >> 4) as usize]);
+                out.push(HEX[(b & 0x0f) as usize]);
+            }
+            out.push(b'>');
         }
         Value::Array(items) => {
             out.push(b'[');

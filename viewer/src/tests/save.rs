@@ -1,0 +1,626 @@
+//! App tests for saving (in place and Save As…), the first-save overwrite warning and signed
+//! document note, undo/redo across saves, atomic write failures and error toasts, and the
+//! single Save / Discard / Cancel modal on Open, file drop, Ctrl+Q, Ctrl+W, and OS close
+//! requests.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use rune::accesskit::{Action, Role};
+use rune::{FileDialogKind, ScriptedFileDialog, Shell};
+
+use super::edits::{press, redo_key, sizes, toolbar_button, undo_key};
+use super::*;
+use crate::failure_toast::TOAST_SECS;
+use crate::save::SIGNED_SAVE_NOTE;
+
+const XREF_STREAM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-xref-stream.pdf");
+const ENCRYPTED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-encrypted.pdf");
+const SIGNED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed.pdf");
+
+static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
+
+/// A fresh temporary directory removed on drop, so tests never touch `fixtures/`.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(label: &str) -> Self {
+        let n = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("pagurus-save-test-{label}-{}-{n}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+
+    fn copy_fixture(&self, fixture: &str, name: &str) -> PathBuf {
+        let dst = self.0.join(name);
+        fs::copy(fixture, &dst).unwrap();
+        dst
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Runs `qpdf --check` on `path`: must find no errors and no warnings. Skipped if `qpdf` isn't
+/// installed.
+fn qpdf_check(path: &Path) {
+    let out = match std::process::Command::new("qpdf").arg("--check").arg(path).output() {
+        Ok(out) => out,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+        Err(e) => panic!("running qpdf: {e}"),
+    };
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success() && !text.to_lowercase().contains("warning"),
+        "qpdf --check {}:\n{text}",
+        path.display()
+    );
+}
+
+fn save_prompt_open(rt: &Runtime<State>) -> bool {
+    overlay(rt, "saveprompt-dialog").is_some()
+}
+
+fn save_prompt_texts(rt: &Runtime<State>) -> Vec<String> {
+    overlay_texts(rt, "saveprompt-dialog")
+}
+
+fn save_toast_open(rt: &Runtime<State>) -> bool {
+    overlay(rt, "savefailed").is_some()
+}
+
+fn save_toast_texts(rt: &Runtime<State>) -> Vec<String> {
+    overlay_texts(rt, "savefailed")
+}
+
+fn app_on_path(path: &Path) -> Runtime<State> {
+    app_on(path.to_str().unwrap())
+}
+
+fn ctrl_s(rt: &mut Runtime<State>) {
+    command(rt, 's');
+    settle(rt);
+}
+
+fn ctrl_shift_s(rt: &mut Runtime<State>) {
+    rt.key(KeyEvent { key: Key::Command('s'), mods: Mods { cmd: true, ctrl: true, shift: true, ..Mods::default() } });
+    settle(rt);
+}
+
+fn rotate_page_1(rt: &mut Runtime<State>) {
+    rt.update(|s, tx| s.rotate_pages(vec![0], crate::edit::Rotation::Right, tx));
+    settle(rt);
+}
+
+/// Checks the open file dialog matches `scripted.kind` and answers it with `scripted.path`.
+fn answer_file_dialog(rt: &mut Runtime<State>, scripted: ScriptedFileDialog) -> rune::FileDialogOptions {
+    let (kind, opts) = rt.file_dialog().expect("a file dialog is open");
+    assert_eq!(kind, scripted.kind, "file dialog kind");
+    let opts = opts.clone();
+    rt.resolve_file_dialog(scripted.path).unwrap();
+    settle(rt);
+    opts
+}
+
+/// Simulates clicking the OS close button (`App::on_close_request`).
+fn simulate_close_request(rt: &mut Runtime<State>) -> bool {
+    let mut allow = false;
+    rt.update(|s, tx| allow = close_request(s, tx));
+    settle(rt);
+    allow
+}
+
+#[test]
+fn toolbar_save_and_save_as_buttons_reflect_dirty_state_and_work_on_read_only_files() {
+    let empty = empty_app();
+    assert!(empty.elements().iter().all(|e| !matches!(e.key.as_deref(), Some("save" | "save-as"))));
+
+    let dir = TempDir::new("toolbar");
+    let copy = dir.copy_fixture(SAMPLE, "sample.pdf");
+    let mut rt = app_on_path(&copy);
+
+    let box_of = |rt: &Runtime<State>, key: &str| rt.presented(key).unwrap_or_else(|| panic!("{key} drawn")).0;
+    assert!(
+        box_of(&rt, "open")[0] < box_of(&rt, "save")[0]
+            && box_of(&rt, "save")[0] < box_of(&rt, "save-as")[0]
+            && box_of(&rt, "save-as")[0] < box_of(&rt, "undo")[0],
+        "Open, Save, Save As, then Undo"
+    );
+    assert_eq!(toolbar_button(&rt, "save"), (Role::Button, "Save (Ctrl+S)".into(), true));
+    assert_eq!(toolbar_button(&rt, "save-as"), (Role::Button, "Save As… (Ctrl+Shift+S)".into(), false));
+    for (key, tip) in [("save", "Save (Ctrl+S)"), ("save-as", "Save As… (Ctrl+Shift+S)")] {
+        let r = box_of(&rt, key);
+        assert_eq!(tooltip_at(&mut rt, (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0)).as_deref(), Some(tip));
+    }
+
+    // Pressing disabled Save or Ctrl+S while clean does nothing.
+    press(&mut rt, "save");
+    ctrl_s(&mut rt);
+    assert!(!save_prompt_open(&rt));
+
+    // Becoming dirty enables Save.
+    rotate_page_1(&mut rt);
+    assert!(!toolbar_button(&rt, "save").2, "Save enabled when dirty");
+    assert!(rt.accessibility_action("save", Action::Click, None));
+    settle(&mut rt);
+    assert!(save_prompt_open(&rt), "a11y Click on Save opens the overwrite prompt");
+    press_key(&mut rt, Key::Escape);
+    assert!(!save_prompt_open(&rt));
+
+    // Read-only (encrypted) file: Save stays disabled, Save As… is enabled and saves a copy.
+    let mut enc = app_on(ENCRYPTED);
+    assert_eq!(toolbar_button(&enc, "save"), (Role::Button, "Save (Ctrl+S)".into(), true));
+    assert_eq!(toolbar_button(&enc, "save-as"), (Role::Button, "Save As… (Ctrl+Shift+S)".into(), false));
+    let out = dir.path("enc-copy.pdf");
+    assert!(enc.accessibility_action("save-as", Action::Click, None));
+    settle(&mut enc);
+    let opts = answer_file_dialog(&mut enc, ScriptedFileDialog { kind: FileDialogKind::Save, path: Some(out.clone()) });
+    assert_eq!(opts.file_name.as_deref(), Some("viewer-test-encrypted.pdf"));
+    assert_eq!(fs::read(&out).unwrap(), fs::read(ENCRYPTED).unwrap());
+    assert_eq!(enc.state.window_title().as_deref(), Some("enc-copy.pdf – Pagurus PDF"));
+}
+
+#[test]
+fn first_in_place_save_warns_then_subsequent_saves_in_session_proceed_directly() {
+    let dir = TempDir::new("overwrite");
+    let first = dir.copy_fixture(SAMPLE, "first.pdf");
+    let second = dir.copy_fixture(XREF_STREAM, "second.pdf");
+    let orig_bytes = fs::read(&first).unwrap();
+
+    let mut rt = app_on_path(&first);
+    let before = sizes(&rt);
+    rotate_page_1(&mut rt);
+    assert_eq!(rt.state.window_title().as_deref(), Some("• first.pdf – Pagurus PDF"));
+
+    // First Ctrl+S shows overwrite warning (unsigned: no signed note).
+    ctrl_s(&mut rt);
+    assert!(save_prompt_open(&rt));
+    let texts = save_prompt_texts(&rt);
+    assert!(texts.iter().any(|t| t.contains("first.pdf")), "mentions filename: {texts:?}");
+    assert!(!texts.iter().any(|t| t == SIGNED_SAVE_NOTE), "unsigned has no signed note");
+
+    // Cancel leaves file untouched and document dirty; Esc also cancels.
+    press(&mut rt, "saveprompt-cancel");
+    assert!(!save_prompt_open(&rt));
+    assert!(rt.state.dirty());
+    assert_eq!(fs::read(&first).unwrap(), orig_bytes);
+
+    ctrl_s(&mut rt);
+    assert!(save_prompt_open(&rt));
+    press_key(&mut rt, Key::Escape);
+    assert!(!save_prompt_open(&rt));
+    assert!(rt.state.dirty());
+
+    // Pressing Ctrl+S again still warns; Enter triggers default Save button.
+    ctrl_s(&mut rt);
+    assert!(save_prompt_open(&rt));
+    press_key(&mut rt, Key::Enter);
+    assert!(!save_prompt_open(&rt));
+    assert!(!rt.state.dirty());
+    assert_eq!(rt.state.window_title().as_deref(), Some("first.pdf – Pagurus PDF"));
+    assert!(toolbar_button(&rt, "save").2, "Save disabled again once clean");
+    qpdf_check(&first);
+    let reopened = pdfcore::Document::open(Arc::new(fs::read(&first).unwrap())).unwrap();
+    assert_eq!(reopened.page_sizes()[0], [before[0][1], before[0][0]]);
+
+    // Second edit + Ctrl+S on same file proceeds directly without warning.
+    rotate_page_1(&mut rt);
+    ctrl_s(&mut rt);
+    assert!(!save_prompt_open(&rt));
+    assert!(!rt.state.dirty());
+    qpdf_check(&first);
+
+    // Opening another unsigned file (xref stream) in the same session also saves directly.
+    rt.update(|s, tx| s.open(&second, Some(tx)));
+    settle(&mut rt);
+    rotate_page_1(&mut rt);
+    ctrl_s(&mut rt);
+    assert!(!save_prompt_open(&rt));
+    assert!(!rt.state.dirty());
+    qpdf_check(&second);
+}
+
+#[test]
+fn overwrite_warning_save_as_escape_hatch_switches_file_and_suppresses_warning_only_for_it() {
+    let dir = TempDir::new("escape");
+    let orig = dir.copy_fixture(SAMPLE, "orig.pdf");
+    let other = dir.copy_fixture(SAMPLE, "other.pdf");
+    let saved_copy = dir.path("new-copy.pdf");
+    let orig_bytes = fs::read(&orig).unwrap();
+
+    let mut rt = app_on_path(&orig);
+    rotate_page_1(&mut rt);
+
+    // Trigger overwrite warning and use its Save As… escape hatch; cancelling keeps orig dirty.
+    ctrl_s(&mut rt);
+    assert!(save_prompt_open(&rt));
+    press(&mut rt, "saveprompt-save-as");
+    assert!(!save_prompt_open(&rt));
+    answer_file_dialog(&mut rt, ScriptedFileDialog { kind: FileDialogKind::Save, path: None });
+    assert!(rt.state.dirty());
+    assert_eq!(rt.state.window_title().as_deref(), Some("• orig.pdf – Pagurus PDF"));
+
+    // Repeat and pick new-copy.pdf.
+    ctrl_s(&mut rt);
+    press(&mut rt, "saveprompt-save-as");
+    let opts =
+        answer_file_dialog(&mut rt, ScriptedFileDialog { kind: FileDialogKind::Save, path: Some(saved_copy.clone()) });
+    assert_eq!(opts.file_name.as_deref(), Some("orig.pdf"));
+    assert!(!rt.state.dirty());
+    assert_eq!(shown_text(&rt, "name"), "new-copy.pdf");
+    assert_eq!(rt.state.window_title().as_deref(), Some("new-copy.pdf – Pagurus PDF"));
+    assert_eq!(fs::read(&orig).unwrap(), orig_bytes, "original untouched");
+    qpdf_check(&saved_copy);
+
+    // Subsequent in-place save on the Save As… file needs no overwrite warning.
+    rotate_page_1(&mut rt);
+    ctrl_s(&mut rt);
+    assert!(!save_prompt_open(&rt), "no overwrite warning on a Save As… file");
+    assert!(!rt.state.dirty());
+    qpdf_check(&saved_copy);
+
+    // Opening a different original file in the same session STILL warns before overwriting it.
+    rt.update(|s, tx| s.open(&other, Some(tx)));
+    settle(&mut rt);
+    rotate_page_1(&mut rt);
+    ctrl_s(&mut rt);
+    assert!(save_prompt_open(&rt), "session still hasn't confirmed overwriting an original");
+}
+
+#[test]
+fn signed_document_warns_even_after_an_unsigned_overwrite_in_the_same_session() {
+    let dir = TempDir::new("signed");
+    let plain = dir.copy_fixture(SAMPLE, "plain.pdf");
+    let signed = dir.copy_fixture(SIGNED, "signed.pdf");
+
+    let mut rt = app_on_path(&plain);
+    rotate_page_1(&mut rt);
+    ctrl_s(&mut rt);
+    press(&mut rt, "saveprompt-save");
+    assert!(!rt.state.dirty());
+
+    // Now open the approval-signed PDF, edit, and save in place: warning re-shows with signed note.
+    rt.update(|s, tx| s.open(&signed, Some(tx)));
+    settle(&mut rt);
+    rotate_page_1(&mut rt);
+    ctrl_s(&mut rt);
+    assert!(save_prompt_open(&rt), "signed file warns even after unsigned overwrite in session");
+    let texts = save_prompt_texts(&rt);
+    assert!(texts.iter().any(|t| t == SIGNED_SAVE_NOTE), "shows signed note: {texts:?}");
+
+    press(&mut rt, "saveprompt-save");
+    assert!(!save_prompt_open(&rt));
+    assert!(!rt.state.dirty());
+    qpdf_check(&signed);
+
+    // A second in-place save on the same signed document proceeds directly.
+    rotate_page_1(&mut rt);
+    ctrl_s(&mut rt);
+    assert!(!save_prompt_open(&rt));
+    assert!(!rt.state.dirty());
+    qpdf_check(&signed);
+
+    // Save As… on a signed document suppresses the overwrite wording on subsequent Ctrl+S and
+    // does not suppress the session overwrite warning for other original files.
+    let signed2 = dir.copy_fixture(SIGNED, "signed2.pdf");
+    let signed_copy = dir.path("signed-copy.pdf");
+    let other_plain = dir.copy_fixture(SAMPLE, "other-plain.pdf");
+    let mut rt2 = app_on_path(&signed2);
+    rotate_page_1(&mut rt2);
+    ctrl_shift_s(&mut rt2);
+    answer_file_dialog(&mut rt2, ScriptedFileDialog { kind: FileDialogKind::Save, path: Some(signed_copy.clone()) });
+    rotate_page_1(&mut rt2);
+    ctrl_s(&mut rt2);
+    assert!(save_prompt_open(&rt2));
+    let texts = save_prompt_texts(&rt2);
+    assert!(texts.iter().any(|t| t == "Save signed document?"), "signed title, not overwrite: {texts:?}");
+    assert!(!texts.iter().any(|t| t.contains("overwrite")), "no overwrite warning on Save As copy: {texts:?}");
+    assert!(texts.iter().any(|t| t == SIGNED_SAVE_NOTE));
+    press(&mut rt2, "saveprompt-save");
+    assert!(!rt2.state.dirty());
+    // Opening an unsigned original afterwards still shows the first-save overwrite warning.
+    rt2.update(|s, tx| s.open(&other_plain, Some(tx)));
+    settle(&mut rt2);
+    rotate_page_1(&mut rt2);
+    ctrl_s(&mut rt2);
+    assert!(save_prompt_open(&rt2), "session overwrite warning was not suppressed by signed Save As copy");
+    let texts = save_prompt_texts(&rt2);
+    assert!(texts.iter().any(|t| t == "Overwrite file?"), "{texts:?}");
+}
+
+#[test]
+fn undo_and_redo_work_across_save_and_save_as_tracking_the_clean_index() {
+    let dir = TempDir::new("undo-save");
+    let file = dir.copy_fixture(SAMPLE, "doc.pdf");
+    let copy = dir.path("doc-copy.pdf");
+    let mut rt = app_on_path(&file);
+    let before = sizes(&rt);
+
+    rotate_page_1(&mut rt);
+    let rotated = sizes(&rt);
+    ctrl_s(&mut rt);
+    press(&mut rt, "saveprompt-save");
+    assert!(!rt.state.dirty());
+    assert!(!toolbar_button(&rt, "undo").2, "Undo still enabled after Save");
+    assert!(toolbar_button(&rt, "save").2, "Save disabled while clean");
+
+    // Undo past saved point marks dirty again.
+    undo_key(&mut rt);
+    assert_eq!(sizes(&rt), before);
+    assert!(rt.state.dirty());
+    assert_eq!(rt.state.window_title().as_deref(), Some("• doc.pdf – Pagurus PDF"));
+    assert!(!toolbar_button(&rt, "save").2, "Save enabled when undone past saved point");
+
+    // Redo back to saved point clears dirty mark.
+    redo_key(&mut rt);
+    assert_eq!(sizes(&rt), rotated);
+    assert!(!rt.state.dirty());
+    assert_eq!(rt.state.window_title().as_deref(), Some("doc.pdf – Pagurus PDF"));
+    assert!(toolbar_button(&rt, "save").2);
+
+    // Undoing past saved point and making a different edit invalidates saved_at (never falsely clean).
+    undo_key(&mut rt);
+    rt.update(|s, tx| s.rotate_pages(vec![1], crate::edit::Rotation::Right, tx));
+    settle(&mut rt);
+    assert!(rt.state.dirty(), "new edit at same index as saved point stays dirty");
+    undo_key(&mut rt);
+    assert!(rt.state.dirty(), "undoing back to 0 is still dirty against saved rotation");
+    // Save the unrotated state, then rotate page 1 again so we can test Save As… with undo.
+    ctrl_s(&mut rt);
+    assert!(!rt.state.dirty());
+    rotate_page_1(&mut rt);
+
+    // Save As… keeps undo/redo working too.
+    ctrl_shift_s(&mut rt);
+    answer_file_dialog(&mut rt, ScriptedFileDialog { kind: FileDialogKind::Save, path: Some(copy.clone()) });
+    assert!(!rt.state.dirty());
+    assert_eq!(rt.state.window_title().as_deref(), Some("doc-copy.pdf – Pagurus PDF"));
+    undo_key(&mut rt);
+    assert_eq!(sizes(&rt), before);
+    assert!(rt.state.dirty());
+    assert_eq!(rt.state.window_title().as_deref(), Some("• doc-copy.pdf – Pagurus PDF"));
+    // Saving the undone state writes the unrotated bytes to doc-copy.pdf.
+    ctrl_s(&mut rt);
+    assert!(!rt.state.dirty());
+    let reopened = pdfcore::Document::open(Arc::new(fs::read(&copy).unwrap())).unwrap();
+    assert_eq!(reopened.page_sizes(), before);
+
+    // A stale Save As answer after another document opened is ignored.
+    let other = dir.copy_fixture(XREF_STREAM, "other.pdf");
+    let stale_out = dir.path("stale.pdf");
+    ctrl_shift_s(&mut rt);
+    assert!(rt.file_dialog().is_some());
+    rt.update(|s, tx| s.open(&other, Some(tx)));
+    settle(&mut rt);
+    answer_file_dialog(&mut rt, ScriptedFileDialog { kind: FileDialogKind::Save, path: Some(stale_out.clone()) });
+    assert!(!stale_out.exists(), "stale Save As did not write the newly opened document");
+    assert_eq!(shown_text(&rt, "name"), "other.pdf");
+}
+
+#[test]
+fn save_failure_keeps_document_open_and_dirty_and_shows_an_error_toast() {
+    let dir = TempDir::new("fail-toast");
+    let file = dir.copy_fixture(SAMPLE, "doc.pdf");
+    let mut rt = app_on_path(&file);
+    rotate_page_1(&mut rt);
+
+    // Replace the target path with a directory so atomic rename fails.
+    fs::remove_file(&file).unwrap();
+    fs::create_dir(&file).unwrap();
+
+    ctrl_s(&mut rt);
+    press(&mut rt, "saveprompt-save");
+    assert!(rt.state.doc.is_some());
+    assert!(rt.state.dirty(), "stays dirty after failed save");
+    assert_eq!(rt.state.window_title().as_deref(), Some("• doc.pdf – Pagurus PDF"));
+    assert!(save_toast_open(&rt), "error toast shows");
+    let texts = save_toast_texts(&rt);
+    assert!(texts.iter().any(|t| t == "Couldn't save the document"), "toast title: {texts:?}");
+    assert!(texts.iter().any(|t| t.contains("doc.pdf")), "toast mentions filename: {texts:?}");
+    // No temp file left behind in the directory.
+    let entries: Vec<_> = fs::read_dir(&dir.0).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(entries, ["doc.pdf"]);
+
+    // The toast goes away after TOAST_SECS.
+    rt.frame(TOAST_SECS + 0.5);
+    settle(&mut rt);
+    assert!(!save_toast_open(&rt));
+
+    // Save As… into a nonexistent directory also shows the error toast and keeps the old path.
+    ctrl_shift_s(&mut rt);
+    answer_file_dialog(
+        &mut rt,
+        ScriptedFileDialog { kind: FileDialogKind::Save, path: Some(dir.path("missing-dir/out.pdf")) },
+    );
+    assert!(save_toast_open(&rt));
+    assert!(rt.state.dirty());
+    assert_eq!(shown_text(&rt, "name"), "doc.pdf");
+}
+
+#[test]
+fn unsaved_changes_dialog_on_open_and_file_drop_supports_cancel_discard_and_save() {
+    let dir = TempDir::new("open-dirty");
+    let first = dir.copy_fixture(SAMPLE, "first.pdf");
+    let second = dir.copy_fixture(XREF_STREAM, "second.pdf");
+    let first_orig = fs::read(&first).unwrap();
+
+    // Ctrl+O while dirty: Cancel stays, Discard opens the file chooser without saving.
+    let mut rt = app_on_path(&first);
+    rotate_page_1(&mut rt);
+    command(&mut rt, 'o');
+    settle(&mut rt);
+    assert!(save_prompt_open(&rt));
+    assert!(rt.file_dialog().is_none(), "no native dialog until answered");
+    let texts = save_prompt_texts(&rt);
+    assert!(texts.iter().any(|t| t.contains("overwrite")), "folds overwrite note: {texts:?}");
+    // Shortcuts behind the modal do nothing.
+    undo_key(&mut rt);
+    assert!(rt.state.dirty());
+
+    press(&mut rt, "saveprompt-cancel");
+    assert!(!save_prompt_open(&rt));
+    assert!(rt.file_dialog().is_none());
+
+    // Open… toolbar button -> Discard -> picks second.pdf.
+    press(&mut rt, "open");
+    assert!(save_prompt_open(&rt));
+    press(&mut rt, "saveprompt-discard");
+    assert!(!save_prompt_open(&rt));
+    answer_file_dialog(&mut rt, ScriptedFileDialog { kind: FileDialogKind::Open, path: Some(second.clone()) });
+    assert_eq!(shown_text(&rt, "name"), "second.pdf");
+    assert_eq!(fs::read(&first).unwrap(), first_orig, "discard did not save first.pdf");
+
+    // File drop while dirty -> Discard opens dropped file without saving.
+    let mut rt_drop_discard = app_on_path(&first);
+    rotate_page_1(&mut rt_drop_discard);
+    rt_drop_discard.drop_files(vec![second.clone()], Some((500.0, 400.0)));
+    settle(&mut rt_drop_discard);
+    assert!(save_prompt_open(&rt_drop_discard));
+    press(&mut rt_drop_discard, "saveprompt-discard");
+    assert_eq!(shown_text(&rt_drop_discard, "name"), "second.pdf");
+    assert_eq!(fs::read(&first).unwrap(), first_orig, "discard on drop did not save first.pdf");
+
+    // File drop while dirty -> Save saves directly (no second modal!) and opens dropped file.
+    let mut rt2 = app_on_path(&first);
+    let before = sizes(&rt2);
+    rotate_page_1(&mut rt2);
+    rt2.drop_files(vec![second.clone()], Some((500.0, 400.0)));
+    settle(&mut rt2);
+    assert!(save_prompt_open(&rt2));
+    press(&mut rt2, "saveprompt-save");
+    assert!(!save_prompt_open(&rt2), "no stacked overwrite modal");
+    assert_eq!(shown_text(&rt2, "name"), "second.pdf");
+    let reopened = pdfcore::Document::open(Arc::new(fs::read(&first).unwrap())).unwrap();
+    assert_eq!(reopened.page_sizes()[0], [before[0][1], before[0][0]], "first.pdf was saved");
+    qpdf_check(&first);
+
+    // Clean document opens another file immediately with no prompt.
+    rt2.drop_files(vec![first.clone()], Some((500.0, 400.0)));
+    settle(&mut rt2);
+    assert!(!save_prompt_open(&rt2));
+    assert_eq!(shown_text(&rt2, "name"), "first.pdf");
+
+    // Ctrl+O while dirty -> Save saves and opens the native Open dialog; failure aborts it.
+    let third = dir.copy_fixture(SAMPLE, "third.pdf");
+    let mut rt3 = app_on_path(&third);
+    let before3 = sizes(&rt3);
+    rotate_page_1(&mut rt3);
+    command(&mut rt3, 'o');
+    settle(&mut rt3);
+    assert!(save_prompt_open(&rt3));
+    press(&mut rt3, "saveprompt-save");
+    assert!(!save_prompt_open(&rt3));
+    answer_file_dialog(&mut rt3, ScriptedFileDialog { kind: FileDialogKind::Open, path: Some(second.clone()) });
+    assert_eq!(shown_text(&rt3, "name"), "second.pdf");
+    let reopened3 = pdfcore::Document::open(Arc::new(fs::read(&third).unwrap())).unwrap();
+    assert_eq!(reopened3.page_sizes()[0], [before3[0][1], before3[0][0]]);
+    qpdf_check(&third);
+
+    // If Save fails during Ctrl+O, no Open dialog appears and the dirty document stays open.
+    let fail_open = dir.copy_fixture(SAMPLE, "fail-open.pdf");
+    let mut rt4 = app_on_path(&fail_open);
+    rotate_page_1(&mut rt4);
+    fs::remove_file(&fail_open).unwrap();
+    fs::create_dir(&fail_open).unwrap();
+    command(&mut rt4, 'o');
+    settle(&mut rt4);
+    press(&mut rt4, "saveprompt-save");
+    assert!(rt4.file_dialog().is_none(), "Open dialog aborted on save failure");
+    assert!(rt4.state.dirty());
+    assert!(save_toast_open(&rt4));
+
+    // Async Open dialog started while clean, then document edited before answering: prompts instead
+    // of silently discarding edits.
+    let mut rt5 = app_on_path(&first);
+    command(&mut rt5, 'o');
+    settle(&mut rt5);
+    assert!(rt5.file_dialog().is_some());
+    rotate_page_1(&mut rt5);
+    answer_file_dialog(&mut rt5, ScriptedFileDialog { kind: FileDialogKind::Open, path: Some(second.clone()) });
+    assert!(save_prompt_open(&rt5), "prompts instead of discarding edits made during async Open");
+    assert_eq!(shown_text(&rt5, "name"), "first.pdf");
+}
+
+#[test]
+fn close_and_quit_paths_prompt_when_dirty_fold_signed_note_and_abort_on_save_error() {
+    let dir = TempDir::new("close-dirty");
+    let signed = dir.copy_fixture(SIGNED, "signed.pdf");
+    let signed_orig = fs::read(&signed).unwrap();
+
+    // Clean document closes immediately on close_request, Ctrl+W, and Ctrl+Q.
+    let mut clean = app_on_path(&signed);
+    assert!(simulate_close_request(&mut clean), "clean close_request allows close");
+    command(&mut clean, 'w');
+    settle(&mut clean);
+    assert_eq!(clean.shell_request, Some(Shell::Close));
+    clean.shell_request = None;
+    command(&mut clean, 'q');
+    settle(&mut clean);
+    assert_eq!(clean.shell_request, Some(Shell::Quit));
+
+    // Dirty approval-signed document: close_request vetoes and folds overwrite + signed notes.
+    let mut rt = app_on_path(&signed);
+    rotate_page_1(&mut rt);
+    assert!(!simulate_close_request(&mut rt), "dirty close_request vetoes close");
+    assert!(save_prompt_open(&rt));
+    assert_eq!(rt.shell_request, None);
+    let texts = save_prompt_texts(&rt);
+    assert!(texts.iter().any(|t| t.contains("overwrite")), "folds overwrite note: {texts:?}");
+    assert!(texts.iter().any(|t| t == SIGNED_SAVE_NOTE), "folds signed note: {texts:?}");
+
+    // Cancel keeps open.
+    press(&mut rt, "saveprompt-cancel");
+    assert!(!save_prompt_open(&rt));
+    assert_eq!(rt.shell_request, None);
+
+    // close_request -> Discard closes without saving.
+    assert!(!simulate_close_request(&mut rt));
+    assert!(save_prompt_open(&rt));
+    press(&mut rt, "saveprompt-discard");
+    assert_eq!(rt.shell_request, Some(Shell::Close));
+    assert_eq!(fs::read(&signed).unwrap(), signed_orig);
+    rt.shell_request = None;
+
+    // Ctrl+Q -> Discard quits without saving.
+    command(&mut rt, 'q');
+    settle(&mut rt);
+    assert!(save_prompt_open(&rt));
+    press(&mut rt, "saveprompt-discard");
+    assert_eq!(rt.shell_request, Some(Shell::Quit));
+    assert_eq!(fs::read(&signed).unwrap(), signed_orig);
+
+    // Ctrl+W -> Save saves and closes without stacking a second modal.
+    let mut rt2 = app_on_path(&signed);
+    let before = sizes(&rt2);
+    rotate_page_1(&mut rt2);
+    command(&mut rt2, 'w');
+    settle(&mut rt2);
+    assert!(save_prompt_open(&rt2));
+    press(&mut rt2, "saveprompt-save");
+    assert!(!save_prompt_open(&rt2));
+    assert_eq!(rt2.shell_request, Some(Shell::Close));
+    let reopened = pdfcore::Document::open(Arc::new(fs::read(&signed).unwrap())).unwrap();
+    assert_eq!(reopened.page_sizes()[0], [before[0][1], before[0][0]]);
+    qpdf_check(&signed);
+
+    // If Save fails during close_request, the close is aborted and an error toast shows.
+    let fail_file = dir.copy_fixture(SAMPLE, "fail-close.pdf");
+    let mut rt3 = app_on_path(&fail_file);
+    rotate_page_1(&mut rt3);
+    fs::remove_file(&fail_file).unwrap();
+    fs::create_dir(&fail_file).unwrap();
+    assert!(!simulate_close_request(&mut rt3));
+    press(&mut rt3, "saveprompt-save");
+    assert_eq!(rt3.shell_request, None, "close aborted on save failure");
+    assert!(rt3.state.doc.is_some());
+    assert!(rt3.state.dirty());
+    assert!(save_toast_open(&rt3));
+}

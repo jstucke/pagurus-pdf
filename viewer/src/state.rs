@@ -2,7 +2,7 @@
 //! opening a file.
 
 use std::cell::{Cell, RefCell};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -20,6 +20,7 @@ use crate::navigation::Fit;
 use crate::opener::{FailedOpens, HeadlessOpener, Opener, SystemOpener};
 use crate::outline::{self, Entry};
 use crate::pages::{SelectedPages, ThumbMenu, ThumbsInView};
+use crate::save::{SavePrompt, file_name};
 use crate::selection::{DragMode, Selection};
 use crate::sidebar::{SidebarTab, SidebarWidth};
 use crate::tool::Tool;
@@ -66,6 +67,10 @@ impl Page {
 /// The open document.
 pub(crate) struct Doc {
     pub(crate) id: u64,
+    /// Identifies this opened document across edits (unlike `id`, which bumps on each rebuild),
+    /// so an async Save As… answer knows whether the same document is still open.
+    pub(crate) opened_id: u64,
+    pub(crate) path: PathBuf,
     pub(crate) name: String,
     /// The file's bytes as opened, which the edits apply to (see `edit`).
     pub(crate) base_bytes: Bytes,
@@ -76,6 +81,10 @@ pub(crate) struct Doc {
     pub(crate) pages: Vec<Page>,
     /// What the document allows to change (encrypted and certified ones are read-only).
     pub(crate) restrictions: EditRestrictions,
+    /// True once saved to a path via Save As…, suppressing the first-save overwrite warning for it.
+    pub(crate) saved_as_new_file: bool,
+    /// True once the reader confirmed saving this approval-signed document in place.
+    pub(crate) warned_signed: bool,
     /// Widest page, in points.
     pub(crate) max_w: f32,
     /// Tallest page, in points.
@@ -91,6 +100,8 @@ pub(crate) struct State {
     pub(crate) workers: Option<Workers>,
     pub(crate) doc: Option<Doc>,
     pub(crate) next_id: u64,
+    /// Incremented once per `open`, for [`Doc::opened_id`].
+    pub(crate) next_opened_id: u64,
     /// The next page's id (see `edit`).
     pub(crate) next_page_id: u64,
     pub(crate) error: Option<String>,
@@ -156,6 +167,10 @@ pub(crate) struct State {
     pub(crate) card_showed: bool,
     /// The web address the "Open link?" dialog asks about; None while it's closed.
     pub(crate) asking_to_open: Option<WebAddress>,
+    /// True once the reader confirmed an in-place overwrite warning in this session.
+    pub(crate) warned_overwrite_session: bool,
+    /// The save / unsaved-changes modal showing over the window; None while closed.
+    pub(crate) save_prompt: Option<SavePrompt>,
     /// Opens web addresses (see `opener`).
     pub(crate) opener: Box<dyn Opener>,
     /// The web addresses that didn't open, as the opener reports them.
@@ -177,6 +192,7 @@ pub(crate) fn new_state(headless: bool) -> State {
         workers: None,
         doc: None,
         next_id: 1,
+        next_opened_id: 1,
         next_page_id: 0,
         error: None,
         view_mode: ViewMode::Continuous,
@@ -213,6 +229,8 @@ pub(crate) fn new_state(headless: bool) -> State {
         outline_page_rows: 1,
         outline_released: None,
         asking_to_open: None,
+        warned_overwrite_session: false,
+        save_prompt: None,
         opener: if headless { Box::new(HeadlessOpener) } else { Box::new(SystemOpener::new()) },
         // Wakes nothing until `setup` has the window's waker.
         failed_opens: FailedOpens::new(Arc::new(|| {})),
@@ -227,7 +245,7 @@ pub(crate) fn new_state(headless: bool) -> State {
 
 impl State {
     pub(crate) fn open(&mut self, path: &Path, tx: Option<&mut Tx>) {
-        let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+        let name = file_name(path);
         let bytes: Bytes = match std::fs::read(path) {
             Ok(b) => Arc::new(b),
             Err(e) => {
@@ -244,6 +262,8 @@ impl State {
         };
         let id = self.next_id;
         self.next_id += 1;
+        let opened_id = self.next_opened_id;
+        self.next_opened_id += 1;
         if let Some(w) = &self.workers {
             w.set_document(id, bytes.clone());
         }
@@ -265,12 +285,16 @@ impl State {
             .collect();
         self.doc = Some(Doc {
             id,
+            opened_id,
+            path: path.to_path_buf(),
             name,
             base_bytes: bytes.clone(),
             edits: EditList::default(),
             bytes,
             pages,
             restrictions,
+            saved_as_new_file: false,
+            warned_signed: false,
             max_w,
             max_h,
         });
@@ -283,6 +307,7 @@ impl State {
             self.sidebar_tab = SidebarTab::Outline;
         }
         self.asking_to_open = None;
+        self.save_prompt = None;
         self.card = None;
         self.copy_pending = false;
         self.page = 0;
@@ -314,11 +339,21 @@ impl State {
         self.doc.as_ref()?.pages[page].text.as_ref()
     }
 
-    pub(crate) fn ask_open(&mut self, tx: &mut Tx) {
+    pub(crate) fn ask_open(&mut self, discarded_doc: Option<(u64, u64)>, tx: &mut Tx) {
         let options =
             FileDialogOptions { title: "Open PDF".into(), ..Default::default() }.filter("PDF documents", &["pdf"]);
-        tx.open_file(options, |s: &mut State, result, tx| match result {
-            Ok(Some(path)) => s.open(&path, Some(tx)),
+        tx.open_file(options, move |s: &mut State, result, tx| match result {
+            Ok(Some(path)) => {
+                // Re-check dirty state in case edits happened while the async dialog was open;
+                // skip only when the reader already chose Discard for this exact document state.
+                let already_discarded =
+                    discarded_doc.is_some() && s.doc.as_ref().map(|d| (d.opened_id, d.id)) == discarded_doc;
+                if already_discarded {
+                    s.open(&path, Some(tx));
+                } else {
+                    s.request_open_path(path, tx);
+                }
+            }
             Ok(None) => {}
             Err(e) => s.error = Some(format!("Couldn't show the Open dialog: {e}")),
         });

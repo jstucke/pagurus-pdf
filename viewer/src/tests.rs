@@ -20,6 +20,7 @@ mod comments;
 mod edits;
 mod pages;
 mod read_only;
+mod save;
 
 /// The viewer on the test document, headless at 2x, settled.
 fn app() -> Runtime<State> {

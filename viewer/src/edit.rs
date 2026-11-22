@@ -45,19 +45,26 @@ impl Rotation {
     }
 }
 
-/// The edits made to a document and how many are applied (`applied <= edits.len()`;
-/// `edits[applied..]` is the redo stack).
-#[derive(Debug, Default)]
+/// The edits made to a document, how many are applied (`applied <= edits.len()`;
+/// `edits[applied..]` is the redo stack), and the applied count that matches what was last saved
+/// on disk (`saved_at`; `None` if a new edit discarded the saved redo branch).
+#[derive(Debug)]
 pub(crate) struct EditList {
     edits: Vec<Edit>,
     applied: usize,
+    saved_at: Option<usize>,
+}
+
+impl Default for EditList {
+    fn default() -> Self {
+        Self { edits: Vec::new(), applied: 0, saved_at: Some(0) }
+    }
 }
 
 impl EditList {
-    /// Are there unsaved changes? (Ticket 06 will compare `applied` against the saved point,
-    /// diverging from `can_undo`.)
+    /// Are there unsaved changes?
     pub(crate) fn dirty(&self) -> bool {
-        self.applied > 0
+        self.saved_at != Some(self.applied)
     }
 
     pub(crate) fn can_undo(&self) -> bool {
@@ -66,6 +73,11 @@ impl EditList {
 
     pub(crate) fn can_redo(&self) -> bool {
         self.applied < self.edits.len()
+    }
+
+    /// Marks the current applied prefix as matching what is saved on disk.
+    pub(crate) fn mark_saved(&mut self) {
+        self.saved_at = Some(self.applied);
     }
 
     /// The first `applied` edits.
@@ -83,18 +95,23 @@ impl EditList {
         }
     }
 
-    /// Drops any undone edits, appends `edit`, and returns the dropped tail so a failed rebuild
-    /// can restore the list as it was.
-    fn push(&mut self, edit: Edit) -> (usize, Vec<Edit>) {
+    /// Drops any undone edits, appends `edit`, and returns the dropped tail and prior `saved_at`
+    /// so a failed rebuild can restore the list as it was.
+    fn push(&mut self, edit: Edit) -> (usize, Vec<Edit>, Option<usize>) {
+        let prev_saved = self.saved_at;
+        if self.saved_at.is_some_and(|s| s > self.applied) {
+            self.saved_at = None;
+        }
         let undone = self.edits.split_off(self.applied);
         self.edits.push(edit);
-        (self.edits.len(), undone)
+        (self.edits.len(), undone, prev_saved)
     }
 
     /// Undoes a `push` whose rebuild failed.
-    fn rollback(&mut self, undone: Vec<Edit>) {
+    fn rollback(&mut self, undone: Vec<Edit>, prev_saved: Option<usize>) {
         self.edits.pop();
         self.edits.extend(undone);
+        self.saved_at = prev_saved;
     }
 
     fn set_applied(&mut self, applied: usize) {
@@ -199,11 +216,11 @@ impl State {
             return;
         }
         let changed = changed_pages(&edit).to_vec();
-        let (target, undone) = doc.edits.push(edit);
+        let (target, undone, prev_saved) = doc.edits.push(edit);
         if !self.rebuild(target, &changed, tx)
             && let Some(doc) = self.doc.as_mut()
         {
-            doc.edits.rollback(undone);
+            doc.edits.rollback(undone, prev_saved);
         }
     }
 
@@ -277,5 +294,48 @@ impl State {
             }
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rot(page: usize) -> Edit {
+        Edit::RotatePages { pages: vec![page], delta_deg: 90 }
+    }
+
+    #[test]
+    fn saved_at_tracks_dirty_across_undo_redo_and_branch_truncation() {
+        let mut list = EditList::default();
+        assert!(!list.dirty(), "fresh list is clean");
+
+        let (t, _, _) = list.push(rot(0));
+        list.set_applied(t);
+        assert!(list.dirty());
+
+        // Saving at applied = 1 marks it clean.
+        list.mark_saved();
+        assert!(!list.dirty(), "clean right after save");
+
+        // Undoing past saved_at marks dirty again; redoing back clears it.
+        let (back, _) = list.step(false).unwrap();
+        list.set_applied(back);
+        assert!(list.dirty(), "dirty when undone past saved point");
+        let (fwd, _) = list.step(true).unwrap();
+        list.set_applied(fwd);
+        assert!(!list.dirty(), "clean again when redone back to saved point");
+
+        // Undoing past saved_at and pushing a new edit invalidates saved_at (never falsely clean).
+        let (back, _) = list.step(false).unwrap();
+        list.set_applied(back);
+        let (t2, _, _) = list.push(rot(1));
+        list.set_applied(t2);
+        assert!(list.dirty(), "new branch at same index as discarded save is dirty");
+
+        // Undoing back to 0 is still dirty because the saved file had rot(0), not original.
+        let (back, _) = list.step(false).unwrap();
+        list.set_applied(back);
+        assert!(list.dirty(), "original state differs from saved rot(0)");
     }
 }

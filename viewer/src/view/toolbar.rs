@@ -1,10 +1,12 @@
-//! The toolbar: the sidebar, open, undo and redo, file name, copy progress, tools, view modes,
-//! Back and Forward, page navigation, zoom.
+//! The toolbar: the sidebar, open, save and save as, undo and redo, file name, copy progress,
+//! tools, view modes, Back and Forward, page navigation, zoom.
 
 use rune::tok::{self, radius, space, type_};
 use rune::{El, Icon, Tx, el, icon, row, text};
 
-use super::icons::{ARROW_LEFT, ARROW_RIGHT, CURSOR_TEXT, FILE, HAND, REDO, ROWS, SIDEBAR, UNDO};
+use super::icons::{
+    ARROW_LEFT, ARROW_RIGHT, CURSOR_TEXT, FILE, FILE_ARROW_DOWN, FLOPPY_DISK, HAND, REDO, ROWS, SIDEBAR, UNDO,
+};
 use crate::TOOLBAR_H;
 use crate::navigation::Fit;
 use crate::state::State;
@@ -100,7 +102,7 @@ pub(super) fn toolbar(s: &State, t: &tok::Theme) -> El {
     let mut bar = row()
         .w_full()
         .h(TOOLBAR_H)
-        .px(space::S3)
+        .px(space::S2)
         .gap(space::S1)
         .center_y()
         .fill(t.card)
@@ -109,12 +111,16 @@ pub(super) fn toolbar(s: &State, t: &tok::Theme) -> El {
         // Pressed while the sidebar shows.
         let sidebar = icon_button(&SIDEBAR, "Sidebar (F9)", "sidebar", s.sidebar_shown(), t)
             .on_press(|s: &mut State| s.toggle_sidebar());
-        bar = bar.child(sidebar).child(el().w(space::S2));
+        bar = bar.child(sidebar).child(el().w(space::S1));
     }
-    bar = bar.child(button("Open…", "open", t).on_press_tx(|s: &mut State, tx| s.ask_open(tx)));
+    bar = bar.child(button("Open…", "open", t).on_press_tx(|s: &mut State, tx| s.request_open_dialog(tx)));
     let Some(doc) = &s.doc else { return bar };
     bar = bar
-        .child(el().w(space::S2))
+        .child(action_icon_button(&FLOPPY_DISK, "Save (Ctrl+S)", "save", s.dirty(), t, |s, _| s.request_save()))
+        .child(action_icon_button(&FILE_ARROW_DOWN, "Save As… (Ctrl+Shift+S)", "save-as", true, t, |s, tx| {
+            s.ask_save_as(tx)
+        }))
+        .child(el().w(space::S1))
         .child(action_icon_button(&UNDO, "Undo (Ctrl+Z)", "undo", s.can_undo(), t, |s, tx| s.undo(tx)))
         .child(action_icon_button(&REDO, "Redo (Ctrl+Shift+Z)", "redo", s.can_redo(), t, |s, tx| s.redo(tx)))
         .child(
@@ -125,24 +131,25 @@ pub(super) fn toolbar(s: &State, t: &tok::Theme) -> El {
                 .truncate()
                 .grow(1.0)
                 .min_w(0.0)
-                .ml(space::S2),
-        )
-        .child(if s.copy_pending {
-            let left = s.missing_text().len();
+                .ml(space::S1),
+        );
+    if s.copy_pending {
+        let left = s.missing_text().len();
+        bar = bar.child(
             text(format!("Copying… {left} pages to go"))
                 .key("copying")
                 .font(type_::BODY)
                 .color(t.text_secondary)
-                .mr(space::S3)
-        } else {
-            el()
-        })
+                .mr(space::S2),
+        );
+    }
+    bar = bar
         .child(tool_button(s, Tool::Hand, &HAND, "Hand tool (H)", "hand", t))
         .child(tool_button(s, Tool::Select, &CURSOR_TEXT, "Select tool (V)", "select", t))
-        .child(el().w(space::S3))
+        .child(el().w(space::S1))
         .child(view_mode_button(s, ViewMode::Continuous, &ROWS, "Continuous", "continuous", t))
         .child(view_mode_button(s, ViewMode::SinglePage, &FILE, "Single page", "singlepage", t))
-        .child(el().w(space::S3))
+        .child(el().w(space::S1))
         .child(action_icon_button(&ARROW_LEFT, "Back (Alt+Left)", "back", s.history.can_go_back(), t, |s, tx| {
             s.go_back(tx)
         }))
@@ -154,7 +161,7 @@ pub(super) fn toolbar(s: &State, t: &tok::Theme) -> El {
             t,
             |s, tx| s.go_forward(tx),
         ))
-        .child(el().w(space::S3))
+        .child(el().w(space::S1))
         .child(
             glyph_button("‹", "Previous page", "prev", t)
                 .on_press_tx(|s: &mut State, tx| s.go_to_page(s.page.saturating_sub(1), tx)),
@@ -166,14 +173,14 @@ pub(super) fn toolbar(s: &State, t: &tok::Theme) -> El {
                 .color(t.text_secondary),
         )
         .child(glyph_button("›", "Next page", "next", t).on_press_tx(|s: &mut State, tx| s.go_to_page(s.page + 1, tx)))
-        .child(el().w(space::S3))
+        .child(el().w(space::S1))
         .child(glyph_button("−", "Zoom out", "zoomout", t).on_press_tx(|s: &mut State, tx| s.zoom_step(false, tx)))
         .child(
             text(format!("{:.0} %", s.zoom * 100.0))
                 .key("zoom")
                 .font(type_::BODY)
                 .color(t.text_secondary)
-                .min_w(48.0)
+                .min_w(44.0)
                 .align(rune::Align::Center),
         )
         .child(glyph_button("+", "Zoom in", "zoomin", t).on_press_tx(|s: &mut State, tx| s.zoom_step(true, tx)))

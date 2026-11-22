@@ -259,12 +259,12 @@ fn without_a_document_there_are_no_undo_and_redo_buttons() {
 }
 
 /// Presses Ctrl+Z (undo) or Ctrl+Shift+Z (redo) and lets the view settle.
-fn undo_key(rt: &mut Runtime<State>) {
+pub(super) fn undo_key(rt: &mut Runtime<State>) {
     command(rt, 'z');
     settle(rt);
 }
 
-fn redo_key(rt: &mut Runtime<State>) {
+pub(super) fn redo_key(rt: &mut Runtime<State>) {
     rt.key(KeyEvent { key: Key::Command('z'), mods: Mods { cmd: true, ctrl: true, shift: true, ..Mods::default() } });
     settle(rt);
 }

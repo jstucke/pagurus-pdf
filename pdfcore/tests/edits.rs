@@ -190,3 +190,71 @@ fn a_damaged_startxref_is_an_error_and_comments_before_the_xref_are_read_past() 
     let out = apply_edits(&commented, &[rotate(&[0], 90)]).unwrap();
     qpdf_check(&out, "commented-startxref.pdf");
 }
+
+/// Extracts the two `/ID` hex-string elements from the last `/ID [...]` array in `pdf`.
+fn last_id(pdf: &[u8]) -> Option<[Vec<u8>; 2]> {
+    let at = pdf.windows(3).rposition(|w| w == b"/ID")? + 3;
+    let rest = &pdf[at..];
+    let open = rest.iter().position(|&b| b == b'[')?;
+    let close = rest[open..].iter().position(|&b| b == b']')?;
+    let inside = &rest[open + 1..open + close];
+    let mut parts = Vec::new();
+    let mut i = 0;
+    while i < inside.len() {
+        if inside[i] == b'<' {
+            let end = inside[i + 1..].iter().position(|&b| b == b'>')? + i + 1;
+            let hex = &inside[i + 1..end];
+            let mut bytes = Vec::with_capacity(hex.len() / 2);
+            for pair in hex.as_chunks::<2>().0 {
+                let s = std::str::from_utf8(pair).ok()?;
+                bytes.push(u8::from_str_radix(s, 16).ok()?);
+            }
+            parts.push(bytes);
+            i = end + 1;
+        } else {
+            i += 1;
+        }
+    }
+    parts.try_into().ok()
+}
+
+#[test]
+fn updates_keep_the_first_id_and_mint_a_deterministic_fresh_second_id() {
+    // Base with an existing /ID (xref stream): first element is kept, second changes.
+    let base_stream = fixture(STREAM);
+    let orig_id = last_id(&base_stream).expect("stream fixture has /ID");
+    let out1 = apply_edits(&base_stream, &[rotate(&[0], 90)]).unwrap();
+    let out1_again = apply_edits(&base_stream, &[rotate(&[0], 90)]).unwrap();
+    let out2 = apply_edits(&base_stream, &[rotate(&[0], 180)]).unwrap();
+    let id1 = last_id(&out1).expect("updated stream has /ID");
+    let id1_again = last_id(&out1_again).expect("repeated update has /ID");
+    let id2 = last_id(&out2).expect("different edit has /ID");
+    assert_eq!(id1[0], orig_id[0], "first /ID element kept");
+    assert_ne!(id1[1], orig_id[1], "second /ID element changed");
+    assert_eq!(id1, id1_again, "same edit list yields the same /ID");
+    assert_eq!(id2[0], orig_id[0], "different edit still keeps first element");
+    assert_ne!(id2[1], id1[1], "different edit yields a different second element");
+    qpdf_check(&out1, "id-stream.pdf");
+
+    // Base without /ID (xref table): gets a new two-element /ID; chaining keeps the first.
+    let base_table = fixture(TABLE);
+    assert!(last_id(&base_table).is_none(), "table fixture starts without /ID");
+    let t1 = apply_edits(&base_table, &[rotate(&[0], 90)]).unwrap();
+    let t1_again = apply_edits(&base_table, &[rotate(&[0], 90)]).unwrap();
+    let t2 = apply_edits(&base_table, &[rotate(&[1], 90)]).unwrap();
+    let tid1 = last_id(&t1).expect("table without /ID gets one");
+    let tid1_again = last_id(&t1_again).expect("repeated table update has /ID");
+    let tid2 = last_id(&t2).expect("different table edit has /ID");
+    assert!(!tid1[0].is_empty() && !tid1[1].is_empty());
+    assert_eq!(tid1, tid1_again, "same edit list yields the same /ID");
+    assert_eq!(tid2[0], tid1[0], "same base without /ID keeps first element");
+    assert_ne!(tid2[1], tid1[1], "different edit yields a different second element");
+    qpdf_check(&t1, "id-table.pdf");
+
+    // Chaining a second incremental update onto a table PDF that now has /ID keeps its first.
+    let t1_next = apply_edits(&t1, &[rotate(&[2], 90)]).unwrap();
+    let tid_next = last_id(&t1_next).expect("chained update has /ID");
+    assert_eq!(tid_next[0], tid1[0], "chained xref-table update keeps first element");
+    assert_ne!(tid_next[1], tid1[1], "chained xref-table update changes second element");
+    qpdf_check(&t1_next, "id-table-chained.pdf");
+}
