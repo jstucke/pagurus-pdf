@@ -19,7 +19,7 @@ use crate::layout::{Layout, LayoutKey};
 use crate::navigation::Fit;
 use crate::opener::{FailedOpens, HeadlessOpener, Opener, SystemOpener};
 use crate::outline::{self, Entry};
-use crate::pages::{SelectedPages, ThumbGesture, ThumbMenu, ThumbsInView};
+use crate::pages::{DropTarget, SelectedPages, ThumbGesture, ThumbMenu, ThumbsInView};
 use crate::save::{SavePrompt, file_name};
 use crate::selection::{DragMode, Selection};
 use crate::sidebar::{SidebarTab, SidebarWidth};
@@ -176,6 +176,8 @@ pub(crate) struct State {
     pub(crate) thumb_scroll: Rc<Cell<[f32; 2]>>,
     /// A pointer press or drag-reorder gesture under way on a thumbnail.
     pub(crate) thumb_gesture: Option<ThumbGesture>,
+    /// Where the PDFs of a file drag over the thumbnails would be inserted (see `insert`).
+    pub(crate) file_drop: Option<DropTarget>,
     /// The open document's outline, as the sidebar's tree shows it (empty without one).
     pub(crate) outline: TreeModel<Entry>,
     /// How many of the tree's rows a PageUp or PageDown moves by: a screen of them.
@@ -250,6 +252,7 @@ pub(crate) fn new_state(headless: bool) -> State {
         thumb_viewport: [0.0; 4],
         thumb_scroll: Rc::new(Cell::new([0.0, 0.0])),
         thumb_gesture: None,
+        file_drop: None,
         outline: outline::tree(Vec::new()),
         outline_page_rows: 1,
         outline_released: None,

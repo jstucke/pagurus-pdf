@@ -60,17 +60,20 @@ impl Rotation {
 
 /// The edits made to a document, how many are applied (`applied <= edits.len()`;
 /// `edits[applied..]` is the redo stack), and the applied count that matches what was last saved
-/// on disk (`saved_at`; `None` if a new edit discarded the saved redo branch).
+/// on disk (`saved_at`; `None` if a new edit discarded the saved redo branch). Each edit has the
+/// ids of the pages it brings in (`new_ids`, one list per edit: an insert's pages, in order), so
+/// they keep their ids however often it's undone and redone.
 #[derive(Debug)]
 pub(crate) struct EditList {
     edits: Vec<Edit>,
+    new_ids: Vec<Vec<PageId>>,
     applied: usize,
     saved_at: Option<usize>,
 }
 
 impl Default for EditList {
     fn default() -> Self {
-        Self { edits: Vec::new(), applied: 0, saved_at: Some(0) }
+        Self { edits: Vec::new(), new_ids: Vec::new(), applied: 0, saved_at: Some(0) }
     }
 }
 
@@ -108,29 +111,49 @@ impl EditList {
         }
     }
 
-    /// Drops any undone edits, appends `edit`, and returns the dropped tail and prior `saved_at`
-    /// so a failed rebuild can restore the list as it was.
-    fn push(&mut self, edit: Edit) -> (usize, Vec<Edit>, Option<usize>) {
+    /// The ids of the pages the first `applied` edits bring in, one list per edit.
+    fn prefix_ids(&self, applied: usize) -> &[Vec<PageId>] {
+        &self.new_ids[..applied]
+    }
+
+    /// Drops any undone edits, appends `edit` (bringing in pages `new_ids`), and returns what
+    /// a failed rebuild needs to restore the list as it was.
+    fn push(&mut self, edit: Edit, new_ids: Vec<PageId>) -> (usize, Undone) {
         let prev_saved = self.saved_at;
         if self.saved_at.is_some_and(|s| s > self.applied) {
             self.saved_at = None;
         }
-        let undone = self.edits.split_off(self.applied);
+        let undone = Undone {
+            edits: self.edits.split_off(self.applied),
+            new_ids: self.new_ids.split_off(self.applied),
+            prev_saved,
+        };
         self.edits.push(edit);
-        (self.edits.len(), undone, prev_saved)
+        self.new_ids.push(new_ids);
+        (self.edits.len(), undone)
     }
 
     /// Undoes a `push` whose rebuild failed.
-    fn rollback(&mut self, undone: Vec<Edit>, prev_saved: Option<usize>) {
+    fn rollback(&mut self, undone: Undone) {
         self.edits.pop();
-        self.edits.extend(undone);
-        self.saved_at = prev_saved;
+        self.new_ids.pop();
+        self.edits.extend(undone.edits);
+        self.new_ids.extend(undone.new_ids);
+        self.saved_at = undone.prev_saved;
     }
 
     fn set_applied(&mut self, applied: usize) {
         debug_assert!(applied <= self.edits.len());
         self.applied = applied;
     }
+}
+
+/// What [`EditList::push`] dropped, to put back if the edit fails.
+#[derive(Debug)]
+struct Undone {
+    edits: Vec<Edit>,
+    new_ids: Vec<Vec<PageId>>,
+    prev_saved: Option<usize>,
 }
 
 /// Why the page actions are disabled on an encrypted document.
@@ -143,26 +166,31 @@ const EVERY_PAGE: &str = "Can't delete every page";
 /// Does `restrictions` allow `edit`?
 fn allowed(restrictions: EditRestrictions, edit: &Edit) -> bool {
     match edit {
-        Edit::RotatePages { .. } | Edit::DeletePages { .. } | Edit::ReorderPages { .. } => {
+        Edit::RotatePages { .. } | Edit::DeletePages { .. } | Edit::ReorderPages { .. } | Edit::InsertPages { .. } => {
             restrictions.can_edit_pages()
         }
     }
 }
 
-/// The pages `edit` changes, so a rebuild drops only their cached contents (deleted and reordered
-/// pages aren't changed: they go, move, and come back as they were).
+/// The pages `edit` changes, so a rebuild drops only their cached contents (deleted, reordered
+/// and inserted pages aren't changed: they go, move, come back as they were, or are new).
 fn changed_pages(edit: &Edit) -> &[usize] {
     match edit {
         Edit::RotatePages { pages, .. } => pages,
-        Edit::DeletePages { .. } | Edit::ReorderPages { .. } => &[],
+        Edit::DeletePages { .. } | Edit::ReorderPages { .. } | Edit::InsertPages { .. } => &[],
     }
 }
 
-/// The ids of the pages `edits` leave of the base document's, whose ids are `base`.
-fn page_ids(base: &[PageId], edits: &[Edit]) -> Vec<PageId> {
+/// The ids of the pages `edits` leave, the base document's pages having ids `base` and each
+/// edit bringing in the pages of its list in `new_ids`.
+fn page_ids(base: &[PageId], edits: &[Edit], new_ids: &[Vec<PageId>]) -> Vec<PageId> {
     let mut ids = base.to_vec();
-    for edit in edits {
+    for (edit, new) in edits.iter().zip(new_ids) {
         match edit {
+            Edit::InsertPages { at, .. } => {
+                let at = (*at).min(ids.len());
+                ids.splice(at..at, new.iter().copied());
+            }
             Edit::RotatePages { .. } => {}
             Edit::DeletePages { pages } => {
                 let gone: BTreeSet<usize> = pages.iter().copied().collect();
@@ -310,15 +338,20 @@ impl State {
     /// keeping the view where it was. If the edit can't be made, or the document doesn't allow
     /// it, the document stays as it was. Returns whether the rebuild succeeded.
     fn edit(&mut self, edit: Edit, tx: &mut Tx) -> bool {
+        self.edit_bringing(edit, Vec::new(), tx)
+    }
+
+    /// [`State::edit`] for an edit that brings in pages, which get ids `new_ids`, in order.
+    pub(crate) fn edit_bringing(&mut self, edit: Edit, new_ids: Vec<PageId>, tx: &mut Tx) -> bool {
         let Some(doc) = self.doc.as_mut() else { return false };
         if !allowed(doc.restrictions, &edit) {
             return false;
         }
         let changed = changed_pages(&edit).to_vec();
-        let (target, undone, prev_saved) = doc.edits.push(edit);
+        let (target, undone) = doc.edits.push(edit, new_ids);
         if !self.rebuild(target, &changed, tx) {
             if let Some(doc) = self.doc.as_mut() {
-                doc.edits.rollback(undone, prev_saved);
+                doc.edits.rollback(undone);
             }
             return false;
         }
@@ -340,7 +373,7 @@ impl State {
             }
         };
         let sizes = document.page_sizes();
-        let new_ids = page_ids(&doc.base_ids, doc.edits.prefix(applied));
+        let new_ids = page_ids(&doc.base_ids, doc.edits.prefix(applied), doc.edits.prefix_ids(applied));
         if new_ids.len() != sizes.len() {
             eprintln!("{}: the rebuilt document has {} pages, not {}", doc.name, sizes.len(), new_ids.len());
             return false;
@@ -452,7 +485,7 @@ mod tests {
         let mut list = EditList::default();
         assert!(!list.dirty(), "fresh list is clean");
 
-        let (t, _, _) = list.push(rot(0));
+        let (t, _) = list.push(rot(0), Vec::new());
         list.set_applied(t);
         assert!(list.dirty());
 
@@ -471,7 +504,7 @@ mod tests {
         // Undoing past saved_at and pushing a new edit invalidates saved_at (never falsely clean).
         let (back, _) = list.step(false).unwrap();
         list.set_applied(back);
-        let (t2, _, _) = list.push(rot(1));
+        let (t2, _) = list.push(rot(1), Vec::new());
         list.set_applied(t2);
         assert!(list.dirty(), "new branch at same index as discarded save is dirty");
 

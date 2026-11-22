@@ -533,3 +533,214 @@ fn invalid_reorders_are_refused_and_identity_or_chained_edits_compose() {
     let tail = &out[base.len()..];
     assert_eq!(tail.windows(9).filter(|w| w == b"startxref").count(), 1, "one update");
 }
+
+/// The merge source: three pages (612 x 792, 400 x 500 inherited from a nested node, 612 x 792),
+/// an outline, direct and named links, a note (see `make_fixture`).
+const SOURCE: &str = "viewer-test-merge-source.pdf";
+
+fn insert(at: usize, sources: &[&str]) -> Edit {
+    Edit::InsertPages { at, sources: sources.iter().map(|s| fixture(s)).collect() }
+}
+
+fn first_line(doc: &Document, page: usize) -> String {
+    doc.text(page).text().lines().next().unwrap_or_default().to_string()
+}
+
+#[test]
+fn inserting_a_pdf_puts_its_pages_with_their_text_and_sizes_at_the_slot() {
+    let doc = Document::open(apply_edits(&fixture(TABLE), &[insert(1, &[SOURCE])]).unwrap()).unwrap();
+    assert_eq!(doc.page_count(), 6);
+    let sizes = doc.page_sizes();
+    assert_eq!(sizes[1..4], [[612.0, 792.0], [400.0, 500.0], [612.0, 792.0]]);
+    assert_eq!(sizes[5], [792.0, 612.0], "the base's sideways page 3 last");
+    assert_eq!(first_line(&doc, 0), "Viewer Test Document");
+    assert_eq!(first_line(&doc, 1), "Merge source page one.", "an /ASCIIHexDecode stream still decodes");
+    assert_eq!(first_line(&doc, 2), "Merge source page two.");
+    assert_eq!(first_line(&doc, 3), "Merge source page three: the chapter.");
+    let base = Document::open(fixture(TABLE)).unwrap();
+    assert_eq!(doc.text(4).text(), base.text(1).text(), "the base's page 2 after them");
+}
+
+#[test]
+fn inserted_pages_keep_their_comments_and_links_lead_to_the_copies_named_ones_too() {
+    let base = fixture(TABLE);
+    let out = apply_edits(&base, &[insert(1, &[SOURCE])]).unwrap();
+    let doc = Document::open(out.clone()).unwrap();
+    // Source page A links to C directly, B to C by the name "chapter", C back to A by GoTo.
+    assert_eq!(jump_pages(&doc, 1), [3]);
+    assert_eq!(jump_pages(&doc, 2), [3], "the named destination, resolved in the source");
+    assert_eq!(jump_pages(&doc, 3), [1]);
+    let to_c = doc.links(1).into_iter().next().unwrap().action;
+    assert_eq!(to_c, pdfcore::Action::Jump(pdfcore::Destination { page: 3, left: Some(72.0), top: Some(80.0) }));
+    let tail = String::from_utf8_lossy(&out[base.len()..]).into_owned();
+    assert!(!tail.contains("(chapter)"), "no name left that the document doesn't have:\n{tail}");
+    let notes: Vec<_> = doc.comments(1).into_iter().map(|c| c.text).collect();
+    assert_eq!(notes, [Some("A note on the merged page".to_string())]);
+    // The base's links follow their pages: page 1's first goes to page 2, now page 5.
+    let before = Document::open(base).unwrap();
+    assert_eq!(jump_pages(&before, 0)[0], 1);
+    assert_eq!(jump_pages(&doc, 0)[0], 4);
+    assert_eq!(jump_pages(&doc, 5), [0], "the base's page 3 still links to page 1");
+}
+
+/// The source's outline as `outline_pages` gives it, its pages counted from `first` (where its
+/// page A ended up).
+fn source_outline(first: usize) -> Vec<(String, Option<usize>)> {
+    vec![
+        ("Source one".into(), Some(first)),
+        ("Source chapter".into(), Some(first + 2)),
+        ("Source two".into(), Some(first + 1)),
+    ]
+}
+
+#[test]
+fn the_sources_outline_is_appended_to_the_documents_and_both_pass_qpdf() {
+    let base = fixture(TABLE);
+    let before = outline_pages(&Document::open(base.clone()).unwrap());
+    let out = apply_edits(&base, &[insert(3, &[SOURCE])]).unwrap();
+    qpdf_check(&out, "inserted-table.pdf");
+    let doc = Document::open(out).unwrap();
+    let mut want = before.clone();
+    want.extend(source_outline(3));
+    assert_eq!(outline_pages(&doc), want);
+    let top: Vec<String> = doc.outline().into_iter().map(|e| e.title).collect();
+    assert_eq!(top, ["Viewer Test Document", "2 Second Page", "Appendix", "Source one", "Source chapter"]);
+}
+
+#[test]
+fn a_document_without_an_outline_gets_the_sources_on_an_xref_stream_that_passes_qpdf() {
+    let base = fixture(STREAM);
+    assert!(Document::open(base.clone()).unwrap().outline().is_empty());
+    let out = apply_edits(&base, &[insert(0, &[SOURCE])]).unwrap();
+    qpdf_check(&out, "inserted-stream.pdf");
+    let tail = String::from_utf8_lossy(&out[base.len()..]).into_owned();
+    assert!(tail.contains("/Type /XRef") && !tail.contains("trailer"), "an xref stream update");
+    let doc = Document::open(out).unwrap();
+    assert_eq!(doc.page_count(), 5);
+    assert_eq!(outline_pages(&doc), source_outline(0));
+    assert_eq!(first_line(&doc, 3), "Compressed objects, page one.");
+    assert_eq!(doc.page_sizes()[4], [792.0, 612.0], "the base's inherited /Rotate 90 kept");
+    assert_eq!(doc.page_sizes()[1], [400.0, 500.0], "the source's inherited media box kept");
+}
+
+#[test]
+fn several_sources_go_in_order_and_each_outline_is_appended() {
+    let out = apply_edits(&fixture(STREAM), &[insert(2, &[SOURCE, SOURCE])]).unwrap();
+    qpdf_check(&out, "inserted-twice.pdf");
+    let doc = Document::open(out).unwrap();
+    assert_eq!(doc.page_count(), 8);
+    assert_eq!(first_line(&doc, 2), "Merge source page one.");
+    assert_eq!(first_line(&doc, 5), "Merge source page one.");
+    assert_eq!(jump_pages(&doc, 5), [7], "the second copy's links lead within it");
+    let mut want = source_outline(2);
+    want.extend(source_outline(5));
+    assert_eq!(outline_pages(&doc), want);
+}
+
+#[test]
+fn encrypted_and_invalid_sources_are_refused() {
+    let base = fixture(TABLE);
+    let encrypted = insert(0, &["viewer-test-encrypted.pdf"]);
+    assert_eq!(apply_edits(&base, &[encrypted]), Err(pdfcore::EditError::SourceEncrypted));
+    let junk = Edit::InsertPages { at: 0, sources: vec![Arc::new(b"not a pdf".to_vec())] };
+    assert_eq!(apply_edits(&base, &[junk]), Err(pdfcore::EditError::SourceInvalid));
+    assert_eq!(pdfcore::source_page_count(&fixture(SOURCE)), Ok(3));
+    assert_eq!(
+        pdfcore::source_page_count(&fixture("viewer-test-encrypted.pdf")),
+        Err(pdfcore::EditError::SourceEncrypted)
+    );
+    assert_eq!(apply_edits(&base, &[insert(4, &[SOURCE])]), Err(pdfcore::EditError::NoSuchPage(4)));
+}
+
+#[test]
+fn inserted_pages_take_later_edits_and_a_deleted_ones_entries_become_headings() {
+    let base = fixture(TABLE);
+    // Turn source page A (now page 1), then delete source page C (now page 3).
+    let out = apply_edits(&base, &[insert(1, &[SOURCE]), rotate(&[1], 90), delete(&[3])]).unwrap();
+    qpdf_check(&out, "inserted-edited.pdf");
+    let doc = Document::open(out).unwrap();
+    assert_eq!(doc.page_count(), 5);
+    assert_eq!(doc.page_sizes()[1], [792.0, 612.0], "page A turned");
+    assert!(jump_pages(&doc, 1).is_empty(), "A's link to the deleted C leads nowhere");
+    let outline = outline_pages(&doc);
+    assert_eq!(
+        outline[outline.len() - 3..],
+        [
+            ("Source one".to_string(), Some(1)),
+            ("Source chapter".to_string(), None),
+            ("Source two".to_string(), Some(2)),
+        ]
+    );
+    // Moving an inserted page to the front.
+    let out = apply_edits(&base, &[insert(3, &[SOURCE]), reorder(&[4, 0, 1, 2, 3, 5])]).unwrap();
+    let doc = Document::open(out).unwrap();
+    assert_eq!(first_line(&doc, 0), "Merge source page two.");
+}
+
+#[test]
+fn an_inserted_page_inherits_nothing_from_the_documents_root_node() {
+    // The document's root node turns, crops and gives resources to its pages; the source's page
+    // has none of those of its own, so must stay upright, uncropped and without them.
+    let base = pdf_of(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 600 800] /CropBox [0 0 300 400] /Rotate 90 /Resources << /Font << >> >> >>",
+        "<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>",
+        "<< /Length 0 >>\nstream\n\nendstream",
+    ]);
+    let source = pdf_of(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 4 0 R >>",
+        "<< /Length 0 >>\nstream\n\nendstream",
+    ]);
+    let ins = Edit::InsertPages { at: 1, sources: vec![source] };
+    let out = apply_edits(&base, std::slice::from_ref(&ins)).unwrap();
+    qpdf_check(&out, "inserted-under-inheriting-root.pdf");
+    assert_eq!(Document::open(out).unwrap().page_sizes(), [[400.0, 300.0], [200.0, 100.0]]);
+    let out = apply_edits(&base, &[ins, rotate(&[1], 90)]).unwrap();
+    assert_eq!(Document::open(out).unwrap().page_sizes()[1], [100.0, 200.0], "a quarter turn from upright");
+}
+
+/// A two-page source whose first page links to the second by an indirect named destination,
+/// and whose one outline entry leads to the second by an indirect GoTo action.
+fn indirect_source() -> Bytes {
+    pdf_of(&[
+        "<< /Type /Catalog /Pages 2 0 R /Names << /Dests << /Names [(far) [4 0 R /Fit]] >> >> /Outlines 8 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 200 200] >>",
+        "<< /Type /Page /Parent 2 0 R /Annots [5 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R >>",
+        "<< /Type /Annot /Subtype /Link /Rect [0 0 50 50] /Dest 6 0 R >>",
+        "(far)",
+        "<< /S /GoTo /D [4 0 R /Fit] >>",
+        "<< /Type /Outlines /First 9 0 R /Last 9 0 R /Count 1 >>",
+        "<< /Title (Far) /Parent 8 0 R /A 7 0 R >>",
+    ])
+}
+
+#[test]
+fn indirect_destinations_and_actions_resolve_and_lead_nowhere_once_their_page_goes() {
+    // The document's outline has two entries and no /Count, as one where none is open may.
+    let base = pdf_of(&[
+        "<< /Type /Catalog /Pages 2 0 R /Outlines 5 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 600 800] >>",
+        "<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>",
+        "<< /Length 0 >>\nstream\n\nendstream",
+        "<< /Type /Outlines /First 6 0 R /Last 7 0 R >>",
+        "<< /Title (A) /Parent 5 0 R /Next 7 0 R /Dest [3 0 R /Fit] >>",
+        "<< /Title (B) /Parent 5 0 R /Prev 6 0 R /Dest [3 0 R /Fit] >>",
+    ]);
+    let ins = Edit::InsertPages { at: 1, sources: vec![indirect_source()] };
+    let out = apply_edits(&base, std::slice::from_ref(&ins)).unwrap();
+    qpdf_check(&out, "inserted-indirect.pdf");
+    let tail = String::from_utf8_lossy(&out[base.len()..]).into_owned();
+    assert!(tail.contains("/Count 3"), "two entries before, one more:\n{tail}");
+    let doc = Document::open(out).unwrap();
+    assert_eq!(jump_pages(&doc, 1), [2], "the indirect name resolved");
+    assert_eq!(outline_pages(&doc)[2], ("Far".to_string(), Some(2)), "the indirect action followed");
+    let out = apply_edits(&base, &[ins, delete(&[2])]).unwrap();
+    qpdf_check(&out, "inserted-indirect-deleted.pdf");
+    let tail = String::from_utf8_lossy(&out[base.len()..]).into_owned();
+    assert!(!tail.contains("null"), "no destination left leading to null:\n{tail}");
+    let doc = Document::open(out).unwrap();
+    assert_eq!(outline_pages(&doc)[2], ("Far".to_string(), None), "a heading now");
+}

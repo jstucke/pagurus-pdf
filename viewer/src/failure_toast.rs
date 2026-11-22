@@ -1,6 +1,6 @@
 //! Error toasts at the bottom right of the window: a web address that didn't open (with Copy
-//! link), or a document that couldn't be saved. Each stays for [`TOAST_SECS`] unless closed
-//! first. Drawn by `view::failure_toast`.
+//! link), a document that couldn't be saved, or pages that couldn't be inserted. Each stays for
+//! [`TOAST_SECS`] unless closed first. Drawn by `view::failure_toast`.
 
 use std::time::Duration;
 
@@ -14,8 +14,13 @@ pub(crate) const TOAST_SECS: f64 = 10.0;
 
 /// What the error toast reports.
 pub(crate) enum ToastContent {
-    FailedLink(FailedOpen),
-    FailedSave { name: String, error: String },
+    Link(FailedOpen),
+    Save {
+        name: String,
+        error: String,
+    },
+    /// Pages couldn't be inserted: why, naming the file if it's one of them.
+    Insert(String),
 }
 
 /// The error toast showing at the bottom right.
@@ -28,13 +33,22 @@ pub(crate) struct FailureToast {
 impl State {
     /// Shows a toast explaining why saving `name` failed.
     pub(crate) fn show_save_error(&mut self, name: String, error: String) {
-        self.failure_toast =
-            Some(FailureToast { content: ToastContent::FailedSave { name, error }, until: self.now + TOAST_SECS });
+        self.show_toast(ToastContent::Save { name, error });
+    }
+
+    /// Shows the toast reporting `content`, for [`TOAST_SECS`].
+    fn show_toast(&mut self, content: ToastContent) {
+        self.failure_toast = Some(FailureToast { content, until: self.now + TOAST_SECS });
+    }
+
+    /// Shows a toast explaining why pages couldn't be inserted.
+    pub(crate) fn show_insert_error(&mut self, why: String) {
+        self.show_toast(ToastContent::Insert(why));
     }
 
     /// Dismisses a save-error toast after a later save succeeds.
     pub(crate) fn clear_save_error(&mut self) {
-        if matches!(&self.failure_toast, Some(FailureToast { content: ToastContent::FailedSave { .. }, .. })) {
+        if matches!(&self.failure_toast, Some(FailureToast { content: ToastContent::Save { .. }, .. })) {
             self.failure_toast = None;
         }
     }
@@ -45,7 +59,7 @@ impl State {
         let mut changed = false;
         if let Some(failed) = self.failed_opens.take().last() {
             self.failure_toast =
-                Some(FailureToast { content: ToastContent::FailedLink(failed), until: self.now + TOAST_SECS });
+                Some(FailureToast { content: ToastContent::Link(failed), until: self.now + TOAST_SECS });
             changed = true;
         }
         if let Some(toast) = &self.failure_toast {
@@ -61,7 +75,7 @@ impl State {
 
     /// The toast's Copy link: copies the address that didn't open, and closes the toast.
     pub(crate) fn copy_failed_link(&mut self, tx: &mut Tx) {
-        if let Some(FailureToast { content: ToastContent::FailedLink(failed), .. }) = self.failure_toast.take() {
+        if let Some(FailureToast { content: ToastContent::Link(failed), .. }) = self.failure_toast.take() {
             tx.copy(failed.address.as_str().to_string());
         }
     }

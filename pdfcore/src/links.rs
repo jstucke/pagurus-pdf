@@ -188,17 +188,7 @@ impl<'a> Resolver<'a> {
     /// its old-style `/Dests` dictionary (whichever has it; names given as names and as strings
     /// look in both). Its value is the array, or a dictionary with the array as `/D`.
     fn named(&self, name: &[u8]) -> Option<Array<'a>> {
-        let catalog = self.catalog.as_ref()?;
-        let in_tree = || {
-            let root = catalog.get::<Dict<'a>>(b"Names")?.get::<Dict<'a>>(b"Dests")?;
-            tree_lookup(&root, name, 0, &mut Vec::new())
-        };
-        let value = in_tree().or_else(|| catalog.get::<Dict<'a>>(b"Dests")?.get::<Object<'a>>(name))?;
-        match value {
-            Object::Array(arr) => Some(arr),
-            Object::Dict(d) => d.get::<Array<'a>>(b"D"),
-            _ => None,
-        }
+        named_destination(self.catalog.as_ref()?, name)
     }
 
     /// An explicit destination: `[page /Form numbers...]`, the page by reference. Every form is
@@ -235,6 +225,21 @@ impl<'a> Resolver<'a> {
         let (left, top) =
             if sideways { (top.map(|_| p.x), left.map(|_| p.y)) } else { (left.map(|_| p.x), top.map(|_| p.y)) };
         Some(Destination { page, left, top })
+    }
+}
+
+/// The explicit destination named `name` in the document whose catalog is `catalog` (see
+/// [`Resolver::named`]).
+pub(crate) fn named_destination<'a>(catalog: &Dict<'a>, name: &[u8]) -> Option<Array<'a>> {
+    let in_tree = || {
+        let root = catalog.get::<Dict<'a>>(b"Names")?.get::<Dict<'a>>(b"Dests")?;
+        tree_lookup(&root, name, 0, &mut Vec::new())
+    };
+    let value = in_tree().or_else(|| catalog.get::<Dict<'a>>(b"Dests")?.get::<Object<'a>>(name))?;
+    match value {
+        Object::Array(arr) => Some(arr),
+        Object::Dict(d) => d.get::<Array<'a>>(b"D"),
+        _ => None,
     }
 }
 

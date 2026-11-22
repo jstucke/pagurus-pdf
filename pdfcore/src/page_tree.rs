@@ -1,4 +1,4 @@
-//! The page tree as structural edits (delete and reorder today; insert to come) rewrite it: flat,
+//! The page tree as structural edits (delete, reorder and insert) rewrite it: flat,
 //! every page a kid of the root `/Pages` node.
 //!
 //! [`read`] walks the tree from the catalog's `/Pages` the way hayro does (so its leaves are
@@ -16,7 +16,7 @@ use crate::edit::EditError;
 use crate::writer::{Dict, Value};
 
 /// The entries a page inherits from the page tree nodes above it (ISO 32000-1 §7.7.3.4).
-const INHERITED: [&[u8]; 4] = [b"MediaBox", b"CropBox", b"Rotate", b"Resources"];
+pub(crate) const INHERITED: [&[u8]; 4] = [b"MediaBox", b"CropBox", b"Rotate", b"Resources"];
 
 /// How deep the page tree may go before it's taken as damaged.
 const MAX_DEPTH: usize = 256;
@@ -54,6 +54,11 @@ impl Tree<'_> {
         }
         dict.set(b"Parent", Value::Ref(self.root_id));
         Some(dict)
+    }
+
+    /// Does the root node give its pages `key` (one of the entries pages inherit)?
+    pub(crate) fn root_gives(&self, key: &[u8]) -> bool {
+        has(&self.root, key)
     }
 
     /// The root node with `kids` as its only kids, in order.

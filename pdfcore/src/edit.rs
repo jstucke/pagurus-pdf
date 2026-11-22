@@ -10,6 +10,7 @@ use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::object::{Dict as HayroDict, Name, ObjectIdentifier};
 use hayro::hayro_syntax::page::Rotation;
 
+use crate::insert::{self, OutlineAppend};
 use crate::links::{Action, Resolver};
 use crate::writer::{self, Dict, Obj, Update, Value, WriteError};
 use crate::{Bytes, OpenError};
@@ -29,6 +30,11 @@ pub enum Edit {
     /// of the result was page `new_order[i]`. Every page keeps its object reference, so outline
     /// entries and links follow their pages.
     ReorderPages { new_order: Vec<usize> },
+    /// Insert every page of each PDF of `sources`, in order, before page `at` (`page_count` puts
+    /// them at the end). The pages keep their contents, resources and annotations; their links
+    /// and outline entries lead to their copies, and each source's outline is appended to the
+    /// document's (see `insert`). A source that's encrypted or isn't a PDF is refused.
+    InsertPages { at: usize, sources: Vec<Bytes> },
 }
 
 impl Edit {
@@ -37,6 +43,7 @@ impl Edit {
         match self {
             Edit::RotatePages { pages, .. } | Edit::DeletePages { pages } => pages.is_empty(),
             Edit::ReorderPages { .. } => false,
+            Edit::InsertPages { sources, .. } => sources.is_empty(),
         }
     }
 }
@@ -58,6 +65,10 @@ pub enum EditError {
     Encrypted,
     /// The document's cross-reference data is damaged, so an update can't be appended to it.
     Damaged,
+    /// A PDF to insert is encrypted (even with an empty password).
+    SourceEncrypted,
+    /// A file to insert isn't a PDF, or it's too damaged to copy pages from.
+    SourceInvalid,
 }
 
 impl fmt::Display for EditError {
@@ -70,6 +81,10 @@ impl fmt::Display for EditError {
             EditError::BadOrder => f.write_str("A page reorder must list every page once."),
             EditError::Encrypted => f.write_str("Editing encrypted PDFs isn't supported yet."),
             EditError::Damaged => f.write_str("This PDF is too damaged to change."),
+            EditError::SourceEncrypted => {
+                f.write_str("It is password-protected; inserting pages from encrypted PDFs isn't supported yet.")
+            }
+            EditError::SourceInvalid => f.write_str("It isn't a PDF, or it is too damaged to insert pages from."),
         }
     }
 }
@@ -85,6 +100,20 @@ impl From<WriteError> for EditError {
     }
 }
 
+/// How many pages PDF `bytes` would insert (see [`Edit::InsertPages`]); an error if it can't be
+/// inserted: [`EditError::SourceEncrypted`] or [`EditError::SourceInvalid`].
+pub fn source_page_count(bytes: &Bytes) -> Result<usize, EditError> {
+    Ok(insert::open_source(bytes)?.pages().len())
+}
+
+/// A page of the document the edits build: one of the base document's, by its number there, or
+/// page `page` of `sources[source]`, the PDFs inserted in edit order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum PageKey {
+    Base(usize),
+    Inserted { source: usize, page: usize },
+}
+
 /// `base` with `edits` applied, as `base` plus one incremental update holding them all; `base`
 /// itself if there are none.
 pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
@@ -96,12 +125,14 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
         _ => EditError::Open(OpenError::Invalid),
     })?;
     let pages = pdf.pages();
-    // Each page's rotation in degrees, inherited ones resolved, as the edits leave it; by the
-    // page's number in the base document, as everything below.
-    let mut rotation: Vec<i32> = pages.iter().map(|p| degrees(p.rotation())).collect();
+    // The inserted PDFs, in edit order.
+    let mut sources: Vec<Pdf> = Vec::new();
+    // Each page's rotation in degrees, inherited ones resolved, as the edits leave it.
+    let mut rotation: HashMap<PageKey, i32> =
+        pages.iter().enumerate().map(|(i, p)| (PageKey::Base(i), degrees(p.rotation()))).collect();
     let mut rotated = BTreeSet::new();
-    // The base document's pages, in the order the edits leave them.
-    let mut order: Vec<usize> = (0..pages.len()).collect();
+    // The pages, in the order the edits leave them.
+    let mut order: Vec<PageKey> = (0..pages.len()).map(PageKey::Base).collect();
     for edit in edits {
         match edit {
             Edit::RotatePages { pages: which, delta_deg } => {
@@ -111,10 +142,10 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
                 let delta = delta_deg.rem_euclid(360);
                 // A page named twice turns once.
                 for p in which.iter().copied().collect::<BTreeSet<usize>>() {
-                    let base_page = *order.get(p).ok_or(EditError::NoSuchPage(p))?;
-                    let r = &mut rotation[base_page];
+                    let key = *order.get(p).ok_or(EditError::NoSuchPage(p))?;
+                    let r = rotation.entry(key).or_default();
                     *r = (*r + delta) % 360;
-                    rotated.insert(base_page);
+                    rotated.insert(key);
                 }
             }
             Edit::DeletePages { pages: which } => {
@@ -136,30 +167,70 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
                 }
                 order = new_order.iter().map(|&p| order[p]).collect();
             }
+            Edit::InsertPages { at, sources: bytes } => {
+                if *at > order.len() {
+                    return Err(EditError::NoSuchPage(*at));
+                }
+                let mut keys = Vec::new();
+                for b in bytes {
+                    let src = insert::open_source(b)?;
+                    let source = sources.len();
+                    for (page, p) in src.pages().iter().enumerate() {
+                        let key = PageKey::Inserted { source, page };
+                        rotation.insert(key, degrees(p.rotation()));
+                        keys.push(key);
+                    }
+                    sources.push(src);
+                }
+                order.splice(*at..*at, keys);
+            }
         }
     }
-    let structural = !order.iter().copied().eq(0..pages.len());
-    let kept: BTreeSet<usize> = order.iter().copied().collect();
+    let structural = !order.iter().copied().eq((0..pages.len()).map(PageKey::Base));
+    let kept: BTreeSet<PageKey> = order.iter().copied().collect();
     let mut update = Update::default();
-    // The page dictionaries to write, by base page number.
+    // The base page dictionaries to write, by base page number.
     let mut changed: BTreeMap<usize, Dict> = BTreeMap::new();
     if structural {
         let tree = page_tree::read(&pdf)?;
-        update.set(tree.root_id, Obj::Value(Value::Dict(tree.flat_root(order.iter().map(|&p| tree.leaves[p].id)))));
-        for &p in &order {
-            if let Some(dict) = tree.flat_page(&tree.leaves[p], pages[p].raw()) {
+        let mut next = writer::next_object_number(base)?;
+        let mut outline = OutlineAppend::new(&pdf);
+        // The inserted pages' copies.
+        let mut copies: HashMap<PageKey, ObjectIdentifier> = HashMap::new();
+        for (source, src) in sources.iter().enumerate() {
+            let key = |page| PageKey::Inserted { source, page };
+            let which: Vec<usize> = (0..src.pages().len()).filter(|&p| kept.contains(&key(p))).collect();
+            if which.is_empty() {
+                continue;
+            }
+            let rotate = |p: usize| rotated.contains(&key(p)).then(|| rotation[&key(p)]);
+            let ids = insert::copy_pages(src, &which, &tree, &rotate, &mut next, &mut update, &mut outline)?;
+            copies.extend(which.iter().map(|&p| key(p)).zip(ids));
+        }
+        let kids = order.iter().map(|k| match k {
+            PageKey::Base(p) => tree.leaves[*p].id,
+            PageKey::Inserted { .. } => copies[k],
+        });
+        update.set(tree.root_id, Obj::Value(Value::Dict(tree.flat_root(kids))));
+        for &k in &order {
+            if let PageKey::Base(p) = k
+                && let Some(dict) = tree.flat_page(&tree.leaves[p], pages[p].raw())
+            {
                 changed.insert(p, dict);
             }
         }
-        let deleted: BTreeSet<usize> = (0..pages.len()).filter(|p| !kept.contains(p)).collect();
+        let deleted: BTreeSet<usize> = (0..pages.len()).filter(|&p| !kept.contains(&PageKey::Base(p))).collect();
         if !deleted.is_empty() {
             headings_for_deleted(&pdf, &deleted, &mut update);
         }
+        // After the headings, which may have rewritten the item the source's outline follows.
+        outline.finish(&mut update);
     }
-    for p in rotated.intersection(&kept) {
-        let dict = changed.entry(*p).or_insert_with(|| Dict::from_hayro(pages[*p].raw()));
+    for key in rotated.intersection(&kept) {
+        let PageKey::Base(p) = *key else { continue };
+        let dict = changed.entry(p).or_insert_with(|| Dict::from_hayro(pages[p].raw()));
         // On the page itself, which overrides one it inherits.
-        dict.set(b"Rotate", Value::Int(i64::from(rotation[*p])));
+        dict.set(b"Rotate", Value::Int(i64::from(rotation[key])));
     }
     for (p, dict) in changed {
         let id = pages[p].raw().obj_id().ok_or(EditError::Damaged)?;

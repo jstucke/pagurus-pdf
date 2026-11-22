@@ -200,6 +200,7 @@ impl State {
     pub(crate) fn clear_thumb_transient(&mut self) {
         self.thumb_menu = None;
         self.thumb_gesture = None;
+        self.file_drop = None;
     }
 
     /// Drops any leftover `ThumbGesture::Released` marker after a frame's press queue has drained.
@@ -305,7 +306,7 @@ impl State {
     }
 
     /// The drop target under window point `(wx, wy)` in the Pages thumbnail grid.
-    fn drop_target_at(&self, wx: f32, wy: f32) -> DropTarget {
+    pub(crate) fn drop_target_at(&self, wx: f32, wy: f32) -> DropTarget {
         let [vx, vy, vw, _] = self.thumb_viewport;
         let [_, sy] = self.thumb_scroll.get();
         let cols = self.thumbs_in_view.cols.max(1);
@@ -323,7 +324,7 @@ impl State {
 
     /// Jumps to page `page` from the thumbnails, as part of a run of key moves if `run` (see
     /// [`State::remember_tree_jump`]); the selected pages stay while the view stays there.
-    fn jump_from_thumbnails(&mut self, page: usize, run: bool, tx: &mut Tx) {
+    pub(crate) fn jump_from_thumbnails(&mut self, page: usize, run: bool, tx: &mut Tx) {
         let go = |s: &mut State, tx: &mut Tx| s.go_to_page(page, tx);
         if run {
             self.remember_tree_jump(tx, go)

@@ -27,7 +27,13 @@ fn main() -> ExitCode {
         let base = Arc::new(
             std::fs::read(root.join("fixtures").join(fixture)).expect("reading the fixture (run make_fixture)"),
         );
-        let reordered = [("reordered", vec![Edit::ReorderPages { new_order: reorder }])];
+        let source = Arc::new(
+            std::fs::read(root.join("fixtures/viewer-test-merge-source.pdf")).expect("reading the merge source"),
+        );
+        let reordered = [
+            ("reordered", vec![Edit::ReorderPages { new_order: reorder }]),
+            ("inserted", vec![Edit::InsertPages { at: 1, sources: vec![source] }]),
+        ];
         for (what, list) in edits.iter().chain(&reordered) {
             let out = out_dir.join(format!("{what}-{fixture}"));
             let pdf = apply_edits(&base, list).unwrap_or_else(|e| panic!("{fixture}: {e}"));

@@ -1,5 +1,6 @@
-//! Error toasts at the window's bottom right: a web link that didn't open (with Copy link), or
-//! a save that failed. Each goes on its own after `failure_toast::TOAST_SECS`.
+//! Error toasts at the window's bottom right: a web link that didn't open (with Copy link), a
+//! save that failed, or pages that couldn't be inserted. Each goes on its own after
+//! `failure_toast::TOAST_SECS`.
 
 use rune::El;
 use rune_kit::{Kit, Toast, ToastRegion};
@@ -11,7 +12,7 @@ use crate::state::State;
 /// Adds the failure toast for `content` to `layer`.
 pub(super) fn failure_toast(content: &ToastContent, k: &Kit, layer: &mut Vec<El>) {
     let toast = match content {
-        ToastContent::FailedLink(failed) => {
+        ToastContent::Link(failed) => {
             let (title, why) = link_texts(failed);
             Toast::new("linkfailed", title)
                 .icon(k, k.glyph.circle_x)
@@ -20,9 +21,14 @@ pub(super) fn failure_toast(content: &ToastContent, k: &Kit, layer: &mut Vec<El>
                 .on_close(State::close_failure_toast)
                 .build(k)
         }
-        ToastContent::FailedSave { name, error } => Toast::new("savefailed", "Couldn't save the document")
+        ToastContent::Save { name, error } => Toast::new("savefailed", "Couldn't save the document")
             .icon(k, k.glyph.circle_x)
             .description(format!("{name}: {error}"))
+            .on_close(State::close_failure_toast)
+            .build(k),
+        ToastContent::Insert(why) => Toast::new("insertfailed", "Couldn't insert pages")
+            .icon(k, k.glyph.circle_x)
+            .description(why.clone())
             .on_close(State::close_failure_toast)
             .build(k),
     };

@@ -13,6 +13,7 @@ mod comments;
 mod edit;
 mod failure_toast;
 mod history;
+mod insert;
 mod layout;
 mod links;
 mod navigation;

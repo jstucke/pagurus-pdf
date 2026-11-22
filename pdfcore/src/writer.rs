@@ -66,6 +66,16 @@ impl Dict {
         self.0.retain(|(k, _)| k != key);
     }
 
+    /// The value of `key`, if it's there.
+    pub(crate) fn get(&self, key: &[u8]) -> Option<&Value> {
+        self.0.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+    }
+
+    /// Every entry's value, to change in place.
+    pub(crate) fn values_mut(&mut self) -> impl Iterator<Item = &mut Value> {
+        self.0.iter_mut().map(|(_, v)| v)
+    }
+
     /// A copy of hayro's dictionary `dict`, with references kept as references.
     pub(crate) fn from_hayro(dict: &object::Dict<'_>) -> Dict {
         // `entries` sorts and drops duplicate keys; the order of a dictionary doesn't matter.
@@ -83,7 +93,8 @@ impl Value {
         }
     }
 
-    fn from_object(o: &Object<'_>) -> Value {
+    /// A copy of hayro's object `o` (see [`Value::from_hayro`]).
+    pub(crate) fn from_object(o: &Object<'_>) -> Value {
         match o {
             Object::Null(_) => Value::Null,
             Object::Boolean(b) => Value::Bool(*b),
@@ -109,6 +120,16 @@ impl Update {
     pub(crate) fn set(&mut self, id: ObjectIdentifier, obj: Obj) {
         self.objects.insert(id, obj);
     }
+
+    /// The new version of object `id` the update holds so far, if any.
+    pub(crate) fn get(&self, id: ObjectIdentifier) -> Option<&Obj> {
+        self.objects.get(&id)
+    }
+}
+
+/// The first object number an update can give a new object: the base's `/Size`.
+pub(crate) fn next_object_number(base: &[u8]) -> Result<u32, WriteError> {
+    Ok(base_xref(base)?.size)
 }
 
 /// Why an update can't be written.

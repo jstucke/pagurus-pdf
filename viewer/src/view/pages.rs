@@ -10,9 +10,10 @@ use rune::tok::{self, radius, space, type_};
 use rune::{Color, Cursor, Drag, El, GrowthSpec, ScrollPos, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Kit, MenuItem, context_menu};
 
-use super::icons::{ROTATE_LEFT, ROTATE_RIGHT, TRASH};
+use super::icons::{FILE_PLUS, ROTATE_LEFT, ROTATE_RIGHT, TRASH};
 use super::toolbar::action_icon_button;
 use crate::edit::Rotation;
+use crate::insert::slot_after;
 
 use crate::pages::{
     CELL_GAP, CELL_H, CELL_PAD, CELL_W, LIST, NUMBER_GAP, NUMBER_H, ROW_H, SCROLL, THUMB, ThumbsInView, columns,
@@ -23,8 +24,19 @@ use crate::state::State;
 /// The Pages tab in `width` points of the sidebar: the action strip and the thumbnails. The
 /// open context menu goes in `layer`.
 pub(super) fn pages_tab(s: &State, width: f32, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
+    // PDFs dropped from another app anywhere on the tab go in where they're dropped (above
+    // the thumbnails, before the first); a read-only document takes none, saying why, rather
+    // than letting the drop open them.
     col()
         .key("pages-tab")
+        .accepts_extensions(&["pdf"])
+        .on_drop_files(|s: &mut State, files, tx| s.drop_pdfs_on_thumbnails(files, tx))
+        .on_drop_move(|s: &mut State, p, _| s.file_drop_move(p.window_x, p.window_y))
+        .on_drop_hover(|s: &mut State, over, _| {
+            if !over {
+                s.file_drop = None;
+            }
+        })
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -33,9 +45,9 @@ pub(super) fn pages_tab(s: &State, width: f32, k: &Kit, t: &tok::Theme, layer: &
         .child(thumbnails(s, width, k, layer))
 }
 
-/// The buttons for the page actions, which act on the selected pages (see `crate::edit`). On a
-/// read-only document they're disabled, their tooltip saying why; so is Delete when every page
-/// is selected.
+/// The buttons for the page actions, which act on the selected pages (see `crate::edit`), and
+/// Insert pages… (see `crate::insert`). On a read-only document they're disabled, their tooltip
+/// saying why; so is Delete when every page is selected.
 fn action_strip(s: &State, t: &tok::Theme) -> El {
     let rotate = |rotation| move |s: &mut State, tx: &mut rune::Tx| s.rotate_pages(s.pages_to_act_on(), rotation, tx);
     let delete = |s: &mut State, tx: &mut rune::Tx| s.delete_pages(s.pages_to_act_on(), tx);
@@ -52,6 +64,11 @@ fn action_strip(s: &State, t: &tok::Theme) -> El {
         action_icon_button(&TRASH, "Delete", "delete-pages", delete_blocked.is_none(), t, delete),
         delete_blocked,
     );
+    let insert = |s: &mut State, tx: &mut rune::Tx| s.ask_insert_pages(s.insert_slot(), tx);
+    let insert_button = with_reason(
+        action_icon_button(&FILE_PLUS, "Insert pages…", "insert-pages", blocked.is_none(), t, insert),
+        blocked,
+    );
     row()
         .key("page-actions")
         .role("toolbar")
@@ -61,6 +78,7 @@ fn action_strip(s: &State, t: &tok::Theme) -> El {
         .child(button(&ROTATE_LEFT, "Rotate left", "rotate-left", rotate(Rotation::Left)))
         .child(button(&ROTATE_RIGHT, "Rotate right", "rotate-right", rotate(Rotation::Right)))
         .child(delete_button)
+        .child(insert_button)
 }
 
 /// How wide the thumbnails' context menu is on a read-only document, so the reason under each
@@ -68,8 +86,9 @@ fn action_strip(s: &State, t: &tok::Theme) -> El {
 const BLOCKED_MENU_W: f32 = 330.0;
 
 /// The context menu of the thumbnail it's open on, around `list`, with the page actions for
-/// the pages it acts on (see `crate::pages`). On a read-only document they're disabled, a line
-/// under each saying why (a menu item has no tooltip).
+/// the pages it acts on (see `crate::pages`) and inserting pages before or after them. On a
+/// read-only document they're disabled, a line under each saying why (a menu item has no
+/// tooltip).
 fn thumb_menu(s: &State, list: El, k: &Kit, layer: &mut Vec<El>) -> El {
     let rotate = |rotation| {
         move |s: &mut State, tx: &mut rune::Tx| {
@@ -92,12 +111,25 @@ fn thumb_menu(s: &State, list: El, k: &Kit, layer: &mut Vec<El>) -> El {
     // Every page selected leaves Delete disabled, saying why, when nothing else is.
     let delete_blocked = s.delete_blocked(&s.thumb_menu_pages());
     let delete_item = with_reason(MenuItem::new("Delete").icon(&TRASH).on_select_tx(delete), delete_blocked);
+    // Before the first page the menu acts on, or after the last.
+    let insert = |after: bool| {
+        move |s: &mut State, tx: &mut rune::Tx| {
+            let pages = s.thumb_menu_pages();
+            s.thumb_menu = None;
+            let at = if after { slot_after(&pages) } else { pages.into_iter().min().unwrap_or(0) };
+            s.ask_insert_pages(at, tx);
+        }
+    };
+    let insert_item =
+        |label, after| with_reason(MenuItem::new(label).icon(&FILE_PLUS).on_select_tx(insert(after)), blocked);
     let menu = context_menu("thumbmenu", list, s.thumb_menu.map(|m| m.at));
     // Wide enough for the reason to show whole.
     let menu = if blocked.or(delete_blocked).is_some() { menu.min_width(BLOCKED_MENU_W) } else { menu };
     menu.item(item("Rotate left", &ROTATE_LEFT, rotate(Rotation::Left)))
         .item(item("Rotate right", &ROTATE_RIGHT, rotate(Rotation::Right)))
         .item(delete_item)
+        .item(insert_item("Insert pages before…", false))
+        .item(insert_item("Insert pages after…", true))
         .on_close(|s: &mut State| s.thumb_menu = None)
         .build(k, layer)
         .w_full()
@@ -119,6 +151,8 @@ fn thumbnails(s: &State, width: f32, k: &Kit, layer: &mut Vec<El>) -> El {
     let grid_w = grid_width(cols);
     let build = move |s: &State, r: usize| -> El {
         let drag = s.thumb_drag();
+        // Where a thumbnail drag, or a drag of PDFs from another app, would drop.
+        let target = drag.and_then(|(_, t)| t).or(s.file_drop);
         let mut cells = row().w(grid_w).gap(CELL_GAP);
         for i in r * cols..((r + 1) * cols).min(s.page_count()) {
             let dimmed = drag.is_some_and(|(moving, _)| moving.contains(&i));
@@ -127,7 +161,7 @@ fn thumbnails(s: &State, width: f32, k: &Kit, layer: &mut Vec<El>) -> El {
         // Always drawn on `target.row` (the hovered row) so virtual rows never clip or unmount it:
         // in one column, at the row's top edge when `slot == row` and in its bottom gap otherwise;
         // in several columns, vertically at column edge `target.col`.
-        if let Some((_, Some(target))) = drag
+        if let Some(target) = target
             && target.row == r
         {
             let bar = |x: f32, y: f32, w: f32, h: f32| {

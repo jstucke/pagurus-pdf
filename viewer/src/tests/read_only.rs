@@ -47,7 +47,13 @@ fn menu_entries(rt: &Runtime<State>) -> Vec<(String, Option<String>, bool)> {
 fn page_actions_are_read_only(path: &str, tip: &str) {
     let mut rt = pages_app(path);
     let before = sizes(&rt);
-    for (key, name) in [("rotate-left", "Rotate left"), ("rotate-right", "Rotate right"), ("delete-pages", "Delete")] {
+    let actions = [
+        ("rotate-left", "Rotate left"),
+        ("rotate-right", "Rotate right"),
+        ("delete-pages", "Delete"),
+        ("insert-pages", "Insert pages…"),
+    ];
+    for (key, name) in actions {
         assert_eq!(toolbar_button(&rt, key), (Role::Button, name.to_string(), true), "{key} disabled");
         assert_eq!(description(&rt, key).as_deref(), Some(tip), "{key} says why");
         let [x, y, w, h] = rt.presented(key).unwrap_or_else(|| panic!("{key} drawn")).0;
@@ -72,11 +78,15 @@ fn page_actions_are_read_only(path: &str, tip: &str) {
         [
             ("Rotate left".to_string(), why.clone(), true),
             ("Rotate right".to_string(), why.clone(), true),
-            ("Delete".to_string(), why, true)
+            ("Delete".to_string(), why.clone(), true),
+            ("Insert pages before…".to_string(), why.clone(), true),
+            ("Insert pages after…".to_string(), why, true)
         ]
     );
     press(&mut rt, "thumbmenu-item1");
     press(&mut rt, "thumbmenu-item2");
+    press(&mut rt, "thumbmenu-item3");
+    assert!(rt.file_dialog().is_none(), "no Insert pages dialog");
     assert_eq!(sizes(&rt), before, "the disabled items changed nothing");
 
     // Nor does a page edit asked for some other way (a shortcut to come).
@@ -145,8 +155,10 @@ fn an_approval_signed_pdf_stays_editable_and_is_flagged_for_the_save() {
         [
             ("Rotate left".to_string(), None, false),
             ("Rotate right".to_string(), None, false),
-            ("Delete".to_string(), None, false)
+            ("Delete".to_string(), None, false),
+            ("Insert pages before…".to_string(), None, false),
+            ("Insert pages after…".to_string(), None, false)
         ]
     );
-    assert_eq!(menu_items(&rt).len(), 3);
+    assert_eq!(menu_items(&rt).len(), 5);
 }

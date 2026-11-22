@@ -48,7 +48,10 @@ fn delete_in_a_thumbnails_context_menu_deletes_the_selection_or_just_its_page() 
     click_thumb(&mut rt, 1, Mods::default());
     click_thumb(&mut rt, 2, shift());
     right_click_thumb(&mut rt, 4);
-    assert_eq!(menu_items(&rt), ["Rotate left", "Rotate right", "Delete"]);
+    assert_eq!(
+        menu_items(&rt),
+        ["Rotate left", "Rotate right", "Delete", "Insert pages before…", "Insert pages after…"]
+    );
     press(&mut rt, "thumbmenu-item2");
     assert!(menu_items(&rt).is_empty(), "the menu closed");
     assert_eq!(ids(&rt), [before[0], before[1], before[2], before[3], before[5]], "only the page clicked");
@@ -96,7 +99,7 @@ fn the_last_page_is_never_deleted() {
     assert_eq!(tooltip_at(&mut rt, (x + w / 2.0, y + h / 2.0)).as_deref(), Some("Can't delete every page"));
     press_key(&mut rt, Key::Delete);
     right_click_thumb(&mut rt, 3);
-    assert_eq!(menu_disabled(&rt), [false, false, true], "Delete disabled in the menu too");
+    assert_eq!(menu_disabled(&rt), [false, false, true, false, false], "Delete disabled in the menu too");
     press(&mut rt, "thumbmenu-item2");
     rt.update(|s, tx| s.delete_pages(vec![0, 1, 2, 3, 4, 5], tx));
     settle(&mut rt);

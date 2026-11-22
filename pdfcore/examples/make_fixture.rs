@@ -25,6 +25,10 @@
 //! dictionaries sit compressed in an object stream, with a page that inherits `/Rotate 90`
 //! from its page tree node, a link and a note.
 //!
+//! And `fixtures/viewer-test-merge-source.pdf`, the document inserted into others (see
+//! [`merge_source`]): three pages in a nested page tree, an outline, direct and named internal
+//! links, a note with its popup, and a content stream kept `/ASCIIHexDecode`-encoded.
+//!
 //! The read-only documents, two pages each, the second turned sideways:
 //! - `fixtures/viewer-test-encrypted.pdf`, encrypted with an owner password only, so it opens
 //!   with the empty user password (see [`encrypted`]);
@@ -411,6 +415,43 @@ fn main() {
     write_pdf(&signed(Some(1)), "viewer-test-certified.pdf");
     write_pdf(&signed(Some(3)), "viewer-test-certified-comments.pdf");
     write_pdf(&signed(None), "viewer-test-signed.pdf");
+    write_pdf(&merge_source(), "viewer-test-merge-source.pdf");
+}
+
+/// The document inserted into others: three pages, A (612 x 792) right under the root, then B
+/// (400 x 500, a media box it inherits from its own node) and C (612 x 792) under a second node.
+/// Every page inherits its font from the root. A's content stream is `/ASCIIHexDecode`-encoded
+/// (copied as it is). A links to C directly and has a note (with its popup, naming A as `/P`), B
+/// links to C by the named destination `chapter`, C links back to A with a GoTo action. The
+/// outline: "Source one" (A), "Source chapter" (`chapter`, so C) with "Source two" (B) under it.
+fn merge_source() -> Vec<String> {
+    let a = content(&[(BODY, 11.0, 72.0, 712.0, "Merge source page one.")], "", Placement::Upright, 792.0);
+    let b = content(&[(BODY, 11.0, 40.0, 440.0, "Merge source page two.")], "", Placement::Upright, 500.0);
+    let c =
+        content(&[(BODY, 11.0, 72.0, 700.0, "Merge source page three: the chapter.")], "", Placement::Upright, 792.0);
+    let hex: String = a.bytes().map(|b| format!("{b:02X}")).collect::<String>() + ">";
+    let stream = |s: &str| format!("<< /Length {} >>\nstream\n{s}endstream", s.len());
+    vec![
+        "<< /Type /Catalog /Pages 2 0 R /Names << /Dests << /Names [(chapter) [9 0 R /XYZ 72 712 0]] >> >> /Outlines 16 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 3 /MediaBox [0 0 612 792] /Resources << /Font << /F3 5 0 R >> >> >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /Contents 6 0 R /Annots [10 0 R 11 0 R 12 0 R] >>".to_string(),
+        "<< /Type /Pages /Parent 2 0 R /Kids [7 0 R 9 0 R] /Count 2 /MediaBox [0 0 400 500] >>".to_string(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>".to_string(),
+        format!("<< /Filter /ASCIIHexDecode /Length {} >>\nstream\n{hex}\nendstream", hex.len() + 1),
+        "<< /Type /Page /Parent 4 0 R /Contents 8 0 R /Annots [13 0 R] >>".to_string(),
+        stream(&b),
+        "<< /Type /Page /Parent 4 0 R /MediaBox [0 0 612 792] /Contents 14 0 R /Annots [15 0 R] >>".to_string(),
+        "<< /Type /Annot /Subtype /Link /Rect [70 708 200 723] /Border [0 0 0] /Dest [9 0 R /XYZ 72 712 0] >>".to_string(),
+        "<< /Type /Annot /Subtype /Text /Rect [300 700 320 720] /P 3 0 R /T (Bo) /Contents (A note on the merged page) /Popup 12 0 R >>".to_string(),
+        "<< /Type /Annot /Subtype /Popup /Rect [320 600 500 700] /Parent 11 0 R >>".to_string(),
+        "<< /Type /Annot /Subtype /Link /Rect [38 436 180 451] /Border [0 0 0] /Dest (chapter) >>".to_string(),
+        stream(&c),
+        "<< /Type /Annot /Subtype /Link /Rect [70 696 260 711] /Border [0 0 0] /A << /S /GoTo /D [3 0 R /Fit] >> >>".to_string(),
+        "<< /Type /Outlines /First 17 0 R /Last 18 0 R /Count 3 >>".to_string(),
+        "<< /Title (Source one) /Parent 16 0 R /Next 18 0 R /Dest [3 0 R /Fit] >>".to_string(),
+        "<< /Title (Source chapter) /Parent 16 0 R /Prev 17 0 R /A << /S /GoTo /D (chapter) >> /First 19 0 R /Last 19 0 R /Count 1 >>".to_string(),
+        "<< /Title (Source two) /Parent 18 0 R /Dest [7 0 R /Fit] >>".to_string(),
+    ]
 }
 
 /// The xref stream document: two pages, the first upright with a link to the second and a note,

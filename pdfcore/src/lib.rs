@@ -14,7 +14,8 @@
 //! - [`Document::restrictions`] says what the document allows to change ([`EditRestrictions`]):
 //!   nothing if encrypted, little if certified by a signature,
 //! - [`apply_edits`] changes a document ([`Edit`]): the original bytes plus one incremental
-//!   update, written by our own writer (`writer.rs`, ADR 0003).
+//!   update, written by our own writer (`writer.rs`, ADR 0003); [`source_page_count`] checks a
+//!   PDF to insert.
 //!
 //! Replies to comments and the document's own popups are never drawn on the page (see
 //! `comments.rs`).
@@ -28,6 +29,7 @@
 mod area;
 pub mod comments;
 mod edit;
+mod insert;
 pub mod links;
 pub mod outline;
 mod page_tree;
@@ -49,7 +51,7 @@ use hayro::{PixmapSettings, RenderCache, RenderSettings};
 
 pub use area::Area;
 pub use comments::{Attachment, Comment, CommentKind, Date, Reply, ReviewState, Verdict};
-pub use edit::{Edit, EditError, apply_edits};
+pub use edit::{Edit, EditError, apply_edits, source_page_count};
 pub use hayro::kurbo::{Point, Rect};
 pub use links::{Action, Destination, Link, Quad, WebAddress};
 pub use outline::OutlineEntry;

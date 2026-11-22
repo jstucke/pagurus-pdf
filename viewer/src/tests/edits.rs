@@ -88,7 +88,10 @@ fn a_right_click_on_a_selected_thumbnail_rotates_the_selection_and_on_another_ju
     click_thumb(&mut rt, 1, Mods::default());
     click_thumb(&mut rt, 2, shift());
     right_click_thumb(&mut rt, 2);
-    assert_eq!(menu_items(&rt), ["Rotate left", "Rotate right", "Delete"]);
+    assert_eq!(
+        menu_items(&rt),
+        ["Rotate left", "Rotate right", "Delete", "Insert pages before…", "Insert pages after…"]
+    );
     press(&mut rt, "thumbmenu-item1");
     assert!(menu_items(&rt).is_empty(), "the menu closed");
     assert_eq!(sizes(&rt)[1..3], [turned(before[1]), turned(before[2])]);
