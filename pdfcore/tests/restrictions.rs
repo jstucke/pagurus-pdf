@@ -8,7 +8,10 @@ use pdfcore::{Bytes, Document, Edit, EditError, EditRestrictions, apply_edits};
 
 fn fixture(name: &str) -> Bytes {
     let path = format!("{}/../fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
-    Arc::new(std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e} (run `cargo run -p pdfcore --example make_fixture`)")))
+    Arc::new(
+        std::fs::read(&path)
+            .unwrap_or_else(|e| panic!("{path}: {e} (run `cargo run -p pdfcore --example make_fixture`)")),
+    )
 }
 
 fn restrictions(bytes: Bytes) -> EditRestrictions {

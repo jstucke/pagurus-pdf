@@ -201,7 +201,8 @@ impl Date {
         // Digits, two per part after the year, then nothing or the time zone (`Z`, or `+` or
         // `-` and its hours and minutes).
         let (digits, zone) = s.split_at(s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len()));
-        let zone_ok = zone.is_empty() || (zone.starts_with(['Z', '+', '-']) && zone[1..].chars().all(|c| c.is_ascii_digit() || c == '\''));
+        let zone_ok = zone.is_empty()
+            || (zone.starts_with(['Z', '+', '-']) && zone[1..].chars().all(|c| c.is_ascii_digit() || c == '\''));
         if !zone_ok || digits.len() < 4 || digits.len() % 2 != 0 {
             return None;
         }
@@ -290,18 +291,40 @@ pub(crate) fn read(page: &Page<'_>) -> Vec<Comment> {
                 return None;
             }
             // The group it heads: itself, then its members.
-            let group: Vec<usize> = std::iter::once(head).chain((0..annots.len()).filter(|&m| annots[m].member() && head_of(&annots, m) == Some(head))).collect();
+            let group: Vec<usize> = std::iter::once(head)
+                .chain((0..annots.len()).filter(|&m| annots[m].member() && head_of(&annots, m) == Some(head)))
+                .collect();
             let mut area = area(&a.dict, kind, to_page)?;
-            let members: Vec<(&Annotation<'_>, Option<CommentKind>)> = group[1..].iter().map(|&m| &annots[m]).filter(|m| m.shown()).map(|m| (m, kind_of(&m.dict))).collect();
+            let members: Vec<(&Annotation<'_>, Option<CommentKind>)> =
+                group[1..].iter().map(|&m| &annots[m]).filter(|m| m.shown()).map(|m| (m, kind_of(&m.dict))).collect();
             for (member, k) in &members {
                 area.extend(k.and_then(|k| self::area(&member.dict, k, to_page)).unwrap_or_default());
             }
-            let kind = if kind == CommentKind::InsertedText && members.iter().any(|(_, k)| *k == Some(CommentKind::StrikeOut)) { CommentKind::ReplacedText } else { kind };
+            let kind = if kind == CommentKind::InsertedText
+                && members.iter().any(|(_, k)| *k == Some(CommentKind::StrikeOut))
+            {
+                CommentKind::ReplacedText
+            } else {
+                kind
+            };
             let (review_states, replies) = review_states_and_replies(&annots, &group);
             let text = contents(&a.dict);
             let attachment = if kind == CommentKind::Attachment { attachment(&a.dict) } else { None };
-            let reacts = (text.is_some() && kind != CommentKind::TextBox) || attachment.is_some() || !replies.is_empty() || !review_states.is_empty();
-            reacts.then(|| Comment { kind, author: text_entry(&a.dict, b"T"), date: a.date, text, attachment, review_states, replies, area, order: a.order })
+            let reacts = (text.is_some() && kind != CommentKind::TextBox)
+                || attachment.is_some()
+                || !replies.is_empty()
+                || !review_states.is_empty();
+            reacts.then(|| Comment {
+                kind,
+                author: text_entry(&a.dict, b"T"),
+                date: a.date,
+                text,
+                attachment,
+                review_states,
+                replies,
+                area,
+                order: a.order,
+            })
         })
         .collect()
 }
@@ -319,20 +342,32 @@ fn area(annot: &Dict<'_>, kind: CommentKind, to_page: Affine) -> Option<Area> {
     let on_page = |points: Vec<Point>| -> Vec<Point> { points.into_iter().map(|p| to_page * p).collect() };
     let vertices = || points(&annot.get::<Array<'_>>(b"Vertices")?);
     Some(match kind {
-        CommentKind::Note | CommentKind::TextBox | CommentKind::Stamp | CommentKind::InsertedText | CommentKind::ReplacedText | CommentKind::Attachment => Area::quads(rect_area(annot, to_page)?),
-        CommentKind::Highlight | CommentKind::Underline | CommentKind::Squiggly | CommentKind::StrikeOut => Area::quads(quad_area(annot, to_page)?),
+        CommentKind::Note
+        | CommentKind::TextBox
+        | CommentKind::Stamp
+        | CommentKind::InsertedText
+        | CommentKind::ReplacedText
+        | CommentKind::Attachment => Area::quads(rect_area(annot, to_page)?),
+        CommentKind::Highlight | CommentKind::Underline | CommentKind::Squiggly | CommentKind::StrikeOut => {
+            Area::quads(quad_area(annot, to_page)?)
+        }
         CommentKind::Line => {
             let ends = points(&annot.get::<Array<'_>>(b"L")?)?;
             let [a, b] = ends.as_slice() else {
                 return None;
             };
-            Area::strokes(line_strokes(annot, *a, *b).into_iter().map(|pts| Stroke::open(on_page(pts), width)).collect())
+            Area::strokes(
+                line_strokes(annot, *a, *b).into_iter().map(|pts| Stroke::open(on_page(pts), width)).collect(),
+            )
         }
         CommentKind::Polygon => Area::strokes(vec![Stroke::closed(on_page(vertices()?), filled(), width)]),
         CommentKind::PolyLine => Area::strokes(vec![Stroke::open(on_page(vertices()?), width)]),
         CommentKind::Ink => {
             let paths = annot.get::<Array<'_>>(b"InkList")?;
-            let strokes: Vec<Stroke> = paths.iter::<Array<'_>>().filter_map(|path| Some(Stroke::open(on_page(points(&path)?), width))).collect();
+            let strokes: Vec<Stroke> = paths
+                .iter::<Array<'_>>()
+                .filter_map(|path| Some(Stroke::open(on_page(points(&path)?), width)))
+                .collect();
             if strokes.is_empty() {
                 return None;
             }
@@ -342,7 +377,9 @@ fn area(annot: &Dict<'_>, kind: CommentKind, to_page: Affine) -> Option<Area> {
             let r = outline_rect(annot, width)?;
             let points = match kind {
                 CommentKind::Circle => ellipse(r),
-                _ => vec![Point::new(r.x0, r.y0), Point::new(r.x1, r.y0), Point::new(r.x1, r.y1), Point::new(r.x0, r.y1)],
+                _ => {
+                    vec![Point::new(r.x0, r.y0), Point::new(r.x1, r.y0), Point::new(r.x1, r.y1), Point::new(r.x0, r.y1)]
+                }
             };
             Area::strokes(vec![Stroke::closed(on_page(points), filled(), width)])
         }
@@ -403,7 +440,9 @@ fn outline_rect(annot: &Dict<'_>, width: f64) -> Option<Rect> {
     let rect = annot_rect(annot)?;
     let rd: Vec<f64> = annot.get::<Array<'_>>(b"RD").map_or_else(Vec::new, |a| a.iter::<f64>().collect());
     let [left, bottom, right, top] = match rd.as_slice() {
-        &[l, b, r, t] if [l, b, r, t].iter().all(|d| *d >= 0.0) && l + r < rect.width() && b + t < rect.height() => [l, b, r, t],
+        &[l, b, r, t] if [l, b, r, t].iter().all(|d| *d >= 0.0) && l + r < rect.width() && b + t < rect.height() => {
+            [l, b, r, t]
+        }
         _ => [0.0; 4],
     };
     let inner = Rect::new(rect.x0 + left, rect.y0 + bottom, rect.x1 - right, rect.y1 - top);
@@ -457,7 +496,9 @@ fn review_states_and_replies(annots: &[Annotation<'_>], group: &[usize]) -> (Vec
     let mut next = 0;
     while next < thread.len() {
         let answered = thread[next];
-        let answers: Vec<usize> = (0..annots.len()).filter(|&r| annots[r].in_reply_to == Some(answered) && !annots[r].grouped && !thread.contains(&r)).collect();
+        let answers: Vec<usize> = (0..annots.len())
+            .filter(|&r| annots[r].in_reply_to == Some(answered) && !annots[r].grouped && !thread.contains(&r))
+            .collect();
         thread.extend(answers);
         next += 1;
     }
@@ -486,11 +527,14 @@ fn review_states_and_replies(annots: &[Annotation<'_>], group: &[usize]) -> (Vec
                     verdicts.push((author, verdict));
                 }
             }
-            (Some("Review") | None, _) => replies.extend(contents(&a.dict).map(|text| Reply { author, date: a.date, text })),
+            (Some("Review") | None, _) => {
+                replies.extend(contents(&a.dict).map(|text| Reply { author, date: a.date, text }))
+            }
             (Some(_), _) => {}
         }
     }
-    let states = verdicts.into_iter().filter_map(|(author, verdict)| Some(ReviewState { verdict: verdict?, author })).collect();
+    let states =
+        verdicts.into_iter().filter_map(|(author, verdict)| Some(ReviewState { verdict: verdict?, author })).collect();
     (states, replies)
 }
 
@@ -501,8 +545,10 @@ fn attachment(annot: &Dict<'_>) -> Option<Attachment> {
         return Some(Attachment { name: text_entry(annot, b"FS")?, size: None });
     };
     let name = text_entry(&fs, b"UF").or_else(|| text_entry(&fs, b"F"))?;
-    let file = fs.get::<Dict<'_>>(b"EF").and_then(|ef| ef.get::<Stream<'_>>(b"F").or_else(|| ef.get::<Stream<'_>>(b"UF")));
-    let size = file.and_then(|f| f.dict().get::<Dict<'_>>(b"Params")?.get::<i64>(b"Size")).and_then(|s| u64::try_from(s).ok());
+    let file =
+        fs.get::<Dict<'_>>(b"EF").and_then(|ef| ef.get::<Stream<'_>>(b"F").or_else(|| ef.get::<Stream<'_>>(b"UF")));
+    let size =
+        file.and_then(|f| f.dict().get::<Dict<'_>>(b"Params")?.get::<i64>(b"Size")).and_then(|s| u64::try_from(s).ok());
     Some(Attachment { name, size })
 }
 
@@ -547,7 +593,8 @@ mod tests {
     use crate::links::tests::{pdf_with, utf16};
 
     fn open(name: &str) -> Document {
-        let bytes = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures").join(name)).unwrap();
+        let bytes =
+            std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures").join(name)).unwrap();
         Document::open(std::sync::Arc::new(bytes)).unwrap()
     }
 
@@ -577,7 +624,9 @@ mod tests {
         objects.extend(annots);
         let doc = pdf_with("", &objects, &[] as &[&str], 0);
         (0..annots.len())
-            .map(|k| drawn(&doc.pdf.xref().get::<Dict<'_>>(ObjectIdentifier::new(8 + k as u32, 0)).expect("an annotation")))
+            .map(|k| {
+                drawn(&doc.pdf.xref().get::<Dict<'_>>(ObjectIdentifier::new(8 + k as u32, 0)).expect("an annotation"))
+            })
             .collect()
     }
 
@@ -606,12 +655,19 @@ mod tests {
     /// note at object 7 that isn't on the page (so they can answer it as `7 0 R`), its pages
     /// turned by `rotate` degrees.
     fn comments_of(annots: &[impl AsRef<str>], rotate: u32) -> Vec<Comment> {
-        pdf_with("", &["<< /Type /Annot /Subtype /Text /Rect [0 0 20 20] /Contents (Not on the page) >>"], annots, rotate).comments(0)
+        pdf_with(
+            "",
+            &["<< /Type /Annot /Subtype /Text /Rect [0 0 20 20] /Contents (Not on the page) >>"],
+            annots,
+            rotate,
+        )
+        .comments(0)
     }
 
     #[test]
     fn notes_and_text_marks_with_text_are_comments() {
-        let annots = ["Text", "Highlight", "Underline", "Squiggly", "StrikeOut"].map(|k| format!("/Subtype /{k} /Contents (Some text)"));
+        let annots = ["Text", "Highlight", "Underline", "Squiggly", "StrikeOut"]
+            .map(|k| format!("/Subtype /{k} /Contents (Some text)"));
         let kinds: Vec<CommentKind> = comments_of(&annots, 0).iter().map(|c| c.kind).collect();
         use CommentKind::*;
         assert_eq!(kinds, [Note, Highlight, Underline, Squiggly, StrikeOut]);
@@ -656,15 +712,31 @@ mod tests {
         );
         let kinds: Vec<(CommentKind, Option<&str>)> = got.iter().map(|c| (c.kind, c.text.as_deref())).collect();
         use CommentKind::*;
-        assert_eq!(kinds, [(ReplacedText, Some("fourteen")), (InsertedText, Some("here")), (InsertedText, Some("there")), (StrikeOut, Some("Gone"))]);
-        assert_eq!(bounds(&got[2]), [crate::Rect::new(300.0, 182.0, 310.0, 194.0)], "the hidden strike-out adds nothing");
-        assert_eq!(bounds(&got[0]), [crate::Rect::new(118.0, 82.0, 128.0, 94.0), crate::Rect::new(72.0, 80.0, 120.0, 92.0)]);
+        assert_eq!(
+            kinds,
+            [
+                (ReplacedText, Some("fourteen")),
+                (InsertedText, Some("here")),
+                (InsertedText, Some("there")),
+                (StrikeOut, Some("Gone"))
+            ]
+        );
+        assert_eq!(
+            bounds(&got[2]),
+            [crate::Rect::new(300.0, 182.0, 310.0, 194.0)],
+            "the hidden strike-out adds nothing"
+        );
+        assert_eq!(
+            bounds(&got[0]),
+            [crate::Rect::new(118.0, 82.0, 128.0, 94.0), crate::Rect::new(72.0, 80.0, 120.0, 92.0)]
+        );
         assert!(got[0].contains(Point::new(90.0, 86.0), 0.0), "on the struck words");
     }
 
     #[test]
     fn links_popups_form_fields_and_unknown_annotations_are_not_comments() {
-        let annots = ["Link", "Popup", "Widget", "Redact", "Sound", "Unknown"].map(|k| format!("/Subtype /{k} /Contents (Some text)"));
+        let annots = ["Link", "Popup", "Widget", "Redact", "Sound", "Unknown"]
+            .map(|k| format!("/Subtype /{k} /Contents (Some text)"));
         assert_eq!(comments_of(&annots, 0), []);
     }
 
@@ -682,7 +754,11 @@ mod tests {
         assert_eq!(comments_of(&annots, 0), []);
         // Printed, NoZoom and NoRotate (as Acrobat writes notes) change nothing; nor does an
         // answer to nothing.
-        let annots = ["/Subtype /Text /Contents (Printed) /F 4", "/Subtype /Text /Contents (As Acrobat) /F 28", "/Subtype /Text /Contents (Answers nothing) /IRT 99 0 R"];
+        let annots = [
+            "/Subtype /Text /Contents (Printed) /F 4",
+            "/Subtype /Text /Contents (As Acrobat) /F 28",
+            "/Subtype /Text /Contents (Answers nothing) /IRT 99 0 R",
+        ];
         assert_eq!(comments_of(&annots, 0).len(), 3);
     }
 
@@ -696,7 +772,10 @@ mod tests {
 
     #[test]
     fn text_keeps_its_line_breaks_but_not_the_spaces_around_it() {
-        assert_eq!(note("/Contents (  First line\\r\\nsecond\\rthird\\nfourth \\n)").text.as_deref(), Some("First line\nsecond\nthird\nfourth"));
+        assert_eq!(
+            note("/Contents (  First line\\r\\nsecond\\rthird\\nfourth \\n)").text.as_deref(),
+            Some("First line\nsecond\nthird\nfourth")
+        );
         // As other text strings: UTF-16 here.
         assert_eq!(note(&format!("/Contents {}", utf16("Grüße\r\nAnna"))).text.as_deref(), Some("Grüße\nAnna"));
     }
@@ -716,11 +795,23 @@ mod tests {
 
     #[test]
     fn dates_show_as_written_in_their_own_time_zone() {
-        for m in ["D:20261116140359+01'00'", "D:20261116140300Z", "D:20261116140300-08'00", "D:20261116140300", "20261116140300", "D:202611161403"] {
+        for m in [
+            "D:20261116140359+01'00'",
+            "D:20261116140300Z",
+            "D:20261116140300-08'00",
+            "D:20261116140300",
+            "20261116140300",
+            "D:202611161403",
+        ] {
             assert_eq!(date(&format!("/M ({m})")).as_deref(), Some("2026-11-16 14:03"), "{m}");
         }
         // Parts after the year left out: the first month, day and minute; no time.
-        let parts = [("D:2026111614", "2026-11-16 14:00"), ("D:20261116", "2026-11-16"), ("D:202611", "2026-11-01"), ("D:2026", "2026-01-01")];
+        let parts = [
+            ("D:2026111614", "2026-11-16 14:00"),
+            ("D:20261116", "2026-11-16"),
+            ("D:202611", "2026-11-01"),
+            ("D:2026", "2026-01-01"),
+        ];
         for (m, want) in parts {
             assert_eq!(date(&format!("/M ({m})")).as_deref(), Some(want), "{m}");
         }
@@ -735,7 +826,18 @@ mod tests {
 
     #[test]
     fn dates_that_arent_dates_are_none() {
-        for m in ["yesterday", "D:26", "D:20261", "D:20261316", "D:20261100", "D:20261132", "D:202611162400", "D:202611161460", "D:2026-11-16", ""] {
+        for m in [
+            "yesterday",
+            "D:26",
+            "D:20261",
+            "D:20261316",
+            "D:20261100",
+            "D:20261132",
+            "D:202611162400",
+            "D:202611161460",
+            "D:2026-11-16",
+            "",
+        ] {
             assert_eq!(date(&format!("/M ({m})")), None, "{m}");
         }
     }
@@ -751,10 +853,22 @@ mod tests {
 
     #[test]
     fn a_text_marks_area_is_its_words_and_a_notes_its_rect() {
-        let got = comments_of(&[TWO_LINES, "/Subtype /Text /Contents (A note) /Rect [400 674 420 694] /QuadPoints [400 690 410 690 400 680 410 680]"], 0);
+        let got = comments_of(
+            &[
+                TWO_LINES,
+                "/Subtype /Text /Contents (A note) /Rect [400 674 420 694] /QuadPoints [400 690 410 690 400 680 410 680]",
+            ],
+            0,
+        );
         // Page points are y down from 792.
-        assert_eq!(bounds(&got[0]), [crate::Rect::new(200.0, 77.0, 300.0, 90.0), crate::Rect::new(72.0, 99.0, 150.0, 112.0)]);
-        assert!(got[0].contains(Point::new(250.0, 83.0), 0.0) && got[0].contains(Point::new(100.0, 105.0), 0.0), "on its words");
+        assert_eq!(
+            bounds(&got[0]),
+            [crate::Rect::new(200.0, 77.0, 300.0, 90.0), crate::Rect::new(72.0, 99.0, 150.0, 112.0)]
+        );
+        assert!(
+            got[0].contains(Point::new(250.0, 83.0), 0.0) && got[0].contains(Point::new(100.0, 105.0), 0.0),
+            "on its words"
+        );
         assert!(!got[0].contains(Point::new(250.0, 95.0), 0.0), "the gap between the lines");
         assert!(!got[0].contains(Point::new(100.0, 83.0), 0.0), "the first line before it");
         assert_eq!(bounds(&got[1]), [crate::Rect::new(400.0, 98.0, 420.0, 118.0)], "a note's quads count for nothing");
@@ -762,7 +876,13 @@ mod tests {
 
     #[test]
     fn text_marks_without_fitting_quads_take_their_rect() {
-        let got = comments_of(&["/Subtype /Underline /Contents (No quads) /Rect [72 700 200 715]", "/Subtype /StrikeOut /Contents (Too few) /Rect [72 700 200 715] /QuadPoints [72 700 200 700]"], 0);
+        let got = comments_of(
+            &[
+                "/Subtype /Underline /Contents (No quads) /Rect [72 700 200 715]",
+                "/Subtype /StrikeOut /Contents (Too few) /Rect [72 700 200 715] /QuadPoints [72 700 200 700]",
+            ],
+            0,
+        );
         for c in &got {
             assert_eq!(bounds(c), [crate::Rect::new(72.0, 77.0, 200.0, 92.0)], "{:?}", c.text);
         }
@@ -772,7 +892,10 @@ mod tests {
     fn on_a_page_turned_sideways_areas_cover_what_shows() {
         // Turned clockwise: shown, the page's own x runs down and its own y right.
         let got = comments_of(&[TWO_LINES, "/Subtype /Text /Contents (A note) /Rect [400 674 420 694]"], 90);
-        assert_eq!(bounds(&got[0]), [crate::Rect::new(702.0, 200.0, 715.0, 300.0), crate::Rect::new(680.0, 72.0, 693.0, 150.0)]);
+        assert_eq!(
+            bounds(&got[0]),
+            [crate::Rect::new(702.0, 200.0, 715.0, 300.0), crate::Rect::new(680.0, 72.0, 693.0, 150.0)]
+        );
         assert!(!got[0].contains(Point::new(698.0, 250.0), 0.0), "between the lines");
         assert_eq!(bounds(&got[1]), [crate::Rect::new(674.0, 400.0, 694.0, 420.0)]);
     }
@@ -792,7 +915,10 @@ mod tests {
         assert!(line.contains(Point::new(150.0, 92.4), 0.0), "on the stroke");
         assert!(!line.contains(Point::new(150.0, 96.0), 0.0), "beside it");
         assert!(line.contains(Point::new(150.0, 96.0), 4.0), "beside it, within the tolerance");
-        assert!(line.contains(Point::new(203.0, 92.0), 4.0) && !line.contains(Point::new(205.0, 92.0), 4.0), "past its end");
+        assert!(
+            line.contains(Point::new(203.0, 92.0), 4.0) && !line.contains(Point::new(205.0, 92.0), 4.0),
+            "past its end"
+        );
         // A wider stroke reaches further.
         let wide = comment_with_text("/Subtype /Line /L [100 700 200 700] /BS << /W 6 >>");
         assert!(wide.contains(Point::new(150.0, 94.9), 0.0) && !wide.contains(Point::new(150.0, 95.1), 0.0));
@@ -811,10 +937,22 @@ mod tests {
         let pos = comment_with_text("/Subtype /Line /L [100 600 200 600] /LL 30 /LLE 10 /LLO 5 /BS << /W 2 >>");
         assert_eq!(pos.area.part_bounds().len(), 3, "offset line and two leader lines");
         assert!(pos.contains(Point::new(150.0, 157.0), 0.0), "on the offset line");
-        assert!(pos.contains(Point::new(150.0, 157.9), 0.0) && !pos.contains(Point::new(150.0, 158.1), 0.0), "stroke width on offset line");
-        assert!(pos.contains(Point::new(100.0, 172.0), 0.0) && pos.contains(Point::new(200.0, 172.0), 0.0), "on both leader lines");
-        assert!(pos.contains(Point::new(100.0, 148.0), 0.0) && !pos.contains(Point::new(100.0, 145.5), 0.0), "on the extension, not past it");
-        assert!(pos.contains(Point::new(100.9, 172.0), 0.0) && !pos.contains(Point::new(101.1, 172.0), 0.0), "stroke width on leader line");
+        assert!(
+            pos.contains(Point::new(150.0, 157.9), 0.0) && !pos.contains(Point::new(150.0, 158.1), 0.0),
+            "stroke width on offset line"
+        );
+        assert!(
+            pos.contains(Point::new(100.0, 172.0), 0.0) && pos.contains(Point::new(200.0, 172.0), 0.0),
+            "on both leader lines"
+        );
+        assert!(
+            pos.contains(Point::new(100.0, 148.0), 0.0) && !pos.contains(Point::new(100.0, 145.5), 0.0),
+            "on the extension, not past it"
+        );
+        assert!(
+            pos.contains(Point::new(100.9, 172.0), 0.0) && !pos.contains(Point::new(101.1, 172.0), 0.0),
+            "stroke width on leader line"
+        );
         assert!(!pos.contains(Point::new(150.0, 192.0), 4.0), "not on /L");
         assert!(!pos.contains(Point::new(100.0, 192.0), 3.0), "not in the /LLO gap");
         assert!(!pos.contains(Point::new(150.0, 172.0), 4.0), "not between the leaders");
@@ -824,8 +962,14 @@ mod tests {
         let neg = comment_with_text("/Subtype /Line /L [100 600 200 600] /LL -30 /LLE 10 /LLO 5 /BS << /W 2 >>");
         assert_eq!(neg.area.part_bounds().len(), 3);
         assert!(neg.contains(Point::new(150.0, 227.0), 0.0), "negative /LL: on the offset line");
-        assert!(neg.contains(Point::new(100.0, 212.0), 0.0) && neg.contains(Point::new(200.0, 212.0), 0.0), "negative /LL: on leader line");
-        assert!(neg.contains(Point::new(200.0, 236.0), 0.0) && !neg.contains(Point::new(200.0, 238.5), 0.0), "negative /LL: extension");
+        assert!(
+            neg.contains(Point::new(100.0, 212.0), 0.0) && neg.contains(Point::new(200.0, 212.0), 0.0),
+            "negative /LL: on leader line"
+        );
+        assert!(
+            neg.contains(Point::new(200.0, 236.0), 0.0) && !neg.contains(Point::new(200.0, 238.5), 0.0),
+            "negative /LL: extension"
+        );
         assert!(!neg.contains(Point::new(150.0, 192.0), 4.0), "negative /LL: not on /L");
         assert!(!neg.contains(Point::new(100.0, 192.0), 3.0), "negative /LL: not in /LLO gap");
 
@@ -881,7 +1025,10 @@ mod tests {
         assert!(circle.contains(Point::new(200.0, 92.5), 0.0), "the ellipse's top");
         // Where the document says the drawing sits inside the rect (`/RD`), the outline is there.
         let inset = comment_with_text("/Subtype /Square /Rect [100 600 200 700] /RD [10 10 10 10] /BS << /W 0 >>");
-        assert!(inset.contains(Point::new(150.0, 102.0), 0.0) && !inset.contains(Point::new(150.0, 92.0), 4.0), "inset by 10");
+        assert!(
+            inset.contains(Point::new(150.0, 102.0), 0.0) && !inset.contains(Point::new(150.0, 92.0), 4.0),
+            "inset by 10"
+        );
     }
 
     #[test]
@@ -892,7 +1039,10 @@ mod tests {
         let polyline = comment_with_text(&format!("/Subtype /PolyLine {vertices}"));
         assert_eq!((polygon.kind, polyline.kind), (CommentKind::Polygon, CommentKind::PolyLine));
         let closing_side = Point::new(125.0, 142.0);
-        assert!(polygon.contains(closing_side, 0.0) && !polyline.contains(closing_side, 4.0), "from the last vertex back to the first");
+        assert!(
+            polygon.contains(closing_side, 0.0) && !polyline.contains(closing_side, 4.0),
+            "from the last vertex back to the first"
+        );
         assert!(polyline.contains(Point::new(175.0, 142.0), 0.0), "a side both have");
         assert!(!polygon.contains(Point::new(150.0, 120.0), 4.0), "inside, not filled");
         let filled = comment_with_text(&format!("/Subtype /Polygon {vertices} /IC [0 0 1]"));
@@ -901,7 +1051,11 @@ mod tests {
         // Two strokes of the pen, apart: on each, not between them.
         let ink = comment_with_text("/Subtype /Ink /InkList [[100 700 200 700] [100 600 150 650 200 600]]");
         assert_eq!(ink.kind, CommentKind::Ink);
-        assert!(ink.contains(Point::new(150.0, 92.0), 0.0) && ink.contains(Point::new(150.0, 142.0), 0.0) && ink.contains(Point::new(200.0, 192.0), 0.0));
+        assert!(
+            ink.contains(Point::new(150.0, 92.0), 0.0)
+                && ink.contains(Point::new(150.0, 142.0), 0.0)
+                && ink.contains(Point::new(200.0, 192.0), 0.0)
+        );
         assert!(!ink.contains(Point::new(150.0, 120.0), 4.0), "between them");
         // A dot is a stroke too; a path that isn't pairs of numbers counts for nothing.
         let dot = comment_with_text("/Subtype /Ink /InkList [[100 700] [1 2 3] [1 /x]]");
@@ -922,11 +1076,17 @@ mod tests {
         assert!(got[0].contains(Point::new(700.0, 150.0), 0.0) && !got[0].contains(Point::new(700.0, 205.0), 4.0));
         // PDF (100..200, 635) turns to page (635, 100..200); leaders run along x = 605..645 at y = 100 and 200.
         assert!(got[1].contains(Point::new(635.0, 150.0), 0.0), "rotated offset line");
-        assert!(got[1].contains(Point::new(620.0, 100.0), 0.0) && got[1].contains(Point::new(645.0, 200.0), 0.0), "rotated leader lines");
+        assert!(
+            got[1].contains(Point::new(620.0, 100.0), 0.0) && got[1].contains(Point::new(645.0, 200.0), 0.0),
+            "rotated leader lines"
+        );
         assert!(!got[1].contains(Point::new(600.0, 150.0), 4.0), "rotated /L is off");
         // Negative `/LL` without `/LLE` or `/LLO`: PDF (100..200, 570) -> page (570, 100..200), leaders along x = 570..600.
         assert!(got[2].contains(Point::new(570.0, 150.0), 0.0), "rotated negative offset line");
-        assert!(got[2].contains(Point::new(585.0, 100.0), 0.0) && got[2].contains(Point::new(600.0, 200.0), 0.0), "rotated negative bare leader");
+        assert!(
+            got[2].contains(Point::new(585.0, 100.0), 0.0) && got[2].contains(Point::new(600.0, 200.0), 0.0),
+            "rotated negative bare leader"
+        );
         assert!(!got[2].contains(Point::new(565.0, 100.0), 0.5), "no extension without /LLE");
         assert!(!got[2].contains(Point::new(600.0, 150.0), 4.0), "rotated negative /L is off");
     }
@@ -936,7 +1096,9 @@ mod tests {
         // 100 points long: five stretches of 20, each a point wide (the stroke's half width and
         // the tolerance on either side).
         let line = comment_with_text("/Subtype /Line /L [100 700 200 700]");
-        let want: Vec<crate::Rect> = (0..5).map(|k| crate::Rect::new(99.0 + 20.0 * k as f64, 91.0, 101.0 + 20.0 * k as f64 + 20.0, 93.0)).collect();
+        let want: Vec<crate::Rect> = (0..5)
+            .map(|k| crate::Rect::new(99.0 + 20.0 * k as f64, 91.0, 101.0 + 20.0 * k as f64 + 20.0, 93.0))
+            .collect();
         assert_eq!(line.area.boxes(0.5, 24.0), want);
         // Round a corner: the stretch that turns it takes in both sides.
         let corner = comment_with_text("/Subtype /PolyLine /Vertices [100 700 110 700 110 690] /BS << /W 0 >>");
@@ -944,14 +1106,18 @@ mod tests {
         // A filled shape in bands across it, each as wide as the shape in it; a quad its bounds,
         // whatever the tolerance.
         let filled = comment_with_text("/Subtype /Square /Rect [100 600 200 700] /IC [1 0 0] /BS << /W 0 >>");
-        let bands: Vec<crate::Rect> = (0..5).map(|k| crate::Rect::new(98.0, 90.0 + 20.0 * k as f64, 202.0, 114.0 + 20.0 * k as f64)).collect();
+        let bands: Vec<crate::Rect> =
+            (0..5).map(|k| crate::Rect::new(98.0, 90.0 + 20.0 * k as f64, 202.0, 114.0 + 20.0 * k as f64)).collect();
         assert_eq!(filled.area.boxes(2.0, 24.0), bands);
         let ellipse = comment_with_text("/Subtype /Circle /Rect [100 600 300 700] /IC [1 0 0] /BS << /W 0 >>");
         let boxes = ellipse.area.boxes(0.0, 24.0);
-        for corner in [Point::new(105.0, 97.0), Point::new(295.0, 97.0), Point::new(105.0, 187.0), Point::new(295.0, 187.0)] {
+        for corner in
+            [Point::new(105.0, 97.0), Point::new(295.0, 97.0), Point::new(105.0, 187.0), Point::new(295.0, 187.0)]
+        {
             assert!(!boxes.iter().any(|b| b.contains(corner)), "the rect's corner {corner:?} is off the ellipse");
         }
-        for p in [Point::new(200.0, 142.0), Point::new(101.0, 142.0), Point::new(200.0, 93.0), Point::new(200.0, 191.0)] {
+        for p in [Point::new(200.0, 142.0), Point::new(101.0, 142.0), Point::new(200.0, 93.0), Point::new(200.0, 191.0)]
+        {
             assert!(boxes.iter().any(|b| b.contains(p)), "{p:?} on the ellipse");
         }
         let note = comment_with_text("/Subtype /Text /Rect [100 600 120 620]");
@@ -985,7 +1151,13 @@ mod tests {
     #[test]
     fn comments_know_their_place_among_all_the_pages_annotations() {
         // A link, a highlight without text (inert), a note, a popup, a highlight.
-        let annots = ["/Dest [{p2} /Fit]", "/Subtype /Highlight", "/Subtype /Text /Contents (A note)", "/Subtype /Popup", "/Subtype /Highlight /Contents (Marked)"];
+        let annots = [
+            "/Dest [{p2} /Fit]",
+            "/Subtype /Highlight",
+            "/Subtype /Text /Contents (A note)",
+            "/Subtype /Popup",
+            "/Subtype /Highlight /Contents (Marked)",
+        ];
         let order: Vec<usize> = comments_of(&annots, 0).iter().map(|c| c.order).collect();
         assert_eq!(order, [2, 4]);
     }
@@ -999,13 +1171,16 @@ mod tests {
     fn replies_and_replies_to_them_are_listed_under_the_comment_in_date_order() {
         // Page 1's annotations are objects 8, 9, ... (after `comments_of`'s note at 7), so they
         // can answer each other as `8 0 R`...
-        let got = comments_of(&[
-            "/Subtype /Text /T (Anna) /Contents (A note) /M (D:20261116100000)",
-            // Object 9, answering 10, which comes later in the page but is older.
-            "/Subtype /Text /T (Anna) /Contents (Thanks.) /IRT 10 0 R /M (D:20261116120000)",
-            "/Subtype /Text /T (Ben) /Contents (Checked.) /IRT 8 0 R /M (D:20261116110000)",
-            "/Subtype /Text /T (Zoe) /Contents (Me too.) /IRT 8 0 R /RT /R /M (D:20261116113000)",
-        ], 0);
+        let got = comments_of(
+            &[
+                "/Subtype /Text /T (Anna) /Contents (A note) /M (D:20261116100000)",
+                // Object 9, answering 10, which comes later in the page but is older.
+                "/Subtype /Text /T (Anna) /Contents (Thanks.) /IRT 10 0 R /M (D:20261116120000)",
+                "/Subtype /Text /T (Ben) /Contents (Checked.) /IRT 8 0 R /M (D:20261116110000)",
+                "/Subtype /Text /T (Zoe) /Contents (Me too.) /IRT 8 0 R /RT /R /M (D:20261116113000)",
+            ],
+            0,
+        );
         assert_eq!(got.len(), 1, "replies don't react on their own");
         assert_eq!(replies(&got[0]), ["Ben: Checked.", "Zoe: Me too.", "Anna: Thanks."]);
         assert_eq!(got[0].replies[0].date.map(|d| d.to_string()).as_deref(), Some("2026-11-16 11:00"));
@@ -1013,37 +1188,51 @@ mod tests {
 
     #[test]
     fn undated_replies_come_last_in_page_order_and_replies_without_text_are_left_out() {
-        let got = comments_of(&[
-            "/Subtype /Text /Contents (A note)",
-            "/Subtype /Text /T (A) /Contents (Undated first) /IRT 8 0 R",
-            "/Subtype /Text /T (B) /IRT 8 0 R /M (D:20261116)",
-            "/Subtype /Text /T (C) /Contents (Dated) /IRT 12 0 R /M (D:20261117)",
-            "/Subtype /Text /T (D) /Contents (Undated second) /IRT 8 0 R",
-            "/Subtype /Text /T (E) /Contents (Dated earlier) /IRT 8 0 R /M (D:20261115)",
-        ], 0);
+        let got = comments_of(
+            &[
+                "/Subtype /Text /Contents (A note)",
+                "/Subtype /Text /T (A) /Contents (Undated first) /IRT 8 0 R",
+                "/Subtype /Text /T (B) /IRT 8 0 R /M (D:20261116)",
+                "/Subtype /Text /T (C) /Contents (Dated) /IRT 12 0 R /M (D:20261117)",
+                "/Subtype /Text /T (D) /Contents (Undated second) /IRT 8 0 R",
+                "/Subtype /Text /T (E) /Contents (Dated earlier) /IRT 8 0 R /M (D:20261115)",
+            ],
+            0,
+        );
         // B's reply has no text, but C answers it.
         assert_eq!(replies(&got[0]), ["E: Dated earlier", "C: Dated", "A: Undated first", "D: Undated second"]);
     }
 
     #[test]
     fn replies_that_loop_end() {
-        let got = comments_of(&[
-            "/Subtype /Text /Contents (A note)",
-            "/Subtype /Text /T (A) /Contents (One) /IRT 10 0 R",
-            "/Subtype /Text /T (B) /Contents (Two) /IRT 9 0 R",
-        ], 0);
+        let got = comments_of(
+            &[
+                "/Subtype /Text /Contents (A note)",
+                "/Subtype /Text /T (A) /Contents (One) /IRT 10 0 R",
+                "/Subtype /Text /T (B) /Contents (Two) /IRT 9 0 R",
+            ],
+            0,
+        );
         assert_eq!(got.len(), 1);
         assert_eq!(replies(&got[0]), [] as [&str; 0], "they answer each other, not the note");
     }
 
     /// Each of `comment`'s review states as "state by author".
     fn states(comment: &Comment) -> Vec<String> {
-        comment.review_states.iter().map(|r| format!("{:?} by {}", r.verdict, r.author.as_deref().unwrap_or("?"))).collect()
+        comment
+            .review_states
+            .iter()
+            .map(|r| format!("{:?} by {}", r.verdict, r.author.as_deref().unwrap_or("?")))
+            .collect()
     }
 
     #[test]
     fn each_reviewers_latest_review_state_counts_and_none_clears_it() {
-        let state = |author: &str, state: &str, date: &str| format!("/Subtype /Text /T ({author}) /IRT 8 0 R /StateModel (Review) /State ({state}) /M (D:{date}) /Contents ({state} set by {author})");
+        let state = |author: &str, state: &str, date: &str| {
+            format!(
+                "/Subtype /Text /T ({author}) /IRT 8 0 R /StateModel (Review) /State ({state}) /M (D:{date}) /Contents ({state} set by {author})"
+            )
+        };
         let annots = [
             "/Subtype /Text /Contents (A note)".to_string(),
             state("Anna", "Rejected", "20261116100000"),
@@ -1070,37 +1259,51 @@ mod tests {
 
     #[test]
     fn a_comment_with_replies_or_a_review_state_reacts_without_text_and_a_text_box_only_so() {
-        let got = comments_of(&[
-            "/Subtype /Highlight",
-            "/Subtype /Text /T (Ben) /Contents (On a plain highlight) /IRT 8 0 R",
-            "/Subtype /FreeText /Contents (Words on the page)",
-            "/Subtype /FreeText /Contents (Words on the page too)",
-            "/Subtype /Text /T (Ben) /Contents (On a text box) /IRT 11 0 R",
-            "/Subtype /Underline",
-            "/Subtype /Text /T (Ben) /IRT 13 0 R /StateModel (Review) /State (Accepted)",
-        ], 0);
-        let summary: Vec<(CommentKind, Option<&str>, usize)> = got.iter().map(|c| (c.kind, c.text.as_deref(), c.replies.len() + c.review_states.len())).collect();
+        let got = comments_of(
+            &[
+                "/Subtype /Highlight",
+                "/Subtype /Text /T (Ben) /Contents (On a plain highlight) /IRT 8 0 R",
+                "/Subtype /FreeText /Contents (Words on the page)",
+                "/Subtype /FreeText /Contents (Words on the page too)",
+                "/Subtype /Text /T (Ben) /Contents (On a text box) /IRT 11 0 R",
+                "/Subtype /Underline",
+                "/Subtype /Text /T (Ben) /IRT 13 0 R /StateModel (Review) /State (Accepted)",
+            ],
+            0,
+        );
+        let summary: Vec<(CommentKind, Option<&str>, usize)> =
+            got.iter().map(|c| (c.kind, c.text.as_deref(), c.replies.len() + c.review_states.len())).collect();
         use CommentKind::*;
         assert_eq!(summary, [(Highlight, None, 1), (TextBox, Some("Words on the page too"), 1), (Underline, None, 1)]);
     }
 
     #[test]
     fn grouped_comments_act_as_their_head_whose_area_takes_in_theirs() {
-        let got = comments_of(&[
-            "/Subtype /Highlight /T (Anna) /Contents (The head) /Rect [72 700 200 715]",
-            "/Subtype /Text /T (Anna) /Contents (A member) /IRT 8 0 R /RT /Group /Rect [300 700 320 720]",
-            // A member of the member belongs to the head too; a hidden one adds nothing.
-            "/Subtype /Text /IRT 9 0 R /RT /Group /Rect [400 700 420 720]",
-            "/Subtype /Text /IRT 8 0 R /RT /Group /Rect [500 700 520 720] /F 2",
-            "/Subtype /Text /T (Ben) /Contents (A reply) /IRT 8 0 R",
-            // A group whose head isn't there is an ordinary comment.
-            "/Subtype /Text /Contents (Headless) /IRT 99 0 R /RT /Group /Rect [72 600 92 620]",
-            // A reply to the member answers the group.
-            "/Subtype /Text /T (Kim) /Contents (On the member) /IRT 9 0 R",
-        ], 0);
+        let got = comments_of(
+            &[
+                "/Subtype /Highlight /T (Anna) /Contents (The head) /Rect [72 700 200 715]",
+                "/Subtype /Text /T (Anna) /Contents (A member) /IRT 8 0 R /RT /Group /Rect [300 700 320 720]",
+                // A member of the member belongs to the head too; a hidden one adds nothing.
+                "/Subtype /Text /IRT 9 0 R /RT /Group /Rect [400 700 420 720]",
+                "/Subtype /Text /IRT 8 0 R /RT /Group /Rect [500 700 520 720] /F 2",
+                "/Subtype /Text /T (Ben) /Contents (A reply) /IRT 8 0 R",
+                // A group whose head isn't there is an ordinary comment.
+                "/Subtype /Text /Contents (Headless) /IRT 99 0 R /RT /Group /Rect [72 600 92 620]",
+                // A reply to the member answers the group.
+                "/Subtype /Text /T (Kim) /Contents (On the member) /IRT 9 0 R",
+            ],
+            0,
+        );
         assert_eq!(got.len(), 2);
         assert_eq!((got[0].kind, got[0].text.as_deref()), (CommentKind::Highlight, Some("The head")));
-        assert_eq!(bounds(&got[0]), [crate::Rect::new(72.0, 77.0, 200.0, 92.0), crate::Rect::new(300.0, 72.0, 320.0, 92.0), crate::Rect::new(400.0, 72.0, 420.0, 92.0)]);
+        assert_eq!(
+            bounds(&got[0]),
+            [
+                crate::Rect::new(72.0, 77.0, 200.0, 92.0),
+                crate::Rect::new(300.0, 72.0, 320.0, 92.0),
+                crate::Rect::new(400.0, 72.0, 420.0, 92.0)
+            ]
+        );
         assert!(got[0].contains(Point::new(310.0, 80.0), 0.0), "on the member");
         assert_eq!(replies(&got[0]), ["Ben: A reply", "Kim: On the member"]);
         assert_eq!(got[1].text.as_deref(), Some("Headless"));
@@ -1112,7 +1315,8 @@ mod tests {
     fn attachments(entries: &str, file: &str) -> Vec<Comment> {
         let note = "<< /Type /Annot /Subtype /Text /Rect [0 0 20 20] /Contents (Not on the page) >>";
         let file = format!("<< /Type /EmbeddedFile {file} /Length 9 >>\nstream\nNot read.\nendstream");
-        pdf_with("", &[note, &file], &[format!("/Subtype /FileAttachment /Rect [72 700 88 720] {entries}")], 0).comments(0)
+        pdf_with("", &[note, &file], &[format!("/Subtype /FileAttachment /Rect [72 700 88 720] {entries}")], 0)
+            .comments(0)
     }
 
     /// The name of the file (see [`Attachment::name`]) that an attachment whose file
@@ -1183,7 +1387,10 @@ mod tests {
     fn the_fixtures_comments_that_react_are_its_shown_ones_with_something_to_say() {
         let doc = open("viewer-test-comments.pdf");
         let summary = |page: usize| -> Vec<(CommentKind, Option<String>, Option<String>, usize)> {
-            doc.comments(page).into_iter().map(|c| (c.kind, c.author, c.date.map(|d| d.to_string()), c.area.part_bounds().len())).collect()
+            doc.comments(page)
+                .into_iter()
+                .map(|c| (c.kind, c.author, c.date.map(|d| d.to_string()), c.area.part_bounds().len()))
+                .collect()
         };
         use CommentKind::*;
         let s = |x: &str| Some(x.to_string());
@@ -1225,27 +1432,53 @@ mod tests {
         let replaced = &doc.comments(0)[17];
         assert_eq!(replaced.text.as_deref(), Some("fourteen"));
         let words = doc.text(0);
-        let struck: String = words.glyphs.iter().filter(|g| replaced.contains(g.bbox().center(), 0.0)).map(|g| g.text.as_str()).collect();
+        let struck: String = words
+            .glyphs
+            .iter()
+            .filter(|g| replaced.contains(g.bbox().center(), 0.0))
+            .map(|g| g.text.as_str())
+            .collect();
         assert_eq!(struck, "twelve");
         // The attachments: one with a size and a text, one with just its name.
         let attached = |k: usize| doc.comments(0)[k].attachment.as_ref().map(|a| a.to_string());
-        assert_eq!((attached(13), doc.comments(0)[13].text.as_deref()), (s("budget.xlsx (12 KB)"), Some("Next year's budget, for the meeting.")));
+        assert_eq!(
+            (attached(13), doc.comments(0)[13].text.as_deref()),
+            (s("budget.xlsx (12 KB)"), Some("Next year's budget, for the meeting."))
+        );
         assert_eq!((attached(14), doc.comments(0)[14].text.as_deref()), (s("notes.txt"), None));
         // The circle's paragraph is inside it, not on it; the square's middle is on it, filled.
         let words = doc.text(0);
-        let inside: String = words.glyphs.iter().filter(|g| g.bbox().center().y > 440.0 && g.bbox().center().y < 470.0).map(|g| g.text.as_str()).collect();
+        let inside: String = words
+            .glyphs
+            .iter()
+            .filter(|g| g.bbox().center().y > 440.0 && g.bbox().center().y < 470.0)
+            .map(|g| g.text.as_str())
+            .collect();
         assert_eq!(inside, "Aredcirclegoesaroundthesetwolines,withacommentonthecircleonly.");
-        assert!(words.glyphs.iter().all(|g| !doc.comments(0)[10].contains(g.bbox().center(), 4.0)), "no word of it is on the circle");
+        assert!(
+            words.glyphs.iter().all(|g| !doc.comments(0)[10].contains(g.bbox().center(), 4.0)),
+            "no word of it is on the circle"
+        );
         assert!(doc.comments(0)[12].contains(Point::new(102.0, 567.0), 0.0), "the square's middle");
         let note = &doc.comments(0)[0];
         assert_eq!(replies(note), ["Ben: Checked, it reads well.", "Anna: Thank you, then it stays."]);
         assert_eq!(states(note), ["Accepted by Ben"], "Zoë took hers back");
         assert_eq!(replies(&doc.comments(0)[8]), ["Anna: A reply to the text box."]);
-        assert_eq!(doc.comments(0)[4].text.as_deref(), Some("First, the numbers on page 2.\nSecond, the chart.\nThird, the summary.\nFourth, the appendix.\nFifth, the references."));
+        assert_eq!(
+            doc.comments(0)[4].text.as_deref(),
+            Some(
+                "First, the numbers on page 2.\nSecond, the chart.\nThird, the summary.\nFourth, the appendix.\nFifth, the references."
+            )
+        );
         assert_eq!(summary(1), [(Highlight, s("Anna"), s("2026-11-16 14:20"), 1)]);
         // Shown sideways, the highlight's word is where the page's text layer has it.
         let words = doc.text(1);
-        let on: String = words.glyphs.iter().filter(|g| doc.comments(1)[0].contains(g.bbox().center(), 0.0)).map(|g| g.text.as_str()).collect();
+        let on: String = words
+            .glyphs
+            .iter()
+            .filter(|g| doc.comments(1)[0].contains(g.bbox().center(), 0.0))
+            .map(|g| g.text.as_str())
+            .collect();
         assert_eq!(on, "highlight");
     }
 }

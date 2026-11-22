@@ -15,8 +15,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
-use pdfcore::{Document, Point, Rect, text};
 use image::{Rgba, RgbaImage};
+use pdfcore::{Document, Point, Rect, text};
 
 struct Args {
     file: PathBuf,
@@ -31,7 +31,15 @@ struct Args {
 fn parse_args() -> Result<Args, String> {
     let mut it = std::env::args().skip(1);
     let mut file = None;
-    let mut a = Args { file: PathBuf::new(), pages: None, out: PathBuf::new(), scale: 2.0, render: true, compare: false, selects: vec![] };
+    let mut a = Args {
+        file: PathBuf::new(),
+        pages: None,
+        out: PathBuf::new(),
+        scale: 2.0,
+        render: true,
+        compare: false,
+        selects: vec![],
+    };
     let mut out = None;
     while let Some(arg) = it.next() {
         let mut val = |name: &str| it.next().ok_or(format!("{name} needs a value"));
@@ -157,8 +165,15 @@ fn main() {
         let mut selections = Vec::new();
         for &(sp, a, b) in args.selects.iter().filter(|s| s.0 == p) {
             let sel = tp.select(a, b);
-            println!("      select page {sp} ({:.0},{:.0})->({:.0},{:.0}): glyphs {:?}\n      ┌──\n{}\n      └──",
-                a.x, a.y, b.x, b.y, sel.range, indent(&sel.text));
+            println!(
+                "      select page {sp} ({:.0},{:.0})->({:.0},{:.0}): glyphs {:?}\n      ┌──\n{}\n      └──",
+                a.x,
+                a.y,
+                b.x,
+                b.y,
+                sel.range,
+                indent(&sel.text)
+            );
             std::fs::write(args.out.join(format!("page-{p:03}.selection.txt")), &sel.text).expect("writing selection");
             selections.push((a, b, sel));
         }
@@ -390,7 +405,8 @@ fn line(img: &mut RgbaImage, a: Point, b: Point, c: [u8; 4], w: i64) {
 }
 
 fn stroke_rect(img: &mut RgbaImage, r: Rect, c: [u8; 4], w: i64) {
-    let (a, b, cc, d) = (Point::new(r.x0, r.y0), Point::new(r.x1, r.y0), Point::new(r.x1, r.y1), Point::new(r.x0, r.y1));
+    let (a, b, cc, d) =
+        (Point::new(r.x0, r.y0), Point::new(r.x1, r.y0), Point::new(r.x1, r.y1), Point::new(r.x0, r.y1));
     for (p, q) in [(a, b), (b, cc), (cc, d), (d, a)] {
         line(img, p, q, c, w);
     }
@@ -399,8 +415,16 @@ fn stroke_rect(img: &mut RgbaImage, r: Rect, c: [u8; 4], w: i64) {
 /// A block number in a 3x5 pixel font, scaled 3x, white on orange.
 fn label(img: &mut RgbaImage, x: i64, y: i64, n: usize) {
     const DIGITS: [[u8; 5]; 10] = [
-        [7, 5, 5, 5, 7], [2, 6, 2, 2, 7], [7, 1, 7, 4, 7], [7, 1, 7, 1, 7], [5, 5, 7, 1, 1],
-        [7, 4, 7, 1, 7], [7, 4, 7, 5, 7], [7, 1, 1, 1, 1], [7, 5, 7, 5, 7], [7, 5, 7, 1, 7],
+        [7, 5, 5, 5, 7],
+        [2, 6, 2, 2, 7],
+        [7, 1, 7, 4, 7],
+        [7, 1, 7, 1, 7],
+        [5, 5, 7, 1, 1],
+        [7, 4, 7, 1, 7],
+        [7, 4, 7, 5, 7],
+        [7, 1, 1, 1, 1],
+        [7, 5, 7, 5, 7],
+        [7, 5, 7, 1, 7],
     ];
     let s = n.to_string();
     let w = s.len() as i64 * 12 + 4;

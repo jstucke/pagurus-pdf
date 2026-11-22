@@ -96,7 +96,14 @@ fn empty(s: &State, t: &tok::Theme) -> El {
         .child(text("No document open").font(type_::TITLE).color(t.text))
         .child(text("Click Open… (Ctrl+O), or drop a PDF onto this window.").font(type_::BODY).color(t.text_secondary));
     if let Some(err) = &s.error {
-        c = c.child(text(err.clone()).key("error").font(type_::BODY).color(Color { r: 0.9, g: 0.3, b: 0.3, a: 1.0 }).wrap().max_w(520.0));
+        c = c.child(
+            text(err.clone())
+                .key("error")
+                .font(type_::BODY)
+                .color(Color { r: 0.9, g: 0.3, b: 0.3, a: 1.0 })
+                .wrap()
+                .max_w(520.0),
+        );
     }
     c
 }

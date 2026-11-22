@@ -17,10 +17,20 @@ use pdfcore::{Bytes, Comment, Document, Link, Renderer, TextPage};
 use rune::{Pixels, Waker};
 
 pub enum Job {
-    Render { page: usize, scale: f32, pixels: Pixels },
+    Render {
+        page: usize,
+        scale: f32,
+        pixels: Pixels,
+    },
     /// A page's thumbnail: a render into the thumbnail's own image.
-    Thumb { page: usize, scale: f32, pixels: Pixels },
-    Text { page: usize },
+    Thumb {
+        page: usize,
+        scale: f32,
+        pixels: Pixels,
+    },
+    Text {
+        page: usize,
+    },
 }
 
 /// What a job makes of its page.

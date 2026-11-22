@@ -97,7 +97,8 @@ impl Opener for SystemOpener {
     fn open(&self, address: &WebAddress, report: &Report) {
         let (program, address, report) = (self.program, address.clone(), report.clone());
         std::thread::spawn(move || {
-            let status = std::process::Command::new(program).arg(address.as_str()).stdin(std::process::Stdio::null()).status();
+            let status =
+                std::process::Command::new(program).arg(address.as_str()).stdin(std::process::Stdio::null()).status();
             if let Some(failure) = failure(status) {
                 report.failed(address, failure);
             }

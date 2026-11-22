@@ -2,9 +2,9 @@
 //! viewport that takes drags, the wheel (Ctrl+wheel zoom, page turns in Single page) and (on
 //! macOS) pinches.
 
+use pdfcore::{Action, Comment, Link, Rect};
 #[cfg(target_os = "macos")]
 use rune::MagnifyEvent;
-use pdfcore::{Action, Comment, Link, Rect};
 use rune::{Color, Cursor, Drag, El, PointerButton, ScrollPos, Shape, Tx, WheelEvent, canvas, el};
 
 use crate::annotations::AnnotationId;
@@ -80,7 +80,12 @@ pub(super) fn document(s: &State, doc: &Doc) -> El {
         for (index, comment) in slot.comments.iter().enumerate() {
             let id = CommentId { page: i, index };
             if near || pressed == Some(AnnotationId::Comment(id)) {
-                let mut els: Vec<El> = s.comment_boxes(comment).into_iter().enumerate().map(|(k, bounds)| comment_el(s, id, comment, k, bounds)).collect();
+                let mut els: Vec<El> = s
+                    .comment_boxes(comment)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(k, bounds)| comment_el(s, id, comment, k, bounds))
+                    .collect();
                 if let (true, Some(anchor)) = (s.card == Some(id), comments::card_anchor(comment)) {
                     els.insert(0, card_anchor_el(s, id, anchor));
                 }
@@ -129,7 +134,9 @@ fn link_el(s: &State, id: LinkId, link: &Link, quad: usize) -> El {
     // Named by where it leads; the tooltip says so too, and how to open a web address at once.
     let (label, help, row) = match &link.action {
         Action::Jump(dest) => (format!("Link to page {}", dest.page + 1), format!("Page {}", dest.page + 1), None),
-        Action::Open(address) => (address.as_str().to_string(), address.as_str().to_string(), Some(super::OPEN_AT_ONCE)),
+        Action::Open(address) => {
+            (address.as_str().to_string(), address.as_str().to_string(), Some(super::OPEN_AT_ONCE))
+        }
     };
     let e = annotation_el(s, AnnotationId::Link(id), link.quads[quad].bounds())
         .key(format!("link{}-{}-{quad}", id.page, id.index));
@@ -165,7 +172,10 @@ fn comment_el(s: &State, id: CommentId, comment: &Comment, k: usize, bounds: Rec
 /// [`comments::card_anchor`]).
 fn card_anchor_el(s: &State, id: CommentId, area: Rect) -> El {
     let [x, y] = [area.x0 as f32 * s.zoom, area.y0 as f32 * s.zoom];
-    el().key(comments::card_anchor_key(id)).absolute(x, y).size(area.width() as f32 * s.zoom, area.height() as f32 * s.zoom).a11y_hidden()
+    el().key(comments::card_anchor_key(id))
+        .absolute(x, y)
+        .size(area.width() as f32 * s.zoom, area.height() as f32 * s.zoom)
+        .a11y_hidden()
 }
 
 /// An element of annotation `id` over its page, covering `area` (page points): it takes presses

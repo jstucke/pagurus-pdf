@@ -31,7 +31,11 @@ fn button(label: &str, key: &str, t: &tok::Theme) -> El {
 /// A button that draws `glyph`. `name` is its tooltip and accessible name, so a screen reader
 /// says "Next page" where the button shows "›".
 fn glyph_button(glyph: &str, name: &'static str, key: &str, t: &tok::Theme) -> El {
-    button_base(key, t).px(space::S2).label_static(name).help(name).child(text(glyph).font(type_::LABEL).color(t.text).a11y_hidden())
+    button_base(key, t)
+        .px(space::S2)
+        .label_static(name)
+        .help(name)
+        .child(text(glyph).font(type_::LABEL).color(t.text).a11y_hidden())
 }
 
 /// Button `b` that toggles: drawn pressed, and checked for assistive tech, while `on`.
@@ -74,13 +78,22 @@ fn tool_button(s: &State, tool: Tool, icon_: &'static Icon, name: &'static str, 
 }
 
 /// An icon button that chooses view mode `view_mode`, drawn pressed while it's the view mode.
-fn view_mode_button(s: &State, view_mode: ViewMode, icon_: &'static Icon, name: &'static str, key: &str, t: &tok::Theme) -> El {
-    icon_button(icon_, name, key, s.view_mode == view_mode, t).on_press_tx(move |s: &mut State, tx| s.set_view_mode(view_mode, tx))
+fn view_mode_button(
+    s: &State,
+    view_mode: ViewMode,
+    icon_: &'static Icon,
+    name: &'static str,
+    key: &str,
+    t: &tok::Theme,
+) -> El {
+    icon_button(icon_, name, key, s.view_mode == view_mode, t)
+        .on_press_tx(move |s: &mut State, tx| s.set_view_mode(view_mode, tx))
 }
 
 /// A text button that turns on the automatic zoom `fit`, drawn pressed while it's on.
 fn fit_button(s: &State, fit: Fit, label: &'static str, key: &str, t: &tok::Theme) -> El {
-    toggle(button(label, key, t).label_static(label), s.fit == Some(fit), t).on_press(move |s: &mut State| s.set_fit(fit))
+    toggle(button(label, key, t).label_static(label), s.fit == Some(fit), t)
+        .on_press(move |s: &mut State| s.set_fit(fit))
 }
 
 pub(super) fn toolbar(s: &State, t: &tok::Theme) -> El {
@@ -94,7 +107,8 @@ pub(super) fn toolbar(s: &State, t: &tok::Theme) -> El {
         .border_sides([0.0, 0.0, 1.0, 0.0], t.separator);
     if s.doc.is_some() {
         // Pressed while the sidebar shows.
-        let sidebar = icon_button(&SIDEBAR, "Sidebar (F9)", "sidebar", s.sidebar_shown(), t).on_press(|s: &mut State| s.toggle_sidebar());
+        let sidebar = icon_button(&SIDEBAR, "Sidebar (F9)", "sidebar", s.sidebar_shown(), t)
+            .on_press(|s: &mut State| s.toggle_sidebar());
         bar = bar.child(sidebar).child(el().w(space::S2));
     }
     bar = bar.child(button("Open…", "open", t).on_press_tx(|s: &mut State, tx| s.ask_open(tx)));
@@ -103,10 +117,23 @@ pub(super) fn toolbar(s: &State, t: &tok::Theme) -> El {
         .child(el().w(space::S2))
         .child(action_icon_button(&UNDO, "Undo (Ctrl+Z)", "undo", s.can_undo(), t, |s, tx| s.undo(tx)))
         .child(action_icon_button(&REDO, "Redo (Ctrl+Shift+Z)", "redo", s.can_redo(), t, |s, tx| s.redo(tx)))
-        .child(text(doc.name.clone()).key("name").font(type_::TITLE).color(t.text).truncate().grow(1.0).min_w(0.0).ml(space::S2))
+        .child(
+            text(doc.name.clone())
+                .key("name")
+                .font(type_::TITLE)
+                .color(t.text)
+                .truncate()
+                .grow(1.0)
+                .min_w(0.0)
+                .ml(space::S2),
+        )
         .child(if s.copy_pending {
             let left = s.missing_text().len();
-            text(format!("Copying… {left} pages to go")).key("copying").font(type_::BODY).color(t.text_secondary).mr(space::S3)
+            text(format!("Copying… {left} pages to go"))
+                .key("copying")
+                .font(type_::BODY)
+                .color(t.text_secondary)
+                .mr(space::S3)
         } else {
             el()
         })
@@ -116,15 +143,39 @@ pub(super) fn toolbar(s: &State, t: &tok::Theme) -> El {
         .child(view_mode_button(s, ViewMode::Continuous, &ROWS, "Continuous", "continuous", t))
         .child(view_mode_button(s, ViewMode::SinglePage, &FILE, "Single page", "singlepage", t))
         .child(el().w(space::S3))
-        .child(action_icon_button(&ARROW_LEFT, "Back (Alt+Left)", "back", s.history.can_go_back(), t, |s, tx| s.go_back(tx)))
-        .child(action_icon_button(&ARROW_RIGHT, "Forward (Alt+Right)", "forward", s.history.can_go_forward(), t, |s, tx| s.go_forward(tx)))
+        .child(action_icon_button(&ARROW_LEFT, "Back (Alt+Left)", "back", s.history.can_go_back(), t, |s, tx| {
+            s.go_back(tx)
+        }))
+        .child(action_icon_button(
+            &ARROW_RIGHT,
+            "Forward (Alt+Right)",
+            "forward",
+            s.history.can_go_forward(),
+            t,
+            |s, tx| s.go_forward(tx),
+        ))
         .child(el().w(space::S3))
-        .child(glyph_button("‹", "Previous page", "prev", t).on_press_tx(|s: &mut State, tx| s.go_to_page(s.page.saturating_sub(1), tx)))
-        .child(text(format!("{} / {}", s.page + 1, doc.pages.len())).key("pageno").font(type_::BODY).color(t.text_secondary))
+        .child(
+            glyph_button("‹", "Previous page", "prev", t)
+                .on_press_tx(|s: &mut State, tx| s.go_to_page(s.page.saturating_sub(1), tx)),
+        )
+        .child(
+            text(format!("{} / {}", s.page + 1, doc.pages.len()))
+                .key("pageno")
+                .font(type_::BODY)
+                .color(t.text_secondary),
+        )
         .child(glyph_button("›", "Next page", "next", t).on_press_tx(|s: &mut State, tx| s.go_to_page(s.page + 1, tx)))
         .child(el().w(space::S3))
         .child(glyph_button("−", "Zoom out", "zoomout", t).on_press_tx(|s: &mut State, tx| s.zoom_step(false, tx)))
-        .child(text(format!("{:.0} %", s.zoom * 100.0)).key("zoom").font(type_::BODY).color(t.text_secondary).min_w(48.0).align(rune::Align::Center))
+        .child(
+            text(format!("{:.0} %", s.zoom * 100.0))
+                .key("zoom")
+                .font(type_::BODY)
+                .color(t.text_secondary)
+                .min_w(48.0)
+                .align(rune::Align::Center),
+        )
         .child(glyph_button("+", "Zoom in", "zoomin", t).on_press_tx(|s: &mut State, tx| s.zoom_step(true, tx)))
         .child(fit_button(s, Fit::Width, "Fit width", "fitwidth", t))
         .child(fit_button(s, Fit::Height, "Fit height", "fitheight", t));
@@ -169,7 +220,11 @@ mod tests {
 
     fn node(rt: &Runtime<State>, key: &str) -> Node {
         let tree = rt.accessibility_tree();
-        tree.nodes.into_iter().find(|(_, n)| n.author_id() == Some(key)).unwrap_or_else(|| panic!("{key} in the tree")).1
+        tree.nodes
+            .into_iter()
+            .find(|(_, n)| n.author_id() == Some(key))
+            .unwrap_or_else(|| panic!("{key} in the tree"))
+            .1
     }
 
     fn hover(rt: &mut Runtime<State>, key: &str) -> f32 {

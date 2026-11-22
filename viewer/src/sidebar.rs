@@ -22,7 +22,6 @@ const START_W: f32 = 240.0;
 /// Points one increment from assistive technology widens it by.
 pub(crate) const STEP: f32 = 8.0;
 
-
 /// What the sidebar shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum SidebarTab {

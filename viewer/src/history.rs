@@ -97,7 +97,12 @@ impl State {
     pub(crate) fn remember_tree_jump(&mut self, tx: &mut Tx, go: impl FnOnce(&mut State, &mut Tx)) {
         let carries_on = self.history.tree_run.zip(self.here()).is_some_and(|(landed, here)| same_place(landed, here));
         // The run's first place is remembered: by this jump, or by the run's first.
-        let first_remembered = if carries_on { go(self, tx); true } else { self.jump_and_record(tx, go) };
+        let first_remembered = if carries_on {
+            go(self, tx);
+            true
+        } else {
+            self.jump_and_record(tx, go)
+        };
         self.history.tree_run = if first_remembered { self.here() } else { None };
     }
 

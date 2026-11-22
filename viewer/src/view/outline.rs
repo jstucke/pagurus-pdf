@@ -64,11 +64,12 @@ pub(super) fn tree(s: &State, k: &Kit) -> El {
         e.on_drag(move |s: &mut State, d: &mut Drag, _| s.outline_row_drag(&pressed, d))
             .on_press_tx(move |s: &mut State, tx| s.press_outline_entry(&id, tx))
     };
-    let rows = col()
-        .key("outline-rows")
-        .w_full()
-        .growth(GrowthSpec::default())
-        .virtual_rows(s.outline.visible_len(), style.row_height, |s: &State, i| Cow::Borrowed(s.outline.visible_id(i).unwrap_or_default()), row);
+    let rows = col().key("outline-rows").w_full().growth(GrowthSpec::default()).virtual_rows(
+        s.outline.visible_len(),
+        style.row_height,
+        |s: &State, i| Cow::Borrowed(s.outline.visible_id(i).unwrap_or_default()),
+        row,
+    );
     let viewport = col()
         // Not "viewport": that's the document's.
         .key("outline-scroll")
@@ -77,7 +78,9 @@ pub(super) fn tree(s: &State, k: &Kit) -> El {
         .min_h(0.0)
         .scroll(ScrollSpec { stick_bottom: false })
         // PageUp and PageDown move by a screen of rows, less one.
-        .on_layout(move |s: &mut State, r| s.outline_page_rows = ((r[3] / style.row_height).floor() as usize).saturating_sub(1).max(1))
+        .on_layout(move |s: &mut State, r| {
+            s.outline_page_rows = ((r[3] / style.row_height).floor() as usize).saturating_sub(1).max(1)
+        })
         .child(rows);
     let mut root = col().key(TREE).role("tree").label("Outline").focusable(true).w_full().grow(1.0).min_h(0.0);
     // Focus stays on the tree; the row under the cursor is what a screen reader follows.

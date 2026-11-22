@@ -59,7 +59,8 @@ fn over_comment(rt: &Runtime<State>, page: usize, k: usize, e: usize) -> (f32, f
 
 /// Points on page 1's comments that don't react, in page points (y down): the reply's icon, the
 /// plain highlight's words and the hidden note.
-const INERT: [(&str, f32, f32); 3] = [("the reply", 550.0, 108.0), ("the plain highlight", 115.0, 199.0), ("the hidden note", 160.0, 234.0)];
+const INERT: [(&str, f32, f32); 3] =
+    [("the reply", 550.0, 108.0), ("the plain highlight", 115.0, 199.0), ("the hidden note", 160.0, 234.0)];
 
 #[test]
 fn the_pointing_hand_shows_over_comments_that_react_with_either_tool() {
@@ -105,7 +106,10 @@ fn resting_on_a_comment_shows_who_wrote_it_when_and_the_start_of_its_text() {
     };
     assert_eq!(tip(&mut rt, ANNAS_NOTE), "Anna · 2026-11-16 14:03\nPlease check this sentence.\n2 replies");
     assert_eq!(tip(&mut rt, NOTE_WITHOUT_AUTHOR), "2026-11-14\nNobody signed this one.", "no author: the date alone");
-    assert_eq!(tip(&mut rt, ZOES_NOTE), "Zoë · 2026-11-15 09:30\nFirst, the numbers on page 2.\nSecond, the chart.\nThird, the summary.…");
+    assert_eq!(
+        tip(&mut rt, ZOES_NOTE),
+        "Zoë · 2026-11-15 09:30\nFirst, the numbers on page 2.\nSecond, the chart.\nThird, the summary.…"
+    );
     let long = tip(&mut rt, TWO_LINE_HIGHLIGHT);
     let text = long.strip_prefix("Ben · 2026-11-16 14:30\n").expect("Ben's byline first");
     assert!(text.starts_with("This highlight runs over two lines") && text.ends_with('…'), "{text}");
@@ -327,7 +331,10 @@ fn card_beside(rt: &Runtime<State>, k: usize, when: &str) -> ([f32; 4], [f32; 4]
 
 /// The comment card's group in the accessibility tree `tree`, if it's named `name` (after its
 /// comment: "Note by Anna").
-fn card_group<'a>(tree: &'a rune::accesskit::TreeUpdate, name: &str) -> Option<&'a (rune::accesskit::NodeId, rune::accesskit::Node)> {
+fn card_group<'a>(
+    tree: &'a rune::accesskit::TreeUpdate,
+    name: &str,
+) -> Option<&'a (rune::accesskit::NodeId, rune::accesskit::Node)> {
     tree.nodes.iter().find(|(_, n)| n.role() == rune::accesskit::Role::Group && n.label() == Some(name))
 }
 
@@ -600,7 +607,10 @@ fn esc_in_the_pages_list_closes_the_card_before_anything_else() {
     assert!(card(&rt).is_some(), "a jump in Continuous keeps the card");
     press_key(&mut rt, Key::Escape);
     assert_eq!(card(&rt), None);
-    assert!(rt.elements().into_iter().any(|e| e.key.as_deref() == Some("thumbnails") && e.focused), "the list keeps the keys");
+    assert!(
+        rt.elements().into_iter().any(|e| e.key.as_deref() == Some("thumbnails") && e.focused),
+        "the list keeps the keys"
+    );
 }
 
 /// The card's texts, top to bottom as they show.
@@ -669,7 +679,10 @@ fn a_text_box_reacts_only_with_replies() {
     let at = over_comment(&rt, 0, TEXT_BOX_WITH_A_REPLY, 0);
     assert_eq!(cursor_at(&mut rt, at), Cursor::Pointer);
     click_comment(&mut rt, 0, TEXT_BOX_WITH_A_REPLY);
-    assert_eq!(card_lines(&rt), ["Ben · 2026-11-16 16:10", "More words on the page.", "Anna · 2026-11-16 16:15", "A reply to the text box."]);
+    assert_eq!(
+        card_lines(&rt),
+        ["Ben · 2026-11-16 16:10", "More words on the page.", "Anna · 2026-11-16 16:15", "A reply to the text box."]
+    );
 }
 
 #[test]
@@ -685,8 +698,13 @@ fn grouped_comments_act_as_the_groups_first() {
     click(&mut rt, note, 1);
     settle(&mut rt);
     assert_eq!(card_lines(&rt), ["Anna · 2026-11-16 16:20", "The highlight and the note are one comment."]);
-    let labels: Vec<String> = rt.accessibility_tree().nodes.iter().filter_map(|(_, n)| n.label().map(str::to_string)).collect();
-    assert_eq!(labels.iter().filter(|l| l.as_str() == "Note by Anna").count(), 1, "the grouped note isn't a comment of its own: {labels:?}");
+    let labels: Vec<String> =
+        rt.accessibility_tree().nodes.iter().filter_map(|(_, n)| n.label().map(str::to_string)).collect();
+    assert_eq!(
+        labels.iter().filter(|l| l.as_str() == "Note by Anna").count(),
+        1,
+        "the grouped note isn't a comment of its own: {labels:?}"
+    );
 }
 
 #[test]
@@ -704,7 +722,13 @@ fn assistive_tech_reads_the_review_states_and_replies_in_the_card() {
         texts.extend(node.label().or(node.value()).map(str::to_string));
         stack.extend(node.children().iter().rev());
     }
-    for want in ["Accepted by Ben", "Ben · 2026-11-16 15:00", "Checked, it reads well.", "Anna · 2026-11-16 15:10", "Thank you, then it stays."] {
+    for want in [
+        "Accepted by Ben",
+        "Ben · 2026-11-16 15:00",
+        "Checked, it reads well.",
+        "Anna · 2026-11-16 15:10",
+        "Thank you, then it stays.",
+    ] {
         assert!(texts.iter().any(|t| t == want), "{want} in {texts:?}");
     }
 }
@@ -748,7 +772,10 @@ fn a_circle_reacts_on_its_stroke_and_inside_it_is_page() {
     // Beside the circle, not over the words inside it.
     let card = rt.presented("card").expect("the card drawn").0;
     let (left, right) = (over_page(&rt, 0, 12.0, 456.0), over_page(&rt, 0, 372.0, 456.0));
-    assert!(card[0] >= right.0 || card[0] + card[2] <= left.0, "beside the circle: {card:?}, circle {left:?}..{right:?}");
+    assert!(
+        card[0] >= right.0 || card[0] + card[2] <= left.0,
+        "beside the circle: {card:?}, circle {left:?}..{right:?}"
+    );
 }
 
 #[test]
@@ -782,7 +809,6 @@ fn a_click_on_an_ink_stroke_or_inside_a_filled_square_opens_its_card() {
     assert_eq!(card(&rt), Some(("Ben · 2026-11-16 16:40".into(), "A filled square.".into())));
 }
 
-
 #[test]
 fn an_attachments_card_names_the_file_it_carries_above_its_text() {
     let mut rt = comments_app();
@@ -793,7 +819,10 @@ fn an_attachments_card_names_the_file_it_carries_above_its_text() {
     click_comment(&mut rt, 0, ATTACHED_NOTES);
     assert_eq!(card_lines(&rt), ["Ben · 2026-11-16 16:50", "Attached file: notes.txt"]);
     click_comment(&mut rt, 0, ATTACHED_BUDGET);
-    assert_eq!(card_lines(&rt), ["Anna · 2026-11-16 16:45", "Attached file: budget.xlsx (12 KB)", "Next year's budget, for the meeting."]);
+    assert_eq!(
+        card_lines(&rt),
+        ["Anna · 2026-11-16 16:45", "Attached file: budget.xlsx (12 KB)", "Next year's budget, for the meeting."]
+    );
     let tree = rt.accessibility_tree();
     assert!(card_group(&tree, "Attachment by Anna").is_some(), "the card is named after the attachment");
 }
@@ -803,7 +832,10 @@ fn resting_on_an_attachment_names_the_file_it_carries() {
     let mut rt = comments_app();
     // In the card's order: the file, then the text.
     let at = over_comment(&rt, 0, ATTACHED_BUDGET, 0);
-    assert_eq!(tooltip_at(&mut rt, at).as_deref(), Some("Anna · 2026-11-16 16:45\nAttached file: budget.xlsx (12 KB)\nNext year's budget, for the meeting."));
+    assert_eq!(
+        tooltip_at(&mut rt, at).as_deref(),
+        Some("Anna · 2026-11-16 16:45\nAttached file: budget.xlsx (12 KB)\nNext year's budget, for the meeting.")
+    );
     let at = over_comment(&rt, 0, ATTACHED_NOTES, 0);
     assert_eq!(tooltip_at(&mut rt, at).as_deref(), Some("Ben · 2026-11-16 16:50\nAttached file: notes.txt"));
 }
@@ -813,10 +845,14 @@ fn assistive_tech_names_the_file_an_attachment_carries() {
     let rt = comments_app();
     let tree = rt.accessibility_tree();
     let description = |name: &str| {
-        let mut buttons = tree.nodes.iter().filter(|(_, n)| n.role() == rune::accesskit::Role::Button && n.label() == Some(name));
+        let mut buttons =
+            tree.nodes.iter().filter(|(_, n)| n.role() == rune::accesskit::Role::Button && n.label() == Some(name));
         buttons.next().and_then(|(_, n)| n.description()).map(str::to_string)
     };
-    assert_eq!(description("Attachment by Anna").as_deref(), Some("Attached file: budget.xlsx (12 KB)\nNext year's budget, for the meeting."));
+    assert_eq!(
+        description("Attachment by Anna").as_deref(),
+        Some("Attached file: budget.xlsx (12 KB)\nNext year's budget, for the meeting.")
+    );
     assert_eq!(description("Attachment by Ben").as_deref(), Some("Attached file: notes.txt"));
 }
 
@@ -826,14 +862,22 @@ fn stamps_inserted_and_replaced_texts_react_and_say_what_they_are() {
     // They're at the bottom of page 1, below the window at first.
     wheel_settled(&mut rt, -360.0);
     // The replaced text reacts on the word it strikes out too.
-    let on = [(STAMP, 0, "Ben · 2026-11-16 16:55\nApproved for print."), (INSERTED_TEXT, 0, "Anna · 2026-11-16 17:00\nSomething goes in here."), (REPLACED_TEXT, 1, "Anna · 2026-11-16 17:05\nfourteen")];
+    let on = [
+        (STAMP, 0, "Ben · 2026-11-16 16:55\nApproved for print."),
+        (INSERTED_TEXT, 0, "Anna · 2026-11-16 17:00\nSomething goes in here."),
+        (REPLACED_TEXT, 1, "Anna · 2026-11-16 17:05\nfourteen"),
+    ];
     for (k, e, tooltip) in on {
         let at = over_comment(&rt, 0, k, e);
         assert_eq!(cursor_at(&mut rt, at), Cursor::Pointer, "comment {k}, element {e}");
         assert_eq!(tooltip_at(&mut rt, at).as_deref(), Some(tooltip), "comment {k}, element {e}");
     }
     // From the right: each card opens on its comment's right, over what's there.
-    for (k, name, text) in [(REPLACED_TEXT, "Replaced text by Anna", "fourteen"), (INSERTED_TEXT, "Inserted text by Anna", "Something goes in here."), (STAMP, "Stamp by Ben", "Approved for print.")] {
+    for (k, name, text) in [
+        (REPLACED_TEXT, "Replaced text by Anna", "fourteen"),
+        (INSERTED_TEXT, "Inserted text by Anna", "Something goes in here."),
+        (STAMP, "Stamp by Ben", "Approved for print."),
+    ] {
         click_comment(&mut rt, 0, k);
         assert_eq!(card(&rt).map(|(_, t)| t).as_deref(), Some(text), "{name}");
         card_beside(&rt, k, name);

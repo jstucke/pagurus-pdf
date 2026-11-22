@@ -125,7 +125,9 @@ impl State {
             // Enter or Space on a web address asks about it, even on an entry with entries
             // under it, where the kit would open or close it.
             Key::Enter if plain && self.cursor_on_web_address() => return self.choose_cursor_entry(tx),
-            Key::Text(ref t) if plain && t == " " && self.cursor_on_web_address() => return self.choose_cursor_entry(tx),
+            Key::Text(ref t) if plain && t == " " && self.cursor_on_web_address() => {
+                return self.choose_cursor_entry(tx);
+            }
             _ => {}
         }
         let before = self.outline.cursor().map(str::to_owned);

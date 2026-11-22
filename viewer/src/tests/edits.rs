@@ -32,7 +32,11 @@ pub(super) fn right_click_thumb(rt: &mut Runtime<State>, i: usize) {
 /// The context menu's items as assistive technology reads them.
 pub(super) fn menu_items(rt: &Runtime<State>) -> Vec<String> {
     let tree = rt.accessibility_tree();
-    tree.nodes.iter().filter(|(_, n)| n.role() == rune::accesskit::Role::MenuItem).filter_map(|(_, n)| n.label().map(str::to_string)).collect()
+    tree.nodes
+        .iter()
+        .filter(|(_, n)| n.role() == rune::accesskit::Role::MenuItem)
+        .filter_map(|(_, n)| n.label().map(str::to_string))
+        .collect()
 }
 
 #[test]
@@ -139,7 +143,9 @@ fn the_page_actions_have_names_and_tooltips_for_assistive_technology() {
     let mut rt = app_on(SIX_PAGES);
     open_pages(&mut rt);
     let tree = rt.accessibility_tree();
-    let label = |key: &str| tree.nodes.iter().find(|(_, n)| n.author_id() == Some(key)).and_then(|(_, n)| n.label().map(str::to_string));
+    let label = |key: &str| {
+        tree.nodes.iter().find(|(_, n)| n.author_id() == Some(key)).and_then(|(_, n)| n.label().map(str::to_string))
+    };
     assert_eq!(label("rotate-left").as_deref(), Some("Rotate left"));
     assert_eq!(label("rotate-right").as_deref(), Some("Rotate right"));
 }
@@ -192,7 +198,8 @@ fn while_a_thumbnails_context_menu_is_open_the_window_keys_do_nothing() {
 /// disabled.
 pub(super) fn toolbar_button(rt: &Runtime<State>, key: &str) -> (rune::accesskit::Role, String, bool) {
     let tree = rt.accessibility_tree();
-    let (_, n) = tree.nodes.iter().find(|(_, n)| n.author_id() == Some(key)).unwrap_or_else(|| panic!("{key} in the tree"));
+    let (_, n) =
+        tree.nodes.iter().find(|(_, n)| n.author_id() == Some(key)).unwrap_or_else(|| panic!("{key} in the tree"));
     (n.role(), n.label().unwrap_or_default().to_string(), n.is_disabled())
 }
 
@@ -202,7 +209,10 @@ fn toolbar_undo_and_redo_buttons_step_an_edit_update_the_title_and_toggle_disabl
     open_pages(&mut rt);
     let before = sizes(&rt);
     let box_of = |rt: &Runtime<State>, key: &str| rt.presented(key).unwrap_or_else(|| panic!("{key} drawn")).0;
-    assert!(box_of(&rt, "open")[0] < box_of(&rt, "undo")[0] && box_of(&rt, "undo")[0] < box_of(&rt, "redo")[0], "Open, Undo, then Redo");
+    assert!(
+        box_of(&rt, "open")[0] < box_of(&rt, "undo")[0] && box_of(&rt, "undo")[0] < box_of(&rt, "redo")[0],
+        "Open, Undo, then Redo"
+    );
     assert_eq!(toolbar_button(&rt, "undo"), (rune::accesskit::Role::Button, "Undo (Ctrl+Z)".to_string(), true));
     assert_eq!(toolbar_button(&rt, "redo"), (rune::accesskit::Role::Button, "Redo (Ctrl+Shift+Z)".to_string(), true));
     // Disabled buttons do nothing and still expose their tooltips.
@@ -270,7 +280,10 @@ fn ctrl_z_and_ctrl_shift_z_undo_and_redo_single_and_batch_rotations_in_one_step_
     click_thumb(&mut rt, 3, ctrl());
     press(&mut rt, "rotate-right");
     let after_batch = sizes(&rt);
-    assert_eq!([after_batch[0], after_batch[2], after_batch[3]], [turned(before[0]), turned(before[2]), turned(before[3])]);
+    assert_eq!(
+        [after_batch[0], after_batch[2], after_batch[3]],
+        [turned(before[0]), turned(before[2]), turned(before[3])]
+    );
 
     // Single edit: rotate page 5 (thumbnail list still focused after clicking it).
     click_thumb(&mut rt, 4, Mods::default());
@@ -365,11 +378,21 @@ fn undo_and_redo_keep_unchanged_pages_cached_and_rerender_the_changed_page() {
     open_pages(&mut rt);
     let kept = |rt: &Runtime<State>| {
         let p = &rt.state.doc.as_ref().unwrap().pages[1];
-        (p.id, p.pixels.clone(), p.thumb.clone(), p.text.clone().expect("page 2's text"), p.links.len(), p.comments.len())
+        (
+            p.id,
+            p.pixels.clone(),
+            p.thumb.clone(),
+            p.text.clone().expect("page 2's text"),
+            p.links.len(),
+            p.comments.len(),
+        )
     };
     press(&mut rt, "rotate-right");
     let page1 = &rt.state.doc.as_ref().unwrap().pages[0];
-    assert!(page1.pixels.size().0 > page1.pixels.size().1 && page1.thumb.size().0 > page1.thumb.size().1, "page 1 rendered landscape");
+    assert!(
+        page1.pixels.size().0 > page1.pixels.size().1 && page1.thumb.size().0 > page1.thumb.size().1,
+        "page 1 rendered landscape"
+    );
 
     let (id, pixels, thumb, text, links, comments) = kept(&rt);
     assert!(comments > 0, "page 2 has comments");
@@ -380,7 +403,10 @@ fn undo_and_redo_keep_unchanged_pages_cached_and_rerender_the_changed_page() {
     assert!(Arc::ptr_eq(&text, &text2), "page 2 text kept across undo");
     assert_eq!((links2, comments2), (links, comments));
     let page1 = &rt.state.doc.as_ref().unwrap().pages[0];
-    assert!(page1.pixels.size().0 < page1.pixels.size().1 && page1.thumb.size().0 < page1.thumb.size().1, "page 1 back to portrait");
+    assert!(
+        page1.pixels.size().0 < page1.pixels.size().1 && page1.thumb.size().0 < page1.thumb.size().1,
+        "page 1 back to portrait"
+    );
     assert!(page1.text.is_some() && !page1.comments.is_empty(), "page 1 text and comments read again after undo");
 
     redo_key(&mut rt);
@@ -395,7 +421,10 @@ fn undo_and_redo_keep_unchanged_pages_cached_and_rerender_the_changed_page() {
     assert_eq!((pixels2.size(), thumb2.size()), ((3, 3), (5, 5)), "page 2 images kept across undo");
     assert_eq!((pixels3.size(), thumb3.size()), ((3, 3), (5, 5)), "page 2 images kept across redo");
     let page1 = &rt.state.doc.as_ref().unwrap().pages[0];
-    assert!(page1.pixels.size().0 > page1.pixels.size().1 && page1.thumb.size().0 > page1.thumb.size().1, "page 1 landscape again after redo");
+    assert!(
+        page1.pixels.size().0 > page1.pixels.size().1 && page1.thumb.size().0 > page1.thumb.size().1,
+        "page 1 landscape again after redo"
+    );
     assert!(page1.text.is_some() && !page1.comments.is_empty(), "page 1 text and comments read again after redo");
 }
 

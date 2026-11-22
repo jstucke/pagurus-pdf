@@ -211,8 +211,9 @@ impl State {
     /// pages and keeping the view where it was. Returns whether the rebuild succeeded.
     fn rebuild(&mut self, applied: usize, changed: &[usize], tx: &mut Tx) -> bool {
         let Some(doc) = &self.doc else { return false };
-        let rebuilt = pdfcore::apply_edits(&doc.base_bytes, doc.edits.prefix(applied))
-            .and_then(|bytes| Ok((Document::open(bytes.clone()).map_err(pdfcore::EditError::Open)?.page_sizes(), bytes)));
+        let rebuilt = pdfcore::apply_edits(&doc.base_bytes, doc.edits.prefix(applied)).and_then(|bytes| {
+            Ok((Document::open(bytes.clone()).map_err(pdfcore::EditError::Open)?.page_sizes(), bytes))
+        });
         let (sizes, bytes) = match rebuilt {
             Ok(r) => r,
             Err(e) => {
@@ -262,7 +263,10 @@ impl State {
         if let Some(here) = here {
             let pos = if changed.contains(&here.page) {
                 let width = self.page_size(here.page)[0];
-                Position { page: here.page, point: Point::new(here.point.x.min(f64::from(width)), here.point.y.min(0.0)) }
+                Position {
+                    page: here.page,
+                    point: Point::new(here.point.x.min(f64::from(width)), here.point.y.min(0.0)),
+                }
             } else {
                 here
             };

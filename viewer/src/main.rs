@@ -51,7 +51,8 @@ const WINDOW: (f32, f32) = (1000.0, 820.0);
 const TOOLBAR_H: f32 = 44.0;
 
 fn init() -> State {
-    let headless = std::env::args().any(|a| matches!(a.as_str(), "--snap" | "--script" | "--tree" | "--strip" | "--video" | "--frames"));
+    let headless = std::env::args()
+        .any(|a| matches!(a.as_str(), "--snap" | "--script" | "--tree" | "--strip" | "--video" | "--frames"));
     let mut s = new_state(headless);
     if let Some(path) = rune::extra_args().iter().find(|a| !a.starts_with('-')) {
         s.open(Path::new(path), None);

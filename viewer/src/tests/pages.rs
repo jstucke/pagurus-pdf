@@ -11,8 +11,16 @@ fn switcher(rt: &Runtime<State>) -> Vec<(String, bool, bool)> {
     let tree = rt.accessibility_tree();
     tree.nodes
         .iter()
-        .filter(|(_, n)| n.role() == rune::accesskit::Role::RadioButton && matches!(n.label(), Some("Pages" | "Outline")))
-        .map(|(_, n)| (n.label().unwrap_or_default().to_string(), n.toggled() == Some(rune::accesskit::Toggled::True), n.is_disabled()))
+        .filter(|(_, n)| {
+            n.role() == rune::accesskit::Role::RadioButton && matches!(n.label(), Some("Pages" | "Outline"))
+        })
+        .map(|(_, n)| {
+            (
+                n.label().unwrap_or_default().to_string(),
+                n.toggled() == Some(rune::accesskit::Toggled::True),
+                n.is_disabled(),
+            )
+        })
         .collect()
 }
 
@@ -95,7 +103,11 @@ fn a_thumbnail_shows_its_page_number() {
     let mut rt = app_on(SIX_PAGES);
     open_sidebar(&mut rt);
     let (_, inside) = overlay(&rt, "thumb2").expect("the third thumbnail");
-    assert!(inside.iter().any(|e| e.text.as_deref() == Some("3")), "{:?}", inside.iter().map(|e| &e.text).collect::<Vec<_>>());
+    assert!(
+        inside.iter().any(|e| e.text.as_deref() == Some("3")),
+        "{:?}",
+        inside.iter().map(|e| &e.text).collect::<Vec<_>>()
+    );
 }
 
 /// Which thumbnails have their image.
@@ -223,7 +235,12 @@ fn the_last_thumbnail_stays_selected_where_its_page_cant_scroll_to_the_top() {
 
 /// The thumbnail that marks the page the reader is on.
 fn marked_current(rt: &Runtime<State>) -> Vec<usize> {
-    (0..6).filter(|i| overlay(rt, &format!("thumb{i}")).is_some_and(|(_, inside)| inside.iter().any(|e| e.key.as_deref() == Some("current")))).collect()
+    (0..6)
+        .filter(|i| {
+            overlay(rt, &format!("thumb{i}"))
+                .is_some_and(|(_, inside)| inside.iter().any(|e| e.key.as_deref() == Some("current")))
+        })
+        .collect()
 }
 
 #[test]
@@ -253,7 +270,8 @@ fn assistive_tech_reads_the_thumbnails_as_a_list_of_pages_with_their_selected_st
         .collect();
     let expected: Vec<(String, bool)> = (0..6).map(|i| (format!("Page {} of 6", i + 1), i == 1 || i == 2)).collect();
     assert_eq!(options, expected);
-    let (_, tabs) = tree.nodes.iter().find(|(_, n)| n.role() == rune::accesskit::Role::RadioGroup).expect("the switcher");
+    let (_, tabs) =
+        tree.nodes.iter().find(|(_, n)| n.role() == rune::accesskit::Role::RadioGroup).expect("the switcher");
     assert_eq!(tabs.label(), Some("Sidebar"));
 }
 
@@ -329,7 +347,6 @@ fn a_click_on_a_page_takes_the_keys_back_and_the_windows_keys_work_in_the_list()
     press_key(&mut rt, Key::Function(9));
     assert!(!sidebar_shown(&rt), "F9 hides the sidebar");
 }
-
 
 #[test]
 fn the_readers_tab_comes_back_with_the_next_document_that_has_an_outline() {

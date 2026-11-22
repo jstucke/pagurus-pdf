@@ -26,13 +26,22 @@ pub struct OutlineEntry {
 
 /// The outline's top-level entries, through `resolver` (whose catalog has the outline).
 pub(crate) fn read(resolver: &Resolver<'_>) -> Vec<OutlineEntry> {
-    let first = resolver.catalog.as_ref().and_then(|c| c.get::<Dict<'_>>(b"Outlines")).and_then(|o| o.get::<Dict<'_>>(b"First"));
+    let first = resolver
+        .catalog
+        .as_ref()
+        .and_then(|c| c.get::<Dict<'_>>(b"Outlines"))
+        .and_then(|o| o.get::<Dict<'_>>(b"First"));
     entries(resolver, first, 0, &mut HashSet::new())
 }
 
 /// Item `first` and the items after it (`/Next`), with theirs under them (`/First`), `depth`
 /// levels down. `seen` holds the items already read, so an outline that loops ends.
-fn entries<'a>(resolver: &Resolver<'a>, first: Option<Dict<'a>>, depth: usize, seen: &mut HashSet<ObjectIdentifier>) -> Vec<OutlineEntry> {
+fn entries<'a>(
+    resolver: &Resolver<'a>,
+    first: Option<Dict<'a>>,
+    depth: usize,
+    seen: &mut HashSet<ObjectIdentifier>,
+) -> Vec<OutlineEntry> {
     let mut out = Vec::new();
     let mut item = first;
     while let Some(d) = item {
@@ -66,7 +75,8 @@ mod tests {
     }
 
     fn open(name: &str) -> Document {
-        let bytes = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures").join(name)).unwrap();
+        let bytes =
+            std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures").join(name)).unwrap();
         Document::open(std::sync::Arc::new(bytes)).unwrap()
     }
 
@@ -214,7 +224,11 @@ mod tests {
         // B's next is A again, and C's first child is its own parent A.
         let doc = pdf_with_outline(
             "",
-            &["<< /Title (A) /Next 9 0 R /First 10 0 R /Count 1 >>", "<< /Title (B) /Next 8 0 R >>", "<< /Title (C) /First 8 0 R /Count 1 >>"],
+            &[
+                "<< /Title (A) /Next 9 0 R /First 10 0 R /Count 1 >>",
+                "<< /Title (B) /Next 8 0 R >>",
+                "<< /Title (C) /First 8 0 R /Count 1 >>",
+            ],
         );
         let outline = doc.outline();
         assert_eq!(titles(&outline), ["A", "B"]);
@@ -225,7 +239,8 @@ mod tests {
     #[test]
     fn a_very_deep_outline_stops_going_down() {
         // A chain of 200 levels, each the only entry under the one above.
-        let items: Vec<String> = (0..200).map(|k| format!("<< /Title (L{k}) /First {} 0 R /Count 1 >>", 9 + k)).collect();
+        let items: Vec<String> =
+            (0..200).map(|k| format!("<< /Title (L{k}) /First {} 0 R /Count 1 >>", 9 + k)).collect();
         let items: Vec<&str> = items.iter().map(String::as_str).collect();
         let doc = pdf_with_outline("", &items);
         let mut depth = 0;

@@ -31,8 +31,8 @@ mod edit;
 pub mod links;
 pub mod outline;
 mod restrictions;
-mod text_string;
 pub mod text;
+mod text_string;
 mod writer;
 
 use std::cell::OnceCell;
@@ -46,10 +46,10 @@ use hayro::hayro_syntax::{LoadPdfError, Pdf};
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
 
-pub use hayro::kurbo::{Point, Rect};
 pub use area::Area;
-pub use edit::{Edit, EditError, apply_edits};
 pub use comments::{Attachment, Comment, CommentKind, Date, Reply, ReviewState, Verdict};
+pub use edit::{Edit, EditError, apply_edits};
+pub use hayro::kurbo::{Point, Rect};
 pub use links::{Action, Destination, Link, Quad, WebAddress};
 pub use outline::OutlineEntry;
 pub use restrictions::EditRestrictions;
@@ -179,9 +179,9 @@ impl Document {
     /// What turns destinations into places in this document.
     fn resolver(&self) -> links::Resolver<'_> {
         let pages = self.pdf.pages();
-        let page_index = self.page_index.get_or_init(|| {
-            pages.iter().enumerate().filter_map(|(i, p)| Some((p.raw().obj_id()?, i))).collect()
-        });
+        let page_index = self
+            .page_index
+            .get_or_init(|| pages.iter().enumerate().filter_map(|(i, p)| Some((p.raw().obj_id()?, i))).collect());
         let xref = self.pdf.xref();
         links::Resolver { pages, index_of: page_index, catalog: xref.get(xref.root_id()) }
     }

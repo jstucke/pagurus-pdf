@@ -26,7 +26,8 @@ fn pages_app(path: &str) -> Runtime<State> {
 /// What assistive technology reads as element `key`'s description.
 fn description(rt: &Runtime<State>, key: &str) -> Option<String> {
     let tree = rt.accessibility_tree();
-    let (_, n) = tree.nodes.iter().find(|(_, n)| n.author_id() == Some(key)).unwrap_or_else(|| panic!("{key} in the tree"));
+    let (_, n) =
+        tree.nodes.iter().find(|(_, n)| n.author_id() == Some(key)).unwrap_or_else(|| panic!("{key} in the tree"));
     n.description().map(str::to_string)
 }
 
@@ -66,7 +67,10 @@ fn page_actions_are_read_only(path: &str, tip: &str) {
     // The context menu opens, its page actions disabled, saying why.
     right_click_thumb(&mut rt, 0);
     let why = Some(tip.to_string());
-    assert_eq!(menu_entries(&rt), [("Rotate left".to_string(), why.clone(), true), ("Rotate right".to_string(), why, true)]);
+    assert_eq!(
+        menu_entries(&rt),
+        [("Rotate left".to_string(), why.clone(), true), ("Rotate right".to_string(), why, true)]
+    );
     press(&mut rt, "thumbmenu-item1");
     assert_eq!(sizes(&rt), before, "the disabled item rotated nothing");
 
@@ -99,13 +103,19 @@ fn an_approval_signed_pdf_stays_editable_and_is_flagged_for_the_save() {
     assert!(rt.state.doc.as_ref().unwrap().restrictions.has_approval_signature());
     assert_eq!(toolbar_button(&rt, "rotate-right"), (Role::Button, "Rotate right".to_string(), false));
     let [x, y, w, h] = rt.presented("rotate-right").expect("drawn").0;
-    assert_eq!(tooltip_at(&mut rt, (x + w / 2.0, y + h / 2.0)).as_deref(), Some("Rotate right"), "the tooltip names the action");
+    assert_eq!(
+        tooltip_at(&mut rt, (x + w / 2.0, y + h / 2.0)).as_deref(),
+        Some("Rotate right"),
+        "the tooltip names the action"
+    );
     let before = sizes(&rt);
     press(&mut rt, "rotate-right");
     assert_eq!(sizes(&rt)[0], [before[0][1], before[0][0]]);
     assert!(rt.state.dirty());
     right_click_thumb(&mut rt, 1);
-    assert_eq!(menu_entries(&rt), [("Rotate left".to_string(), None, false), ("Rotate right".to_string(), None, false)]);
+    assert_eq!(
+        menu_entries(&rt),
+        [("Rotate left".to_string(), None, false), ("Rotate right".to_string(), None, false)]
+    );
     assert_eq!(menu_items(&rt).len(), 2);
 }
-

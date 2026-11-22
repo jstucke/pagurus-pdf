@@ -7,8 +7,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use pdfcore::{Bytes, Comment, Document, EditRestrictions, Link, TextPage, WebAddress};
-use rune_kit::TreeModel;
 use rune::{FileDialogOptions, Pixels, Tx};
+use rune_kit::TreeModel;
 
 use crate::annotations::AnnotationGesture;
 use crate::comments::CommentId;
@@ -250,8 +250,30 @@ impl State {
         let [max_w, max_h] = largest(sizes.iter().copied());
         let first_id = self.next_page_id;
         self.next_page_id += sizes.len() as u64;
-        let pages = (first_id..).zip(sizes).map(|(id, size)| Page { id: PageId(id), size, pixels: Pixels::new(), thumb: Pixels::new(), text: None, text_failed: false, links: Vec::new(), comments: Vec::new() }).collect();
-        self.doc = Some(Doc { id, name, base_bytes: bytes.clone(), edits: EditList::default(), bytes, pages, restrictions, max_w, max_h });
+        let pages = (first_id..)
+            .zip(sizes)
+            .map(|(id, size)| Page {
+                id: PageId(id),
+                size,
+                pixels: Pixels::new(),
+                thumb: Pixels::new(),
+                text: None,
+                text_failed: false,
+                links: Vec::new(),
+                comments: Vec::new(),
+            })
+            .collect();
+        self.doc = Some(Doc {
+            id,
+            name,
+            base_bytes: bytes.clone(),
+            edits: EditList::default(),
+            bytes,
+            pages,
+            restrictions,
+            max_w,
+            max_h,
+        });
         self.error = None;
         self.sel = None;
         self.history = History::default();
@@ -293,7 +315,8 @@ impl State {
     }
 
     pub(crate) fn ask_open(&mut self, tx: &mut Tx) {
-        let options = FileDialogOptions { title: "Open PDF".into(), ..Default::default() }.filter("PDF documents", &["pdf"]);
+        let options =
+            FileDialogOptions { title: "Open PDF".into(), ..Default::default() }.filter("PDF documents", &["pdf"]);
         tx.open_file(options, |s: &mut State, result, tx| match result {
             Ok(Some(path)) => s.open(&path, Some(tx)),
             Ok(None) => {}

@@ -6,9 +6,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use super::*;
-use crate::opener::{OpenFailure, Opener, Report};
 use crate::layout::{GAP, PAD};
 use crate::navigation::MAX_FIT;
+use crate::opener::{OpenFailure, Opener, Report};
 use crate::position::Position;
 use pdfcore::{Point, WebAddress};
 use rune::{Cursor, Env, Mods, PointerButton, Runtime, WheelEvent};
@@ -121,7 +121,11 @@ fn opens_at_fit_width_and_renders_the_visible_pages() {
 fn dragging_selects_and_ctrl_c_copies() {
     let mut rt = app();
     // From "This" to the end of "them." three lines down.
-    let (first, n) = find(&rt, 0, "This is the first column of the test document. It wraps over several lines so that a drag can select across them.");
+    let (first, n) = find(
+        &rt,
+        0,
+        "This is the first column of the test document. It wraps over several lines so that a drag can select across them.",
+    );
     let (x0, y0) = over_glyph(&rt, 0, first, 0.1);
     let (x1, y1) = over_glyph(&rt, 0, first + n - 1, 0.9);
     rt.pointer_move(x0, y0);
@@ -178,7 +182,12 @@ fn ctrl_plus_zooms_in_and_rerenders_sharp() {
     let s = &rt.state;
     assert!(s.zoom > before && s.fit.is_none(), "{before} -> {}", s.zoom);
     let slot = &s.doc.as_ref().unwrap().pages[s.page];
-    assert!((slot.rendered_scale() - s.zoom * 2.0).abs() / (s.zoom * 2.0) < 0.15, "re-rendered: {} vs {}", slot.rendered_scale(), s.zoom * 2.0);
+    assert!(
+        (slot.rendered_scale() - s.zoom * 2.0).abs() / (s.zoom * 2.0) < 0.15,
+        "re-rendered: {} vs {}",
+        slot.rendered_scale(),
+        s.zoom * 2.0
+    );
 }
 
 fn ctrl_wheel(rt: &mut Runtime<State>, x: f32, y: f32, dy: f32) {
@@ -205,7 +214,10 @@ fn ctrl_wheel_zooms_about_the_pointer_without_moving_the_page() {
     let zoomed = rt.state.zoom;
     assert!(zoomed > before * 1.6 && zoomed < before * 1.9, "wheel up zooms in ~1.2x a notch: {before} -> {zoomed}");
     let (x2, y2) = over_glyph(&rt, 0, first, 0.0);
-    assert!((x2 - x).abs() < 1.5 && (y2 - y).abs() < 1.5, "the word stays under the pointer: ({x}, {y}) -> ({x2}, {y2})");
+    assert!(
+        (x2 - x).abs() < 1.5 && (y2 - y).abs() < 1.5,
+        "the word stays under the pointer: ({x}, {y}) -> ({x2}, {y2})"
+    );
 
     // And back down, one notch per frame.
     for _ in 0..3 {
@@ -358,7 +370,8 @@ fn glyph_buttons_and_pages_have_names_a_screen_reader_can_say() {
     let rt = app();
     let tree = rt.accessibility_tree();
     let name = |key: &str| {
-        let (_, n) = tree.nodes.iter().find(|(_, n)| n.author_id() == Some(key)).unwrap_or_else(|| panic!("{key} in the tree"));
+        let (_, n) =
+            tree.nodes.iter().find(|(_, n)| n.author_id() == Some(key)).unwrap_or_else(|| panic!("{key} in the tree"));
         n.label().unwrap_or_default().to_string()
     };
     assert_eq!(name("prev"), "Previous page");
@@ -367,7 +380,8 @@ fn glyph_buttons_and_pages_have_names_a_screen_reader_can_say() {
     assert_eq!(name("zoomin"), "Zoom in");
     assert_eq!(name("page0"), "Page 1");
     // The glyph a button draws isn't read out as a label of its own.
-    let glyphs: Vec<_> = tree.nodes.iter().filter_map(|(_, n)| n.label()).filter(|l| ["‹", "›", "−", "+"].contains(&&**l)).collect();
+    let glyphs: Vec<_> =
+        tree.nodes.iter().filter_map(|(_, n)| n.label()).filter(|l| ["‹", "›", "−", "+"].contains(&&**l)).collect();
     assert!(glyphs.is_empty(), "glyphs in the tree: {glyphs:?}");
 }
 
@@ -642,21 +656,33 @@ fn a_hand_drag_pans_sideways_and_stops_at_the_documents_edges() {
     let before = doc(&rt);
     drag(&mut rt, mid, &[(mid.0 + 40.0, mid.1 + 30.0)]);
     let after = doc(&rt);
-    assert!((after[0] - before[0] - 40.0).abs() < 0.5 && (after[1] - before[1] - 30.0).abs() < 0.5, "{before:?} -> {after:?}");
+    assert!(
+        (after[0] - before[0] - 40.0).abs() < 0.5 && (after[1] - before[1] - 30.0).abs() < 0.5,
+        "{before:?} -> {after:?}"
+    );
 
     drag(&mut rt, mid, &[(mid.0 + 5000.0, mid.1 + 5000.0)]);
     let start = doc(&rt);
-    assert!((start[0] - v[0]).abs() < 0.5 && (start[1] - v[1]).abs() < 0.5, "stops at the top left: {start:?} in {v:?}");
+    assert!(
+        (start[0] - v[0]).abs() < 0.5 && (start[1] - v[1]).abs() < 0.5,
+        "stops at the top left: {start:?} in {v:?}"
+    );
     // Pushing on against the edge doesn't store up travel: dragging back moves at once.
     drag(&mut rt, mid, &[(mid.0 + 100.0, mid.1 + 100.0)]);
     drag(&mut rt, mid, &[(mid.0 - 40.0, mid.1 - 30.0)]);
     let back = doc(&rt);
-    assert!((back[0] - start[0] + 40.0).abs() < 0.5 && (back[1] - start[1] + 30.0).abs() < 0.5, "{start:?} -> {back:?}");
+    assert!(
+        (back[0] - start[0] + 40.0).abs() < 0.5 && (back[1] - start[1] + 30.0).abs() < 0.5,
+        "{start:?} -> {back:?}"
+    );
 
     drag(&mut rt, mid, &[(mid.0 - 50000.0, mid.1 - 50000.0)]);
     let end = doc(&rt);
     let (right, bottom) = (end[0] + end[2], end[1] + end[3]);
-    assert!((right - (v[0] + v[2])).abs() < 0.5 && (bottom - (v[1] + v[3])).abs() < 0.5, "stops at the bottom right: {end:?} in {v:?}");
+    assert!(
+        (right - (v[0] + v[2])).abs() < 0.5 && (bottom - (v[1] + v[3])).abs() < 0.5,
+        "stops at the bottom right: {end:?} in {v:?}"
+    );
 }
 
 /// The cursor the window shows with the pointer moved to window point (x, y).
@@ -1267,7 +1293,11 @@ fn entering_single_page_always_applies_fit_page() {
     click_on(&mut rt, "fitheight");
     click_on(&mut rt, "singlepage");
     settle(&mut rt);
-    assert!((rt.state.zoom - 0.929).abs() < 0.001 && pressed_fits(&rt) == (false, false), "after Fit height: {}", rt.state.zoom);
+    assert!(
+        (rt.state.zoom - 0.929).abs() < 0.001 && pressed_fits(&rt) == (false, false),
+        "after Fit height: {}",
+        rt.state.zoom
+    );
 
     click_on(&mut rt, "continuous");
     command(&mut rt, '=');
@@ -1361,7 +1391,11 @@ fn in_single_page_the_arrows_the_page_buttons_and_home_end_turn_the_page_landing
         rt.frame(1.0 / 60.0);
         assert_eq!(drawn_pages(&rt), [page], "{name}");
         assert_eq!(shown_text(&rt, "pageno"), format!("{} / 3", page + 1), "{name}");
-        assert!((drawn(&rt, page)[1] - (v[1] + PAD)).abs() < 0.5, "{name} lands at the page's top: {:?}", drawn(&rt, page));
+        assert!(
+            (drawn(&rt, page)[1] - (v[1] + PAD)).abs() < 0.5,
+            "{name} lands at the page's top: {:?}",
+            drawn(&rt, page)
+        );
         assert_eq!(rt.state.scroll.get()[0], 100.0, "{name} keeps the horizontal offset");
     }
 }
@@ -1476,7 +1510,9 @@ fn in_single_page_each_key_press_acts_on_its_own() {
 fn in_continuous_page_down_page_up_down_and_up_scroll_as_before() {
     let mut rt = app();
     let v = rect(&rt, "viewport");
-    for (k, y) in [(Key::PageDown, 0.9 * v[3]), (Key::Down, 0.9 * v[3] + 60.0), (Key::Up, 0.9 * v[3]), (Key::PageUp, 0.0)] {
+    for (k, y) in
+        [(Key::PageDown, 0.9 * v[3]), (Key::Down, 0.9 * v[3] + 60.0), (Key::Up, 0.9 * v[3]), (Key::PageUp, 0.0)]
+    {
         let what = format!("{k:?}");
         key(&mut rt, k);
         settle(&mut rt);
@@ -1528,13 +1564,19 @@ fn a_pan_in_single_page_stops_at_the_pages_edges_with_pad_around_it_and_never_tu
 
     drag(&mut rt, mid, &[(mid.0 + 5000.0, mid.1 + 5000.0)]);
     let page = drawn(&rt, 1);
-    assert!((page[0] - (v[0] + PAD)).abs() < 0.5 && (page[1] - (v[1] + PAD)).abs() < 0.5, "PAD at the top left: {page:?} in {v:?}");
+    assert!(
+        (page[0] - (v[0] + PAD)).abs() < 0.5 && (page[1] - (v[1] + PAD)).abs() < 0.5,
+        "PAD at the top left: {page:?} in {v:?}"
+    );
     assert_eq!((drawn_pages(&rt), shown_text(&rt, "pageno")), (vec![1], "2 / 3".into()));
 
     drag(&mut rt, mid, &[(mid.0 - 5000.0, mid.1 - 5000.0)]);
     let page = drawn(&rt, 1);
     let (right, bottom) = (page[0] + page[2], page[1] + page[3]);
-    assert!((right + PAD - (v[0] + v[2])).abs() < 0.5 && (bottom + PAD - (v[1] + v[3])).abs() < 0.5, "PAD at the bottom right: {page:?} in {v:?}");
+    assert!(
+        (right + PAD - (v[0] + v[2])).abs() < 0.5 && (bottom + PAD - (v[1] + v[3])).abs() < 0.5,
+        "PAD at the bottom right: {page:?} in {v:?}"
+    );
     assert_eq!((drawn_pages(&rt), shown_text(&rt, "pageno")), (vec![1], "2 / 3".into()));
 }
 
@@ -1595,7 +1637,12 @@ fn in_single_page_ctrl_a_and_ctrl_c_copy_the_whole_document() {
     command(&mut rt, 'a');
     rt.frame(1.0 / 60.0);
     let all = copied(&mut rt);
-    assert!(all.starts_with("Viewer Test Document") && all.contains("2 Second Page") && all.trim_end().ends_with("9813083220"), "{all:?}");
+    assert!(
+        all.starts_with("Viewer Test Document")
+            && all.contains("2 Second Page")
+            && all.trim_end().ends_with("9813083220"),
+        "{all:?}"
+    );
 }
 
 #[test]
@@ -1644,7 +1691,10 @@ fn the_view_mode_buttons_follow_the_tool_buttons_after_a_gap_and_have_tooltips()
     let single = rt.presented("singlepage").expect("drawn").0;
     let prev = rt.presented("prev").expect("drawn").0;
     assert!(continuous[0] > select[0] + select[2] + 4.0, "a gap after the tools: {select:?} {continuous:?}");
-    assert!(single[0] >= continuous[0] + continuous[2] - 0.5 && prev[0] > single[0] + single[2] + 4.0, "{continuous:?} {single:?} {prev:?}");
+    assert!(
+        single[0] >= continuous[0] + continuous[2] - 0.5 && prev[0] > single[0] + single[2] + 4.0,
+        "{continuous:?} {single:?} {prev:?}"
+    );
     for (key, tip) in [("continuous", "Continuous"), ("singlepage", "Single page")] {
         let [x, y, w, h] = rt.presented(key).expect("drawn").0;
         rt.pointer_move(x + w / 2.0, y + h / 2.0);
@@ -1674,7 +1724,11 @@ fn single_page_has_the_neighbouring_pages_rendered_ahead() {
 
 /// What the text element `key` shows.
 fn shown_text(rt: &Runtime<State>, key: &str) -> String {
-    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).and_then(|e| e.text).unwrap_or_else(|| panic!("no text {key}"))
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key))
+        .and_then(|e| e.text)
+        .unwrap_or_else(|| panic!("no text {key}"))
 }
 
 // -- Single page: the wheel -----------------------------------------------------------------------
@@ -2039,7 +2093,11 @@ fn a_position_read_at_a_viewport_point_scrolls_back_to_where_the_view_is() {
                 let pos = rt.state.position_at(at).expect("a position");
                 let back = rt.state.scroll_for(pos, at).expect("a scroll offset");
                 let off = (back[0] - scroll[0]).abs().max((back[1] - scroll[1]).abs());
-                assert!(off < 0.01, "single {single}, zoom {}, at {at:?}: {pos:?} scrolls to {back:?}, not {scroll:?}", rt.state.zoom);
+                assert!(
+                    off < 0.01,
+                    "single {single}, zoom {}, at {at:?}: {pos:?} scrolls to {back:?}, not {scroll:?}",
+                    rt.state.zoom
+                );
             }
         }
     }
@@ -2056,7 +2114,11 @@ fn in_single_page_the_scroll_for_any_pages_corner_is_past_the_grey_margin_whiche
         assert_eq!(shown_page(&rt), shown);
         for page in 0..3 {
             let corner = Position { page, point: Point::new(0.0, 0.0) };
-            assert_eq!(rt.state.scroll_for(corner, [0.0, 0.0]), Some([PAD, PAD]), "page {page} with page {shown} shown");
+            assert_eq!(
+                rt.state.scroll_for(corner, [0.0, 0.0]),
+                Some([PAD, PAD]),
+                "page {page} with page {shown} shown"
+            );
         }
     }
 }
@@ -2071,7 +2133,11 @@ fn in_single_page_ctrl_wheel_zooms_about_the_pointer_without_moving_the_page() {
         ctrl_wheel(&mut rt, x, y, dy);
         settle(&mut rt);
         let (x2, y2) = over_glyph(&rt, 0, first, 0.0);
-        assert!((x2 - x).abs() < 1.5 && (y2 - y).abs() < 1.5, "the word stays under the pointer at zoom {}: ({x}, {y}) -> ({x2}, {y2})", rt.state.zoom);
+        assert!(
+            (x2 - x).abs() < 1.5 && (y2 - y).abs() < 1.5,
+            "the word stays under the pointer at zoom {}: ({x}, {y}) -> ({x2}, {y2})",
+            rt.state.zoom
+        );
     }
 }
 
@@ -2171,7 +2237,11 @@ fn a_link_to_a_place_lands_its_top_at_the_view_top_and_keeps_a_left_edge_in_view
     // Page 3's left edge is 20 points right of the document's; the place is 72 points into it.
     let mut rt = zoomed_with_the_links_in_view(0.0);
     click_link(&mut rt, TO_LAST_LINE);
-    assert!(below_view_top(&rt, 2, 92.0).abs() < 1.0, "92 points down page 3 at the view's top: {}", below_view_top(&rt, 2, 92.0));
+    assert!(
+        below_view_top(&rt, 2, 92.0).abs() < 1.0,
+        "92 points down page 3 at the view's top: {}",
+        below_view_top(&rt, 2, 92.0)
+    );
     assert_eq!(rt.state.scroll.get()[0], 0.0, "the place's left edge was in view: no sideways move");
     assert_eq!(rt.state.zoom, 2.0);
     assert_eq!(shown_text(&rt, "pageno"), "3 / 3");
@@ -2192,7 +2262,11 @@ fn a_link_to_a_place_off_to_the_side_moves_the_view_just_to_its_left_edge() {
 fn a_link_to_a_named_destination_lands_where_the_name_leads() {
     let mut rt = zoomed_with_the_links_in_view(0.0);
     click_link(&mut rt, TO_CONCLUSIONS);
-    assert!(below_view_top(&rt, 2, 56.0).abs() < 1.0, "56 points down page 3 at the view's top: {}", below_view_top(&rt, 2, 56.0));
+    assert!(
+        below_view_top(&rt, 2, 56.0).abs() < 1.0,
+        "56 points down page 3 at the view's top: {}",
+        below_view_top(&rt, 2, 56.0)
+    );
     assert_eq!(shown_text(&rt, "pageno"), "3 / 3");
 }
 
@@ -2275,7 +2349,11 @@ fn in_single_page_zoomed_in_a_link_with_the_hand_tool_lands_at_its_place() {
     settle(&mut rt);
     click_link(&mut rt, TO_LAST_LINE);
     assert_eq!(shown_page(&rt), 2);
-    assert!(below_view_top(&rt, 2, 92.0).abs() < 1.0, "92 points down page 3 at the view's top: {}", below_view_top(&rt, 2, 92.0));
+    assert!(
+        below_view_top(&rt, 2, 92.0).abs() < 1.0,
+        "92 points down page 3 at the view's top: {}",
+        below_view_top(&rt, 2, 92.0)
+    );
     assert_eq!(rt.state.zoom, 2.0);
 }
 
@@ -2333,7 +2411,9 @@ fn following_a_link_keeps_the_selection_with_either_tool_and_with_ctrl() {
     let (first, _) = find(&rt, 0, "template");
     let word = over_glyph(&rt, 0, first + 2, 0.5);
     click(&mut rt, word, 2);
-    for (tool, mods) in [("v", Mods::default()), ("h", Mods::default()), ("v", Mods { ctrl: true, cmd: true, ..Mods::default() })] {
+    for (tool, mods) in
+        [("v", Mods::default()), ("h", Mods::default()), ("v", Mods { ctrl: true, cmd: true, ..Mods::default() })]
+    {
         type_key(&mut rt, tool, Mods::default());
         rt.physical_input(rune::PhysicalInput::Modifiers(mods));
         click_link(&mut rt, TO_PAGE_2);
@@ -2435,7 +2515,12 @@ fn a_press_on_a_link_cancelled_with_esc_follows_nothing_and_assistive_tech_still
     rt.pointer_move(at.0, at.1);
     rt.pointer_down(at.0, at.1);
     rt.frame(1.0 / 60.0);
-    rt.physical_input(rune::PhysicalInput::Key { key: rune::PhysicalKeyCode::Escape, mods: Mods::default(), pressed: true, repeat: false });
+    rt.physical_input(rune::PhysicalInput::Key {
+        key: rune::PhysicalKeyCode::Escape,
+        mods: Mods::default(),
+        pressed: true,
+        repeat: false,
+    });
     rt.frame(1.0 / 60.0);
     rt.pointer_up(at.0, at.1);
     settle(&mut rt);
@@ -2563,14 +2648,20 @@ fn a_click_on_a_web_link_asks_before_opening_it_showing_the_whole_address() {
     let scroll = rt.state.scroll.get();
     click_link(&mut rt, TO_THE_WEB);
     assert!(dialog_open(&rt), "the dialog asks");
-    assert_eq!(dialog_texts(&rt), ["Open link?", WEB_ADDRESS, "Ctrl+click opens links without asking.", "Cancel", "Open"]);
+    assert_eq!(
+        dialog_texts(&rt),
+        ["Open link?", WEB_ADDRESS, "Ctrl+click opens links without asking.", "Cancel", "Open"]
+    );
     assert!(opened.borrow().is_empty(), "nothing opens before the reader says so");
     assert_eq!(rt.state.scroll.get(), scroll, "the view stays");
     // The address is too long for one line: it wraps inside the dialog rather than being cut.
     let panel = rt.presented("openlink-dialog").expect("the dialog drawn").0;
     let address = rt.presented("openlink-address").expect("the address drawn").0;
     assert!(address[3] > 30.0, "on more than one line: {address:?}");
-    assert!(address[0] >= panel[0] && address[0] + address[2] <= panel[0] + panel[2], "inside the dialog: {address:?} in {panel:?}");
+    assert!(
+        address[0] >= panel[0] && address[0] + address[2] <= panel[0] + panel[2],
+        "inside the dialog: {address:?} in {panel:?}"
+    );
     assert!(panel[3] < 368.0, "the dialog is as tall as its content: {panel:?}");
 }
 
@@ -2638,7 +2729,10 @@ fn ctrl_click_opens_a_web_link_without_asking() {
 fn an_email_link_asks_the_same_way_and_then_opens_the_address() {
     let (mut rt, opened) = app_recording();
     click_link(&mut rt, TO_AN_EMAIL_ADDRESS);
-    assert_eq!(dialog_texts(&rt), ["Open link?", "mailto:someone@example.com", "Ctrl+click opens links without asking.", "Cancel", "Open"]);
+    assert_eq!(
+        dialog_texts(&rt),
+        ["Open link?", "mailto:someone@example.com", "Ctrl+click opens links without asking.", "Cancel", "Open"]
+    );
     key(&mut rt, Key::Enter);
     settle(&mut rt);
     assert_eq!(*opened.borrow(), ["mailto:someone@example.com"]);
@@ -2671,7 +2765,8 @@ fn assistive_tech_activating_a_web_link_gets_the_dialog_too() {
     assert!(dialog_open(&rt));
     assert!(opened.borrow().is_empty());
     let tree = rt.accessibility_tree();
-    let (_, panel) = tree.nodes.iter().find(|(_, n)| n.author_id() == Some("openlink-dialog")).expect("the dialog in the tree");
+    let (_, panel) =
+        tree.nodes.iter().find(|(_, n)| n.author_id() == Some("openlink-dialog")).expect("the dialog in the tree");
     assert_eq!((panel.role(), panel.label()), (rune::accesskit::Role::Dialog, Some("Open link?")));
 }
 
@@ -2697,7 +2792,10 @@ fn toast_texts(rt: &Runtime<State>) -> Vec<String> {
 /// Clicks the toast's button labelled `label`.
 fn click_in_toast(rt: &mut Runtime<State>, label: &str) {
     let (toast, inside) = overlay(rt, "linkfailed").expect("the toast");
-    let button = inside.into_iter().find(|e| e.role == "button" && e.label.as_deref() == Some(label)).unwrap_or_else(|| panic!("no {label} button in the toast"));
+    let button = inside
+        .into_iter()
+        .find(|e| e.role == "button" && e.label.as_deref() == Some(label))
+        .unwrap_or_else(|| panic!("no {label} button in the toast"));
     // The kit's toast buttons have no key to ask `presented` for, so this goes by the layout's
     // rect: it's where they're drawn once the toast has moved in, which is where it's drawn.
     assert_eq!(rt.presented("linkfailed").expect("the toast drawn").0, toast.rect, "the toast has settled");
@@ -2709,7 +2807,12 @@ fn click_in_toast(rt: &mut Runtime<State>, label: &str) {
 fn a_web_link_that_fails_to_open_says_why_and_how_to_fix_it() {
     let link = "Couldn't open the link";
     let cases = [
-        (OpenFailure::NoOpener, TO_THE_WEB, link, "xdg-open is missing. Install the xdg-utils package with your system's package manager."),
+        (
+            OpenFailure::NoOpener,
+            TO_THE_WEB,
+            link,
+            "xdg-open is missing. Install the xdg-utils package with your system's package manager.",
+        ),
         (
             OpenFailure::NoApp,
             TO_THE_WEB,
@@ -2831,7 +2934,8 @@ fn assistive_tech_reads_the_toast_as_a_status_with_its_reason() {
     let mut rt = app_failing(OpenFailure::NoApp);
     with_ctrl(&mut rt, |rt| click_link(rt, TO_THE_WEB));
     let tree = rt.accessibility_tree();
-    let (_, toast) = tree.nodes.iter().find(|(_, n)| n.author_id() == Some("linkfailed")).expect("the toast in the tree");
+    let (_, toast) =
+        tree.nodes.iter().find(|(_, n)| n.author_id() == Some("linkfailed")).expect("the toast in the tree");
     assert_eq!(
         (toast.role(), toast.label(), toast.description()),
         (
@@ -3045,7 +3149,8 @@ fn the_mouse_back_and_forward_buttons_work_anywhere_in_the_window() {
 /// Toolbar button `key` as assistive technology reads it: its name, and whether it's disabled.
 fn history_button(rt: &Runtime<State>, key: &str) -> (String, bool) {
     let tree = rt.accessibility_tree();
-    let (_, n) = tree.nodes.iter().find(|(_, n)| n.author_id() == Some(key)).unwrap_or_else(|| panic!("{key} in the tree"));
+    let (_, n) =
+        tree.nodes.iter().find(|(_, n)| n.author_id() == Some(key)).unwrap_or_else(|| panic!("{key} in the tree"));
     (n.label().unwrap_or_default().to_string(), n.is_disabled())
 }
 
@@ -3107,7 +3212,8 @@ fn once_back_is_disabled_the_keys_still_reach_the_document() {
 pub(super) const OUTLINE_OPEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-outline-open.pdf");
 
 /// The fixture's outline as it starts: the second page's entry is closed.
-const STARTING_ROWS: [&str; 6] = ["Viewer Test Document", "1 Introduction", "2 Second Page", "Appendix", "3 Conclusions", WEB_ENTRY];
+const STARTING_ROWS: [&str; 6] =
+    ["Viewer Test Document", "1 Introduction", "2 Second Page", "Appendix", "3 Conclusions", WEB_ENTRY];
 
 /// A copy of `OUTLINE_OPEN` without its outline (its catalog's entries blanked, so every
 /// offset stays), written to the temporary directory.
@@ -3161,7 +3267,10 @@ fn tree_rows(rt: &Runtime<State>) -> Vec<String> {
 /// The row of the entry titled `title`.
 fn tree_row(rt: &Runtime<State>, title: &str) -> rune::ElementInfo {
     let (_, inside) = overlay(rt, "outline").expect("the tree");
-    inside.into_iter().find(|e| e.role == "treeitem" && e.label.as_deref() == Some(title)).unwrap_or_else(|| panic!("no row {title:?} in the tree"))
+    inside
+        .into_iter()
+        .find(|e| e.role == "treeitem" && e.label.as_deref() == Some(title))
+        .unwrap_or_else(|| panic!("no row {title:?} in the tree"))
 }
 
 /// Where the row of the entry titled `title` is drawn.
@@ -3185,7 +3294,11 @@ fn click_entry(rt: &mut Runtime<State>, title: &str) {
 fn click_triangle(rt: &mut Runtime<State>, title: &str) {
     let row = tree_row(rt, title);
     let inside = format!("{}/", row.path);
-    let toggle = rt.elements().into_iter().find(|e| e.path.starts_with(&inside) && e.key.as_deref() == Some("toggle")).expect("a triangle");
+    let toggle = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.path.starts_with(&inside) && e.key.as_deref() == Some("toggle"))
+        .expect("a triangle");
     // Every row has a "toggle" to ask `presented` for, so this goes by the layout's rect: it's
     // where it's drawn while its row is drawn where it's laid out.
     assert_eq!(drawn_row(rt, title), row.rect, "the row has settled");
@@ -3224,7 +3337,10 @@ fn the_sidebar_button_comes_first_and_names_its_key() {
     let mut rt = app();
     let (sidebar, open) = (rt.presented("sidebar").unwrap().0, rt.presented("open").unwrap().0);
     assert!(sidebar[0] < open[0], "before Open…");
-    assert_eq!(tooltip_at(&mut rt, (sidebar[0] + sidebar[2] / 2.0, sidebar[1] + sidebar[3] / 2.0)).as_deref(), Some("Sidebar (F9)"));
+    assert_eq!(
+        tooltip_at(&mut rt, (sidebar[0] + sidebar[2] / 2.0, sidebar[1] + sidebar[3] / 2.0)).as_deref(),
+        Some("Sidebar (F9)")
+    );
     assert_eq!(tool_button(&rt, "sidebar").map(|b| b.0).as_deref(), Some("Sidebar (F9)"));
 }
 
@@ -3261,7 +3377,11 @@ fn a_click_on_a_title_jumps_to_its_place_and_leaves_it_open_or_closed() {
     click_link(&mut rt, TO_CONCLUSIONS);
     assert_eq!(rt.state.scroll.get(), landed);
     click_entry(&mut rt, "1 Introduction");
-    assert!(below_view_top(&rt, 0, 176.0).abs() < 1.0, "the heading at the view's top: {}", below_view_top(&rt, 0, 176.0));
+    assert!(
+        below_view_top(&rt, 0, 176.0).abs() < 1.0,
+        "the heading at the view's top: {}",
+        below_view_top(&rt, 0, 176.0)
+    );
     click_entry(&mut rt, "Viewer Test Document");
     assert_eq!(tree_rows(&rt), STARTING_ROWS, "a click on a title doesn't close its entry");
     assert_eq!(shown_text(&rt, "pageno"), "1 / 3");
@@ -3275,7 +3395,17 @@ fn a_click_on_a_triangle_opens_or_closes_its_entry_without_jumping() {
     click_triangle(&mut rt, "2 Second Page");
     assert_eq!(tree_rows(&rt)[3], "Copying across pages keeps the order the pages come in");
     click_triangle(&mut rt, "Viewer Test Document");
-    assert_eq!(tree_rows(&rt), ["Viewer Test Document", "2 Second Page", "Copying across pages keeps the order the pages come in", "Appendix", "3 Conclusions", WEB_ENTRY]);
+    assert_eq!(
+        tree_rows(&rt),
+        [
+            "Viewer Test Document",
+            "2 Second Page",
+            "Copying across pages keeps the order the pages come in",
+            "Appendix",
+            "3 Conclusions",
+            WEB_ENTRY
+        ]
+    );
     assert_eq!(rt.state.scroll.get(), scroll, "no jump");
 }
 
@@ -3710,10 +3840,15 @@ fn assistive_tech_reads_the_grip_as_a_separator_with_the_width_and_steps_it() {
     open_outline(&mut rt);
     let grip = |rt: &Runtime<State>| {
         let tree = rt.accessibility_tree();
-        let (_, n) = tree.nodes.iter().find(|(_, n)| n.author_id() == Some("sidebar-grip")).expect("the grip in the tree");
+        let (_, n) =
+            tree.nodes.iter().find(|(_, n)| n.author_id() == Some("sidebar-grip")).expect("the grip in the tree");
         (n.role(), n.label().map(str::to_string), n.numeric_value(), n.min_numeric_value(), n.max_numeric_value())
     };
-    assert_eq!(grip(&rt), (rune::accesskit::Role::Splitter, Some("Resize sidebar".into()), Some(240.0), Some(160.0), Some(500.0)), "at most half the window");
+    assert_eq!(
+        grip(&rt),
+        (rune::accesskit::Role::Splitter, Some("Resize sidebar".into()), Some(240.0), Some(160.0), Some(500.0)),
+        "at most half the window"
+    );
     assert!(rt.accessibility_action("sidebar-grip", rune::accesskit::Action::Increment, None));
     settle(&mut rt);
     assert_eq!(sidebar_width(&rt), 248.0);
@@ -3834,7 +3969,8 @@ fn enter_or_space_on_a_web_address_entry_with_entries_under_it_asks_too() {
         let (mut rt, opened) = tree_recording();
         let site = pdfcore::Action::Open(WebAddress::new(WEB_ENTRY_ADDRESS).unwrap());
         let child = pdfcore::OutlineEntry { title: "Under it".into(), open: false, action: None, children: Vec::new() };
-        let entry = pdfcore::OutlineEntry { title: "A site".into(), open: true, action: Some(site), children: vec![child] };
+        let entry =
+            pdfcore::OutlineEntry { title: "A site".into(), open: true, action: Some(site), children: vec![child] };
         rt.update(|s, _| s.outline = crate::outline::tree(vec![entry]));
         settle(&mut rt);
         click_entry(&mut rt, "Under it");

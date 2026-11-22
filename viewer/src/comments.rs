@@ -55,7 +55,8 @@ pub(crate) fn name(comment: &Comment) -> String {
 /// What assistive tech reads for `comment` after its [`name`]: the file it carries (see
 /// [`attachment_line`]), then its text on the next line, as in the card; None if it has neither.
 pub(crate) fn description(comment: &Comment) -> Option<String> {
-    let lines: Vec<String> = [comment.attachment.as_ref().map(attachment_line), comment.text.clone()].into_iter().flatten().collect();
+    let lines: Vec<String> =
+        [comment.attachment.as_ref().map(attachment_line), comment.text.clone()].into_iter().flatten().collect();
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 

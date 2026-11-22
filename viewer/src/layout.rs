@@ -107,7 +107,8 @@ impl State {
     /// The shown page nearest to doc point (x, y), and that point in the page's own points.
     pub(crate) fn hit(&self, x: f32, y: f32) -> Option<(usize, Point)> {
         let lay = self.layout()?;
-        let i = lay.shown.clone().find(|&i| y < lay.rects[i][1] + lay.rects[i][3] + GAP / 2.0).unwrap_or(*lay.shown.end());
+        let i =
+            lay.shown.clone().find(|&i| y < lay.rects[i][1] + lay.rects[i][3] + GAP / 2.0).unwrap_or(*lay.shown.end());
         Some((i, lay.page_point(i, [x, y], self.zoom)))
     }
 

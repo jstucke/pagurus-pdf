@@ -113,7 +113,8 @@ fn any_signed(fields: &Array<'_>, xref: &XRef, sig: bool, depth: usize, seen: &m
             return false;
         }
         let sig = f.get::<Name<'_>>(b"FT").map_or(sig, |t| t.as_ref() == b"Sig");
-        (sig && f.get::<Dict<'_>>(b"V").is_some()) || f.get::<Array<'_>>(b"Kids").is_some_and(|k| any_signed(&k, xref, sig, depth + 1, seen))
+        (sig && f.get::<Dict<'_>>(b"V").is_some())
+            || f.get::<Array<'_>>(b"Kids").is_some_and(|k| any_signed(&k, xref, sig, depth + 1, seen))
     })
 }
 
@@ -131,7 +132,8 @@ mod tests {
 
     #[test]
     fn a_signed_field_inline_under_an_indirect_parent_counts() {
-        let r = of("/AcroForm << /Fields [7 0 R] >>", &["<< /FT /Sig /T (Sigs) /Kids [<< /T (One) /V 8 0 R >>] >>", SIG]);
+        let r =
+            of("/AcroForm << /Fields [7 0 R] >>", &["<< /FT /Sig /T (Sigs) /Kids [<< /T (One) /V 8 0 R >>] >>", SIG]);
         assert_eq!(r, EditRestrictions::HasApprovalSignature);
     }
 
@@ -149,7 +151,10 @@ mod tests {
 
     #[test]
     fn an_unsigned_signature_field_doesnt_count() {
-        let r = of("/AcroForm << /Fields [7 0 R 8 0 R] >>", &["<< /FT /Sig /T (Empty) >>", "<< /FT /Sig /T (Null) /V null >>"]);
+        let r = of(
+            "/AcroForm << /Fields [7 0 R 8 0 R] >>",
+            &["<< /FT /Sig /T (Empty) >>", "<< /FT /Sig /T (Null) /V null >>"],
+        );
         assert_eq!(r, EditRestrictions::None);
     }
 

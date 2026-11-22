@@ -159,7 +159,11 @@ impl State {
     /// [`State::remember_tree_jump`]); the selected pages stay while the view stays there.
     fn jump_from_thumbnails(&mut self, page: usize, run: bool, tx: &mut Tx) {
         let go = |s: &mut State, tx: &mut Tx| s.go_to_page(page, tx);
-        if run { self.remember_tree_jump(tx, go) } else { self.remember_jump(tx, go) }
+        if run {
+            self.remember_tree_jump(tx, go)
+        } else {
+            self.remember_jump(tx, go)
+        }
         self.selected_pages.on = self.page;
         self.selected_pages.landed = self.here();
     }

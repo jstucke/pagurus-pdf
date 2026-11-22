@@ -116,7 +116,9 @@ impl Placement {
     fn boxes(self, [w, h]: [f32; 2]) -> String {
         match self {
             Placement::Upright => format!("/MediaBox [0 0 {w} {h}]"),
-            Placement::Cropped(o) => format!("/MediaBox [0 0 {} {}] /CropBox [{o} {o} {} {}]", w + 2.0 * o, h + 2.0 * o, w + o, h + o),
+            Placement::Cropped(o) => {
+                format!("/MediaBox [0 0 {} {}] /CropBox [{o} {o} {} {}]", w + 2.0 * o, h + 2.0 * o, w + o, h + o)
+            }
             Placement::Sideways => format!("/MediaBox [0 0 {h} {w}] /Rotate 90"),
         }
     }
@@ -142,8 +144,11 @@ impl Placement {
 }
 
 /// The pages: their size as they show, and how their own space is placed.
-const PAGES: [([f32; 2], Placement); 3] =
-    [([612.0, 792.0], Placement::Upright), ([612.0, 792.0], Placement::Cropped(50.0)), ([792.0, 612.0], Placement::Sideways)];
+const PAGES: [([f32; 2], Placement); 3] = [
+    ([612.0, 792.0], Placement::Upright),
+    ([612.0, 792.0], Placement::Cropped(50.0)),
+    ([792.0, 612.0], Placement::Sideways),
+];
 
 /// A link, over the words drawn for it: its page, its `/Rect` and `/QuadPoints` (one rectangle
 /// per line, none for the `/Rect` alone) as the page shows, and what it leads to, with `{p1}`,
@@ -166,7 +171,12 @@ struct FixtureLink {
 /// page 3, turned sideways: a link back to page 1.
 const LINKS: [FixtureLink; 12] = [
     FixtureLink { page: 0, rect: [70.0, 416.0, 190.0, 431.0], quads: &[], action: "/Dest [{p2} /Fit]" },
-    FixtureLink { page: 0, rect: [70.0, 402.0, 190.0, 417.0], quads: &[], action: "/A << /S /GoTo /D [{p3} /XYZ 92 72 0] >>" },
+    FixtureLink {
+        page: 0,
+        rect: [70.0, 402.0, 190.0, 417.0],
+        quads: &[],
+        action: "/A << /S /GoTo /D [{p3} /XYZ 92 72 0] >>",
+    },
     FixtureLink { page: 0, rect: [70.0, 388.0, 190.0, 403.0], quads: &[], action: "/Dest [{p2} /FitH 750]" },
     FixtureLink { page: 0, rect: [70.0, 374.0, 190.0, 389.0], quads: &[], action: "/Dest (conclusions)" },
     FixtureLink {
@@ -175,17 +185,33 @@ const LINKS: [FixtureLink; 12] = [
         quads: &[[170.0, 357.0, 262.0, 370.0], [70.0, 339.0, 112.0, 352.0]],
         action: "/A << /S /GoTo /D (second) >>",
     },
-    FixtureLink { page: 0, rect: [70.0, 318.0, 190.0, 333.0], quads: &[], action: "/A << /S /GoToR /F (other.pdf) /D [0 /Fit] >>" },
+    FixtureLink {
+        page: 0,
+        rect: [70.0, 318.0, 190.0, 333.0],
+        quads: &[],
+        action: "/A << /S /GoToR /F (other.pdf) /D [0 /Fit] >>",
+    },
     FixtureLink { page: 0, rect: [70.0, 304.0, 190.0, 319.0], quads: &[], action: "/A << /S /Launch /F (program) >>" },
     FixtureLink { page: 0, rect: [70.0, 290.0, 190.0, 305.0], quads: &[], action: "/Dest (missing)" },
     FixtureLink { page: 0, rect: [70.0, 270.0, 240.0, 285.0], quads: &[], action: WEB_LINK },
-    FixtureLink { page: 0, rect: [70.0, 256.0, 240.0, 271.0], quads: &[], action: "/A << /S /URI /URI (mailto:someone@example.com) >>" },
-    FixtureLink { page: 0, rect: [70.0, 242.0, 190.0, 257.0], quads: &[], action: "/A << /S /URI /URI (javascript:app.alert\\(1\\)) >>" },
+    FixtureLink {
+        page: 0,
+        rect: [70.0, 256.0, 240.0, 271.0],
+        quads: &[],
+        action: "/A << /S /URI /URI (mailto:someone@example.com) >>",
+    },
+    FixtureLink {
+        page: 0,
+        rect: [70.0, 242.0, 190.0, 257.0],
+        quads: &[],
+        action: "/A << /S /URI /URI (javascript:app.alert\\(1\\)) >>",
+    },
     FixtureLink { page: 2, rect: [70.0, 566.0, 190.0, 581.0], quads: &[], action: "/Dest [{p1} /Fit]" },
 ];
 
 /// The web link's action (see [`LINKS`]).
-const WEB_LINK: &str = "/A << /S /URI /URI (https://example.com/pagurus-pdf/viewer-test/links?from=fixture&page=1#web-links) >>";
+const WEB_LINK: &str =
+    "/A << /S /URI /URI (https://example.com/pagurus-pdf/viewer-test/links?from=fixture&page=1#web-links) >>";
 
 /// The named destinations, in a name tree of a root and two leaves (keys sorted, as the tree
 /// needs): "conclusions" is page 3's title, 56 points from its top as it shows; "second" is page
@@ -211,7 +237,12 @@ const fn entry(title: &'static str, action: Option<&'static str>, open: bool, ch
 /// under it (the crop box starts 50 points up: 92 and 112 points from its top), and a heading
 /// that leads nowhere, with the conclusions (by name) and a web address under it.
 const OUTLINE: &[Entry] = &[
-    entry("Viewer Test Document", Some("/Dest [{p1} /Fit]"), true, &[entry("1 Introduction", Some("/Dest [{p1} /XYZ 72 616 0]"), false, &[])]),
+    entry(
+        "Viewer Test Document",
+        Some("/Dest [{p1} /Fit]"),
+        true,
+        &[entry("1 Introduction", Some("/Dest [{p1} /XYZ 72 616 0]"), false, &[])],
+    ),
     entry(
         "2 Second Page",
         Some("/Dest [{p2} /FitH 750]"),
@@ -224,7 +255,12 @@ const OUTLINE: &[Entry] = &[
         true,
         &[
             entry("3 Conclusions", Some("/Dest (conclusions)"), false, &[]),
-            entry("The project on the web", Some("/A << /S /URI /URI (https://example.com/pagurus-pdf) >>"), false, &[]),
+            entry(
+                "The project on the web",
+                Some("/A << /S /URI /URI (https://example.com/pagurus-pdf) >>"),
+                false,
+                &[],
+            ),
         ],
     ),
 ];
@@ -241,7 +277,13 @@ fn count(entries: &[Entry]) -> usize {
 /// The outline items for `entries`, under `parent`, as objects numbered from `ids` up (siblings
 /// first, then each one's entries), pushed onto `objects` in that order. `with_pages` writes
 /// the page references into an entry's action. Returns the first and last of `entries`.
-fn outline_items(entries: &[Entry], parent: usize, ids: &mut usize, objects: &mut Vec<String>, with_pages: &dyn Fn(&str) -> String) -> (usize, usize) {
+fn outline_items(
+    entries: &[Entry],
+    parent: usize,
+    ids: &mut usize,
+    objects: &mut Vec<String>,
+    with_pages: &dyn Fn(&str) -> String,
+) -> (usize, usize) {
     let first = *ids;
     *ids += entries.len();
     let mut items = Vec::new();
@@ -277,7 +319,8 @@ fn outline_items(entries: &[Entry], parent: usize, ids: &mut usize, objects: &mu
 fn outline_objects(entries: &[Entry], root: usize, with_pages: &dyn Fn(&str) -> String) -> Vec<String> {
     let mut items = Vec::new();
     let (first, last) = outline_items(entries, root, &mut (root + 1), &mut items, with_pages);
-    let mut objects = vec![format!("<< /Type /Outlines /First {first} 0 R /Last {last} 0 R /Count {} >>", shown(entries))];
+    let mut objects =
+        vec![format!("<< /Type /Outlines /First {first} 0 R /Last {last} 0 R /Count {} >>", shown(entries))];
     objects.extend(items);
     objects
 }
@@ -297,8 +340,11 @@ fn content(lines: &[Line], graphics: &str, placement: Placement, h: f32) -> Stri
 fn main() {
     let (p1_lines, p1_graphics) = page1();
     let streams = [(p1_lines, p1_graphics), (page2(), String::new()), (page3(), String::new())];
-    let pages: Vec<String> =
-        streams.iter().zip(PAGES).map(|((lines, graphics), (size, placement))| content(lines, graphics, placement, size[1])).collect();
+    let pages: Vec<String> = streams
+        .iter()
+        .zip(PAGES)
+        .map(|((lines, graphics), (size, placement))| content(lines, graphics, placement, size[1]))
+        .collect();
 
     // Objects: 1 catalog, 2 page tree, 3-5 fonts, then a page and its content per page, the
     // link annotations, the name tree's root and leaves, and the outline's root and items.
@@ -315,8 +361,12 @@ fn main() {
     }
     for (i, (stream, (size, placement))) in pages.iter().zip(PAGES).enumerate() {
         let contents = 7 + 2 * i;
-        let annots: Vec<String> =
-            LINKS.iter().enumerate().filter(|(_, l)| l.page == i).map(|(k, _)| format!("{} 0 R", first_link + k)).collect();
+        let annots: Vec<String> = LINKS
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.page == i)
+            .map(|(k, _)| format!("{} 0 R", first_link + k))
+            .collect();
         let annots = if annots.is_empty() { String::new() } else { format!(" /Annots [{}]", annots.join(" ")) };
         objects.push(format!(
             "<< /Type /Page /Parent 2 0 R {} /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents {contents} 0 R{annots} >>",
@@ -339,7 +389,9 @@ fn main() {
             .collect();
         let quads = if quads.is_empty() { String::new() } else { format!(" /QuadPoints [{}]", quads.join(" ")) };
         let action = pages_ref(link.action);
-        objects.push(format!("<< /Type /Annot /Subtype /Link /Rect [{x0} {y0} {x1} {y1}]{quads} /Border [0 0 0] {action} >>"));
+        objects.push(format!(
+            "<< /Type /Annot /Subtype /Link /Rect [{x0} {y0} {x1} {y1}]{quads} /Border [0 0 0] {action} >>"
+        ));
     }
     // The name tree: a root, and a leaf per name.
     let leaves: Vec<String> = (0..NAMES.len()).map(|k| format!("{} 0 R", names + 1 + k)).collect();
@@ -373,11 +425,15 @@ fn xref_stream() -> Vec<u8> {
         Placement::Upright,
         792.0,
     );
-    let page2 = content(&[(BODY, 11.0, 72.0, 540.0, "The turned page inherits its rotation.")], "", Placement::Sideways, 612.0);
+    let page2 =
+        content(&[(BODY, 11.0, 72.0, 540.0, "The turned page inherits its rotation.")], "", Placement::Sideways, 612.0);
     // Objects 1-6 and 9-11, in the object stream.
     let compressed: [(usize, &str); 9] = [
         (1, "<< /Type /Catalog /Pages 2 0 R >>"),
-        (2, "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 612 792] /Resources << /Font << /F3 5 0 R >> >> >>"),
+        (
+            2,
+            "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 612 792] /Resources << /Font << /F3 5 0 R >> >> >>",
+        ),
         (3, "<< /Type /Page /Parent 2 0 R /Contents 7 0 R /Annots [9 0 R 10 0 R] >>"),
         (4, "<< /Type /Pages /Parent 2 0 R /Kids [6 0 R] /Count 1 /Rotate 90 >>"),
         (5, "<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>"),
@@ -406,7 +462,12 @@ fn xref_stream() -> Vec<u8> {
     plain(
         &mut pdf,
         12,
-        format!("<< /Type /ObjStm /N {} /First {} /Length {} >>\nstream\n{objstm_data}\nendstream", compressed.len(), header.len() + 1, objstm_data.len()),
+        format!(
+            "<< /Type /ObjStm /N {} /First {} /Length {} >>\nstream\n{objstm_data}\nendstream",
+            compressed.len(),
+            header.len() + 1,
+            objstm_data.len()
+        ),
     );
     let xref_at = pdf.len();
     // Entries: type, field 2 (offset, or object stream number), field 3 (generation, or index).
@@ -444,7 +505,11 @@ fn outline_open() -> Vec<String> {
         format!("<< /Length {} >>\nstream\n{stream}endstream", stream.len()),
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>".to_string(),
     ];
-    objects.extend(outline_objects(&[entry("Opens with its outline", Some("/Dest [3 0 R /Fit]"), false, &[])], 6, &|d: &str| d.to_string()));
+    objects.extend(outline_objects(
+        &[entry("Opens with its outline", Some("/Dest [3 0 R /Fit]"), false, &[])],
+        6,
+        &|d: &str| d.to_string(),
+    ));
     objects
 }
 
@@ -465,7 +530,13 @@ fn comment_pages() -> Vec<(Vec<Line>, [f32; 2], Placement)> {
                 (BODY, 11.0, 72.0, 634.0, "over the start of the next one, with a comment on it."),
                 (BODY, 11.0, 72.0, 610.0, "An underlined phrase and a struck-out phrase, each with a comment."),
                 (BODY, 11.0, 72.0, 590.0, "A plain highlight without text is only colour."),
-                (BODY, 11.0, 72.0, 530.0, "Above: a note by Zoe in several lines, one without an author, and a hidden one."),
+                (
+                    BODY,
+                    11.0,
+                    72.0,
+                    530.0,
+                    "Above: a note by Zoe in several lines, one without an author, and a hidden one.",
+                ),
                 (BODY, 11.0, 72.0, 500.0, "A link to page 2, with a comment drawn over its middle."),
                 (BODY, 11.0, 72.0, 480.0, "A comment, with a link to page 3 drawn over its middle."),
                 (BODY, 11.0, 72.0, 455.0, "Below: a text box without replies, and one with a reply."),
@@ -482,7 +553,11 @@ fn comment_pages() -> Vec<(Vec<Line>, [f32; 2], Placement)> {
             [612.0, 792.0],
             Placement::Upright,
         ),
-        (vec![(BODY, 11.0, 72.0, 500.0, "A highlight on a page turned sideways.")], [792.0, 612.0], Placement::Sideways),
+        (
+            vec![(BODY, 11.0, 72.0, 500.0, "A highlight on a page turned sideways.")],
+            [792.0, 612.0],
+            Placement::Sideways,
+        ),
         filler_page("Page 3 is here to make the document longer."),
         filler_page("Page 4 is here to make the document longer."),
         filler_page("Page 5 is here to make the document longer."),
@@ -609,7 +684,14 @@ const ANNOTATIONS: [FixtureAnnotation; 33] = [
         entries: "/T (Anna) /M (D:20261116142000+01'00') /Contents (Sideways, and still here.) /C [1 0.9 0] /F 4",
         appearance: "",
     },
-    FixtureAnnotation { page: 0, subtype: "Link", rect: [72.0, 497.0, 330.0, 509.0], quads: &[], entries: "/Border [0 0 0] /Dest [{p2} /Fit]", appearance: "" },
+    FixtureAnnotation {
+        page: 0,
+        subtype: "Link",
+        rect: [72.0, 497.0, 330.0, 509.0],
+        quads: &[],
+        entries: "/Border [0 0 0] /Dest [{p2} /Fit]",
+        appearance: "",
+    },
     FixtureAnnotation {
         page: 0,
         subtype: "Highlight",
@@ -626,7 +708,14 @@ const ANNOTATIONS: [FixtureAnnotation; 33] = [
         entries: "/T (Anna) /M (D:20261116152500+01'00') /Contents (Under the link.) /C [1 0.9 0] /F 4",
         appearance: "",
     },
-    FixtureAnnotation { page: 0, subtype: "Link", rect: [150.0, 477.0, 250.0, 489.0], quads: &[], entries: "/Border [0 0 0] /Dest [{p3} /Fit]", appearance: "" },
+    FixtureAnnotation {
+        page: 0,
+        subtype: "Link",
+        rect: [150.0, 477.0, 250.0, 489.0],
+        quads: &[],
+        entries: "/Border [0 0 0] /Dest [{p3} /Fit]",
+        appearance: "",
+    },
     FixtureAnnotation {
         page: 0,
         subtype: "Text",
@@ -635,9 +724,30 @@ const ANNOTATIONS: [FixtureAnnotation; 33] = [
         entries: "/IRT {a1} /T (Anna) /M (D:20261116151000+01'00') /Contents (Thank you, then it stays.) /Name /Comment /C [1 0.8 0] /F 28",
         appearance: "1 0.8 0 rg 0 0 20 20 re f",
     },
-    FixtureAnnotation { page: 0, subtype: "Text", rect: [500.0, 674.0, 520.0, 694.0], quads: &[], entries: REJECTED_BY_ZOE, appearance: "" },
-    FixtureAnnotation { page: 0, subtype: "Text", rect: [500.0, 674.0, 520.0, 694.0], quads: &[], entries: ACCEPTED_BY_BEN, appearance: "" },
-    FixtureAnnotation { page: 0, subtype: "Text", rect: [500.0, 674.0, 520.0, 694.0], quads: &[], entries: NONE_BY_ZOE, appearance: "" },
+    FixtureAnnotation {
+        page: 0,
+        subtype: "Text",
+        rect: [500.0, 674.0, 520.0, 694.0],
+        quads: &[],
+        entries: REJECTED_BY_ZOE,
+        appearance: "",
+    },
+    FixtureAnnotation {
+        page: 0,
+        subtype: "Text",
+        rect: [500.0, 674.0, 520.0, 694.0],
+        quads: &[],
+        entries: ACCEPTED_BY_BEN,
+        appearance: "",
+    },
+    FixtureAnnotation {
+        page: 0,
+        subtype: "Text",
+        rect: [500.0, 674.0, 520.0, 694.0],
+        quads: &[],
+        entries: NONE_BY_ZOE,
+        appearance: "",
+    },
     FixtureAnnotation {
         page: 0,
         subtype: "FreeText",
@@ -774,8 +884,13 @@ const CARET: &str = "0 0 0.8 rg 0 0 m 5 10 l 10 0 l f";
 
 /// The files the attachments carry: the entries of each one's stream dictionary, and its data
 /// (which the viewer never reads). The budget says how large it is; the notes don't.
-const EMBEDDED_FILES: [(&str, &str); 2] =
-    [("/Subtype /application#2Fvnd.openxmlformats-officedocument.spreadsheetml.sheet /Params << /Size 12345 >>", "Not a spreadsheet."), ("", "Notes.")];
+const EMBEDDED_FILES: [(&str, &str); 2] = [
+    (
+        "/Subtype /application#2Fvnd.openxmlformats-officedocument.spreadsheetml.sheet /Params << /Size 12345 >>",
+        "Not a spreadsheet.",
+    ),
+    ("", "Notes."),
+];
 
 /// An attachment's appearance: a grey paper with a darker edge.
 const ATTACHMENT: &str = "0.85 g 0.3 G 1 w 2.5 0.5 11 19 re B";
@@ -787,11 +902,9 @@ const CIRCLE: &str = "1 0 0 RG 1.5 w 359.25 22 m 359.25 33.74 279 43.25 180 43.2
 
 /// The review states of Anna's note, as Acrobat writes them (hidden replies, each saying what
 /// it set): Zoë rejects it, Ben accepts it, then Zoë takes hers back (`None`).
-const REJECTED_BY_ZOE: &str =
-    "/IRT {a0} /T <FEFF005A006F00EB> /M (D:20261116153000+01'00') /State (Rejected) /StateModel (Review) /Contents (Rejected set by Zoe) /F 30";
+const REJECTED_BY_ZOE: &str = "/IRT {a0} /T <FEFF005A006F00EB> /M (D:20261116153000+01'00') /State (Rejected) /StateModel (Review) /Contents (Rejected set by Zoe) /F 30";
 const ACCEPTED_BY_BEN: &str = "/IRT {a0} /T (Ben) /M (D:20261116154000+01'00') /State (Accepted) /StateModel (Review) /Contents (Accepted set by Ben) /F 30";
-const NONE_BY_ZOE: &str =
-    "/IRT {a0} /T <FEFF005A006F00EB> /M (D:20261116160000+01'00') /State (None) /StateModel (Review) /Contents (None set by Zoe) /F 30";
+const NONE_BY_ZOE: &str = "/IRT {a0} /T <FEFF005A006F00EB> /M (D:20261116160000+01'00') /State (None) /StateModel (Review) /Contents (None set by Zoe) /F 30";
 
 /// A text box's appearance: a pale box with a border (its words aren't drawn, so the page's
 /// text stays as it is).
@@ -812,7 +925,9 @@ fn text_mark(subtype: &str, quads: &[[f32; 4]]) -> String {
         match subtype {
             "Highlight" => writeln!(s, "/GS0 gs 1 0.9 0 rg {x0} {y0} {} {} re f", x1 - x0, y1 - y0).unwrap(),
             "Underline" => writeln!(s, "0 0.5 0 RG 1 w {x0} {} m {x1} {} l S", y0 + 1.5, y0 + 1.5).unwrap(),
-            "StrikeOut" => writeln!(s, "0.8 0 0 RG 1 w {x0} {} m {x1} {} l S", (y0 + y1) / 2.0, (y0 + y1) / 2.0).unwrap(),
+            "StrikeOut" => {
+                writeln!(s, "0.8 0 0 RG 1 w {x0} {} m {x1} {} l S", (y0 + y1) / 2.0, (y0 + y1) / 2.0).unwrap()
+            }
             other => panic!("no appearance for a {other}"),
         }
     }
@@ -855,7 +970,9 @@ fn comments() -> Vec<String> {
         let (_, size, placement) = &pages[c.page];
         let [x0, y0, x1, y1] = placement.rect(c.rect, size[1]);
         let mut entries = with_pages(c.entries);
-        let refs = (0..ANNOTATIONS.len()).map(|j| (format!("{{a{j}}}"), annot(j))).chain((0..EMBEDDED_FILES.len()).map(|n| (format!("{{f{n}}}"), file(n))));
+        let refs = (0..ANNOTATIONS.len())
+            .map(|j| (format!("{{a{j}}}"), annot(j)))
+            .chain((0..EMBEDDED_FILES.len()).map(|n| (format!("{{f{n}}}"), file(n))));
         for (placeholder, reference) in refs {
             entries = entries.replace(&placeholder, &reference);
         }
@@ -863,7 +980,8 @@ fn comments() -> Vec<String> {
         // `main`), and relative to the rect for the appearance.
         let quads: Vec<[f32; 4]> = c.quads.iter().map(|&q| placement.rect(q, size[1])).collect();
         if !quads.is_empty() {
-            let points: Vec<String> = quads.iter().map(|[a, b, c, d]| format!("{a} {d} {c} {d} {a} {b} {c} {b}")).collect();
+            let points: Vec<String> =
+                quads.iter().map(|[a, b, c, d]| format!("{a} {d} {c} {d} {a} {b} {c} {b}")).collect();
             write!(entries, " /QuadPoints [{}]", points.join(" ")).unwrap();
         }
         let appearance = if c.appearance.is_empty() {
@@ -932,8 +1050,14 @@ fn write_file(bytes: &[u8], name: &str) {
 /// (the catalog) and 2 (the page tree, kids 4 and 6) are the caller's; 3 and 8 are the fonts,
 /// 4-7 the pages and their contents.
 fn two_pages(title: &'static str, annots: &str) -> Vec<String> {
-    let page1 = content(&[(TITLE, 20.0, 72.0, 712.0, title), (BODY, 11.0, 72.0, 680.0, "The first of two pages.")], "", Placement::Upright, 792.0);
-    let page2 = content(&[(BODY, 11.0, 72.0, 540.0, "The second page, turned sideways.")], "", Placement::Sideways, 612.0);
+    let page1 = content(
+        &[(TITLE, 20.0, 72.0, 712.0, title), (BODY, 11.0, 72.0, 680.0, "The first of two pages.")],
+        "",
+        Placement::Upright,
+        792.0,
+    );
+    let page2 =
+        content(&[(BODY, 11.0, 72.0, 540.0, "The second page, turned sideways.")], "", Placement::Sideways, 612.0);
     let fonts = "/Resources << /Font << /F2 3 0 R /F3 8 0 R >> >>";
     vec![
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>".to_string(),
@@ -973,14 +1097,17 @@ fn signed(docmdp: Option<u8>) -> Vec<String> {
     objects.push(format!(
         "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /ByteRange [0 0 0 0] /Contents <{zeros}>{reference} >>"
     ));
-    objects.push("<< /FT /Sig /T (Signature1) /V 9 0 R /Type /Annot /Subtype /Widget /Rect [0 0 0 0] /F 132 /P 4 0 R >>".to_string());
+    objects.push(
+        "<< /FT /Sig /T (Signature1) /V 9 0 R /Type /Annot /Subtype /Widget /Rect [0 0 0 0] /F 132 /P 4 0 R >>"
+            .to_string(),
+    );
     objects
 }
 
 /// The padding a password is filled up to 32 bytes with (ISO 32000-1, 7.6.3.3).
 const PASSWORD_PAD: [u8; 32] = [
-    0x28, 0xBF, 0x4E, 0x5E, 0x4E, 0x75, 0x8A, 0x41, 0x64, 0x00, 0x4E, 0x56, 0xFF, 0xFA, 0x01, 0x08, 0x2E, 0x2E, 0x00, 0xB6, 0xD0, 0x68,
-    0x3E, 0x80, 0x2F, 0x0C, 0xA9, 0xFE, 0x64, 0x53, 0x69, 0x7A,
+    0x28, 0xBF, 0x4E, 0x5E, 0x4E, 0x75, 0x8A, 0x41, 0x64, 0x00, 0x4E, 0x56, 0xFF, 0xFA, 0x01, 0x08, 0x2E, 0x2E, 0x00,
+    0xB6, 0xD0, 0x68, 0x3E, 0x80, 0x2F, 0x0C, 0xA9, 0xFE, 0x64, 0x53, 0x69, 0x7A,
 ];
 
 /// The encrypted document: the standard security handler, revision 2 (40-bit RC4), with the
@@ -1025,7 +1152,9 @@ fn encrypted() -> Vec<u8> {
         };
         objects.push(obj);
     }
-    objects.push(format!("<< /Filter /Standard /V 1 /R 2 /Length 40 /O <{}> /U <{}> /P {p} >>", hex(&o), hex(&u)).into_bytes());
+    objects.push(
+        format!("<< /Filter /Standard /V 1 /R 2 /Length 40 /O <{}> /U <{}> /P {p} >>", hex(&o), hex(&u)).into_bytes(),
+    );
     let encrypt = objects.len();
     pdf_bytes(&objects, &format!(" /Encrypt {encrypt} 0 R /ID [<{0}> <{0}>]", hex(id)))
 }
@@ -1052,8 +1181,9 @@ fn rc4(key: &[u8], data: &[u8]) -> Vec<u8> {
 /// The MD5 digest of `data` (RFC 1321).
 fn md5(data: &[u8]) -> [u8; 16] {
     const S: [u32; 64] = [
-        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4,
-        11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14,
+        20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6,
+        10, 15, 21,
     ];
     let k: Vec<u32> = (0..64).map(|i| ((i as f64 + 1.0).sin().abs() * 4294967296.0) as u32).collect();
     let mut msg = data.to_vec();

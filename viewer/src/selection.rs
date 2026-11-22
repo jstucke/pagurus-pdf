@@ -59,7 +59,15 @@ impl State {
             let [sx, sy] = self.scroll.get();
             let [vw, vh] = self.viewport;
             let (px, py) = (d.x - sx, d.y - sy);
-            let edge = |v: f32, size: f32| if v < 0.0 { v } else if v > size { v - size } else { 0.0 };
+            let edge = |v: f32, size: f32| {
+                if v < 0.0 {
+                    v
+                } else if v > size {
+                    v - size
+                } else {
+                    0.0
+                }
+            };
             let (dx, dy) = (edge(px, vw), edge(py, vh));
             if dx != 0.0 || dy != 0.0 {
                 let step = |v: f32| v.signum() * (v.abs() * 0.4).clamp(2.0, 60.0);
@@ -80,7 +88,8 @@ impl State {
                     && let Some((text, glyph)) = self.page_text(page).and_then(|t| t.glyph_at(p).map(|g| (t, g)))
                 {
                     let r = if d.clicks == 2 { text.word_at(glyph) } else { text.line_at(glyph) };
-                    self.sel = Some(Selection { anchor: Caret { page, idx: r.start }, focus: Caret { page, idx: r.end } });
+                    self.sel =
+                        Some(Selection { anchor: Caret { page, idx: r.start }, focus: Caret { page, idx: r.end } });
                     self.drag = DragMode::Fixed;
                     return;
                 }

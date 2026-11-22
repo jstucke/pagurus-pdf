@@ -14,8 +14,8 @@ use hayro::hayro_interpret::font::{Glyph as HGlyph, GlyphRun};
 use hayro::hayro_interpret::hayro_cmap::{BfString, WritingMode};
 use hayro::hayro_interpret::util::TransformExt;
 use hayro::hayro_interpret::{
-    BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image, ImageDrawProps,
-    InterpreterCache, InterpreterSettings, SoftMask, interpret_page,
+    BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image, ImageDrawProps, InterpreterCache,
+    InterpreterSettings, SoftMask, interpret_page,
 };
 use hayro::hayro_syntax::page::Page;
 use hayro::kurbo::{BezPath, Point, Rect, Vec2};
@@ -424,7 +424,9 @@ fn layout(glyphs: Vec<Glyph>, width: f64, height: f64) -> TextPage {
                     b.last_size = l.size;
                     b.lines.push(raw);
                 }
-                None => blocks.push(BlockBuild { lines: vec![raw], last_v: l.v, last_u: (l.u0, l.u1), last_size: l.size }),
+                None => {
+                    blocks.push(BlockBuild { lines: vec![raw], last_v: l.v, last_u: (l.u0, l.u1), last_size: l.size })
+                }
             }
         }
         for b in blocks {
@@ -440,7 +442,8 @@ fn layout(glyphs: Vec<Glyph>, width: f64, height: f64) -> TextPage {
 
     // 7. Flatten into reading order.
     let mut slots: Vec<Option<Glyph>> = glyphs.into_iter().map(Some).collect();
-    let mut page = TextPage { width, height, glyphs: Vec::new(), lines: Vec::new(), blocks: Vec::new(), line_of: Vec::new() };
+    let mut page =
+        TextPage { width, height, glyphs: Vec::new(), lines: Vec::new(), blocks: Vec::new(), line_of: Vec::new() };
     for bi in order {
         let rb = &raw_blocks[bi];
         let first_line = page.lines.len();
@@ -558,7 +561,13 @@ impl TextPage {
             let g = &self.glyphs[i];
             // Position along the baseline relative to the glyph's start, in points.
             let along = (p - g.origin).dot(g.dir);
-            let dist = if along < 0.0 { -along } else if along > g.advance { along - g.advance } else { 0.0 };
+            let dist = if along < 0.0 {
+                -along
+            } else if along > g.advance {
+                along - g.advance
+            } else {
+                0.0
+            };
             if dist < best.0 {
                 best = (dist, i, along > g.advance / 2.0);
             }

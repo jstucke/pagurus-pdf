@@ -17,7 +17,8 @@ pub(crate) fn text_string(bytes: &[u8]) -> String {
 /// PDFDocEncoding (ISO 32000-2, annex D.2): Latin-1, but for accents in 0x18..0x20 and
 /// punctuation, ligatures and a few letters in 0x80..0xA1.
 fn pdf_doc_char(b: u8) -> char {
-    const LOW: [char; 8] = ['\u{02D8}', '\u{02C7}', '\u{02C6}', '\u{02D9}', '\u{02DD}', '\u{02DB}', '\u{02DA}', '\u{02DC}'];
+    const LOW: [char; 8] =
+        ['\u{02D8}', '\u{02C7}', '\u{02C6}', '\u{02D9}', '\u{02DD}', '\u{02DB}', '\u{02DA}', '\u{02DC}'];
     #[rustfmt::skip]
     const HIGH: [char; 33] = [
         '\u{2022}', '\u{2020}', '\u{2021}', '\u{2026}', '\u{2014}', '\u{2013}', '\u{0192}', '\u{2044}',

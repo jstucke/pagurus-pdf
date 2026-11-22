@@ -28,8 +28,12 @@ fn texts(failed: &FailedOpen) -> (&'static str, String) {
     const LINK: &str = "Couldn't open the link";
     const SETTINGS: &str = "Choose one in your system settings under Default Applications.";
     match &failed.failure {
-        OpenFailure::NoOpener => (LINK, "xdg-open is missing. Install the xdg-utils package with your system's package manager.".into()),
-        OpenFailure::NoApp if failed.address.is_email() => ("Couldn't open the email address", format!("No default email app is set. {SETTINGS}")),
+        OpenFailure::NoOpener => {
+            (LINK, "xdg-open is missing. Install the xdg-utils package with your system's package manager.".into())
+        }
+        OpenFailure::NoApp if failed.address.is_email() => {
+            ("Couldn't open the email address", format!("No default email app is set. {SETTINGS}"))
+        }
         OpenFailure::NoApp => (LINK, format!("No default web browser is set. {SETTINGS}")),
         OpenFailure::Other(reason) => (LINK, format!("xdg-open: {reason}.")),
         OpenFailure::Unsupported => (LINK, "Opening links isn't supported on this system yet.".into()),

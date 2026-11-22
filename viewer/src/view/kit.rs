@@ -51,7 +51,11 @@ mod tests {
             assert_eq!(k.c.pressed, t.press);
             assert_eq!(k.c.border_muted, t.separator);
             assert_eq!((k.radius.sm, k.radius.md, k.radius.lg), (radius::SM, radius::MD, radius::LG));
-            assert!(k.radius.xs < k.radius.sm && k.radius.xl > k.radius.lg, "an even scale: {:?}", (k.radius.xs, k.radius.xl));
+            assert!(
+                k.radius.xs < k.radius.sm && k.radius.xl > k.radius.lg,
+                "an even scale: {:?}",
+                (k.radius.xs, k.radius.xl)
+            );
             // Its text matches ours: 13-point body, 12-point medium labels.
             for s in [k.ty.ui, k.ty.body, k.ty.text_small] {
                 assert_eq!((s.size, s.weight), (type_::BODY.size, type_::BODY.weight));
@@ -59,7 +63,10 @@ mod tests {
             for s in [k.ty.ui_medium, k.ty.body_medium] {
                 assert_eq!((s.size, s.weight), (type_::BODY.size, type_::LABEL.weight));
             }
-            assert_eq!((k.ty.text_xsmall_medium.size, k.ty.text_xsmall_medium.weight), (type_::LABEL.size, type_::LABEL.weight));
+            assert_eq!(
+                (k.ty.text_xsmall_medium.size, k.ty.text_xsmall_medium.weight),
+                (type_::LABEL.size, type_::LABEL.weight)
+            );
         }
     }
 }

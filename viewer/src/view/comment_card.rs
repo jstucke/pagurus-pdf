@@ -26,20 +26,32 @@ pub(super) fn comment_card(s: &State, k: &Kit, layer: &mut Vec<El>) {
         return;
     }
     let Some((id, comment)) = s.card.and_then(|id| Some((id, s.comment(id)?))) else { return };
-    let close = IconButton::new(k.glyph.close).variant(IconButtonVariant::Ghost).label("Close").on_press(State::close_card).build(k).key("card-close");
+    let close = IconButton::new(k.glyph.close)
+        .variant(IconButtonVariant::Ghost)
+        .label("Close")
+        .on_press(State::close_card)
+        .build(k)
+        .key("card-close");
     // Who wrote it and when, where the document says; the close button stays on the right.
     let byline = comments::byline(comment.author.as_deref(), comment.date).map(|b| byline_el(k, b, "card-byline"));
-    let header = row().key("card-header").w_full().gap(8.0).center_y().child(col().grow(1.0).children(byline)).child(close);
+    let header =
+        row().key("card-header").w_full().gap(8.0).center_y().child(col().grow(1.0).children(byline)).child(close);
     // The file it carries, its text, the reviewers' verdicts, then the replies, each under a
     // hairline; one selection, so a drag runs from the text on through the replies, with who
     // wrote each.
     let attachment = comment.attachment.as_ref().map(|a| line_el(k, comments::attachment_line(a), "card-attachment"));
-    let mut body = col().w_full().gap(8.0).selection_group(true).children(attachment).children(comment.text.clone().map(|t| text_el(k, t, "card-text")));
+    let mut body = col()
+        .w_full()
+        .gap(8.0)
+        .selection_group(true)
+        .children(attachment)
+        .children(comment.text.clone().map(|t| text_el(k, t, "card-text")));
     for (n, state) in comment.review_states.iter().enumerate() {
         body = body.child(line_el(k, comments::review_line(state), format!("card-state-{n}")));
     }
     for (n, reply) in comment.replies.iter().enumerate() {
-        let byline = comments::byline(reply.author.as_deref(), reply.date).map(|b| byline_el(k, b, format!("card-reply-{n}-byline")).selectable(true));
+        let byline = comments::byline(reply.author.as_deref(), reply.date)
+            .map(|b| byline_el(k, b, format!("card-reply-{n}-byline")).selectable(true));
         let reply = col()
             .key(format!("card-reply-{n}"))
             .w_full()
@@ -63,7 +75,8 @@ pub(super) fn comment_card(s: &State, k: &Kit, layer: &mut Vec<El>) {
     // At most as tall as the window, inside which Rune keeps it; its text scrolls beyond that.
     let window_h = TOOLBAR_H + s.viewport[1];
     // Presses on the card stay on it, rather than reaching the page under it (which would close it).
-    let surface = col().key("card-surface").min_h(0.0).max_h(window_h - 2.0 * MARGIN).on_press(|_: &mut State| {}).child(card);
+    let surface =
+        col().key("card-surface").min_h(0.0).max_h(window_h - 2.0 * MARGIN).on_press(|_: &mut State| {}).child(card);
     let anchor = comments::card_anchor_key(id);
     layer.push(popover::anchored(k, popover::raised(k, surface, k.radius.md), &anchor, Placement::RightStart, GAP));
 }

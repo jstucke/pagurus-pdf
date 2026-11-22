@@ -8,7 +8,10 @@ use pdfcore::{Bytes, Document, Edit, apply_edits};
 
 fn fixture(name: &str) -> Bytes {
     let path = format!("{}/../fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
-    Arc::new(std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e} (run `cargo run -p pdfcore --example make_fixture`)")))
+    Arc::new(
+        std::fs::read(&path)
+            .unwrap_or_else(|e| panic!("{path}: {e} (run `cargo run -p pdfcore --example make_fixture`)")),
+    )
 }
 
 /// The main fixture: an xref table, three pages (612 x 792, 612 x 792 cropped to 512 x 692,
@@ -60,7 +63,8 @@ fn rotations_add_up_modulo_360_and_one_update_holds_them_all() {
     let base = fixture(TABLE);
     let before = Document::open(base.clone()).unwrap().page_sizes();
     // Page 3 is already turned by /Rotate 90: three more quarter turns bring it to 0.
-    let out = apply_edits(&base, &[rotate(&[2], 90), rotate(&[2], 180), rotate(&[0], -90), rotate(&[0], -270)]).unwrap();
+    let out =
+        apply_edits(&base, &[rotate(&[2], 90), rotate(&[2], 180), rotate(&[0], -90), rotate(&[0], -270)]).unwrap();
     let after = Document::open(out.clone()).unwrap().page_sizes();
     assert_eq!(after[2], [before[2][1], before[2][0]], "upright again: portrait");
     assert_eq!(after[0], before[0], "a full turn back");
@@ -92,7 +96,11 @@ fn an_xref_stream_document_gets_an_xref_stream_update_that_passes_qpdf_check() {
 #[test]
 fn a_rotated_page_keeps_its_text_links_and_comments_on_both_xref_kinds() {
     // Comments on an xref table: the comments fixture, whose first page has them.
-    let cases = [(STREAM, "Compressed objects, page one."), (TABLE, "Viewer Test Document"), ("viewer-test-comments.pdf", "Comments")];
+    let cases = [
+        (STREAM, "Compressed objects, page one."),
+        (TABLE, "Viewer Test Document"),
+        ("viewer-test-comments.pdf", "Comments"),
+    ];
     for (name, words) in cases {
         let page = 0;
         let base = fixture(name);
@@ -113,7 +121,11 @@ fn a_rotated_page_keeps_its_text_links_and_comments_on_both_xref_kinds() {
 /// Page `index` of `doc` at a quarter of its size, as grey levels, with its width and height.
 fn grey(doc: &Document, index: usize) -> (usize, usize, Vec<u8>) {
     let r = doc.render(index, 0.25);
-    (r.width as usize, r.height as usize, r.rgba.chunks(4).map(|p| ((p[0] as u16 + p[1] as u16 + p[2] as u16) / 3) as u8).collect())
+    (
+        r.width as usize,
+        r.height as usize,
+        r.rgba.chunks(4).map(|p| ((p[0] as u16 + p[1] as u16 + p[2] as u16) / 3) as u8).collect(),
+    )
 }
 
 #[test]
@@ -131,7 +143,10 @@ fn turns_clockwise(name: &str) {
     // Mean difference (antialiasing differs a little) from the upright image turned clockwise (new (x, y) = old (y, h-1-x))
     // and counter-clockwise (new (x, y) = old (w-1-y, x)).
     let diff = |old_at: &dyn Fn(usize, usize) -> u8| {
-        let total: u64 = (0..th).flat_map(|y| (0..tw).map(move |x| (x, y))).map(|(x, y)| turned[y * tw + x].abs_diff(old_at(x, y)) as u64).sum();
+        let total: u64 = (0..th)
+            .flat_map(|y| (0..tw).map(move |x| (x, y)))
+            .map(|(x, y)| turned[y * tw + x].abs_diff(old_at(x, y)) as u64)
+            .sum();
         total as f64 / (tw * th) as f64
     };
     let clockwise = diff(&|x, y| upright[(h - 1 - x) * w + y]);
@@ -163,7 +178,11 @@ fn a_damaged_startxref_is_an_error_and_comments_before_the_xref_are_read_past() 
     for bad in ["18446744073709551615", "999999999"] {
         let damaged = with_startxref(&base, bad);
         assert!(Document::open(damaged.clone()).is_ok(), "hayro rebuilds the xref");
-        assert_eq!(apply_edits(&damaged, &[rotate(&[0], 90)]).err(), Some(pdfcore::EditError::Damaged), "startxref {bad}");
+        assert_eq!(
+            apply_edits(&damaged, &[rotate(&[0], 90)]).err(),
+            Some(pdfcore::EditError::Damaged),
+            "startxref {bad}"
+        );
     }
     // A comment between `startxref` and its offset, as the syntax allows.
     let xref_at = std::str::from_utf8(&base[base.len() - 20..]).unwrap().split_whitespace().nth(1).unwrap().to_string();

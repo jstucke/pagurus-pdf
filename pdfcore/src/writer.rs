@@ -40,7 +40,10 @@ pub(crate) enum Obj {
     Value(Value),
     /// A stream: its dictionary (`/Length` is written from the data) and its data, encoded as
     /// the dictionary's `/Filter` says.
-    Stream { dict: Dict, data: Vec<u8> },
+    Stream {
+        dict: Dict,
+        data: Vec<u8>,
+    },
 }
 
 impl Dict {
@@ -131,7 +134,8 @@ fn base_xref(base: &[u8]) -> Result<BaseXref, WriteError> {
     let at = rfind(base, b"startxref").ok_or(WriteError::NoXref)?;
     let digits = skip_ws(base, at + b"startxref".len());
     let end = (digits..base.len()).find(|&i| !base[i].is_ascii_digit()).unwrap_or(base.len());
-    let offset: usize = std::str::from_utf8(&base[digits..end]).ok().and_then(|s| s.parse().ok()).ok_or(WriteError::NoXref)?;
+    let offset: usize =
+        std::str::from_utf8(&base[digits..end]).ok().and_then(|s| s.parse().ok()).ok_or(WriteError::NoXref)?;
     if offset >= base.len() {
         return Err(WriteError::NoXref);
     }
@@ -142,7 +146,9 @@ fn base_xref(base: &[u8]) -> Result<BaseXref, WriteError> {
     } else {
         // `N G obj` and then the stream's dictionary.
         let head = &base[start..base.len().min(start + 64)];
-        let obj = find(head, b"obj").filter(|&i| head[..i].iter().all(|b| b.is_ascii_digit() || b.is_ascii_whitespace())).ok_or(WriteError::NoXref)?;
+        let obj = find(head, b"obj")
+            .filter(|&i| head[..i].iter().all(|b| b.is_ascii_digit() || b.is_ascii_whitespace()))
+            .ok_or(WriteError::NoXref)?;
         (XrefKind::Stream, skip_ws(base, start + obj + 3))
     };
     let dict = object::Dict::from_bytes(base.get(dict_at..).unwrap_or_default()).ok_or(WriteError::NoXref)?;
@@ -372,8 +378,20 @@ mod tests {
     fn values_are_written_in_pdf_syntax() {
         let mut d = Dict::default();
         d.set(b"A b", Value::String(b"(x)\\\n\x01".to_vec()));
-        d.set(b"R", Value::Array(vec![Value::Real(0.5), Value::Real(-2.0), Value::Real(1e20), Value::Real(1.5e-7), Value::Ref(ObjectIdentifier::new(4, 0))]));
-        assert_eq!(written(&Value::Dict(d)), r"<</A#20b (\(x\)\\\n\001)/R [0.5 -2 100000000000000000000 0.00000015 4 0 R]>>");
+        d.set(
+            b"R",
+            Value::Array(vec![
+                Value::Real(0.5),
+                Value::Real(-2.0),
+                Value::Real(1e20),
+                Value::Real(1.5e-7),
+                Value::Ref(ObjectIdentifier::new(4, 0)),
+            ]),
+        );
+        assert_eq!(
+            written(&Value::Dict(d)),
+            r"<</A#20b (\(x\)\\\n\001)/R [0.5 -2 100000000000000000000 0.00000015 4 0 R]>>"
+        );
     }
 
     #[test]

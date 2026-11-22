@@ -14,13 +14,23 @@ use super::icons::{ROTATE_LEFT, ROTATE_RIGHT};
 use super::toolbar::action_icon_button;
 use crate::edit::Rotation;
 
-use crate::pages::{CELL_GAP, CELL_H, CELL_PAD, CELL_W, NUMBER_H, LIST, NUMBER_GAP, ROW_H, SCROLL, THUMB, ThumbsInView, columns, row_key, thumb_size};
+use crate::pages::{
+    CELL_GAP, CELL_H, CELL_PAD, CELL_W, LIST, NUMBER_GAP, NUMBER_H, ROW_H, SCROLL, THUMB, ThumbsInView, columns,
+    row_key, thumb_size,
+};
 use crate::state::State;
 
 /// The Pages tab in `width` points of the sidebar: the action strip and the thumbnails. The
 /// open context menu goes in `layer`.
 pub(super) fn pages_tab(s: &State, width: f32, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
-    col().key("pages-tab").w_full().grow(1.0).min_h(0.0).gap(space::S1).child(action_strip(s, t)).child(thumbnails(s, width, k, layer))
+    col()
+        .key("pages-tab")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .gap(space::S1)
+        .child(action_strip(s, t))
+        .child(thumbnails(s, width, k, layer))
 }
 
 /// The buttons for the page actions, which act on the selected pages (see `crate::edit`). On a
@@ -53,10 +63,12 @@ const BLOCKED_MENU_W: f32 = 330.0;
 /// the pages it acts on (see `crate::pages`). On a read-only document they're disabled, a line
 /// under each saying why (a menu item has no tooltip).
 fn thumb_menu(s: &State, list: El, k: &Kit, layer: &mut Vec<El>) -> El {
-    let rotate = |rotation| move |s: &mut State, tx: &mut rune::Tx| {
-        let pages = s.thumb_menu_pages();
-        s.thumb_menu = None;
-        s.rotate_pages(pages, rotation, tx);
+    let rotate = |rotation| {
+        move |s: &mut State, tx: &mut rune::Tx| {
+            let pages = s.thumb_menu_pages();
+            s.thumb_menu = None;
+            s.rotate_pages(pages, rotation, tx);
+        }
     };
     let blocked = s.page_edits_blocked();
     let item = |label, icon_, press| {
@@ -106,7 +118,8 @@ fn thumbnails(s: &State, width: f32, k: &Kit, layer: &mut Vec<El>) -> El {
             s.thumbs_in_view = view;
             changed
         });
-    let viewport = col().key(SCROLL).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(rows);
+    let viewport =
+        col().key(SCROLL).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(rows);
     // Focus stays on the list; the thumbnail the arrows move from is what a screen reader follows.
     let list = col()
         .key(LIST)

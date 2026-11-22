@@ -232,7 +232,8 @@ impl<'a> Resolver<'a> {
         let p = t * Point::new(left.unwrap_or(0.0), top.unwrap_or(0.0));
         let [a, b, ..] = t.as_coeffs();
         let sideways = b.abs() > a.abs();
-        let (left, top) = if sideways { (top.map(|_| p.x), left.map(|_| p.y)) } else { (left.map(|_| p.x), top.map(|_| p.y)) };
+        let (left, top) =
+            if sideways { (top.map(|_| p.x), left.map(|_| p.y)) } else { (left.map(|_| p.x), top.map(|_| p.y)) };
         Some(Destination { page, left, top })
     }
 }
@@ -241,7 +242,8 @@ impl<'a> Resolver<'a> {
 /// drawn over the ones before it), each with its place in that order, counting from 0. An entry
 /// that isn't an annotation (a `null`) keeps its place, so the ones after it still count.
 pub(crate) fn annotations<'a>(page: &Page<'a>) -> impl Iterator<Item = (usize, Dict<'a>)> {
-    let annots = page.raw().get::<Array<'a>>(b"Annots").into_iter().flat_map(|annots| annots.iter::<Object<'a>>().enumerate());
+    let annots =
+        page.raw().get::<Array<'a>>(b"Annots").into_iter().flat_map(|annots| annots.iter::<Object<'a>>().enumerate());
     annots.filter_map(|(order, a)| match a {
         Object::Dict(a) => Some((order, a)),
         _ => None,
@@ -279,12 +281,8 @@ fn quads(annot: &Dict<'_>, rect: Rect) -> Option<Vec<Quad>> {
         return None;
     }
     let slack = rect.inflate(1.0, 1.0);
-    let quads: Vec<Quad> = nums
-        .as_chunks::<8>()
-        .0
-        .iter()
-        .map(|q| Quad::new([0, 2, 4, 6].map(|i| Point::new(q[i], q[i + 1]))))
-        .collect();
+    let quads: Vec<Quad> =
+        nums.as_chunks::<8>().0.iter().map(|q| Quad::new([0, 2, 4, 6].map(|i| Point::new(q[i], q[i + 1])))).collect();
     quads.iter().all(|q| q.has_area() && q.corners.iter().all(|p| slack.contains(*p))).then_some(quads)
 }
 
@@ -385,13 +383,20 @@ pub(crate) mod tests {
         assert_eq!(goto(&links[0]), Destination { page: 1, left: None, top: None }, "/Fit: the page");
         // Page 3 is a portrait page turned by /Rotate 90: /XYZ 92 72 is 72 points from its
         // left and 92 from its top as it shows.
-        assert_eq!(goto(&links[1]), Destination { page: 2, left: Some(72.0), top: Some(92.0) }, "/XYZ through a GoTo action");
+        assert_eq!(
+            goto(&links[1]),
+            Destination { page: 2, left: Some(72.0), top: Some(92.0) },
+            "/XYZ through a GoTo action"
+        );
         // Page 2's crop box starts 50 points up: /FitH 750 is 92 points from its top.
         assert_eq!(goto(&links[2]), Destination { page: 1, left: None, top: Some(92.0) }, "/FitH");
         // Named destinations from the name tree: page 3's title, and page 2.
         assert_eq!(goto(&links[3]), Destination { page: 2, left: Some(72.0), top: Some(56.0) }, "(conclusions)");
         assert_eq!(goto(&links[4]), Destination { page: 1, left: None, top: None }, "(second)");
-        assert_eq!(address(&links[5]), "https://example.com/pagurus-pdf/viewer-test/links?from=fixture&page=1#web-links");
+        assert_eq!(
+            address(&links[5]),
+            "https://example.com/pagurus-pdf/viewer-test/links?from=fixture&page=1#web-links"
+        );
         assert_eq!(address(&links[6]), "mailto:someone@example.com");
         assert!(fixture().links(1).is_empty());
     }
@@ -416,12 +421,18 @@ pub(crate) mod tests {
     /// the second page's reference.
     pub(crate) fn pdf_with(catalog: &str, objects: &[&str], links: &[impl AsRef<str>], rotate: u32) -> Document {
         let first = 7 + objects.len();
-        let annots: Vec<String> =
-            links.iter().enumerate().map(|(k, l)| if l.as_ref() == "null" { "null".into() } else { format!("{} 0 R", first + k) }).collect();
+        let annots: Vec<String> = links
+            .iter()
+            .enumerate()
+            .map(|(k, l)| if l.as_ref() == "null" { "null".into() } else { format!("{} 0 R", first + k) })
+            .collect();
         let mut all = vec![
             format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>"),
             "<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>".into(),
-            format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Rotate {rotate} /Contents 4 0 R /Annots [{}] >>", annots.join(" ")),
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Rotate {rotate} /Contents 4 0 R /Annots [{}] >>",
+                annots.join(" ")
+            ),
             "<< /Length 0 >>\nstream\nendstream".into(),
             "<< /Length 0 >>\nstream\nendstream".into(),
             format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Rotate {rotate} /Contents 5 0 R >>"),
@@ -550,7 +561,11 @@ pub(crate) mod tests {
 
     #[test]
     fn names_that_arent_there_make_no_link() {
-        let tree = ["<< /Kids [8 0 R] >>", "<< /Limits [(a) (b)] /Names [(a) [{p2} /Fit] (b) [7 0 R /Fit]] >>", "<< /Kids [9 0 R] >>"];
+        let tree = [
+            "<< /Kids [8 0 R] >>",
+            "<< /Limits [(a) (b)] /Names [(a) [{p2} /Fit] (b) [7 0 R /Fit]] >>",
+            "<< /Kids [9 0 R] >>",
+        ];
         // Missing; outside the leaf's limits; leading to something that isn't a page; no tree at all.
         let doc = pdf_with("/Names << /Dests 7 0 R >>", &tree, &["/Dest (missing)", "/Dest (c)", "/Dest (b)"], 0);
         assert!(doc.links(0).is_empty(), "{:?}", doc.links(0));
@@ -569,7 +584,10 @@ pub(crate) mod tests {
         let rect = "/Rect [72 680 300 715]";
         let z_order = "[200 715 300 715 200 702 300 702 72 693 150 693 72 680 150 680]";
         let counterclockwise = "[200 702 300 702 300 715 200 715 72 680 150 680 150 693 72 693]";
-        let links = [format!("{rect} /QuadPoints {z_order} /Dest [{{p2}} /Fit]"), format!("{rect} /QuadPoints {counterclockwise} /Dest [{{p2}} /Fit]")];
+        let links = [
+            format!("{rect} /QuadPoints {z_order} /Dest [{{p2}} /Fit]"),
+            format!("{rect} /QuadPoints {counterclockwise} /Dest [{{p2}} /Fit]"),
+        ];
         let doc = pdf_with("", &[], &links, 0);
         let links = doc.links(0);
         assert_eq!(links.len(), 2);
@@ -599,7 +617,12 @@ pub(crate) mod tests {
     #[test]
     fn quads_are_polygons() {
         // A diamond: its middle is on the link, the corners of its bounding box aren't.
-        let doc = pdf_with("", &[], &["/Rect [100 600 200 700] /QuadPoints [150 700 200 650 150 600 100 650] /Dest [{p2} /Fit]"], 0);
+        let doc = pdf_with(
+            "",
+            &[],
+            &["/Rect [100 600 200 700] /QuadPoints [150 700 200 650 150 600 100 650] /Dest [{p2} /Fit]"],
+            0,
+        );
         let link = &doc.links(0)[0];
         assert!(link.contains(Point::new(150.0, 142.0)));
         assert!(link.contains(Point::new(190.0, 142.0)));
@@ -610,7 +633,13 @@ pub(crate) mod tests {
     #[test]
     fn quads_that_dont_fit_the_rect_give_way_to_it() {
         // Too few numbers; a point outside the /Rect; not numbers; none at all; a quad of no area.
-        let bad = ["[72 700 200 700 72 715]", "[72 700 400 700 72 715 400 715]", "[(a) (b) (c) (d) (e) (f) (g) (h)]", "[]", "[72 700 72 700 72 700 72 700]"];
+        let bad = [
+            "[72 700 200 700 72 715]",
+            "[72 700 400 700 72 715 400 715]",
+            "[(a) (b) (c) (d) (e) (f) (g) (h)]",
+            "[]",
+            "[72 700 72 700 72 700 72 700]",
+        ];
         let links: Vec<String> = bad.iter().map(|q| format!("/QuadPoints {q} /Dest [{{p2}} /Fit]")).collect();
         let doc = pdf_with("", &[], &links, 0);
         let links = doc.links(0);
@@ -642,13 +671,26 @@ pub(crate) mod tests {
 
     #[test]
     fn web_links_open_http_https_and_mailto_addresses_whatever_their_case() {
-        let doc = pdf_with_uris(&["(https://example.com/a?b=1#c)", "(HTTP://EXAMPLE.COM)", "(mailto:someone@example.com)", "(MailTo:x@example.com)"]);
-        assert_eq!(addresses(&doc), ["https://example.com/a?b=1#c", "HTTP://EXAMPLE.COM", "mailto:someone@example.com", "MailTo:x@example.com"]);
+        let doc = pdf_with_uris(&[
+            "(https://example.com/a?b=1#c)",
+            "(HTTP://EXAMPLE.COM)",
+            "(mailto:someone@example.com)",
+            "(MailTo:x@example.com)",
+        ]);
+        assert_eq!(
+            addresses(&doc),
+            ["https://example.com/a?b=1#c", "HTTP://EXAMPLE.COM", "mailto:someone@example.com", "MailTo:x@example.com"]
+        );
     }
 
     #[test]
     fn mailto_addresses_are_email_addresses_whatever_their_case() {
-        let doc = pdf_with_uris(&["(mailto:someone@example.com)", "(MailTo:x@example.com)", "(https://example.com/mailto:x)", "(http://mailto.example.com)"]);
+        let doc = pdf_with_uris(&[
+            "(mailto:someone@example.com)",
+            "(MailTo:x@example.com)",
+            "(https://example.com/mailto:x)",
+            "(http://mailto.example.com)",
+        ]);
         let email: Vec<bool> = doc
             .links(0)
             .iter()
@@ -705,14 +747,23 @@ pub(crate) mod tests {
         ];
         let uris: Vec<&str> = uris.iter().map(String::as_str).collect();
         let doc = pdf_with_uris(&uris);
-        assert_eq!(addresses(&doc), ["https://example.com/straße", "https://example.com/é", "https://example.com/€•é", "https://example.com/x"]);
+        assert_eq!(
+            addresses(&doc),
+            ["https://example.com/straße", "https://example.com/é", "https://example.com/€•é", "https://example.com/x"]
+        );
     }
 
     #[test]
     fn links_know_their_place_among_all_the_pages_annotations() {
         // A note, a link that leads nowhere, a link, a highlight, a link: every annotation
         // counts, whether or not it makes a link.
-        let annots = ["/Subtype /Text /Contents (A note)", "/Dest (missing)", "/Dest [{p2} /Fit]", "/Subtype /Highlight", "/Dest [{p2} /FitH 700]"];
+        let annots = [
+            "/Subtype /Text /Contents (A note)",
+            "/Dest (missing)",
+            "/Dest [{p2} /Fit]",
+            "/Subtype /Highlight",
+            "/Dest [{p2} /FitH 700]",
+        ];
         let doc = pdf_with("", &[], &annots, 0);
         let order: Vec<usize> = doc.links(0).iter().map(|l| l.order).collect();
         assert_eq!(order, [2, 4]);
