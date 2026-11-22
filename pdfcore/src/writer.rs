@@ -1,0 +1,384 @@
+//! Our own incremental PDF writer on hayro-syntax (ADR 0003): owned PDF objects ([`Value`],
+//! [`Obj`]) that edits build, and [`append`], which writes them after the original bytes as
+//! one incremental update.
+//!
+//! The update holds new objects and new versions of changed ones, then an xref section of the
+//! base file's kind: after a traditional xref table, another table and a trailer; after an xref
+//! stream, another xref stream. Either points back to the base's last xref with `/Prev` and
+//! carries its `/Root`, `/Info` and `/ID`. A changed object that lived in a compressed object
+//! stream (`/ObjStm`) is written as a plain object, whose entry shadows the old one; the object
+//! stream itself stays as it was. Everything not in the update stays byte for byte.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+use hayro::hayro_syntax::object::{self, FromBytes, MaybeRef, Object, ObjectIdentifier};
+
+/// A PDF value, owned, so edits can change it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Value {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Real(f64),
+    /// A name's bytes, without the slash and with `#xx` escapes resolved.
+    Name(Vec<u8>),
+    /// A string's bytes.
+    String(Vec<u8>),
+    Array(Vec<Value>),
+    Dict(Dict),
+    Ref(ObjectIdentifier),
+}
+
+/// A dictionary, keeping its entries in order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Dict(Vec<(Vec<u8>, Value)>);
+
+/// An indirect object's content.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Obj {
+    Value(Value),
+    /// A stream: its dictionary (`/Length` is written from the data) and its data, encoded as
+    /// the dictionary's `/Filter` says.
+    Stream { dict: Dict, data: Vec<u8> },
+}
+
+impl Dict {
+    /// Sets `key` to `value`, in its place if it's there, else at the end.
+    pub(crate) fn set(&mut self, key: &[u8], value: Value) {
+        match self.0.iter_mut().find(|(k, _)| k == key) {
+            Some(entry) => entry.1 = value,
+            None => self.0.push((key.to_vec(), value)),
+        }
+    }
+
+    /// A copy of hayro's dictionary `dict`, with references kept as references.
+    pub(crate) fn from_hayro(dict: &object::Dict<'_>) -> Dict {
+        // `entries` sorts and drops duplicate keys; the order of a dictionary doesn't matter.
+        Dict(dict.entries().map(|(k, v)| (k.as_ref().to_vec(), Value::from_hayro(&v))).collect())
+    }
+}
+
+impl Value {
+    /// A copy of hayro's value `v`, with references kept as references. A stream (which can
+    /// only be an indirect object, never inside another value) becomes its dictionary.
+    pub(crate) fn from_hayro(v: &MaybeRef<Object<'_>>) -> Value {
+        match v {
+            MaybeRef::Ref(r) => Value::Ref(ObjectIdentifier::new(r.obj_number, r.gen_number)),
+            MaybeRef::NotRef(o) => Value::from_object(o),
+        }
+    }
+
+    fn from_object(o: &Object<'_>) -> Value {
+        match o {
+            Object::Null(_) => Value::Null,
+            Object::Boolean(b) => Value::Bool(*b),
+            // hayro keeps whether a number was written as an integer; its `Display` shows it.
+            Object::Number(n) => n.to_string().parse().map_or(Value::Real(n.as_f64()), Value::Int),
+            Object::String(s) => Value::String(s.as_bytes().to_vec()),
+            Object::Name(n) => Value::Name(n.as_ref().to_vec()),
+            Object::Dict(d) => Value::Dict(Dict::from_hayro(d)),
+            Object::Array(a) => Value::Array(a.raw_iter().map(|v| Value::from_hayro(&v)).collect()),
+            Object::Stream(s) => Value::Dict(Dict::from_hayro(s.dict())),
+        }
+    }
+}
+
+/// What an update holds: changed objects by their identifier, and new ones.
+#[derive(Debug, Default)]
+pub(crate) struct Update {
+    objects: BTreeMap<ObjectIdentifier, Obj>,
+}
+
+impl Update {
+    /// Object `id` becomes `obj` (a changed object keeps its identifier).
+    pub(crate) fn set(&mut self, id: ObjectIdentifier, obj: Obj) {
+        self.objects.insert(id, obj);
+    }
+}
+
+/// Why an update can't be written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum WriteError {
+    /// The base file's last xref section or trailer can't be read: it's damaged (hayro may
+    /// still open it by rebuilding its xref, but an update can't point back to it).
+    NoXref,
+    /// The base file is encrypted (writing encrypted objects isn't supported).
+    Encrypted,
+}
+
+/// The kind of the base file's last xref section.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum XrefKind {
+    Table,
+    Stream,
+}
+
+/// What the update's xref section carries over from the base's last one.
+struct BaseXref {
+    kind: XrefKind,
+    /// Where the base's last xref section starts (the update's `/Prev`).
+    offset: usize,
+    size: u32,
+    root: ObjectIdentifier,
+    info: Option<ObjectIdentifier>,
+    id: Option<Value>,
+}
+
+/// Reads the base file's last xref section: where `startxref` says it is, and its trailer
+/// (a table's `trailer` dictionary, or the xref stream's own dictionary).
+fn base_xref(base: &[u8]) -> Result<BaseXref, WriteError> {
+    let at = rfind(base, b"startxref").ok_or(WriteError::NoXref)?;
+    let digits = skip_ws(base, at + b"startxref".len());
+    let end = (digits..base.len()).find(|&i| !base[i].is_ascii_digit()).unwrap_or(base.len());
+    let offset: usize = std::str::from_utf8(&base[digits..end]).ok().and_then(|s| s.parse().ok()).ok_or(WriteError::NoXref)?;
+    if offset >= base.len() {
+        return Err(WriteError::NoXref);
+    }
+    let start = skip_ws(base, offset);
+    let (kind, dict_at) = if base[start..].starts_with(b"xref") {
+        let trailer = find(&base[start..], b"trailer").ok_or(WriteError::NoXref)? + start;
+        (XrefKind::Table, skip_ws(base, trailer + b"trailer".len()))
+    } else {
+        // `N G obj` and then the stream's dictionary.
+        let head = &base[start..base.len().min(start + 64)];
+        let obj = find(head, b"obj").filter(|&i| head[..i].iter().all(|b| b.is_ascii_digit() || b.is_ascii_whitespace())).ok_or(WriteError::NoXref)?;
+        (XrefKind::Stream, skip_ws(base, start + obj + 3))
+    };
+    let dict = object::Dict::from_bytes(base.get(dict_at..).unwrap_or_default()).ok_or(WriteError::NoXref)?;
+    if kind == XrefKind::Stream && dict.get::<object::Name<'_>>(b"Type").as_deref() != Some(b"XRef".as_slice()) {
+        return Err(WriteError::NoXref);
+    }
+    if dict.contains_key(b"Encrypt") {
+        return Err(WriteError::Encrypted);
+    }
+    let size = dict.get::<i64>(b"Size").and_then(|s| u32::try_from(s).ok()).ok_or(WriteError::NoXref)?;
+    let id_of = |r: object::ObjRef| ObjectIdentifier::new(r.obj_number, r.gen_number);
+    let root = dict.get_ref(b"Root").map(id_of).ok_or(WriteError::NoXref)?;
+    let info = dict.get_ref(b"Info").map(id_of);
+    let id = dict.get_raw::<Object<'_>>(b"ID").map(|v| Value::from_hayro(&v));
+    Ok(BaseXref { kind, offset, size, root, info, id })
+}
+
+/// `base` with `update` appended as one incremental update.
+pub(crate) fn append(base: &[u8], update: &Update) -> Result<Vec<u8>, WriteError> {
+    let xref = base_xref(base)?;
+    // An xref table needs a subsection; with nothing to write there's no update.
+    if update.objects.is_empty() {
+        return Ok(base.to_vec());
+    }
+    let mut out = base.to_vec();
+    if !matches!(out.last(), Some(b'\n' | b'\r')) {
+        out.push(b'\n');
+    }
+    let mut entries: Vec<(ObjectIdentifier, usize)> = Vec::new();
+    for (&id, obj) in &update.objects {
+        entries.push((id, out.len()));
+        write_indirect(&mut out, id, obj);
+    }
+    let max = entries.iter().map(|(id, _)| id.obj_number + 1).max().unwrap_or(0);
+    let xref_at = out.len();
+    match xref.kind {
+        XrefKind::Table => {
+            let size = xref.size.max(max);
+            let mut s = String::from("xref\n");
+            for run in runs(&entries) {
+                writeln!(s, "{} {}", run[0].0.obj_number, run.len()).unwrap();
+                for (id, offset) in run {
+                    // Each entry 20 bytes, its end of line two.
+                    write!(s, "{offset:010} {:05} n\r\n", id.gen_number).unwrap();
+                }
+            }
+            out.extend_from_slice(s.as_bytes());
+            out.extend_from_slice(b"trailer\n");
+            let mut trailer = trailer_dict(&xref, size);
+            trailer.set(b"Prev", Value::Int(xref.offset as i64));
+            write_value(&mut out, &Value::Dict(trailer));
+            out.push(b'\n');
+        }
+        XrefKind::Stream => {
+            // The xref stream is an object of its own, the last one.
+            let own = ObjectIdentifier::new(xref.size.max(max), 0);
+            entries.push((own, xref_at));
+            let size = own.obj_number + 1;
+            let width = (usize::BITS - xref_at.leading_zeros()).div_ceil(8).max(1) as usize;
+            let mut data = Vec::new();
+            let mut index = Vec::new();
+            for run in runs(&entries) {
+                index.extend([Value::Int(i64::from(run[0].0.obj_number)), Value::Int(run.len() as i64)]);
+                for (id, offset) in run {
+                    data.push(1);
+                    data.extend_from_slice(&offset.to_be_bytes()[size_of::<usize>() - width..]);
+                    data.extend_from_slice(&(id.gen_number as u16).to_be_bytes());
+                }
+            }
+            let mut dict = Dict::default();
+            dict.set(b"Type", Value::Name(b"XRef".to_vec()));
+            let mut dict = Dict(dict.0.into_iter().chain(trailer_dict(&xref, size).0).collect());
+            dict.set(b"W", Value::Array(vec![Value::Int(1), Value::Int(width as i64), Value::Int(2)]));
+            dict.set(b"Index", Value::Array(index));
+            dict.set(b"Prev", Value::Int(xref.offset as i64));
+            write_indirect(&mut out, own, &Obj::Stream { dict, data });
+        }
+    }
+    out.extend_from_slice(format!("startxref\n{xref_at}\n%%EOF\n").as_bytes());
+    Ok(out)
+}
+
+/// The trailer entries an update carries: `/Size`, and the base's `/Root`, `/Info` and `/ID`.
+fn trailer_dict(xref: &BaseXref, size: u32) -> Dict {
+    let mut d = Dict::default();
+    d.set(b"Size", Value::Int(i64::from(size)));
+    d.set(b"Root", Value::Ref(xref.root));
+    if let Some(info) = xref.info {
+        d.set(b"Info", Value::Ref(info));
+    }
+    if let Some(id) = &xref.id {
+        d.set(b"ID", id.clone());
+    }
+    d
+}
+
+/// `entries` (sorted by object number) in runs of consecutive numbers, as xref subsections.
+fn runs(entries: &[(ObjectIdentifier, usize)]) -> Vec<&[(ObjectIdentifier, usize)]> {
+    let mut runs = Vec::new();
+    let mut start = 0;
+    for i in 1..=entries.len() {
+        if i == entries.len() || entries[i].0.obj_number != entries[i - 1].0.obj_number + 1 {
+            runs.push(&entries[start..i]);
+            start = i;
+        }
+    }
+    runs.retain(|r| !r.is_empty());
+    runs
+}
+
+fn write_indirect(out: &mut Vec<u8>, id: ObjectIdentifier, obj: &Obj) {
+    out.extend_from_slice(format!("{} {} obj\n", id.obj_number, id.gen_number).as_bytes());
+    match obj {
+        Obj::Value(v) => write_value(out, v),
+        Obj::Stream { dict, data } => {
+            let mut dict = dict.clone();
+            dict.set(b"Length", Value::Int(data.len() as i64));
+            write_value(out, &Value::Dict(dict));
+            out.extend_from_slice(b"\nstream\n");
+            out.extend_from_slice(data);
+            out.extend_from_slice(b"\nendstream");
+        }
+    }
+    out.extend_from_slice(b"\nendobj\n");
+}
+
+/// Writes `v` in PDF syntax.
+pub(crate) fn write_value(out: &mut Vec<u8>, v: &Value) {
+    match v {
+        Value::Null => out.extend_from_slice(b"null"),
+        Value::Bool(b) => out.extend_from_slice(if *b { b"true" } else { b"false" }),
+        Value::Int(i) => out.extend_from_slice(i.to_string().as_bytes()),
+        Value::Real(r) => out.extend_from_slice(real(*r).as_bytes()),
+        Value::Name(n) => write_name(out, n),
+        Value::String(s) => {
+            out.push(b'(');
+            for &b in s {
+                match b {
+                    b'(' | b')' | b'\\' => out.extend_from_slice(&[b'\\', b]),
+                    b'\r' => out.extend_from_slice(b"\\r"),
+                    b'\n' => out.extend_from_slice(b"\\n"),
+                    0x20..=0x7e => out.push(b),
+                    _ => out.extend_from_slice(format!("\\{b:03o}").as_bytes()),
+                }
+            }
+            out.push(b')');
+        }
+        Value::Array(items) => {
+            out.push(b'[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(b' ');
+                }
+                write_value(out, item);
+            }
+            out.push(b']');
+        }
+        Value::Dict(d) => {
+            out.extend_from_slice(b"<<");
+            for (k, v) in &d.0 {
+                write_name(out, k);
+                out.push(b' ');
+                write_value(out, v);
+            }
+            out.extend_from_slice(b">>");
+        }
+        Value::Ref(id) => out.extend_from_slice(format!("{} {} R", id.obj_number, id.gen_number).as_bytes()),
+    }
+}
+
+/// A real number as the shortest decimal that reads back as it, without an exponent (PDF has
+/// none; Rust's `Display` never writes one).
+fn real(r: f64) -> String {
+    if !r.is_finite() || r == 0.0 {
+        return "0".into();
+    }
+    r.to_string()
+}
+
+/// Writes name `n` with a slash, escaping as `#xx` what can't stand in a name.
+fn write_name(out: &mut Vec<u8>, n: &[u8]) {
+    out.push(b'/');
+    for &b in n {
+        if (0x21..=0x7e).contains(&b) && !b"()<>[]{}/%#".contains(&b) {
+            out.push(b);
+        } else {
+            out.extend_from_slice(format!("#{b:02X}").as_bytes());
+        }
+    }
+}
+
+/// The first byte at or after `i` that isn't white space or in a comment (`%` to the line's end).
+fn skip_ws(data: &[u8], mut i: usize) -> usize {
+    loop {
+        match data.get(i) {
+            Some(b' ' | b'\t' | b'\r' | b'\n' | b'\x0c' | b'\0') => i += 1,
+            Some(b'%') => {
+                while data.get(i).is_some_and(|b| !matches!(b, b'\r' | b'\n')) {
+                    i += 1;
+                }
+            }
+            _ => return i,
+        }
+    }
+}
+
+fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
+fn rfind(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).rposition(|w| w == needle)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn written(v: &Value) -> String {
+        let mut out = Vec::new();
+        write_value(&mut out, v);
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn values_are_written_in_pdf_syntax() {
+        let mut d = Dict::default();
+        d.set(b"A b", Value::String(b"(x)\\\n\x01".to_vec()));
+        d.set(b"R", Value::Array(vec![Value::Real(0.5), Value::Real(-2.0), Value::Real(1e20), Value::Real(1.5e-7), Value::Ref(ObjectIdentifier::new(4, 0))]));
+        assert_eq!(written(&Value::Dict(d)), r"<</A#20b (\(x\)\\\n\001)/R [0.5 -2 100000000000000000000 0.00000015 4 0 R]>>");
+    }
+
+    #[test]
+    fn hayro_values_copy_with_integers_reals_and_references_kept() {
+        let src = b"<< /I 3 /F 3.5 /N /Na#20me /R 7 0 R /A [1 (s) << /K true >>] /Z null >>";
+        let d = Dict::from_hayro(&object::Dict::from_bytes(src).unwrap());
+        assert_eq!(written(&Value::Dict(d)), "<</A [1 (s) <</K true>>]/F 3.5/I 3/N /Na#20me/R 7 0 R/Z null>>");
+    }
+}

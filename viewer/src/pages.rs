@@ -11,6 +11,10 @@
 //! selection of one page follows the page the reader is on as they scroll; one of several stays
 //! until a plain click or Esc, which leaves the page the reader is on.
 //!
+//! The action strip above the thumbnails rotates the selected pages (or the page the reader is on
+//! when none are); a right-click on a thumbnail opens a context menu with the same actions, for
+//! the selection if the thumbnail is in it, else for its page alone (see `edit`).
+//!
 //! Each thumbnail is a fixed-size cell: the page's image fits a square box, with the page number
 //! below. So the grid's rows are all one height, and its view builds only the rows near
 //! its scroll position (`crate::view::pages`).
@@ -19,7 +23,7 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 
 use rune::tok::space;
-use rune::{Key, KeyEvent, Mods, Tx};
+use rune::{Key, KeyEvent, Mods, PointerPress, Tx};
 
 use crate::history::same_place;
 use crate::position::Position;
@@ -57,6 +61,15 @@ impl ThumbsInView {
     }
 }
 
+/// A context menu open on a thumbnail.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ThumbMenu {
+    /// The thumbnail's page.
+    pub(crate) page: usize,
+    /// Where it opened, in window points.
+    pub(crate) at: PointerPress,
+}
+
 /// The pages selected among the thumbnails (not to be confused with the selection of text).
 #[derive(Debug, Default)]
 pub(crate) struct SelectedPages {
@@ -71,7 +84,7 @@ pub(crate) struct SelectedPages {
     /// Where a jump from a thumbnail landed: while the view is there, a single selection
     /// doesn't follow the page the reader is on, which near the end of the document can be an
     /// earlier one than the page jumped to.
-    landed: Option<Position>,
+    pub(crate) landed: Option<Position>,
 }
 
 impl SelectedPages {
@@ -81,7 +94,6 @@ impl SelectedPages {
     }
 
     /// The selected pages, in order.
-    #[cfg(test)]
     pub(crate) fn pages(&self) -> Vec<usize> {
         self.selected.iter().copied().collect()
     }
@@ -219,6 +231,21 @@ impl State {
         tx.scroll_into_view_in(SCROLL, row_key(cols as usize, to / cols as usize));
         self.jump_from_thumbnails(to, true, tx);
         true
+    }
+
+    /// A right-click on page `page`'s thumbnail, at window point `at`: opens its context menu.
+    pub(crate) fn open_thumb_menu(&mut self, page: usize, at: PointerPress) {
+        self.thumb_menu = Some(ThumbMenu { page, at });
+    }
+
+    /// The pages the open context menu acts on: the selection if its thumbnail is in it, else
+    /// its page alone.
+    pub(crate) fn thumb_menu_pages(&self) -> Vec<usize> {
+        match self.thumb_menu {
+            Some(m) if self.selected_pages.contains(m.page) => self.selected_pages.pages(),
+            Some(m) => vec![m.page],
+            None => Vec::new(),
+        }
     }
 
     /// Esc on several selected pages: leaves just the page the reader is on. True if there

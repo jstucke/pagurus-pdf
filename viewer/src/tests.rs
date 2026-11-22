@@ -17,6 +17,7 @@ use rune::{Cursor, Env, Mods, PointerButton, Runtime, WheelEvent};
 const SAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test.pdf");
 
 mod comments;
+mod edits;
 mod pages;
 
 /// The viewer on the test document, headless at 2x, settled.
@@ -3102,7 +3103,7 @@ fn once_back_is_disabled_the_keys_still_reach_the_document() {
 // -- Outline sidebar ------------------------------------------------------------------------------
 
 /// Made by `make_fixture` too: one page, a one-entry outline, and `/PageMode /UseOutlines`.
-const OUTLINE_OPEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-outline-open.pdf");
+pub(super) const OUTLINE_OPEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-outline-open.pdf");
 
 /// The fixture's outline as it starts: the second page's entry is closed.
 const STARTING_ROWS: [&str; 6] = ["Viewer Test Document", "1 Introduction", "2 Second Page", "Appendix", "3 Conclusions", WEB_ENTRY];

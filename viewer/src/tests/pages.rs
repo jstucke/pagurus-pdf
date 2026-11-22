@@ -4,7 +4,7 @@
 use super::*;
 
 /// Made by `cargo run -p pdfcore --example make_fixture`: six pages, a one-entry outline.
-const SIX_PAGES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-comments.pdf");
+pub(super) const SIX_PAGES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-comments.pdf");
 
 /// The switcher's segments as assistive technology reads them: (name, chosen, disabled).
 fn switcher(rt: &Runtime<State>) -> Vec<(String, bool, bool)> {
@@ -125,12 +125,12 @@ fn only_thumbnails_in_view_and_a_row_past_them_render_and_far_ones_are_released(
 }
 
 /// The pages selected in the Pages view, 0-based.
-fn selected(rt: &Runtime<State>) -> Vec<usize> {
+pub(super) fn selected(rt: &Runtime<State>) -> Vec<usize> {
     rt.state.selected_pages.pages()
 }
 
 /// Clicks thumbnail `i`, holding `mods`, and lets the view settle.
-fn click_thumb(rt: &mut Runtime<State>, i: usize, mods: Mods) {
+pub(super) fn click_thumb(rt: &mut Runtime<State>, i: usize, mods: Mods) {
     let [x, y, w, h] = thumb(rt, i).unwrap_or_else(|| panic!("thumbnail {i} drawn"));
     rt.physical_input(rune::PhysicalInput::Modifiers(mods));
     click(rt, (x + w / 2.0, y + h / 2.0), 1);
@@ -138,16 +138,16 @@ fn click_thumb(rt: &mut Runtime<State>, i: usize, mods: Mods) {
     settle(rt);
 }
 
-fn shift() -> Mods {
+pub(super) fn shift() -> Mods {
     Mods { shift: true, ..Mods::default() }
 }
 
-fn ctrl() -> Mods {
+pub(super) fn ctrl() -> Mods {
     Mods { cmd: true, ctrl: true, ..Mods::default() }
 }
 
 /// Opens the sidebar on Pages two columns wide, so all six thumbnails show.
-fn open_pages(rt: &mut Runtime<State>) {
+pub(super) fn open_pages(rt: &mut Runtime<State>) {
     open_sidebar(rt);
     drag_grip(rt, 60.0);
     assert!(thumb(rt, 5).is_some_and(|t| t[1] + t[3] <= WINDOW.1), "the sixth thumbnail shows");

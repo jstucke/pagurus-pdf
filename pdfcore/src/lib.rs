@@ -10,7 +10,9 @@
 //! - [`Document::comments`] reads a page's comments that react ([`comments::Comment`]), with
 //!   their replies and review states,
 //! - [`Document::outline`] reads the outline ([`outline::OutlineEntry`]), and
-//!   [`Document::opens_with_outline`] whether the document asks to show it.
+//!   [`Document::opens_with_outline`] whether the document asks to show it,
+//! - [`apply_edits`] changes a document ([`Edit`]): the original bytes plus one incremental
+//!   update, written by our own writer (`writer.rs`, ADR 0003).
 //!
 //! Replies to comments and the document's own popups are never drawn on the page (see
 //! `comments.rs`).
@@ -23,10 +25,12 @@
 
 mod area;
 pub mod comments;
+mod edit;
 pub mod links;
 pub mod outline;
 mod text_string;
 pub mod text;
+mod writer;
 
 use std::cell::OnceCell;
 use std::collections::HashMap;
@@ -41,6 +45,7 @@ use hayro::{PixmapSettings, RenderCache, RenderSettings};
 
 pub use hayro::kurbo::{Point, Rect};
 pub use area::Area;
+pub use edit::{Edit, EditError, apply_edits};
 pub use comments::{Attachment, Comment, CommentKind, Date, Reply, ReviewState, Verdict};
 pub use links::{Action, Destination, Link, Quad, WebAddress};
 pub use outline::OutlineEntry;

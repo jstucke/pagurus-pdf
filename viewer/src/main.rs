@@ -10,6 +10,7 @@
 
 mod annotations;
 mod comments;
+mod edit;
 mod failure_toast;
 mod history;
 mod layout;
@@ -117,8 +118,9 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 }
 
 fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
-    // The "Open link?" dialog takes the keys it uses; the document behind it takes none.
-    if s.asking_to_open.is_some() {
+    // The "Open link?" dialog and a thumbnail's context menu take the keys they use; the
+    // document behind them takes none.
+    if s.asking_to_open.is_some() || s.thumb_menu.is_some() {
         return false;
     }
     // Esc closes the comment card before it does anything else.
@@ -176,8 +178,8 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-/// The window's close button: nothing can be unsaved yet, so it always closes. The Save /
-/// Discard / Cancel prompt answers here once documents can change (ADR 0004).
+/// The window's close button: it always closes for now, losing unsaved page edits; the Save /
+/// Discard / Cancel prompt answers here once documents can be saved (ADR 0004).
 fn close_request(_: &mut State, _: &mut Tx) -> bool {
     true
 }

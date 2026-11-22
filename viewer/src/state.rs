@@ -6,19 +6,20 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use pdfcore::{Bytes, Comment, Document, Link, TextPage, WebAddress};
+use pdfcore::{Bytes, Comment, Document, Edit, Link, TextPage, WebAddress};
 use rune_kit::TreeModel;
 use rune::{FileDialogOptions, Pixels, Tx};
 
 use crate::annotations::AnnotationGesture;
 use crate::comments::CommentId;
+use crate::edit::PageId;
 use crate::failure_toast::FailureToast;
 use crate::history::History;
 use crate::layout::{Layout, LayoutKey};
 use crate::navigation::Fit;
 use crate::opener::{FailedOpens, HeadlessOpener, Opener, SystemOpener};
 use crate::outline::{self, Entry};
-use crate::pages::{SelectedPages, ThumbsInView};
+use crate::pages::{SelectedPages, ThumbMenu, ThumbsInView};
 use crate::selection::{DragMode, Selection};
 use crate::sidebar::{SidebarTab, SidebarWidth};
 use crate::tool::Tool;
@@ -29,6 +30,8 @@ use crate::{TOOLBAR_H, WINDOW};
 
 /// The viewer's state for one page of the open document.
 pub(crate) struct Page {
+    /// Which page it is, as pages move (see `edit`).
+    pub(crate) id: PageId,
     /// Size in points.
     pub(crate) size: [f32; 2],
     pub(crate) pixels: Pixels,
@@ -43,6 +46,17 @@ pub(crate) struct Page {
 }
 
 impl Page {
+    /// Drops what the viewer has made of the page (images, text, links, comments), for a page
+    /// an edit changed; it comes again as for a page never shown.
+    pub(crate) fn forget_contents(&mut self) {
+        self.pixels = Pixels::new();
+        self.thumb = Pixels::new();
+        self.text = None;
+        self.text_failed = false;
+        self.links.clear();
+        self.comments.clear();
+    }
+
     /// Pixels per point of the image now in `pixels` (0 if none).
     pub(crate) fn rendered_scale(&self) -> f32 {
         self.pixels.size().0 as f32 / self.size[0]
@@ -53,6 +67,11 @@ impl Page {
 pub(crate) struct Doc {
     pub(crate) id: u64,
     pub(crate) name: String,
+    /// The file's bytes as opened, which the edits apply to (see `edit`).
+    pub(crate) base_bytes: Bytes,
+    /// The changes made since it opened, in order.
+    pub(crate) edits: Vec<Edit>,
+    /// The bytes the pages show: the original ones with the edits applied.
     pub(crate) bytes: Bytes,
     pub(crate) pages: Vec<Page>,
     /// Widest page, in points.
@@ -61,10 +80,17 @@ pub(crate) struct Doc {
     pub(crate) max_h: f32,
 }
 
+/// The widest and tallest of page sizes `sizes`, in points (at least 1).
+pub(crate) fn largest(sizes: impl Iterator<Item = [f32; 2]>) -> [f32; 2] {
+    sizes.fold([1.0, 1.0], |[w, h], [pw, ph]| [w.max(pw), h.max(ph)])
+}
+
 pub(crate) struct State {
     pub(crate) workers: Option<Workers>,
     pub(crate) doc: Option<Doc>,
     pub(crate) next_id: u64,
+    /// The next page's id (see `edit`).
+    pub(crate) next_page_id: u64,
     pub(crate) error: Option<String>,
     /// Kept when another document opens.
     pub(crate) view_mode: ViewMode,
@@ -111,6 +137,8 @@ pub(crate) struct State {
     pub(crate) sidebar_width: SidebarWidth,
     /// The pages selected in the Pages view (see `pages`).
     pub(crate) selected_pages: SelectedPages,
+    /// The context menu open on a thumbnail; None while none is.
+    pub(crate) thumb_menu: Option<ThumbMenu>,
     /// The thumbnails' rows in view, as the grid last reported them.
     pub(crate) thumbs_in_view: ThumbsInView,
     /// The open document's outline, as the sidebar's tree shows it (empty without one).
@@ -147,6 +175,7 @@ pub(crate) fn new_state(headless: bool) -> State {
         workers: None,
         doc: None,
         next_id: 1,
+        next_page_id: 0,
         error: None,
         view_mode: ViewMode::Continuous,
         zoom: 1.0,
@@ -176,6 +205,7 @@ pub(crate) fn new_state(headless: bool) -> State {
         sidebar_tab: SidebarTab::default(),
         sidebar_width: SidebarWidth::default(),
         selected_pages: SelectedPages::default(),
+        thumb_menu: None,
         thumbs_in_view: ThumbsInView::default(),
         outline: outline::tree(Vec::new()),
         outline_page_rows: 1,
@@ -215,10 +245,11 @@ impl State {
         if let Some(w) = &self.workers {
             w.set_document(id, bytes.clone());
         }
-        let max_w = sizes.iter().map(|s| s[0]).fold(1.0, f32::max);
-        let max_h = sizes.iter().map(|s| s[1]).fold(1.0, f32::max);
-        let pages = sizes.into_iter().map(|size| Page { size, pixels: Pixels::new(), thumb: Pixels::new(), text: None, text_failed: false, links: Vec::new(), comments: Vec::new() }).collect();
-        self.doc = Some(Doc { id, name: name.clone(), bytes, pages, max_w, max_h });
+        let [max_w, max_h] = largest(sizes.iter().copied());
+        let first_id = self.next_page_id;
+        self.next_page_id += sizes.len() as u64;
+        let pages = (first_id..).zip(sizes).map(|(id, size)| Page { id: PageId(id), size, pixels: Pixels::new(), thumb: Pixels::new(), text: None, text_failed: false, links: Vec::new(), comments: Vec::new() }).collect();
+        self.doc = Some(Doc { id, name, base_bytes: bytes.clone(), edits: Vec::new(), bytes, pages, max_w, max_h });
         self.error = None;
         self.sel = None;
         self.history = History::default();
@@ -232,11 +263,12 @@ impl State {
         self.copy_pending = false;
         self.page = 0;
         self.selected_pages = SelectedPages::only(0);
+        self.thumb_menu = None;
         // The grid reports the new document's rows once it's laid out.
         self.thumbs_in_view = ThumbsInView::default();
         self.submitted.clear();
         self.set_fit(self.view_mode.fit());
-        self.title = Some(format!("{name} – Pagurus PDF"));
+        self.title = self.window_title();
         if let Some(tx) = tx {
             tx.scroll_to_instant("viewport", 0.0, 0.0);
             tx.scroll_to_instant(crate::pages::SCROLL, 0.0, 0.0);
@@ -246,6 +278,11 @@ impl State {
     /// How many pages the open document has (0 without one).
     pub(crate) fn page_count(&self) -> usize {
         self.doc.as_ref().map_or(0, |d| d.pages.len())
+    }
+
+    /// Page `page`'s size in points (0 by 0 without a document).
+    pub(crate) fn page_size(&self, page: usize) -> [f32; 2] {
+        self.doc.as_ref().and_then(|d| d.pages.get(page)).map_or([0.0, 0.0], |p| p.size)
     }
 
     /// Page `page`'s text layer, if a document is open and the text is extracted.

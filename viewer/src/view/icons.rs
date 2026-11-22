@@ -1,4 +1,4 @@
-//! Toolbar icons: Phosphor Icons (https://phosphoricons.com), regular weight on their 256 grid,
+//! Toolbar and sidebar icons: Phosphor Icons (https://phosphoricons.com), regular weight on their 256 grid,
 //! copied from @phosphor-icons/core 2.1.1. MIT licence, © Phosphor Icons.
 
 use rune::Icon;
@@ -21,3 +21,9 @@ pub(super) static ARROW_RIGHT: Icon = Icon { name: "phosphor-arrow-right", view:
 
 /// The sidebar.
 pub(super) static SIDEBAR: Icon = Icon { name: "phosphor-sidebar-simple", view: 256.0, body: r#"<path d="M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM40,56H80V200H40ZM216,200H96V56H216V200Z" fill="currentColor"/>"# };
+
+/// Rotate left.
+pub(super) static ROTATE_LEFT: Icon = Icon { name: "phosphor-arrow-counter-clockwise", view: 256.0, body: r#"<path d="M224,128a96,96,0,0,1-94.71,96H128A95.38,95.38,0,0,1,62.1,197.8a8,8,0,0,1,11-11.63A80,80,0,1,0,71.43,71.39a3.07,3.07,0,0,1-.26.25L44.59,96H72a8,8,0,0,1,0,16H24a8,8,0,0,1-8-8V56a8,8,0,0,1,16,0V85.8L60.25,60A96,96,0,0,1,224,128Z" fill="currentColor"/>"# };
+
+/// Rotate right.
+pub(super) static ROTATE_RIGHT: Icon = Icon { name: "phosphor-arrow-clockwise", view: 256.0, body: r#"<path d="M240,56v48a8,8,0,0,1-8,8H184a8,8,0,0,1,0-16H211.4L184.81,71.64l-.25-.24a80,80,0,1,0-1.67,114.78,8,8,0,0,1,11,11.63A95.44,95.44,0,0,1,128,224h-1.32A96,96,0,1,1,195.75,60L224,85.8V56a8,8,0,1,1,16,0Z" fill="currentColor"/>"# };

@@ -53,7 +53,7 @@ fn icon_button(icon_: &'static Icon, name: &'static str, key: &str, on: bool, t:
 /// An icon button that runs `press`. While `enabled` is false it's dimmed, doesn't light up on
 /// hover or press, ignores presses, and assistive technology reads it as disabled. `name` is its
 /// tooltip and accessible name.
-fn action_icon_button(
+pub(super) fn action_icon_button(
     icon_: &'static Icon,
     name: &'static str,
     key: &str,

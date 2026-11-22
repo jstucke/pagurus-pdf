@@ -20,6 +20,11 @@
 //! two pages, the second turned sideways, then four pages that make it long, with a one-entry
 //! outline; kept apart so that the main document's pages and text stay as its tests expect.
 //!
+//! And `fixtures/viewer-test-xref-stream.pdf`, for edits on the other xref kind (see
+//! [`xref_stream`]): a PDF 1.5 file whose cross-reference data is an xref stream and whose
+//! dictionaries sit compressed in an object stream, with a page that inherits `/Rotate 90`
+//! from its page tree node, a link and a note.
+//!
 //! Pages 2 and 3 show exactly as if they were plain 612 x 792 and 792 x 612 pages: the lines and
 //! links below are given as they show (PDF points, origin bottom-left), and [`Placement`]
 //! takes them into each page's own space.
@@ -341,6 +346,80 @@ fn main() {
 
     write_pdf(&outline_open(), "viewer-test-outline-open.pdf");
     write_pdf(&comments(), "viewer-test-comments.pdf");
+    write_file(&xref_stream(), "viewer-test-xref-stream.pdf");
+}
+
+/// The xref stream document: two pages, the first upright with a link to the second and a note,
+/// the second turned by a `/Rotate 90` it inherits from its own page tree node. Every
+/// dictionary is compressed in one object stream (12); only the content streams, the object
+/// stream and the xref stream (13) are plain objects. `/Info` and `/ID` are in the xref
+/// stream's dictionary, as its trailer.
+fn xref_stream() -> Vec<u8> {
+    let page1 = content(
+        &[(BODY, 11.0, 72.0, 712.0, "Compressed objects, page one."), (BODY, 11.0, 72.0, 680.0, "To the turned page.")],
+        "",
+        Placement::Upright,
+        792.0,
+    );
+    let page2 = content(&[(BODY, 11.0, 72.0, 540.0, "The turned page inherits its rotation.")], "", Placement::Sideways, 612.0);
+    // Objects 1-6 and 9-11, in the object stream.
+    let compressed: [(usize, &str); 9] = [
+        (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 612 792] /Resources << /Font << /F3 5 0 R >> >> >>"),
+        (3, "<< /Type /Page /Parent 2 0 R /Contents 7 0 R /Annots [9 0 R 10 0 R] >>"),
+        (4, "<< /Type /Pages /Parent 2 0 R /Kids [6 0 R] /Count 1 /Rotate 90 >>"),
+        (5, "<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>"),
+        (6, "<< /Type /Page /Parent 4 0 R /Contents 8 0 R >>"),
+        (9, "<< /Type /Annot /Subtype /Link /Rect [70 676 190 692] /Border [0 0 0] /Dest [6 0 R /Fit] >>"),
+        (10, "<< /Type /Annot /Subtype /Text /Rect [300 700 320 720] /T (Anna) /Contents (A note on page one) >>"),
+        (11, "<< /Title (Xref stream fixture) >>"),
+    ];
+    let mut header = String::new();
+    let mut body = String::new();
+    for (n, dict) in compressed {
+        write!(header, "{n} {} ", body.len()).unwrap();
+        body.push_str(dict);
+        body.push('\n');
+    }
+    let objstm_data = format!("{header}\n{body}");
+
+    let mut pdf: Vec<u8> = b"%PDF-1.5\n%\xe2\xe3\xcf\xd3\n".to_vec();
+    let mut offsets = [0usize; 14];
+    let mut plain = |pdf: &mut Vec<u8>, n: usize, obj: String| {
+        offsets[n] = pdf.len();
+        pdf.extend_from_slice(format!("{n} 0 obj\n{obj}\nendobj\n").as_bytes());
+    };
+    plain(&mut pdf, 7, format!("<< /Length {} >>\nstream\n{page1}endstream", page1.len()));
+    plain(&mut pdf, 8, format!("<< /Length {} >>\nstream\n{page2}endstream", page2.len()));
+    plain(
+        &mut pdf,
+        12,
+        format!("<< /Type /ObjStm /N {} /First {} /Length {} >>\nstream\n{objstm_data}\nendstream", compressed.len(), header.len() + 1, objstm_data.len()),
+    );
+    let xref_at = pdf.len();
+    // Entries: type, field 2 (offset, or object stream number), field 3 (generation, or index).
+    let mut data = Vec::new();
+    for (n, &offset) in offsets.iter().enumerate() {
+        let (kind, f2, f3) = match compressed.iter().position(|(m, _)| *m == n) {
+            Some(index) => (2u8, 12usize, index),
+            None if n == 0 => (0, 0, 65535),
+            None if n == 13 => (1, xref_at, 0),
+            None => (1, offset, 0),
+        };
+        data.push(kind);
+        data.extend_from_slice(&(f2 as u32).to_be_bytes());
+        data.extend_from_slice(&(f3 as u16).to_be_bytes());
+    }
+    pdf.extend_from_slice(
+        format!(
+            "13 0 obj\n<< /Type /XRef /Size 14 /W [1 4 2] /Root 1 0 R /Info 11 0 R /ID [<5061677572757320504446> <5061677572757320504446>] /Length {} >>\nstream\n",
+            data.len()
+        )
+        .as_bytes(),
+    );
+    pdf.extend_from_slice(&data);
+    pdf.extend_from_slice(format!("\nendstream\nendobj\nstartxref\n{xref_at}\n%%EOF\n").as_bytes());
+    pdf
 }
 
 /// A one-page document whose one-entry outline it asks to show when it opens.
@@ -817,8 +896,13 @@ fn write_pdf(objects: &[String], name: &str) {
     }
     write!(pdf, "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).unwrap();
 
+    write_file(pdf.as_bytes(), name);
+}
+
+/// Writes `bytes` as `fixtures/{name}`.
+fn write_file(bytes: &[u8], name: &str) {
     let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures").join(name);
     std::fs::create_dir_all(out.parent().unwrap()).unwrap();
-    std::fs::write(&out, pdf).unwrap();
+    std::fs::write(&out, bytes).unwrap();
     println!("wrote {}", out.display());
 }

@@ -32,6 +32,8 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
     let t = tok::theme(cx.system_dark());
     let k = kit(cx.system_dark());
     s.scale.set(cx.env().scale);
+    // The sidebar's overlay (a thumbnail's context menu) goes over the card and the toast.
+    let mut sidebar_layer = Vec::new();
     let body = match &s.doc {
         Some(doc) => {
             // The document takes the width the sidebar leaves; its viewport reports that, and
@@ -40,7 +42,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
             if s.sidebar_shown() {
                 // The row is the window's width.
                 let window_w = cx.layout_size("main").map_or(f32::INFINITY, |[w, _]| w);
-                main = main.child(sidebar(s, window_w, &k, &t));
+                main = main.child(sidebar(s, window_w, &k, &t, &mut sidebar_layer));
             }
             main.child(col().key("docarea").grow(1.0).min_w(0.0).h_full().child(document(s, doc)))
         }
@@ -53,6 +55,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
     if let Some(toast) = &s.failure_toast {
         link_toast(&toast.failed, &k, &mut layer);
     }
+    layer.append(&mut sidebar_layer);
     // Over the toast: the dialog is modal.
     if let Some(address) = &s.asking_to_open {
         link_dialog(address, &k, &mut layer);

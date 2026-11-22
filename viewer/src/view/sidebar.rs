@@ -7,15 +7,16 @@ use rune::{Cursor, Drag, El, Phase, col, el};
 use rune_kit::{Kit, SegmentedControl};
 
 use super::outline::tree;
-use super::pages::thumbnails;
+use super::pages::pages_tab;
 use crate::sidebar::{MAX_W, MIN_W, STEP, SidebarTab};
 use crate::state::State;
 
 /// The grip's width: it sits inside the sidebar's edge, as rune-kit's does.
 const GRIP: f32 = 6.0;
 
-/// The sidebar, in a window `window_w` points wide.
-pub(super) fn sidebar(s: &State, window_w: f32, k: &Kit, t: &tok::Theme) -> El {
+/// The sidebar, in a window `window_w` points wide; its overlays (a thumbnail's context menu)
+/// go in `layer`.
+pub(super) fn sidebar(s: &State, window_w: f32, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     let shown = s.sidebar_width.shown(window_w);
     col()
         // Not "sidebar": that's the toolbar button's.
@@ -31,7 +32,7 @@ pub(super) fn sidebar(s: &State, window_w: f32, k: &Kit, t: &tok::Theme) -> El {
         .child(switcher(s, k))
         .child(match s.sidebar_tab() {
             // The room inside the padding and the grip.
-            SidebarTab::Pages => thumbnails(s, shown - space::S1 - GRIP, k),
+            SidebarTab::Pages => pages_tab(s, shown - space::S1 - GRIP, k, t, layer),
             SidebarTab::Outline => tree(s, k),
         })
         .child(grip(shown, window_w))

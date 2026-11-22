@@ -2,7 +2,8 @@
 
 The viewer's PDF backend: `Document` (open, page sizes, render via `Renderer`, text layer, links
 and where they lead in `links`: destinations, or http, https and mailto web addresses; the
-outline in `outline`, and whether the document asks to show it) and `text::TextPage` (glyph boxes → lines → blocks → reading
+outline in `outline`, and whether the document asks to show it), `apply_edits` (the edit list,
+written as one incremental update by our own writer in `writer.rs`, ADR 0003) and `text::TextPage` (glyph boxes → lines → blocks → reading
 order (XY-cut) → carets, words, lines, highlight quads, text). The only crate that depends on hayro.
 
 ## Checking the text layer: `inspect`
@@ -20,6 +21,17 @@ page points, origin top-left).
 
 `--compare` scores each page against poppler's `pdftotext` (a reference, not ground truth):
 *words* = F1 of the word multisets, *order* = longest common word subsequence.
+
+## Checking edits: `check_edits`
+
+```sh
+cargo run -p pdfcore --example check_edits
+```
+
+Applies edits to `fixtures/viewer-test.pdf` (xref table) and `fixtures/viewer-test-xref-stream.pdf`
+(xref stream, compressed objects), writes the results to `target/edits/` and runs
+`qpdf --check` on each: it must report no errors and no warnings. The round-trip tests in
+`tests/edits.rs` run the same check when qpdf is installed.
 
 ## Results (2026-11-14, local sample PDFs)
 

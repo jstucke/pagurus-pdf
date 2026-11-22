@@ -1,30 +1,72 @@
-//! The sidebar's Pages tab: the pages' thumbnails (see the glossary) in their grid; its sizes
-//! are in `crate::pages`.
+//! The sidebar's Pages tab: the action strip, then the pages' thumbnails (see the glossary) in
+//! their grid, with a context menu on each; its sizes are in `crate::pages`.
 //!
 //! The grid builds only the rows near its scroll position (Rune's virtual rows), so a long
 //! document costs no more than a short one.
 
 use std::borrow::Cow;
 
-use rune::tok::{radius, space, type_};
+use rune::tok::{self, radius, space, type_};
 use rune::{Color, El, GrowthSpec, ScrollSpec, col, el, row, text};
-use rune_kit::Kit;
+use rune_kit::{Kit, MenuItem, context_menu};
+
+use super::icons::{ROTATE_LEFT, ROTATE_RIGHT};
+use super::toolbar::action_icon_button;
+use crate::edit::Rotation;
 
 use crate::pages::{CELL_GAP, CELL_H, CELL_PAD, CELL_W, NUMBER_H, LIST, NUMBER_GAP, ROW_H, SCROLL, THUMB, ThumbsInView, columns, row_key, thumb_size};
 use crate::state::State;
 
-/// The thumbnails, in `width` points of the sidebar.
-pub(super) fn thumbnails(s: &State, width: f32, k: &Kit) -> El {
+/// The Pages tab in `width` points of the sidebar: the action strip and the thumbnails. The
+/// open context menu goes in `layer`.
+pub(super) fn pages_tab(s: &State, width: f32, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
+    col().key("pages-tab").w_full().grow(1.0).min_h(0.0).gap(space::S1).child(action_strip(t)).child(thumbnails(s, width, k, layer))
+}
+
+/// The buttons for the page actions, which act on the selected pages (see `crate::edit`).
+fn action_strip(t: &tok::Theme) -> El {
+    let rotate = |rotation| move |s: &mut State, tx: &mut rune::Tx| s.rotate_pages(s.pages_to_act_on(), rotation, tx);
+    row()
+        .key("page-actions")
+        .role("toolbar")
+        .label("Page actions")
+        .w_full()
+        .gap(space::S1)
+        .child(action_icon_button(&ROTATE_LEFT, "Rotate left", "rotate-left", true, t, rotate(Rotation::Left)))
+        .child(action_icon_button(&ROTATE_RIGHT, "Rotate right", "rotate-right", true, t, rotate(Rotation::Right)))
+}
+
+/// The context menu of the thumbnail it's open on, around `list`, with the page actions for
+/// the pages it acts on (see `crate::pages`).
+fn thumb_menu(s: &State, list: El, k: &Kit, layer: &mut Vec<El>) -> El {
+    let rotate = |rotation| move |s: &mut State, tx: &mut rune::Tx| {
+        let pages = s.thumb_menu_pages();
+        s.thumb_menu = None;
+        s.rotate_pages(pages, rotation, tx);
+    };
+    context_menu("thumbmenu", list, s.thumb_menu.map(|m| m.at))
+        .item(MenuItem::new("Rotate left").icon(&ROTATE_LEFT).on_select_tx(rotate(Rotation::Left)))
+        .item(MenuItem::new("Rotate right").icon(&ROTATE_RIGHT).on_select_tx(rotate(Rotation::Right)))
+        .on_close(|s: &mut State| s.thumb_menu = None)
+        .build(k, layer)
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+}
+
+/// The thumbnails, in `width` points of the sidebar, with the context menu open on one in
+/// `layer`.
+fn thumbnails(s: &State, width: f32, k: &Kit, layer: &mut Vec<El>) -> El {
     let cols = columns(width);
     let n = s.page_count();
     let rows_n = n.div_ceil(cols);
-    let k = k.clone();
+    let kit = k.clone();
     // The grid is centred; a short last row starts at its left edge, under the others.
     let grid_w = cols as f32 * (CELL_W + CELL_GAP) - CELL_GAP;
     let build = move |s: &State, r: usize| -> El {
         let mut cells = row().w(grid_w).gap(CELL_GAP);
         for i in r * cols..((r + 1) * cols).min(s.page_count()) {
-            cells = cells.child(thumbnail(s, i, &k));
+            cells = cells.child(thumbnail(s, i, &kit));
         }
         row().key(row_key(cols, r)).w_full().h(ROW_H).pb(CELL_GAP).justify_center().child(cells)
     };
@@ -42,7 +84,7 @@ pub(super) fn thumbnails(s: &State, width: f32, k: &Kit) -> El {
         });
     let viewport = col().key(SCROLL).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(rows);
     // Focus stays on the list; the thumbnail the arrows move from is what a screen reader follows.
-    col()
+    let list = col()
         .key(LIST)
         .role("listbox")
         .label("Pages")
@@ -52,7 +94,8 @@ pub(super) fn thumbnails(s: &State, width: f32, k: &Kit) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .child(viewport)
+        .child(viewport);
+    thumb_menu(s, list, k, layer)
 }
 
 /// Under a selected thumbnail: the colour of the text selection's highlight, fainter.
@@ -86,6 +129,7 @@ fn thumbnail(s: &State, i: usize, k: &Kit) -> El {
         .label(format!("Page {} of {}", i + 1, doc.pages.len()))
         .focus_selected(selected)
         .on_press_tx(move |s: &mut State, tx| s.press_thumbnail(i, tx))
+        .on_secondary_press(move |s: &mut State, at, _| s.open_thumb_menu(i, at))
         .w(CELL_W)
         .h(CELL_H)
         .pt(CELL_PAD)
