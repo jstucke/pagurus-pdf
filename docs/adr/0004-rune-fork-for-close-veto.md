@@ -23,10 +23,13 @@ normally), and depend on our fork until upstream has such a hook. Rune takes no 
 
 ## Consequences
 
-- `Cargo.toml` points `rune`, `rune-kit`, and the four patched Rune workspace crates at our
-  fork's `close-request` branch (github.com/jstucke/rune) until an upstream revision has the
-  hook. Upstream's API may differ (#174's reference change returns `CloseResponse::Close` /
-  `Defer`), so switching back may change the viewer's hook signature.
+- `Cargo.toml` points `rune`, `rune-kit`, and every crate Rune's own `[patch.crates-io]` lists
+  (four at first, six since the rebase below) at our fork's `close-request` branch
+  (github.com/jstucke/rune) until an upstream revision has the hook. Upstream's API may differ
+  (#174's reference change returns `CloseResponse::Close` / `Defer`), so switching back may
+  change the viewer's hook signature.
 - `viewer/src/main.rs` switches from `rune::run(spec)` to `rune::App::new(spec).on_close_request(...).run()`.
 - Closing programmatically after the user chooses Save or Discard goes through
   `tx.close_window()` / `tx.quit()`, bypassing the dirty prompt once the close is confirmed.
+- 2026-11-23: the fork was rebased onto upstream `dev` 2899b3d (for printing, ADR 0005); the
+  previous fork commit stays reachable as branch `close-request-65f8eb4`.

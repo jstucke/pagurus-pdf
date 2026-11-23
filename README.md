@@ -10,8 +10,8 @@ A native PDF viewer in Rust: [Rune](https://github.com/anomalyco/rune) for the U
   OpenSSL, …). Pure-Rust alternatives are preferred even when less mature.
 - Allowed: the operating system's own platform libraries reached through Rust crates (GPU
   drivers, Wayland/X11, xkbcommon, fontconfig, D-Bus portals), and small C parts deep inside
-  established crates (today: `blake3`'s SIMD, `wayland-backend` and `psm`'s stack-switching
-  assembly under `stacker`, all via Rune).
+  established crates (today: `blake3`'s SIMD, `wayland-backend` and `stacker`'s stack switching:
+  `psm`'s assembly, plus a small C file on Windows; all via Rune).
 - Helper scripts (shell, Python) for development tasks are fine; nothing at runtime depends on
   them.
 
