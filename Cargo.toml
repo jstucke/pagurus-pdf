@@ -10,17 +10,20 @@ license = "GPL-3.0-or-later"
 hayro = "0.9.0"
 # Rune is pre-release: pin a rev, and patch the same crates from the same rev (a dependency's
 # [patch] doesn't reach this workspace; see Rune's README, "Depending on Rune"). The rev is our
-# fork's branch close-request, Rune's dev 65f8eb4 plus `App::on_close_request` (ADR 0004), until
-# upstream has the hook (anomalyco/rune#174); then pin an upstream dev rev again.
-rune = { git = "https://github.com/jstucke/rune", rev = "70f08b8791654f4cace6556374bfa2439251b2eb" }
+# fork's branch close-request, Rune's dev 2899b3d plus `App::on_close_request` (ADR 0004), until
+# upstream has the hook (anomalyco/rune#174); then pin an upstream dev rev again. The branch
+# close-request-65f8eb4 keeps the fork's previous base (rev 70f08b8) for older commits.
+rune = { git = "https://github.com/jstucke/rune", rev = "8e55b7d5675a66242a1ee91cfe3926c3de6b89e7" }
 # Rune's composite widgets (tree, dialog, toast), from the same repo and rev; see ADR 0001.
-rune-kit = { git = "https://github.com/jstucke/rune", rev = "70f08b8791654f4cace6556374bfa2439251b2eb" }
+rune-kit = { git = "https://github.com/jstucke/rune", rev = "8e55b7d5675a66242a1ee91cfe3926c3de6b89e7" }
 
 [patch.crates-io]
-winit = { git = "https://github.com/jstucke/rune", rev = "70f08b8791654f4cace6556374bfa2439251b2eb" }
-parley_engine = { git = "https://github.com/jstucke/rune", rev = "70f08b8791654f4cace6556374bfa2439251b2eb" }
-wgpu-hal = { git = "https://github.com/jstucke/rune", rev = "70f08b8791654f4cace6556374bfa2439251b2eb" }
-accesskit_windows = { git = "https://github.com/jstucke/rune", rev = "70f08b8791654f4cace6556374bfa2439251b2eb" }
+winit = { git = "https://github.com/jstucke/rune", rev = "8e55b7d5675a66242a1ee91cfe3926c3de6b89e7" }
+sctk-adwaita = { git = "https://github.com/jstucke/rune", rev = "8e55b7d5675a66242a1ee91cfe3926c3de6b89e7" }
+parley_engine = { git = "https://github.com/jstucke/rune", rev = "8e55b7d5675a66242a1ee91cfe3926c3de6b89e7" }
+wgpu-hal = { git = "https://github.com/jstucke/rune", rev = "8e55b7d5675a66242a1ee91cfe3926c3de6b89e7" }
+accesskit_windows = { git = "https://github.com/jstucke/rune", rev = "8e55b7d5675a66242a1ee91cfe3926c3de6b89e7" }
+accesskit_macos = { git = "https://github.com/jstucke/rune", rev = "8e55b7d5675a66242a1ee91cfe3926c3de6b89e7" }
 # hayro's main plus an annotation filter (ADR 0002): the fork's branch annotation-filter, which is
 # also the upstream PR, until a hayro release has the filter. Every hayro crate in use comes from
 # the fork: its crates depend on each other by path, so patching only hayro-interpret would leave
