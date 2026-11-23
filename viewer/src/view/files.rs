@@ -12,10 +12,14 @@ use rune::{El, ScrollSpec, col, row, text};
 use rune_kit::{Button, Kit, MenuItem, context_menu};
 
 use super::SELECTED;
-use super::icons::{FILE_ARROW_DOWN, FILE_PLUS};
+use super::icons::{FILE_ARROW_DOWN, FILE_PLUS, TRASH};
 use super::toolbar::{action_icon_button, with_reason};
 use crate::attached_files::{LIST, SCROLL, row_key};
 use crate::state::State;
+
+/// How wide a file's context menu is on a document whose files can't change, so the reason
+/// under Remove shows whole.
+const BLOCKED_MENU_W: f32 = 420.0;
 
 /// The Files tab. The open context menu goes in `layer`.
 pub(super) fn files_tab(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
@@ -56,8 +60,8 @@ pub(super) fn files_tab(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>)
     tab.child(action_strip(s, t)).child(file_menu(s, list, k, layer))
 }
 
-/// The buttons for the file actions: Add file…, and those that act on the selected file. One
-/// that can't act is disabled, its tooltip saying why.
+/// The buttons for the file actions: Add file…, and those that act on the selected file (Save a
+/// copy…, Remove). One that can't act is disabled, its tooltip saying why.
 fn action_strip(s: &State, t: &tok::Theme) -> El {
     let add_blocked = s.files_blocked();
     let add =
@@ -67,6 +71,10 @@ fn action_strip(s: &State, t: &tok::Theme) -> El {
         action_icon_button(&FILE_ARROW_DOWN, "Save a copy…", "save-file-copy", blocked.is_none(), t, |s, tx| {
             s.save_file_copy(tx)
         });
+    let remove_blocked = s.remove_file_blocked();
+    let remove = action_icon_button(&TRASH, "Remove", "remove-file", remove_blocked.is_none(), t, |s, tx| {
+        s.remove_selected_file(tx)
+    });
     row()
         .key("file-actions")
         .role("toolbar")
@@ -75,19 +83,28 @@ fn action_strip(s: &State, t: &tok::Theme) -> El {
         .gap(space::S1)
         .child(with_reason(add, add_blocked))
         .child(with_reason(save, blocked))
+        .child(with_reason(remove, remove_blocked))
 }
 
-/// The context menu of the row it's open on (the selected one), around `list`.
+/// The context menu of the row it's open on (the selected one), around `list`: Save a copy…
+/// and Remove, which is disabled, saying why, on a document whose files can't change.
 fn file_menu(s: &State, list: El, k: &Kit, layer: &mut Vec<El>) -> El {
-    context_menu("filemenu", list, s.attached_files.menu)
-        .item(
-            MenuItem::new("Save a copy…").icon(&FILE_ARROW_DOWN).on_select_tx(|s: &mut State, tx| s.save_file_copy(tx)),
-        )
-        .on_close(|s: &mut State| s.attached_files.menu = None)
-        .build(k, layer)
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
+    let mut remove = MenuItem::new("Remove").icon(&TRASH).on_select_tx(|s: &mut State, tx| s.remove_selected_file(tx));
+    let mut menu = context_menu("filemenu", list, s.attached_files.menu);
+    if let Some(why) = s.files_blocked() {
+        remove = remove.disabled(true).description(why);
+        // Wide enough for the reason to show whole.
+        menu = menu.min_width(BLOCKED_MENU_W);
+    }
+    menu.item(
+        MenuItem::new("Save a copy…").icon(&FILE_ARROW_DOWN).on_select_tx(|s: &mut State, tx| s.save_file_copy(tx)),
+    )
+    .item(remove)
+    .on_close(|s: &mut State| s.attached_files.menu = None)
+    .build(k, layer)
+    .w_full()
+    .grow(1.0)
+    .min_h(0.0)
 }
 
 /// The row of file `f`, at `i` in the list.

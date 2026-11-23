@@ -22,7 +22,7 @@
 //! delete selects the pages it brings back. After a reorder, the moved pages stay selected and
 //! the view follows the current page.
 //!
-//! Attaching files (see `attached_files`) is an edit too, changing no page. After every
+//! Attaching and removing files (see `attached_files`) are edits too, changing no page. After every
 //! rebuild the Files tab lists the files the document now has.
 //!
 //! A read-only document (see the glossary) takes no edit its restrictions forbid: the page
@@ -173,7 +173,8 @@ fn allowed(restrictions: EditRestrictions, edit: &Edit) -> bool {
         | Edit::DeletePages { .. }
         | Edit::ReorderPages { .. }
         | Edit::InsertPages { .. }
-        | Edit::AttachFiles { .. } => restrictions.can_edit_pages(),
+        | Edit::AttachFiles { .. }
+        | Edit::RemoveAttachedFile { .. } => restrictions.can_edit_pages(),
     }
 }
 
@@ -182,9 +183,11 @@ fn allowed(restrictions: EditRestrictions, edit: &Edit) -> bool {
 fn changed_pages(edit: &Edit) -> &[usize] {
     match edit {
         Edit::RotatePages { pages, .. } => pages,
-        Edit::DeletePages { .. } | Edit::ReorderPages { .. } | Edit::InsertPages { .. } | Edit::AttachFiles { .. } => {
-            &[]
-        }
+        Edit::DeletePages { .. }
+        | Edit::ReorderPages { .. }
+        | Edit::InsertPages { .. }
+        | Edit::AttachFiles { .. }
+        | Edit::RemoveAttachedFile { .. } => &[],
     }
 }
 
@@ -198,7 +201,7 @@ fn page_ids(base: &[PageId], edits: &[Edit], new_ids: &[Vec<PageId>]) -> Vec<Pag
                 let at = (*at).min(ids.len());
                 ids.splice(at..at, new.iter().copied());
             }
-            Edit::RotatePages { .. } | Edit::AttachFiles { .. } => {}
+            Edit::RotatePages { .. } | Edit::AttachFiles { .. } | Edit::RemoveAttachedFile { .. } => {}
             Edit::DeletePages { pages } => {
                 let gone: BTreeSet<usize> = pages.iter().copied().collect();
                 ids = ids.into_iter().enumerate().filter(|(i, _)| !gone.contains(i)).map(|(_, id)| id).collect();

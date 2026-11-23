@@ -10,7 +10,7 @@ use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::object::{Dict as HayroDict, Name, ObjectIdentifier};
 use hayro::hayro_syntax::page::Rotation;
 
-use crate::attach::{self, NewFile};
+use crate::attach::{FileTree, NewFile};
 use crate::insert::{self, OutlineAppend};
 use crate::links::{Action, Resolver};
 use crate::writer::{self, Dict, Obj, Update, Value, WriteError};
@@ -39,6 +39,9 @@ pub enum Edit {
     /// Attach files `files` to the document, in order, each alongside any of the same name
     /// (see `attach`). Changes no page.
     AttachFiles { files: Vec<NewFile> },
+    /// Take the attached file at `index` (in [`crate::Document::attached_files`]' order) out of
+    /// the document; its bytes stay in the earlier revision (see `attach`). Changes no page.
+    RemoveAttachedFile { index: usize },
 }
 
 impl Edit {
@@ -49,6 +52,7 @@ impl Edit {
             Edit::ReorderPages { .. } => false,
             Edit::InsertPages { sources, .. } => sources.is_empty(),
             Edit::AttachFiles { files } => files.is_empty(),
+            Edit::RemoveAttachedFile { .. } => false,
         }
     }
 }
@@ -74,6 +78,8 @@ pub enum EditError {
     SourceEncrypted,
     /// A file to insert isn't a PDF, or it's too damaged to copy pages from.
     SourceInvalid,
+    /// An edit names an attached file the document doesn't have (by its place in the list).
+    NoSuchFile(usize),
 }
 
 impl fmt::Display for EditError {
@@ -90,6 +96,7 @@ impl fmt::Display for EditError {
                 f.write_str("It is password-protected; inserting pages from encrypted PDFs isn't supported yet.")
             }
             EditError::SourceInvalid => f.write_str("It isn't a PDF, or it is too damaged to insert pages from."),
+            EditError::NoSuchFile(i) => write!(f, "The document has no attached file {}.", i + 1),
         }
     }
 }
@@ -136,8 +143,8 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
     let mut rotation: HashMap<PageKey, i32> =
         pages.iter().enumerate().map(|(i, p)| (PageKey::Base(i), degrees(p.rotation()))).collect();
     let mut rotated = BTreeSet::new();
-    // The files to attach, in edit order.
-    let mut attached: Vec<&NewFile> = Vec::new();
+    // The attached files' name tree, once an edit changes it.
+    let mut files: Option<FileTree> = None;
     // The pages, in the order the edits leave them.
     let mut order: Vec<PageKey> = (0..pages.len()).map(PageKey::Base).collect();
     for edit in edits {
@@ -191,7 +198,11 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
                 }
                 order.splice(*at..*at, keys);
             }
-            Edit::AttachFiles { files } => attached.extend(files),
+            Edit::AttachFiles { files: new } if new.is_empty() => {}
+            Edit::AttachFiles { files: new } => files.get_or_insert_with(|| FileTree::read(pdf.xref())).attach(new),
+            Edit::RemoveAttachedFile { index } => {
+                files.get_or_insert_with(|| FileTree::read(pdf.xref())).remove(*index)?;
+            }
         }
     }
     let structural = !order.iter().copied().eq((0..pages.len()).map(PageKey::Base));
@@ -245,7 +256,9 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
         update.set(id, Obj::Value(Value::Dict(dict)));
     }
     // After the outline, which may have changed the catalog.
-    attach::attach(pdf.xref(), &attached, &mut next, &mut update)?;
+    if let Some(files) = files {
+        files.write(pdf.xref(), &mut next, &mut update)?;
+    }
     Ok(Arc::new(writer::append(base, &update)?))
 }
 

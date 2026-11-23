@@ -5,7 +5,13 @@
 //!
 //! The list is one focus stop: a click on a row selects it and gives the list the keys; Up and
 //! Down move the selection a row (from nothing, Down starts at the first), Home and End to the
-//! ends, Enter saves a copy of the selected file, and Esc goes back to the document.
+//! ends, Enter saves a copy of the selected file, Delete or Backspace removes it, and Esc goes back to the
+//! document.
+//!
+//! Remove (the action strip, a row's context menu, or Delete) takes the selected file out of the
+//! document at once, without asking, as one edit (see `edit`): undo brings it back. The file
+//! after it, or else the one before, is selected then. A document whose files can't change
+//! takes no Remove, as it takes no Add file… ([`State::files_blocked`]).
 //!
 //! Save a copy… (the action strip, a row's context menu, or Enter) decodes the selected file
 //! from the document and, if that works, asks where to write it, suggesting its own name
@@ -14,7 +20,7 @@
 
 use std::path::Path;
 
-use pdfcore::{AttachedFile, Document};
+use pdfcore::{AttachedFile, Document, Edit};
 use rune::{FileDialogOptions, FileDialogResult, Key, KeyEvent, Mods, PointerPress, Tx};
 
 use crate::save::{file_name, write_atomic};
@@ -22,6 +28,8 @@ use crate::state::State;
 
 /// Why Save a copy… is disabled while no file is selected.
 pub(crate) const SELECT_FIRST: &str = "Select a file to save a copy of it";
+/// Why Remove is.
+const SELECT_TO_REMOVE: &str = "Select a file to remove it";
 
 /// The list's key: its element's, and the scroll area its rows are brought into view in.
 pub(crate) const LIST: &str = "files";
@@ -125,6 +133,33 @@ impl AttachedFiles {
 }
 
 impl State {
+    /// Why Remove is disabled, if it is: the document's files can't change, or no file is
+    /// selected.
+    pub(crate) fn remove_file_blocked(&self) -> Option<&'static str> {
+        self.files_blocked().or(self.attached_files.selected.is_none().then_some(SELECT_TO_REMOVE))
+    }
+
+    /// Remove: takes the selected file out of the document as one edit, and selects the file
+    /// now in its place in the list (the last if it was the last). Nothing if Remove is
+    /// disabled.
+    pub(crate) fn remove_selected_file(&mut self, tx: &mut Tx) {
+        self.attached_files.menu = None;
+        if self.remove_file_blocked().is_some() {
+            return;
+        }
+        let (Some(at), Some((_, place))) = (self.attached_files.selected, self.attached_files.selected_file()) else {
+            return;
+        };
+        if !self.edit_bringing(Edit::RemoveAttachedFile { index: place }, Vec::new(), tx) {
+            return;
+        }
+        let files = &mut self.attached_files;
+        files.selected = files.files.len().checked_sub(1).map(|last| at.min(last));
+        if let Some(at) = files.selected {
+            tx.scroll_into_view_in(LIST, row_key(at));
+        }
+    }
+
     /// A press on the row of the file at `i`: selects it alone and gives the list the keys.
     pub(crate) fn press_file(&mut self, i: usize, tx: &mut Tx) {
         if i < self.attached_files.files.len() {
@@ -199,6 +234,11 @@ impl State {
             }
             (Key::Enter, ..) => {
                 self.save_file_copy(tx);
+                return true;
+            }
+            // Backspace too, as in the Pages list (it's Delete on a Mac keyboard).
+            (Key::Delete | Key::Backspace, ..) => {
+                self.remove_selected_file(tx);
                 return true;
             }
             (Key::Up | Key::Down | Key::Home | Key::End, _, None) => return true,

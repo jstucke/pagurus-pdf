@@ -894,3 +894,148 @@ fn a_name_with_nothing_to_show_is_attached_as_attachment() {
     assert_eq!(files(&doc), ["attachment | 1"]);
     assert_eq!(NewFile::new(" a\nb ", b"", None).name(), "a b", "on one line, as listed");
 }
+
+/// One edit removing the attached file at `index` in the document's order.
+fn remove_file(index: usize) -> Edit {
+    Edit::RemoveAttachedFile { index }
+}
+
+#[test]
+fn a_file_removed_from_a_nested_tree_goes_and_the_others_stay() {
+    let base = fixture("viewer-test-attached-files.pdf");
+    let before = Document::open(base.clone()).unwrap();
+    let names = |doc: &Document| doc.attached_files().into_iter().map(|f| f.name).collect::<Vec<_>>();
+    assert_eq!(names(&before)[2], "budget.xlsx");
+    let out = apply_edits(&base, &[remove_file(2)]).unwrap();
+    let doc = Document::open(out.clone()).unwrap();
+    let mut left = names(&doc);
+    left.sort();
+    assert_eq!(left, ["Summary.txt", "Zoë's notes.txt", "broken.bin", "report.pdf", "report.pdf"]);
+    let mut reports = data_of(&doc, "report.pdf");
+    reports.sort();
+    assert_eq!(reports, [Some(b"%PDF-1.7 draft".to_vec()), Some(b"%PDF-1.7 final".to_vec())]);
+    assert_eq!(doc.page_count(), 1);
+    qpdf_check(&out, "removed-nested.pdf");
+}
+
+/// A one-page document whose catalog says `catalog_extra`, with attached files `a.txt` (object
+/// 5) and `b.txt` (6) and then `objects_extra` from object 7 on.
+fn two_files(catalog_extra: &str, objects_extra: &[&str]) -> Bytes {
+    let catalog = format!(
+        "<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [(a.txt) 5 0 R (b.txt) 6 0 R] >> >>{catalog_extra} >>"
+    );
+    let mut objects = vec![
+        catalog.as_str(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 4 0 R >>",
+        "<< /Length 0 >>\nstream\n\nendstream",
+        "<< /Type /Filespec /F (a.txt) >>",
+        "<< /Type /Filespec /F (b.txt) >>",
+    ];
+    objects.extend_from_slice(objects_extra);
+    pdf_of(&objects)
+}
+
+#[test]
+fn a_removed_file_leaves_the_catalogs_associated_files_too() {
+    let base = two_files(" /AF [5 0 R 6 0 R]", &[]);
+    let out = apply_edits(&base, &[remove_file(0)]).unwrap();
+    let tail = String::from_utf8_lossy(&out[base.len()..]).into_owned();
+    assert!(tail.contains("/AF [6 0 R]"), "{tail}");
+    assert_eq!(files(&Document::open(out.clone()).unwrap()), ["b.txt | -"]);
+    qpdf_check(&out, "removed-af.pdf");
+
+    // An /AF array that's an object of its own changes there.
+    let base = two_files(" /AF 7 0 R", &["[5 0 R 6 0 R]"]);
+    let out = apply_edits(&base, &[remove_file(1)]).unwrap();
+    let tail = String::from_utf8_lossy(&out[base.len()..]).into_owned();
+    assert!(tail.contains("7 0 obj\n[5 0 R]"), "{tail}");
+    assert_eq!(files(&Document::open(out.clone()).unwrap()), ["a.txt | -"]);
+    qpdf_check(&out, "removed-af-object.pdf");
+}
+
+#[test]
+fn a_files_place_counts_only_listed_files_as_the_edits_before_left_them() {
+    // An entry that leads nowhere comes first: it isn't listed, so place 0 is a.txt.
+    let base = pdf_of(&[
+        "<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [(0.txt) 9 0 R (a.txt) 5 0 R (b.txt) 6 0 R] >> >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 4 0 R >>",
+        "<< /Length 0 >>\nstream\n\nendstream",
+        "<< /Type /Filespec /F (a.txt) >>",
+        "<< /Type /Filespec /F (b.txt) >>",
+    ]);
+    let doc = |edits: &[Edit]| Document::open(apply_edits(&base, edits).unwrap()).unwrap();
+    assert_eq!(files(&doc(&[remove_file(0)])), ["b.txt | -"]);
+    // After an attach the list is by key: a.txt, aa.txt, b.txt. 0.txt leads nowhere, and
+    // isn't written: the update's new objects could take its number (9 here).
+    let edits = [attach(&[("aa.txt", b"new")]), remove_file(1)];
+    assert_eq!(files(&doc(&edits)), ["a.txt | -", "b.txt | -"], "the new file went");
+    // A file removed frees its name.
+    let out = apply_edits(&base, &[remove_file(0), attach(&[("a.txt", b"again")])]).unwrap();
+    assert!(!String::from_utf8_lossy(&out).contains("a.txt (2)"));
+    assert_eq!(files(&Document::open(out).unwrap()), ["a.txt | 5", "b.txt | -"]);
+    assert_eq!(apply_edits(&base, &[remove_file(2)]), Err(EditError::NoSuchFile(2)));
+    assert_eq!(apply_edits(&base, &[remove_file(0), remove_file(1)]), Err(EditError::NoSuchFile(1)));
+}
+
+#[test]
+fn files_attached_and_removed_on_an_xref_stream_document_pass_qpdf_check() {
+    let base = fixture(STREAM);
+    let edits = [attach(&[("a.txt", b"first"), ("b.txt", b"second")]), remove_file(0), attach(&[("c.txt", b"c")])];
+    let out = apply_edits(&base, &edits).unwrap();
+    let doc = Document::open(out.clone()).unwrap();
+    assert_eq!(files(&doc), ["b.txt | 6", "c.txt | 1"]);
+    assert_eq!(data_of(&doc, "b.txt"), [Some(b"second".to_vec())]);
+    qpdf_check(&out, "removed-stream.pdf");
+}
+
+#[test]
+fn removing_needs_a_document_that_can_change() {
+    let base = fixture("viewer-test-encrypted.pdf");
+    assert_eq!(apply_edits(&base, &[remove_file(0)]), Err(EditError::Encrypted));
+}
+
+#[test]
+fn an_empty_attach_changes_nothing_among_other_edits() {
+    // A tree out of key order: place 0 is b.txt until an edit rewrites the tree.
+    let base = pdf_of(&[
+        "<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [(b.txt) 5 0 R (a.txt) 6 0 R] >> >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 4 0 R >>",
+        "<< /Length 0 >>\nstream\n\nendstream",
+        "<< /Type /Filespec /F (b.txt) >>",
+        "<< /Type /Filespec /F (a.txt) >>",
+    ]);
+    let none = Edit::AttachFiles { files: Vec::new() };
+    let out = apply_edits(&base, &[none.clone(), remove_file(0)]).unwrap();
+    assert_eq!(files(&Document::open(out).unwrap()), ["a.txt | -"], "b.txt went, as listed first");
+    let out = apply_edits(&fixture(TABLE), &[rotate(&[0], 90), none]).unwrap();
+    assert!(!String::from_utf8_lossy(&out).contains("/EmbeddedFiles"), "no tree written");
+}
+
+#[test]
+fn a_file_specification_another_key_still_names_stays_in_the_associated_files() {
+    let base = pdf_of(&[
+        "<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [(a.txt) 5 0 R (b.txt) 5 0 R] >> >> /AF [5 0 R] >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 4 0 R >>",
+        "<< /Length 0 >>\nstream\n\nendstream",
+        "<< /Type /Filespec /F (shared.txt) >>",
+    ]);
+    let out = apply_edits(&base, &[remove_file(0)]).unwrap();
+    let tail = String::from_utf8_lossy(&out[base.len()..]).into_owned();
+    assert!(tail.contains("/AF [5 0 R]"), "the catalog's /AF keeps it: {tail}");
+    assert_eq!(Document::open(out).unwrap().attached_files().len(), 1);
+}
+
+#[test]
+fn removing_the_last_associated_file_takes_af_out_rather_than_leaving_it_empty() {
+    for (catalog, objects) in [(" /AF [5 0 R]", &[][..]), (" /AF 7 0 R", &["[5 0 R]"][..])] {
+        let base = two_files(catalog, objects);
+        let out = apply_edits(&base, &[remove_file(0)]).unwrap();
+        let tail = String::from_utf8_lossy(&out[base.len()..]).into_owned();
+        assert!(!tail.contains("/AF") && !tail.contains("[]"), "{catalog}: {tail}");
+        qpdf_check(&out, "removed-last-af.pdf");
+    }
+}

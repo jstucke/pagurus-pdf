@@ -50,8 +50,8 @@ impl fmt::Display for FileSize {
 /// tree's order.
 pub(crate) fn read(xref: &XRef) -> Vec<AttachedFile> {
     let mut out = Vec::new();
-    each_value(xref, |value, key| {
-        out.extend(attached_file(value, key));
+    each_entry(xref, |key, value| {
+        out.extend(listed_file(&value, key.as_bytes(), xref).map(|(_, file)| file));
         true
     });
     out
@@ -63,10 +63,8 @@ pub(crate) fn read(xref: &XRef) -> Vec<AttachedFile> {
 pub(crate) fn data(xref: &XRef, index: usize) -> Option<Vec<u8>> {
     let mut left = index;
     let mut out = None;
-    each_value(xref, |value, key| {
-        if attached_file(value.clone(), key).is_none() {
-            return true;
-        }
+    each_entry(xref, |key, value| {
+        let Some((value, _)) = listed_file(&value, key.as_bytes(), xref) else { return true };
         if left > 0 {
             left -= 1;
             return true;
@@ -97,16 +95,6 @@ fn decoded(file: &Stream<'_>, size: Option<FileSize>) -> Option<Vec<u8>> {
     let lost = data.is_empty() && !file.raw_data().is_empty() && size != Some(FileSize(0));
     let wrong_size = size.is_some_and(|FileSize(size)| size != data.len() as u64);
     (!lost && !wrong_size).then(|| data.into_owned())
-}
-
-/// Calls `visit` with each value of the `/Names /EmbeddedFiles` name tree of the document whose
-/// cross-reference table is `xref`, and its key, in the tree's order, until it returns false;
-/// values that lead nowhere are skipped.
-fn each_value<'a>(xref: &'a XRef, mut visit: impl FnMut(Object<'a>, String) -> bool) {
-    each_entry(xref, |key, value| match resolve(value, xref) {
-        Some(value) => visit(value, text_string(key.as_bytes())),
-        None => true,
-    });
 }
 
 /// Calls `visit` with each key and value, as written, of the `/Names /EmbeddedFiles` name tree
@@ -157,6 +145,24 @@ fn leaves<'a>(
         }
     }
     true
+}
+
+/// Is the name tree's value `value`, under key `key`, a file the document lists ([`read`])?
+pub(crate) fn listed<'a>(value: &MaybeRef<Object<'a>>, key: &[u8], xref: &'a XRef) -> bool {
+    listed_file(value, key, xref).is_some()
+}
+
+/// The file the name tree's value `value`, under key `key`, names as the document lists it
+/// ([`read`]), and what the value leads to. None for a value that leads nowhere or isn't a file.
+/// Every list of the document's files counts entries by this, so a file's place is the same in
+/// each.
+fn listed_file<'a>(value: &MaybeRef<Object<'a>>, key: &[u8], xref: &'a XRef) -> Option<(Object<'a>, AttachedFile)> {
+    let value = match value {
+        MaybeRef::Ref(r) => xref.get::<Object<'a>>((*r).into())?,
+        MaybeRef::NotRef(o) => o.clone(),
+    };
+    let file = attached_file(value.clone(), text_string(key))?;
+    Some((value, file))
 }
 
 /// The file the name tree's value `value` describes, under key `key`: a file specification, or

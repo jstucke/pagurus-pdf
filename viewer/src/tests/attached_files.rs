@@ -277,7 +277,7 @@ fn enter_and_the_rows_context_menu_save_a_copy_too() {
     rt.secondary_down(x + w / 2.0, y + h / 2.0);
     rt.secondary_up(x + w / 2.0, y + h / 2.0);
     settle(&mut rt);
-    assert_eq!(menu_entries(&rt), [("Save a copy…".to_string(), None, false)]);
+    assert_eq!(menu_entries(&rt), [("Save a copy…".to_string(), None, false), ("Remove".to_string(), None, false)]);
     press(&mut rt, "filemenu-item0");
     assert!(menu_entries(&rt).is_empty(), "the menu closes");
     assert_eq!(rows(&rt).iter().position(|r| r.2), Some(3), "the second report.pdf is selected");
@@ -753,4 +753,113 @@ fn an_add_file_answer_while_a_dialog_is_open_does_nothing() {
     assert!(attach_prompt(&rt).is_empty(), "no second dialog");
     assert!(save_prompt_texts(&rt).iter().any(|t| t == "Save changes?"));
     assert_eq!(rt.state.attached_files.files().len(), 7, "nothing added behind it");
+}
+
+#[test]
+fn remove_takes_the_selected_file_out_at_once_as_one_edit_that_undoes() {
+    let mut rt = app_on(ATTACHED);
+    open_files(&mut rt);
+    let all = names(&rt);
+    assert_eq!(toolbar_button(&rt, "remove-file"), (Role::Button, "Remove".into(), true), "nothing selected");
+    assert_eq!(description(&rt, "remove-file").as_deref(), Some("Select a file to remove it"));
+    click_on(&mut rt, "file1");
+    settle(&mut rt);
+    assert_eq!(selected_row(&rt).as_deref(), Some("budget.xlsx, 2 KB"));
+    assert_eq!(toolbar_button(&rt, "remove-file"), (Role::Button, "Remove".into(), false));
+    press(&mut rt, "remove-file");
+    settle(&mut rt);
+    assert!(no_prompt_showing(&rt), "no confirmation");
+    let expected: Vec<String> = all.iter().filter(|n| !n.starts_with("budget.xlsx")).cloned().collect();
+    assert_eq!(names(&rt), expected);
+    assert_eq!(selected_row(&rt).as_deref(), Some(expected[1].as_str()), "the next file takes its place");
+    assert!(rt.state.dirty());
+    undo_key(&mut rt);
+    assert_eq!(names(&rt), all, "undo brings it back");
+    assert!(!rt.state.dirty());
+    redo_key(&mut rt);
+    assert_eq!(names(&rt), expected);
+}
+
+/// Is no save or unsaved-changes prompt showing?
+fn no_prompt_showing(rt: &Runtime<State>) -> bool {
+    overlay(rt, "saveprompt-dialog").is_none() && attach_prompt(rt).is_empty()
+}
+
+#[test]
+fn delete_and_the_rows_context_menu_remove_too_and_the_last_row_selects_the_one_before() {
+    let mut rt = app_on(ATTACHED);
+    open_files(&mut rt);
+    let all = names(&rt);
+    let last = all.len() - 1;
+    click_on(&mut rt, &format!("file{last}"));
+    settle(&mut rt);
+    press_key(&mut rt, Key::Delete);
+    assert_eq!(names(&rt), all[..last], "the last row went");
+    assert_eq!(selected_row(&rt).as_deref(), Some(all[last - 1].as_str()), "the one before is selected");
+
+    right_click_file(&mut rt, 0);
+    press(&mut rt, "filemenu-item1");
+    assert!(menu_entries(&rt).is_empty(), "the menu closes");
+    assert_eq!(names(&rt), all[1..last]);
+    assert_eq!(selected_row(&rt).as_deref(), Some(all[1].as_str()));
+    undo_key(&mut rt);
+    undo_key(&mut rt);
+    assert_eq!(names(&rt), all, "each removal one undo");
+}
+
+#[test]
+fn removing_the_only_file_leaves_the_empty_list_and_saves_without_it() {
+    let dir = TempDir::new("remove-save");
+    let mut rt = app_on(ATTACHED_OPEN);
+    assert!(files_shown(&rt), "it opens on Files");
+    click_on(&mut rt, "file0");
+    settle(&mut rt);
+    press(&mut rt, "remove-file");
+    assert!(overlay_texts(&rt, "files-tab").iter().any(|t| t == "No attached files"));
+    ctrl_shift_s(&mut rt);
+    let out = dir.path("without.pdf");
+    answer_file_dialog(&mut rt, ScriptedFileDialog { kind: FileDialogKind::Save, path: Some(out.clone()) });
+    assert!(!rt.state.dirty());
+    let saved = app_on(out.to_str().unwrap());
+    assert!(files_shown(&saved), "it still asks to open on Files");
+    assert!(overlay_texts(&saved, "files-tab").iter().any(|t| t == "No attached files"), "and lists none");
+}
+
+#[test]
+fn remove_is_disabled_on_documents_whose_files_cant_change() {
+    for (fixture, why) in [
+        (ENCRYPTED, "Can't change attached files of an encrypted PDF yet"),
+        (CERTIFIED, "The document's signature doesn't allow changes to attached files"),
+    ] {
+        let mut rt = app_on(fixture);
+        open_files(&mut rt);
+        let before = rt.state.attached_files.files().len();
+        assert!(before > 0, "{fixture} has a file to remove");
+        click_on(&mut rt, "file0");
+        settle(&mut rt);
+        assert_eq!(toolbar_button(&rt, "remove-file"), (Role::Button, "Remove".into(), true), "{fixture}");
+        assert_eq!(description(&rt, "remove-file").as_deref(), Some(why));
+        press(&mut rt, "remove-file");
+        press_key(&mut rt, Key::Delete);
+        right_click_file(&mut rt, 0);
+        assert!(menu_entries(&rt).contains(&("Remove".to_string(), Some(why.to_string()), true)), "{fixture}");
+        press(&mut rt, "filemenu-item1");
+        assert_eq!(rt.state.attached_files.files().len(), before, "{fixture}: nothing removed");
+        assert!(!rt.state.dirty());
+    }
+}
+
+#[test]
+fn backspace_removes_too_as_on_pages_and_a_removal_on_an_approval_signed_document_warns_on_save() {
+    let dir = TempDir::new("remove-signed");
+    let signed = dir.copy_fixture(SIGNED, "signed.pdf");
+    let mut rt = app_on(signed.to_str().unwrap());
+    open_files(&mut rt);
+    let before = names(&rt).len();
+    click_on(&mut rt, "file0");
+    settle(&mut rt);
+    press_key(&mut rt, Key::Backspace);
+    assert_eq!(names(&rt).len(), before - 1);
+    ctrl_s(&mut rt);
+    assert!(save_prompt_texts(&rt).iter().any(|t| t == SIGNED_SAVE_NOTE));
 }
