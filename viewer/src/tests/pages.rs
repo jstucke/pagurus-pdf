@@ -116,7 +116,7 @@ fn rendered_thumbs(rt: &Runtime<State>) -> Vec<bool> {
 }
 
 /// The viewer on `path` in the smallest window, headless at 2x, settled.
-fn small_app_on(path: &str) -> Runtime<State> {
+pub(super) fn small_app_on(path: &str) -> Runtime<State> {
     let mut rt = app_on(path);
     resize(&mut rt, 480.0, 360.0);
     rt

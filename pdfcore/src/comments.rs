@@ -11,13 +11,14 @@
 
 use std::fmt;
 
-use hayro::hayro_syntax::object::{Array, Dict, MaybeRef, Name, ObjRef, Stream, String as PdfString};
+use hayro::hayro_syntax::object::{Array, Dict, MaybeRef, Name, ObjRef};
 use hayro::hayro_syntax::page::Page;
 use hayro::kurbo::{Affine, Point, Rect, Vec2};
 
 use crate::area::{Area, Stroke};
+use crate::attached_files::{FileSize, file_name, file_size};
 use crate::links::{annot_rect, annotations, page_transform, quad_area, rect_area};
-use crate::text_string::text_string;
+use crate::text_string::text_entry;
 
 /// What kind of comment it is: its annotation's subtype.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,24 +128,17 @@ pub struct Attachment {
     /// The file's name: the file specification's `/UF`, else its `/F` (or the file specification
     /// itself, when it's just a name).
     pub name: String,
-    /// Its size in bytes, if the document says (the embedded file's `/Params /Size`).
-    pub size: Option<u64>,
+    /// Its size, if the document says (the embedded file's `/Params /Size`).
+    pub size: Option<FileSize>,
 }
 
 impl fmt::Display for Attachment {
-    /// Its name and size, rounded, in B, KB or MB (1024 to the next): "budget.xlsx (12 KB)";
-    /// without a size just the name.
+    /// Its name and size: "budget.xlsx (12 KB)"; without a size just the name.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        const KB: u64 = 1024;
-        const MB: u64 = KB * KB;
-        let Some(size) = self.size else { return write!(f, "{}", self.name) };
-        // Kilobytes up to what rounds to 1023 KB: 1024 KB is 1 MB.
-        let (unit, name) = match size {
-            0..KB => (1, "B"),
-            size if size < MB - KB / 2 => (KB, "KB"),
-            _ => (MB, "MB"),
-        };
-        write!(f, "{} ({} {name})", self.name, (size as f64 / unit as f64).round())
+        match self.size {
+            Some(size) => write!(f, "{} ({size})", self.name),
+            None => write!(f, "{}", self.name),
+        }
     }
 }
 
@@ -195,7 +189,7 @@ pub struct Date {
 impl Date {
     /// A PDF date (`D:YYYYMMDDHHmmSSOHH'mm'`, every part after the year optional, the `D:` too),
     /// if `s` is one. The time zone and seconds are left out: dates show as written.
-    fn parse(s: &str) -> Option<Date> {
+    pub(crate) fn parse(s: &str) -> Option<Date> {
         let s = s.trim();
         let s = s.strip_prefix("D:").unwrap_or(s);
         // Digits, two per part after the year, then nothing or the time zone (`Z`, or `+` or
@@ -544,11 +538,7 @@ fn attachment(annot: &Dict<'_>) -> Option<Attachment> {
     let Some(fs) = annot.get::<Dict<'_>>(b"FS") else {
         return Some(Attachment { name: text_entry(annot, b"FS")?, size: None });
     };
-    let name = text_entry(&fs, b"UF").or_else(|| text_entry(&fs, b"F"))?;
-    let file =
-        fs.get::<Dict<'_>>(b"EF").and_then(|ef| ef.get::<Stream<'_>>(b"F").or_else(|| ef.get::<Stream<'_>>(b"UF")));
-    let size =
-        file.and_then(|f| f.dict().get::<Dict<'_>>(b"Params")?.get::<i64>(b"Size")).and_then(|s| u64::try_from(s).ok());
+    let (name, size) = (file_name(&fs)?, file_size(&fs));
     Some(Attachment { name, size })
 }
 
@@ -558,13 +548,6 @@ fn name_or_text(annot: &Dict<'_>, key: &[u8]) -> Option<String> {
         Some(name) => Some(String::from_utf8_lossy(name.as_ref()).into_owned()),
         None => text_entry(annot, key),
     }
-}
-
-/// The text string under `key` in `annot`, without spaces around it; None if there's none left.
-fn text_entry(annot: &Dict<'_>, key: &[u8]) -> Option<String> {
-    let s = text_string(annot.get::<PdfString<'_>>(key)?.as_bytes());
-    let s = s.trim();
-    (!s.is_empty()).then(|| s.to_string())
 }
 
 /// Should `annot` be drawn on the page: it's neither a reply nor a popup?

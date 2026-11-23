@@ -2,6 +2,21 @@
 //! which hayro-syntax hands over as bytes. They are UTF-16BE with a byte order mark,
 //! UTF-8 with one (PDF 2.0), or else PDFDocEncoding.
 
+use hayro::hayro_syntax::object::{Dict, String as PdfString};
+
+/// The text string under `key` in `dict`, without spaces around it; None if there's none left.
+pub(crate) fn text_entry(dict: &Dict<'_>, key: &[u8]) -> Option<String> {
+    let s = text_string(dict.get::<PdfString<'_>>(key)?.as_bytes());
+    let s = s.trim();
+    (!s.is_empty()).then(|| s.to_string())
+}
+
+/// `text` on one line: line breaks and other control characters become spaces, and the spaces
+/// around it go.
+pub(crate) fn one_line(text: &str) -> String {
+    text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().to_string()
+}
+
 /// `bytes` as text. Bytes that don't decode become U+FFFD.
 pub(crate) fn text_string(bytes: &[u8]) -> String {
     if let Some(utf16) = bytes.strip_prefix(&[0xFE, 0xFF]) {

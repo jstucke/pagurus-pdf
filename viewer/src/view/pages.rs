@@ -10,6 +10,7 @@ use rune::tok::{self, radius, space, type_};
 use rune::{Color, Cursor, Drag, El, GrowthSpec, ScrollPos, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Kit, MenuItem, context_menu};
 
+use super::SELECTED;
 use super::icons::{FILE_PLUS, ROTATE_LEFT, ROTATE_RIGHT, TRASH};
 use super::toolbar::action_icon_button;
 use crate::edit::Rotation;
@@ -230,9 +231,6 @@ fn thumbnails(s: &State, width: f32, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(viewport);
     thumb_menu(s, list, k, layer)
 }
-
-/// Under a selected thumbnail: the colour of the text selection's highlight, fainter.
-const SELECTED: Color = Color { r: 0.22, g: 0.47, b: 1.0, a: 0.22 };
 
 /// Page `i`'s thumbnail: its image, centred in the box, and its number below, in a badge on the
 /// page the reader is on. A selected one is highlighted, its image outlined.

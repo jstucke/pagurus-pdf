@@ -29,6 +29,11 @@
 //! [`merge_source`]): three pages in a nested page tree, an outline, direct and named internal
 //! links, a note with its popup, and a content stream kept `/ASCIIHexDecode`-encoded.
 //!
+//! And `fixtures/viewer-test-attached-files.pdf`, a one-page document with attached files in a
+//! nested name tree (see [`attached_files`]), and `fixtures/viewer-test-attached-files-open.pdf`,
+//! one with a single attached file that asks to open with its attached files shown
+//! (`/PageMode /UseAttachments`).
+//!
 //! The read-only documents, two pages each, the second turned sideways:
 //! - `fixtures/viewer-test-encrypted.pdf`, encrypted with an owner password only, so it opens
 //!   with the empty user password (see [`encrypted`]);
@@ -416,6 +421,92 @@ fn main() {
     write_pdf(&signed(Some(3)), "viewer-test-certified-comments.pdf");
     write_pdf(&signed(None), "viewer-test-signed.pdf");
     write_pdf(&merge_source(), "viewer-test-merge-source.pdf");
+    write_pdf(&attached_files(), "viewer-test-attached-files.pdf");
+    write_pdf(&attached_files_open(), "viewer-test-attached-files-open.pdf");
+}
+
+/// One page whose title is `title`, as objects 2-5 (page tree, page, contents, font) after the
+/// caller's catalog; `page` adds entries to the page.
+fn one_page(title: &'static str, page: &str) -> Vec<String> {
+    let stream = content(&[(TITLE, 20.0, 72.0, 712.0, title)], "", Placement::Upright, 792.0);
+    vec![
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F2 5 0 R >> >> /Contents 4 0 R{page} >>"
+        ),
+        format!("<< /Length {} >>\nstream\n{stream}endstream", stream.len()),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>".to_string(),
+    ]
+}
+
+/// An embedded file stream of `data`, with `params` (`/Size`, `/ModDate`) and `filter` added to
+/// its dictionary.
+fn embedded_file(data: &str, params: &str, filter: &str) -> String {
+    format!(
+        "<< /Type /EmbeddedFile{filter} /Params << {params} >> /Length {} >>\nstream\n{data}\nendstream",
+        data.len()
+    )
+}
+
+/// The attached files document: six files in a two-level name tree (keys sorted as a name tree
+/// wants, so upper case first), in an order other than by name:
+/// - a leaf (6) with `Summary.txt` (a description, no size), `broken.bin` (its data claims
+///   `/FlateDecode` but isn't, so it can't be decoded) and `budget.xlsx` (size, description and
+///   date);
+/// - a node (7) over a leaf (8) with `notes.txt`, named `Zoë's notes.txt` by its `/UF` (nothing
+///   else), and two files named `report.pdf` under keys `report.pdf` and `report.pdf (2)`.
+///
+/// The page lists a file of its own (`/AF`), one file has related files (`/RF`) and the catalog
+/// has a `/Collection`: none of them changes what's listed.
+fn attached_files() -> Vec<String> {
+    let budget = "year,amount\n".to_string() + &"2027,1000\n".repeat(205);
+    let zoe = "<FEFF005A006F00EB002700730020006E006F007400650073002E007400780074>";
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles 9 0 R >> /Collection << /Type /Collection >> >>"
+            .to_string(),
+    ];
+    objects.extend(one_page("A document with attached files", " /AF [<< /Type /Filespec /F (page-level.txt) >>]"));
+    objects.extend([
+        // 6: the first leaf.
+        "<< /Limits [(Summary.txt) (budget.xlsx)] /Names [(Summary.txt) 10 0 R (broken.bin) 11 0 R (budget.xlsx) 13 0 R] >>".to_string(),
+        // 7: the node over the second leaf.
+        "<< /Limits [(notes.txt) (report.pdf \\(2\\))] /Kids [8 0 R] >>".to_string(),
+        // 8: the second leaf.
+        "<< /Limits [(notes.txt) (report.pdf \\(2\\))] /Names [(notes.txt) 15 0 R (report.pdf) 16 0 R (report.pdf \\(2\\)) 18 0 R] >>".to_string(),
+        // 9: the root.
+        "<< /Kids [6 0 R 7 0 R] >>".to_string(),
+        // 10: Summary.txt, without an embedded file's size.
+        "<< /Type /Filespec /F (Summary.txt) /Desc (What the report found, in one page.) >>".to_string(),
+        // 11, 12: broken.bin.
+        "<< /Type /Filespec /F (broken.bin) /UF (broken.bin) /Desc (Its data can't be decoded.) /EF << /F 12 0 R >> >>".to_string(),
+        embedded_file("this is not deflate data", "/Size 64", " /Filter /FlateDecode"),
+        // 13, 14: budget.xlsx, with related files.
+        "<< /Type /Filespec /F (budget.xlsx) /Desc (Next year's budget, for the meeting.) /EF << /F 14 0 R >> /RF << /F [(budget-old.xlsx) 12 0 R] >> >>".to_string(),
+        embedded_file(&budget, &format!("/Size {} /ModDate (D:20261116140300+01'00')", budget.len()), ""),
+        // 15: notes.txt.
+        format!("<< /Type /Filespec /F (notes.txt) /UF {zoe} >>"),
+        // 16, 17: the first report.pdf.
+        "<< /Type /Filespec /F (report.pdf) /Desc (First draft) /EF << /F 17 0 R >> >>".to_string(),
+        embedded_file("%PDF-1.7 draft", "/Size 14 /ModDate (D:20261101)", ""),
+        // 18, 19: the second report.pdf.
+        "<< /Type /Filespec /F (report.pdf) /Desc (Final) /EF << /F 19 0 R >> >>".to_string(),
+        embedded_file("%PDF-1.7 final", "/Size 14 /ModDate (D:20261120)", ""),
+    ]);
+    objects
+}
+
+/// A one-page document with one attached file, `readme.txt`, that asks to open with its attached
+/// files shown.
+fn attached_files_open() -> Vec<String> {
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [(readme.txt) 6 0 R] >> >> /PageMode /UseAttachments >>".to_string(),
+    ];
+    objects.extend(one_page("Opens with its attached files", ""));
+    objects.extend([
+        "<< /Type /Filespec /F (readme.txt) /EF << /F 7 0 R >> >>".to_string(),
+        embedded_file("Read me first.", "/Size 14", ""),
+    ]);
+    objects
 }
 
 /// The document inserted into others: three pages, A (612 x 792) right under the root, then B

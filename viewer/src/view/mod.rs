@@ -6,6 +6,7 @@ mod comment_card;
 mod dialog;
 mod document;
 mod failure_toast;
+mod files;
 mod icons;
 mod kit;
 mod outline;
@@ -20,6 +21,10 @@ use crate::state::State;
 
 /// The tooltip row under a web address, on a web link and an outline entry.
 const OPEN_AT_ONCE: &str = "Ctrl+click to open";
+
+/// Under a selected thumbnail or attached file: the colour of the text selection's highlight,
+/// fainter.
+const SELECTED: Color = Color { r: 0.22, g: 0.47, b: 1.0, a: 0.22 };
 use comment_card::comment_card;
 use dialog::{link_dialog, save_dialog};
 use document::document;

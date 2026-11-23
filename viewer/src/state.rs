@@ -11,6 +11,7 @@ use rune::{FileDialogOptions, Pixels, Tx};
 use rune_kit::TreeModel;
 
 use crate::annotations::AnnotationGesture;
+use crate::attached_files::AttachedFiles;
 use crate::comments::CommentId;
 use crate::edit::{EditList, PageId};
 use crate::failure_toast::FailureToast;
@@ -185,6 +186,8 @@ pub(crate) struct State {
     /// The entry whose row a pointer was just released over, which Rune presses next; a press
     /// without one is assistive technology's.
     pub(crate) outline_released: Option<String>,
+    /// The open document's attached files, as the sidebar's Files tab lists them.
+    pub(crate) attached_files: AttachedFiles,
     /// The comment whose card is open (see `comments`); None while none is.
     pub(crate) card: Option<CommentId>,
     /// Whether the open card showed as of the last frame (see [`State::card_shows`]).
@@ -256,6 +259,7 @@ pub(crate) fn new_state(headless: bool) -> State {
         outline: outline::tree(Vec::new()),
         outline_page_rows: 1,
         outline_released: None,
+        attached_files: AttachedFiles::default(),
         asking_to_open: None,
         warned_overwrite_session: false,
         save_prompt: None,
@@ -281,8 +285,12 @@ impl State {
                 return;
             }
         };
-        let (sizes, entries, asks_for_outline, restrictions) = match Document::open(bytes.clone()) {
-            Ok(d) => (d.page_sizes(), d.outline(), d.opens_with_outline(), d.restrictions()),
+        let opened = Document::open(bytes.clone()).map(|d| {
+            let files = (d.attached_files(), d.opens_with_attached_files());
+            (d.page_sizes(), d.outline(), d.opens_with_outline(), files, d.restrictions())
+        });
+        let (sizes, entries, asks_for_outline, (files, asks_for_files), restrictions) = match opened {
+            Ok(opened) => opened,
             Err(e) => {
                 self.error = Some(format!("{name}: {e}"));
                 return;
@@ -324,6 +332,11 @@ impl State {
             self.sidebar_open = true;
             self.sidebar_tab = SidebarTab::Outline;
         }
+        self.attached_files = AttachedFiles::new(files);
+        if asks_for_files {
+            self.sidebar_open = true;
+            self.sidebar_tab = SidebarTab::Files;
+        }
         self.asking_to_open = None;
         self.save_prompt = None;
         self.card = None;
@@ -339,6 +352,7 @@ impl State {
         if let Some(tx) = tx {
             tx.scroll_to_instant("viewport", 0.0, 0.0);
             tx.scroll_to_instant(crate::pages::SCROLL, 0.0, 0.0);
+            tx.scroll_to_instant(crate::attached_files::SCROLL, 0.0, 0.0);
         }
     }
 

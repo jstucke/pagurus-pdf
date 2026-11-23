@@ -16,6 +16,7 @@ use rune::{Cursor, Env, Mods, PointerButton, Runtime, WheelEvent};
 /// Made by `cargo run -p pdfcore --example make_fixture`.
 const SAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test.pdf");
 
+mod attached_files;
 mod comments;
 mod delete;
 mod edits;

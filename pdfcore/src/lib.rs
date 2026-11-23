@@ -11,6 +11,8 @@
 //!   their replies and review states,
 //! - [`Document::outline`] reads the outline ([`outline::OutlineEntry`]), and
 //!   [`Document::opens_with_outline`] whether the document asks to show it,
+//! - [`Document::attached_files`] lists the files the document carries ([`AttachedFile`]), and
+//!   [`Document::opens_with_attached_files`] whether it asks to show them,
 //! - [`Document::restrictions`] says what the document allows to change ([`EditRestrictions`]):
 //!   nothing if encrypted, little if certified by a signature,
 //! - [`apply_edits`] changes a document ([`Edit`]): the original bytes plus one incremental
@@ -27,6 +29,7 @@
 //! nothing else of hayro is part of this interface.
 
 mod area;
+pub mod attached_files;
 pub mod comments;
 mod edit;
 mod insert;
@@ -50,6 +53,7 @@ use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
 
 pub use area::Area;
+pub use attached_files::{AttachedFile, FileSize};
 pub use comments::{Attachment, Comment, CommentKind, Date, Reply, ReviewState, Verdict};
 pub use edit::{Edit, EditError, apply_edits, source_page_count};
 pub use hayro::kurbo::{Point, Rect};
@@ -165,8 +169,23 @@ impl Document {
 
     /// Does the document ask to open with its outline shown (`/PageMode /UseOutlines`)?
     pub fn opens_with_outline(&self) -> bool {
+        self.page_mode_is(b"UseOutlines")
+    }
+
+    /// The files the document carries, in its name tree's order (empty if it carries none).
+    pub fn attached_files(&self) -> Vec<AttachedFile> {
+        attached_files::read(self.pdf.xref())
+    }
+
+    /// Does the document ask to open with its attached files shown (`/PageMode /UseAttachments`)?
+    pub fn opens_with_attached_files(&self) -> bool {
+        self.page_mode_is(b"UseAttachments")
+    }
+
+    /// Is the catalog's `/PageMode` `mode`?
+    fn page_mode_is(&self, mode: &[u8]) -> bool {
         let catalog = self.resolver().catalog;
-        catalog.and_then(|c| c.get::<Name<'_>>(b"PageMode")).is_some_and(|m| m.as_ref() == b"UseOutlines")
+        catalog.and_then(|c| c.get::<Name<'_>>(b"PageMode")).is_some_and(|m| m.as_ref() == mode)
     }
 
     /// What the document allows to change: nothing if it's encrypted (even with an empty user

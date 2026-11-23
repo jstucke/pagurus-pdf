@@ -137,7 +137,7 @@ pub(crate) struct Resolver<'a> {
 }
 
 /// How deep a name tree may go: real ones have two or three levels.
-const MAX_TREE_DEPTH: usize = 32;
+pub(crate) const MAX_TREE_DEPTH: usize = 32;
 
 impl<'a> Resolver<'a> {
     /// Page `page`'s links that lead somewhere, in the order the page lists them.

@@ -1,11 +1,12 @@
-//! The sidebar: the switcher between its tabs, then the pages' thumbnails (`pages.rs`) or the
-//! outline's tree (`outline.rs`), and the grip at its right edge that drags it wider or narrower
-//! (its width is in `crate::sidebar`).
+//! The sidebar: the switcher between its tabs, then the pages' thumbnails (`pages.rs`), the
+//! outline's tree (`outline.rs`) or the attached files (`files.rs`), and the grip at its right
+//! edge that drags it wider or narrower (its width is in `crate::sidebar`).
 
 use rune::tok::{self, space};
 use rune::{Cursor, Drag, El, Phase, col, el};
 use rune_kit::{Kit, SegmentedControl};
 
+use super::files::files_tab;
 use super::outline::tree;
 use super::pages::pages_tab;
 use crate::sidebar::{MAX_W, MIN_W, STEP, SidebarTab};
@@ -34,15 +35,17 @@ pub(super) fn sidebar(s: &State, window_w: f32, k: &Kit, t: &tok::Theme, layer: 
             // The room inside the padding and the grip.
             SidebarTab::Pages => pages_tab(s, shown - space::S1 - GRIP, k, t, layer),
             SidebarTab::Outline => tree(s, k),
+            SidebarTab::Files => files_tab(s, k),
         })
         .child(grip(shown, window_w))
 }
 
-/// The switcher between the tabs, Pages and Outline; Outline is disabled without an outline.
+/// The switcher between the tabs, Pages, Outline and Files; Outline is disabled without an
+/// outline.
 fn switcher(s: &State, k: &Kit) -> El {
-    let tabs = [SidebarTab::Pages, SidebarTab::Outline];
+    let tabs = [SidebarTab::Pages, SidebarTab::Outline, SidebarTab::Files];
     let chosen = tabs.iter().position(|&t| t == s.sidebar_tab());
-    let mut control = SegmentedControl::new(&["Pages", "Outline"], chosen)
+    let mut control = SegmentedControl::new(&["Pages", "Outline", "Files"], chosen)
         .label("Sidebar")
         .width(None)
         .on_pick(move |s: &mut State, i, _| s.choose_sidebar_tab(tabs[i]));

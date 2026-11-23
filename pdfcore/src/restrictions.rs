@@ -89,7 +89,10 @@ fn docmdp_level(sig: &Dict<'_>, xref: &XRef) -> u8 {
 /// The dictionaries in `array` (references resolved through `xref`), each with its object id if
 /// it's a reference to one, skipping whatever else it holds (`null`, references to nothing),
 /// which would end hayro's own resolving iterator.
-fn dicts<'a>(array: Array<'a>, xref: &'a XRef) -> impl Iterator<Item = (Option<ObjectIdentifier>, Dict<'a>)> {
+pub(crate) fn dicts<'a>(
+    array: Array<'a>,
+    xref: &'a XRef,
+) -> impl Iterator<Item = (Option<ObjectIdentifier>, Dict<'a>)> {
     array.raw_iter().filter_map(move |item| match item {
         MaybeRef::Ref(r) => {
             let id = ObjectIdentifier::new(r.obj_number, r.gen_number);

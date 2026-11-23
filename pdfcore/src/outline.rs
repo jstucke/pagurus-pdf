@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use hayro::hayro_syntax::object::{Dict, ObjectIdentifier, String as PdfString};
 
 use crate::links::{Action, Resolver};
-use crate::text_string::text_string;
+use crate::text_string::{one_line, text_string};
 
 /// How deep the outline may go: real ones have a handful of levels.
 const MAX_DEPTH: usize = 64;
@@ -49,7 +49,7 @@ fn entries<'a>(
             break;
         }
         out.push(OutlineEntry {
-            title: d.get::<PdfString<'_>>(b"Title").map(|t| title(&text_string(t.as_bytes()))).unwrap_or_default(),
+            title: d.get::<PdfString<'_>>(b"Title").map(|t| one_line(&text_string(t.as_bytes()))).unwrap_or_default(),
             open: d.get::<i64>(b"Count").is_some_and(|n| n > 0),
             action: resolver.action(&d),
             children: entries(resolver, d.get::<Dict<'a>>(b"First"), depth + 1, seen),
@@ -78,12 +78,6 @@ pub(crate) fn items<'a>(outlines: &Dict<'a>) -> Vec<Dict<'a>> {
         out.push(d);
     }
     out
-}
-
-/// A title on one line: line breaks and other control characters become spaces, and the spaces
-/// around it go.
-fn title(text: &str) -> String {
-    text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().to_string()
 }
 
 #[cfg(test)]
