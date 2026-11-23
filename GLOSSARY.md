@@ -175,4 +175,5 @@ _Avoid_: Miniature, page preview, tile
 
 **Read-only**:
 A document that cannot be changed in a given way—because it is encrypted (no edits) or carries a certifying signature (no page edits; comments only if the signature permits them).
+Printing is a separate permission: an encrypted document can also forbid printing, whether or not it can be changed.
 _Avoid_: Locked, protected
