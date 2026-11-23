@@ -13,6 +13,7 @@ use std::fmt;
 
 use hayro::hayro_syntax::object::{Array, Dict, MaybeRef, Name, ObjRef};
 use hayro::hayro_syntax::page::Page;
+use hayro::hayro_syntax::xref::XRef;
 use hayro::kurbo::{Affine, Point, Rect, Vec2};
 
 use crate::area::{Area, Stroke};
@@ -253,8 +254,9 @@ impl Annotation<'_> {
     }
 }
 
-/// Page `page`'s comments that react, in its annotation order.
-pub(crate) fn read(page: &Page<'_>) -> Vec<Comment> {
+/// Page `page`'s comments that react, in its annotation order; `xref` is its document's
+/// cross-reference table.
+pub(crate) fn read<'a>(page: &Page<'a>, xref: &'a XRef) -> Vec<Comment> {
     let to_page = page_transform(page);
     // Each annotation's reference, by its place in the order, for `/IRT` to point at.
     let refs: Vec<Option<ObjRef>> = page.raw().get::<Array<'_>>(b"Annots").map_or_else(Vec::new, |a| {
@@ -265,7 +267,7 @@ pub(crate) fn read(page: &Page<'_>) -> Vec<Comment> {
             })
             .collect()
     });
-    let dicts: Vec<(usize, Dict<'_>)> = annotations(page).collect();
+    let dicts: Vec<(usize, Dict<'_>)> = annotations(page, xref).collect();
     let index_of = |r: ObjRef| dicts.iter().position(|(order, _)| refs.get(*order).copied().flatten() == Some(r));
     let annots: Vec<Annotation<'_>> = dicts
         .iter()

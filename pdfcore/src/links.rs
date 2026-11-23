@@ -148,7 +148,7 @@ impl<'a> Resolver<'a> {
     pub(crate) fn links(&self, page: usize) -> Vec<Link> {
         let page = &self.pages[page];
         let to_page = page_transform(page);
-        annotations(page)
+        annotations(page, self.xref)
             .filter(|(_, a)| a.get::<Name<'_>>(b"Subtype").is_some_and(|s| s.as_ref() == b"Link"))
             .filter_map(|(order, a)| {
                 let action = self.action(&a)?;
@@ -250,12 +250,12 @@ pub(crate) fn named_destination<'a>(xref: &'a XRef, name: &[u8]) -> Option<Array
 }
 
 /// Page `page`'s annotations in the page's annotation order (its `/Annots`, in which each is
-/// drawn over the ones before it), each with its place in that order, counting from 0. An entry
-/// that isn't an annotation (a `null`) keeps its place, so the ones after it still count.
-pub(crate) fn annotations<'a>(page: &Page<'a>) -> impl Iterator<Item = (usize, Dict<'a>)> {
-    let annots =
-        page.raw().get::<Array<'a>>(b"Annots").into_iter().flat_map(|annots| annots.iter::<Object<'a>>().enumerate());
-    annots.filter_map(|(order, a)| match a {
+/// drawn over the ones before it), each with its place in that order, counting from 0, its
+/// references resolved through `xref`. An entry that isn't an annotation (a `null`, a reference
+/// to no object) keeps its place, so the ones after it still count.
+pub(crate) fn annotations<'a>(page: &Page<'a>, xref: &'a XRef) -> impl Iterator<Item = (usize, Dict<'a>)> {
+    let annots = page.raw().get::<Array<'a>>(b"Annots").into_iter().flat_map(|annots| annots.raw_iter().enumerate());
+    annots.filter_map(move |(order, a)| match resolve(a, xref)? {
         Object::Dict(a) => Some((order, a)),
         _ => None,
     })
@@ -430,14 +430,19 @@ pub(crate) mod tests {
     /// `catalog` adds entries to the catalog, and `objects` are objects 7, 8, ... Page 1 has one
     /// annotation per entry of `links`, in their order: a link (unless the entry gives its own
     /// `/Subtype`) with `/Rect [72 700 200 715]` (unless it gives its own), plus that entry's
-    /// text; an entry `null` is a `null` in `/Annots` instead. In all three, `{p2}` stands for
+    /// text; an entry `null` is a `null` in `/Annots` instead, and `missing` a reference to no
+    /// object. In all three, `{p2}` stands for
     /// the second page's reference.
     pub(crate) fn pdf_with(catalog: &str, objects: &[&str], links: &[impl AsRef<str>], rotate: u32) -> Document {
         let first = 7 + objects.len();
         let annots: Vec<String> = links
             .iter()
             .enumerate()
-            .map(|(k, l)| if l.as_ref() == "null" { "null".into() } else { format!("{} 0 R", first + k) })
+            .map(|(k, l)| match l.as_ref() {
+                "null" => "null".into(),
+                "missing" => "999 0 R".into(),
+                _ => format!("{} 0 R", first + k),
+            })
             .collect();
         let mut all = vec![
             format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>"),
@@ -800,6 +805,16 @@ pub(crate) mod tests {
         let doc = pdf_with("", &[], &["/Dest [{p2} /Fit]", "null", "/Dest [{p2} /Fit]"], 0);
         let order: Vec<usize> = doc.links(0).iter().map(|l| l.order).collect();
         assert_eq!(order, [0, 2]);
+    }
+
+    #[test]
+    fn an_annots_entry_leading_nowhere_keeps_its_place_and_the_rest_still_count() {
+        let annots = ["/Dest [{p2} /Fit]", "missing", "/Dest [{p2} /Fit]", "/Subtype /Text /Contents (A note)"];
+        let doc = pdf_with("", &[], &annots, 0);
+        let order: Vec<usize> = doc.links(0).iter().map(|l| l.order).collect();
+        assert_eq!(order, [0, 2], "the link after it");
+        let notes: Vec<Option<String>> = doc.comments(0).into_iter().map(|c| c.text).collect();
+        assert_eq!(notes, [Some("A note".to_string())], "the comment after it");
     }
 
     #[test]

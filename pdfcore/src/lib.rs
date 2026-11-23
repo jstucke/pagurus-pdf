@@ -160,7 +160,7 @@ impl Document {
     /// The comments of page `index` that react (not hidden, with text, replies or review states;
     /// grouped ones as one), with their replies, in its annotation order, in the page's own points.
     pub fn comments(&self, index: usize) -> Vec<Comment> {
-        comments::read(&self.pdf.pages()[index])
+        comments::read(&self.pdf.pages()[index], self.pdf.xref())
     }
 
     /// The outline's top-level entries, in order (empty if the document has none).
