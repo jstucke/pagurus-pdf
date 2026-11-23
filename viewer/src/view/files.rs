@@ -12,8 +12,8 @@ use rune::{El, ScrollSpec, col, row, text};
 use rune_kit::{Button, Kit, MenuItem, context_menu};
 
 use super::SELECTED;
-use super::icons::FILE_ARROW_DOWN;
-use super::toolbar::action_icon_button;
+use super::icons::{FILE_ARROW_DOWN, FILE_PLUS};
+use super::toolbar::{action_icon_button, with_reason};
 use crate::attached_files::{LIST, SCROLL, row_key};
 use crate::state::State;
 
@@ -27,7 +27,7 @@ pub(super) fn files_tab(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>)
     let tab = col().key("files-tab").w_full().grow(1.0).min_h(0.0).gap(space::S1).child(heading);
     let files = s.attached_files.files();
     if files.is_empty() {
-        return tab.child(empty(k));
+        return tab.child(empty(s, k));
     }
     let rows = files.iter().enumerate().map(|(i, f)| file_row(f, i, s.attached_files.selected() == Some(i), k));
     let viewport = col()
@@ -47,19 +47,25 @@ pub(super) fn files_tab(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>)
     tab.child(action_strip(s, t)).child(file_menu(s, list, k, layer))
 }
 
-/// The buttons for the file actions, which act on the selected file. One that can't act is
-/// disabled, its tooltip saying why.
+/// The buttons for the file actions: Add file…, and those that act on the selected file. One
+/// that can't act is disabled, its tooltip saying why.
 fn action_strip(s: &State, t: &tok::Theme) -> El {
+    let add_blocked = s.files_blocked();
+    let add =
+        action_icon_button(&FILE_PLUS, "Add file…", "add-file", add_blocked.is_none(), t, |s, tx| s.ask_add_file(tx));
     let blocked = s.attached_files.save_copy_blocked();
     let save =
         action_icon_button(&FILE_ARROW_DOWN, "Save a copy…", "save-file-copy", blocked.is_none(), t, |s, tx| {
             s.save_file_copy(tx)
         });
-    let save = match blocked {
-        Some(why) => save.help(why),
-        None => save,
-    };
-    row().key("file-actions").role("toolbar").label("File actions").w_full().gap(space::S1).child(save)
+    row()
+        .key("file-actions")
+        .role("toolbar")
+        .label("File actions")
+        .w_full()
+        .gap(space::S1)
+        .child(with_reason(add, add_blocked))
+        .child(with_reason(save, blocked))
 }
 
 /// The context menu of the row it's open on (the selected one), around `list`.
@@ -126,9 +132,16 @@ fn file_row(f: &AttachedFile, i: usize, selected: bool, k: &Kit) -> El {
     e
 }
 
-/// What the tab shows for a document without attached files: a line saying so, and Add file…,
-/// disabled until files can be added.
-fn empty(k: &Kit) -> El {
+/// What the tab shows for a document without attached files: a line saying so, and Add file…
+/// (disabled, saying why, if its files can't change).
+fn empty(s: &State, k: &Kit) -> El {
+    let blocked = s.files_blocked();
+    let mut add =
+        Button::new("Add file…").disabled(blocked.is_some()).on_press_tx(|s: &mut State, tx| s.ask_add_file(tx));
+    // The kit's button gives assistive technology its own help, not the element's.
+    if let Some(why) = blocked {
+        add = add.help(why);
+    }
     col()
         .key("files-empty")
         .w_full()
@@ -136,5 +149,5 @@ fn empty(k: &Kit) -> El {
         .gap(space::S2)
         .items_center()
         .child(text("No attached files").font(k.ty.body).color(k.c.text_muted))
-        .child(Button::new("Add file…").disabled(true).build(k).key("add-file"))
+        .child(add.build(k).key("add-file"))
 }

@@ -12,7 +12,7 @@ use rune_kit::{Kit, MenuItem, context_menu};
 
 use super::SELECTED;
 use super::icons::{FILE_PLUS, ROTATE_LEFT, ROTATE_RIGHT, TRASH};
-use super::toolbar::action_icon_button;
+use super::toolbar::{action_icon_button, with_reason};
 use crate::edit::Rotation;
 use crate::insert::slot_after;
 
@@ -52,10 +52,6 @@ pub(super) fn pages_tab(s: &State, width: f32, k: &Kit, t: &tok::Theme, layer: &
 fn action_strip(s: &State, t: &tok::Theme) -> El {
     let rotate = |rotation| move |s: &mut State, tx: &mut rune::Tx| s.rotate_pages(s.pages_to_act_on(), rotation, tx);
     let delete = |s: &mut State, tx: &mut rune::Tx| s.delete_pages(s.pages_to_act_on(), tx);
-    let with_reason = |b: El, blocked: Option<&'static str>| match blocked {
-        Some(why) => b.help(why),
-        None => b,
-    };
     let blocked = s.page_edits_blocked();
     let button = |icon_, name, key, press| {
         with_reason(action_icon_button(icon_, name, key, blocked.is_none(), t, press), blocked)

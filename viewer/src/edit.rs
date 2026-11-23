@@ -22,6 +22,9 @@
 //! delete selects the pages it brings back. After a reorder, the moved pages stay selected and
 //! the view follows the current page.
 //!
+//! Attaching files (see `attached_files`) is an edit too, changing no page. After every
+//! rebuild the Files tab lists the files the document now has.
+//!
 //! A read-only document (see the glossary) takes no edit its restrictions forbid: the page
 //! actions are disabled, saying why ([`State::page_edits_blocked`]), and an edit asked for
 //! anyway is ignored.
@@ -166,9 +169,11 @@ const EVERY_PAGE: &str = "Can't delete every page";
 /// Does `restrictions` allow `edit`?
 fn allowed(restrictions: EditRestrictions, edit: &Edit) -> bool {
     match edit {
-        Edit::RotatePages { .. } | Edit::DeletePages { .. } | Edit::ReorderPages { .. } | Edit::InsertPages { .. } => {
-            restrictions.can_edit_pages()
-        }
+        Edit::RotatePages { .. }
+        | Edit::DeletePages { .. }
+        | Edit::ReorderPages { .. }
+        | Edit::InsertPages { .. }
+        | Edit::AttachFiles { .. } => restrictions.can_edit_pages(),
     }
 }
 
@@ -177,7 +182,9 @@ fn allowed(restrictions: EditRestrictions, edit: &Edit) -> bool {
 fn changed_pages(edit: &Edit) -> &[usize] {
     match edit {
         Edit::RotatePages { pages, .. } => pages,
-        Edit::DeletePages { .. } | Edit::ReorderPages { .. } | Edit::InsertPages { .. } => &[],
+        Edit::DeletePages { .. } | Edit::ReorderPages { .. } | Edit::InsertPages { .. } | Edit::AttachFiles { .. } => {
+            &[]
+        }
     }
 }
 
@@ -191,7 +198,7 @@ fn page_ids(base: &[PageId], edits: &[Edit], new_ids: &[Vec<PageId>]) -> Vec<Pag
                 let at = (*at).min(ids.len());
                 ids.splice(at..at, new.iter().copied());
             }
-            Edit::RotatePages { .. } => {}
+            Edit::RotatePages { .. } | Edit::AttachFiles { .. } => {}
             Edit::DeletePages { pages } => {
                 let gone: BTreeSet<usize> = pages.iter().copied().collect();
                 ids = ids.into_iter().enumerate().filter(|(i, _)| !gone.contains(i)).map(|(_, id)| id).collect();
@@ -230,10 +237,18 @@ impl State {
     /// Why the open document's pages can't change, to show on the page actions; `None` if they
     /// can.
     pub(crate) fn page_edits_blocked(&self) -> Option<&'static str> {
-        match self.doc.as_ref()?.restrictions {
-            EditRestrictions::None | EditRestrictions::HasApprovalSignature => None,
-            EditRestrictions::Encrypted => Some(ENCRYPTED),
-            EditRestrictions::CertifiedDocMdp { .. } => Some(SIGNED),
+        self.edits_blocked(ENCRYPTED, SIGNED)
+    }
+
+    /// Whether the open document takes edits (see [`EditRestrictions::can_edit_pages`]): `None`
+    /// if it does, else why not, `encrypted` for an encrypted document and `signed` for one
+    /// whose signature forbids them.
+    pub(crate) fn edits_blocked(&self, encrypted: &'static str, signed: &'static str) -> Option<&'static str> {
+        let restrictions = self.doc.as_ref()?.restrictions;
+        match restrictions {
+            _ if restrictions.can_edit_pages() => None,
+            EditRestrictions::Encrypted => Some(encrypted),
+            _ => Some(signed),
         }
     }
 
@@ -440,6 +455,7 @@ impl State {
             }
         }
         self.submitted.clear();
+        self.attached_files.refresh(document.attached_files());
         self.title = self.window_title();
         // The widest or tallest page may have changed.
         self.refit();

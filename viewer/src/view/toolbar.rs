@@ -74,6 +74,15 @@ pub(super) fn action_icon_button(
     }
 }
 
+/// `button` with `why` as its tooltip (and what assistive technology reads), if it's disabled
+/// for a reason.
+pub(super) fn with_reason(button: El, why: Option<&'static str>) -> El {
+    match why {
+        Some(why) => button.help(why),
+        None => button,
+    }
+}
+
 /// An icon button that chooses `tool`, drawn pressed while it's the current tool.
 fn tool_button(s: &State, tool: Tool, icon_: &'static Icon, name: &'static str, key: &str, t: &tok::Theme) -> El {
     icon_button(icon_, name, key, s.current_tool() == tool, t).on_press(move |s: &mut State| s.tool = tool)

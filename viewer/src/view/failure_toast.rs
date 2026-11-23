@@ -1,6 +1,7 @@
 //! Error toasts at the window's bottom right: a web link that didn't open (with Copy link), a
-//! save that failed, pages that couldn't be inserted, or a copy of an attached file that couldn't
-//! be saved. Each goes on its own after `failure_toast::TOAST_SECS`.
+//! save that failed, pages that couldn't be inserted, a file that couldn't be attached, or a copy
+//! of an attached file that couldn't be saved. Each goes on its own after
+//! `failure_toast::TOAST_SECS`.
 
 use rune::El;
 use rune_kit::{Kit, Toast, ToastRegion};
@@ -27,6 +28,11 @@ pub(super) fn failure_toast(content: &ToastContent, k: &Kit, layer: &mut Vec<El>
             .on_close(State::close_failure_toast)
             .build(k),
         ToastContent::Insert(why) => Toast::new("insertfailed", "Couldn't insert pages")
+            .icon(k, k.glyph.circle_x)
+            .description(why.clone())
+            .on_close(State::close_failure_toast)
+            .build(k),
+        ToastContent::Attach(why) => Toast::new("attachfailed", "Couldn't add the file")
             .icon(k, k.glyph.circle_x)
             .description(why.clone())
             .on_close(State::close_failure_toast)

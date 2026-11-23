@@ -32,7 +32,7 @@ impl TempDir {
         Self(dir)
     }
 
-    fn copy_fixture(&self, fixture: &str, name: &str) -> PathBuf {
+    pub(super) fn copy_fixture(&self, fixture: &str, name: &str) -> PathBuf {
         let dst = self.0.join(name);
         fs::copy(fixture, &dst).unwrap();
         dst
@@ -69,7 +69,7 @@ fn save_prompt_open(rt: &Runtime<State>) -> bool {
     overlay(rt, "saveprompt-dialog").is_some()
 }
 
-fn save_prompt_texts(rt: &Runtime<State>) -> Vec<String> {
+pub(super) fn save_prompt_texts(rt: &Runtime<State>) -> Vec<String> {
     overlay_texts(rt, "saveprompt-dialog")
 }
 
@@ -85,12 +85,12 @@ fn app_on_path(path: &Path) -> Runtime<State> {
     app_on(path.to_str().unwrap())
 }
 
-fn ctrl_s(rt: &mut Runtime<State>) {
+pub(super) fn ctrl_s(rt: &mut Runtime<State>) {
     command(rt, 's');
     settle(rt);
 }
 
-fn ctrl_shift_s(rt: &mut Runtime<State>) {
+pub(super) fn ctrl_shift_s(rt: &mut Runtime<State>) {
     rt.key(KeyEvent { key: Key::Command('s'), mods: Mods { cmd: true, ctrl: true, shift: true, ..Mods::default() } });
     settle(rt);
 }

@@ -10,6 +10,7 @@ use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::object::{Dict as HayroDict, Name, ObjectIdentifier};
 use hayro::hayro_syntax::page::Rotation;
 
+use crate::attach::{self, NewFile};
 use crate::insert::{self, OutlineAppend};
 use crate::links::{Action, Resolver};
 use crate::writer::{self, Dict, Obj, Update, Value, WriteError};
@@ -35,6 +36,9 @@ pub enum Edit {
     /// and outline entries lead to their copies, and each source's outline is appended to the
     /// document's (see `insert`). A source that's encrypted or isn't a PDF is refused.
     InsertPages { at: usize, sources: Vec<Bytes> },
+    /// Attach files `files` to the document, in order, each alongside any of the same name
+    /// (see `attach`). Changes no page.
+    AttachFiles { files: Vec<NewFile> },
 }
 
 impl Edit {
@@ -44,6 +48,7 @@ impl Edit {
             Edit::RotatePages { pages, .. } | Edit::DeletePages { pages } => pages.is_empty(),
             Edit::ReorderPages { .. } => false,
             Edit::InsertPages { sources, .. } => sources.is_empty(),
+            Edit::AttachFiles { files } => files.is_empty(),
         }
     }
 }
@@ -131,6 +136,8 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
     let mut rotation: HashMap<PageKey, i32> =
         pages.iter().enumerate().map(|(i, p)| (PageKey::Base(i), degrees(p.rotation()))).collect();
     let mut rotated = BTreeSet::new();
+    // The files to attach, in edit order.
+    let mut attached: Vec<&NewFile> = Vec::new();
     // The pages, in the order the edits leave them.
     let mut order: Vec<PageKey> = (0..pages.len()).map(PageKey::Base).collect();
     for edit in edits {
@@ -184,6 +191,7 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
                 }
                 order.splice(*at..*at, keys);
             }
+            Edit::AttachFiles { files } => attached.extend(files),
         }
     }
     let structural = !order.iter().copied().eq((0..pages.len()).map(PageKey::Base));
@@ -191,9 +199,9 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
     let mut update = Update::default();
     // The base page dictionaries to write, by base page number.
     let mut changed: BTreeMap<usize, Dict> = BTreeMap::new();
+    let mut next = writer::next_object_number(base)?;
     if structural {
         let tree = page_tree::read(&pdf)?;
-        let mut next = writer::next_object_number(base)?;
         let mut outline = OutlineAppend::new(&pdf);
         // The inserted pages' copies.
         let mut copies: HashMap<PageKey, ObjectIdentifier> = HashMap::new();
@@ -236,6 +244,8 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
         let id = pages[p].raw().obj_id().ok_or(EditError::Damaged)?;
         update.set(id, Obj::Value(Value::Dict(dict)));
     }
+    // After the outline, which may have changed the catalog.
+    attach::attach(pdf.xref(), &attached, &mut next, &mut update)?;
     Ok(Arc::new(writer::append(base, &update)?))
 }
 

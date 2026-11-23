@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use pdfcore::{Bytes, Document, Edit, apply_edits};
+use pdfcore::{Bytes, Document, Edit, EditError, NewFile, apply_edits};
 
 fn fixture(name: &str) -> Bytes {
     let path = format!("{}/../fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
@@ -743,4 +743,154 @@ fn indirect_destinations_and_actions_resolve_and_lead_nowhere_once_their_page_go
     assert!(!tail.contains("null"), "no destination left leading to null:\n{tail}");
     let doc = Document::open(out).unwrap();
     assert_eq!(outline_pages(&doc)[2], ("Far".to_string(), None), "a heading now");
+}
+
+/// One edit attaching `files` (name, data), with no modification date.
+fn attach(files: &[(&str, &[u8])]) -> Edit {
+    Edit::AttachFiles { files: files.iter().map(|(name, data)| NewFile::new(name, data, None)).collect() }
+}
+
+/// Each attached file of `doc` as "name | size", in the document's order.
+fn files(doc: &Document) -> Vec<String> {
+    doc.attached_files()
+        .iter()
+        .map(|f| format!("{} | {}", f.name, f.size.map_or("-".into(), |s| s.0.to_string())))
+        .collect()
+}
+
+/// The data of `doc`'s attached files named `name`, in the document's order.
+fn data_of(doc: &Document, name: &str) -> Vec<Option<Vec<u8>>> {
+    let files = doc.attached_files();
+    (0..files.len()).filter(|&i| files[i].name == name).map(|i| doc.attached_file_data(i)).collect()
+}
+
+#[test]
+fn a_file_attached_to_a_document_without_names_is_listed_and_reads_back() {
+    let base = fixture(TABLE);
+    let out = apply_edits(&base, &[attach(&[("notes.txt", b"Remember the milk.")])]).unwrap();
+    let doc = Document::open(out.clone()).unwrap();
+    assert_eq!(files(&doc), ["notes.txt | 18"]);
+    assert_eq!(data_of(&doc, "notes.txt"), [Some(b"Remember the milk.".to_vec())]);
+    assert_eq!(doc.page_count(), 3, "the pages stay");
+    let tail = String::from_utf8_lossy(&out[base.len()..]);
+    assert!(tail.contains("/FlateDecode"), "the file is compressed");
+    assert!(tail.contains("/Type /EmbeddedFile") && !tail.contains("/Subtype"), "{tail}");
+    qpdf_check(&out, "attached-table.pdf");
+}
+
+#[test]
+fn a_file_joins_a_nested_tree_and_one_of_a_name_already_there_goes_alongside() {
+    let base = fixture("viewer-test-attached-files.pdf");
+    let before = Document::open(base.clone()).unwrap();
+    let out = apply_edits(&base, &[attach(&[("report.pdf", b"%PDF-1.7 third")])]).unwrap();
+    let doc = Document::open(out.clone()).unwrap();
+    let mut names: Vec<String> = doc.attached_files().into_iter().map(|f| f.name).collect();
+    names.sort();
+    assert_eq!(
+        names,
+        ["Summary.txt", "Zoë's notes.txt", "broken.bin", "budget.xlsx", "report.pdf", "report.pdf", "report.pdf"]
+    );
+    let reports: Vec<Option<Vec<u8>>> = data_of(&doc, "report.pdf");
+    for report in [b"%PDF-1.7 draft", b"%PDF-1.7 final", b"%PDF-1.7 third"] {
+        assert!(reports.contains(&Some(report.to_vec())), "{}", String::from_utf8_lossy(report));
+    }
+    assert_eq!(data_of(&doc, "budget.xlsx"), data_of(&before, "budget.xlsx"), "the others read as before");
+    qpdf_check(&out, "attached-nested.pdf");
+}
+
+#[test]
+fn files_attached_by_several_edits_on_an_xref_stream_document_all_stay() {
+    let base = fixture(STREAM);
+    let edits =
+        [attach(&[("a.txt", b"first"), ("Zoë.txt", b"second")]), insert(1, &[SOURCE]), attach(&[("a.txt", b"third")])];
+    let out = apply_edits(&base, &edits).unwrap();
+    let doc = Document::open(out.clone()).unwrap();
+    let mut listed = files(&doc);
+    listed.sort();
+    assert_eq!(listed, ["Zoë.txt | 6", "a.txt | 5", "a.txt | 5"]);
+    assert_eq!(data_of(&doc, "Zoë.txt"), [Some(b"second".to_vec())]);
+    let mut a = data_of(&doc, "a.txt");
+    a.sort();
+    assert_eq!(a, [Some(b"first".to_vec()), Some(b"third".to_vec())]);
+    assert!(doc.outline().iter().any(|e| e.title == "Source one"), "the inserted outline stays in the catalog");
+    qpdf_check(&out, "attached-stream.pdf");
+}
+
+#[test]
+fn an_attached_file_keeps_its_modification_date_and_an_empty_file_its_size() {
+    let modified = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_794_834_180);
+    let edit = Edit::AttachFiles {
+        files: vec![NewFile::new("dated.txt", b"x", Some(modified)), NewFile::new("empty.txt", b"", None)],
+    };
+    let doc = Document::open(apply_edits(&fixture(TABLE), &[edit]).unwrap()).unwrap();
+    let dated = doc.attached_files().into_iter().find(|f| f.name == "dated.txt").unwrap();
+    assert_eq!(dated.modified.map(|d| d.to_string()).as_deref(), Some("2026-11-16 13:03"));
+    assert_eq!(data_of(&doc, "empty.txt"), [Some(Vec::new())]);
+}
+
+#[test]
+fn attaching_needs_a_document_that_can_change() {
+    let edit = attach(&[("a.txt", b"a")]);
+    assert_eq!(apply_edits(&fixture("viewer-test-encrypted.pdf"), &[edit]), Err(EditError::Encrypted));
+    assert!(apply_edits(&fixture(TABLE), &[Edit::AttachFiles { files: Vec::new() }]).unwrap() == fixture(TABLE));
+}
+
+#[test]
+fn a_names_object_of_its_own_gets_the_files_and_keeps_its_other_trees() {
+    let base = pdf_of(&[
+        "<< /Type /Catalog /Pages 2 0 R /Names 5 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 4 0 R /Annots [6 0 R] >>",
+        "<< /Length 0 >>\nstream\n\nendstream",
+        "<< /Dests << /Names [(top) [3 0 R /XYZ 0 800 0]] >> >>",
+        "<< /Type /Annot /Subtype /Link /Rect [0 0 100 100] /Dest (top) >>",
+    ]);
+    let out = apply_edits(&base, &[attach(&[("a.txt", b"a")])]).unwrap();
+    let tail = String::from_utf8_lossy(&out[base.len()..]).into_owned();
+    assert!(
+        tail.contains("5 0 obj") && !tail.contains("1 0 obj"),
+        "the /Names object changes, not the catalog: {tail}"
+    );
+    let doc = Document::open(out.clone()).unwrap();
+    assert_eq!(files(&doc), ["a.txt | 1"]);
+    assert_eq!(doc.links(0).len(), 1, "the named destination still leads somewhere");
+    qpdf_check(&out, "attached-names-object.pdf");
+}
+
+#[test]
+fn an_entry_whose_key_is_an_object_of_its_own_stays_when_a_file_is_attached() {
+    let base = pdf_of(&[
+        "<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [5 0 R 6 0 R] >> >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 4 0 R >>",
+        "<< /Length 0 >>\nstream\n\nendstream",
+        "(old.txt)",
+        "<< /Type /Filespec /F (old.txt) >>",
+    ]);
+    assert_eq!(files(&Document::open(base.clone()).unwrap()), ["old.txt | -"], "listed before");
+    let doc = Document::open(apply_edits(&base, &[attach(&[("new.txt", b"n")])]).unwrap()).unwrap();
+    assert_eq!(files(&doc), ["new.txt | 1", "old.txt | -"]);
+}
+
+#[test]
+fn a_key_that_reads_as_a_new_files_name_isnt_written_twice() {
+    // Key bytes 0x18 read as "˘" in PDFDocEncoding; a file named "a\u{18}" mustn't take them.
+    let base = pdf_of(&[
+        "<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [(a\\030) << /F (x.txt) >>] >> >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 4 0 R >>",
+        "<< /Length 0 >>\nstream\n\nendstream",
+    ]);
+    let out = apply_edits(&base, &[attach(&[("a\u{18}", b"n"), ("a˘", b"m")])]).unwrap();
+    let tail = String::from_utf8_lossy(&out[base.len()..]).into_owned();
+    assert_eq!(tail.matches("(a\\030)").count(), 1, "the old key once: {tail}");
+    assert_eq!(Document::open(out).unwrap().attached_files().len(), 3);
+    qpdf_check(&apply_edits(&base, &[attach(&[("a˘", b"m")])]).unwrap(), "attached-key-clash.pdf");
+}
+
+#[test]
+fn a_name_with_nothing_to_show_is_attached_as_attachment() {
+    let doc = Document::open(apply_edits(&fixture(TABLE), &[attach(&[(" \n ", b"n")])]).unwrap()).unwrap();
+    assert_eq!(files(&doc), ["attachment | 1"]);
+    assert_eq!(NewFile::new(" a\nb ", b"", None).name(), "a b", "on one line, as listed");
 }

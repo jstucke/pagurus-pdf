@@ -1,17 +1,18 @@
 //! App tests for the sidebar's Files tab (see the glossary: Attached file): its list, sorted by
 //! name, each row's name, size, description and date, the empty state, single selection, the
-//! documents that ask to open on it, and saving a copy of a file.
+//! documents that ask to open on it, saving a copy of a file, and adding one.
 
 use std::fs;
 
 use rune::accesskit::{Action, Role};
 use rune::{FileDialogKind, ScriptedFileDialog};
 
-use super::edits::{press, toolbar_button};
+use super::edits::{press, redo_key, toolbar_button, undo_key};
 use super::pages::small_app_on;
-use super::read_only::{CERTIFIED, CERTIFIED_COMMENTS, ENCRYPTED, description, menu_entries};
-use super::save::{TempDir, answer_file_dialog};
+use super::read_only::{CERTIFIED, CERTIFIED_COMMENTS, ENCRYPTED, SIGNED, description, menu_entries};
+use super::save::{TempDir, answer_file_dialog, ctrl_s, ctrl_shift_s, save_prompt_texts};
 use super::*;
+use crate::save::SIGNED_SAVE_NOTE;
 
 /// Made by `make_fixture`: one page and six attached files in a nested name tree.
 const ATTACHED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-attached-files.pdf");
@@ -178,7 +179,7 @@ fn without_attached_files_the_tab_says_so_and_offers_add_file() {
     let tree = rt.accessibility_tree();
     let add = &tree.nodes.iter().find(|(_, n)| n.label() == Some("Add file…")).expect("Add file…").1;
     assert_eq!(add.role(), rune::accesskit::Role::Button);
-    assert!(add.is_disabled(), "until files can be added");
+    assert!(!add.is_disabled(), "files can be added");
 }
 
 #[test]
@@ -389,4 +390,146 @@ fn a_copy_that_works_takes_away_the_toast_of_one_that_didnt() {
     press(&mut rt, "save-file-copy");
     save_copy_as(&mut rt, "budget.xlsx", Some(dir.path("budget.xlsx")));
     assert!(copy_toast(&rt).is_empty());
+}
+
+/// Presses Add file… and answers its dialog with `path`, checking it picks any file.
+fn add_file(rt: &mut Runtime<State>, path: &std::path::Path) {
+    press(rt, "add-file");
+    let opts =
+        answer_file_dialog(rt, ScriptedFileDialog { kind: FileDialogKind::Open, path: Some(path.to_path_buf()) });
+    assert_eq!(opts.title, "Add file");
+    assert!(opts.filters.is_empty(), "any file");
+}
+
+/// The add toast's texts; empty while it doesn't show.
+fn add_toast(rt: &Runtime<State>) -> Vec<String> {
+    overlay(rt, "attachfailed").map(|_| overlay_texts(rt, "attachfailed")).unwrap_or_default()
+}
+
+#[test]
+fn add_file_attaches_the_chosen_file_as_one_edit_that_undoes() {
+    let dir = TempDir::new("add");
+    let notes = dir.path("notes.txt");
+    fs::write(&notes, "Remember the milk.").unwrap();
+    let mut rt = app();
+    open_files(&mut rt);
+    assert_eq!(toolbar_button(&rt, "add-file"), (Role::Button, "Add file…".into(), false), "enabled");
+    add_file(&mut rt, &notes);
+    assert_eq!(names(&rt), ["notes.txt, 18 B"]);
+    assert_eq!(selected_row(&rt).as_deref(), Some("notes.txt, 18 B"), "the file added is selected");
+    assert!(rt.state.dirty());
+    assert_eq!(rt.state.window_title().as_deref(), Some("• viewer-test.pdf – Pagurus PDF"));
+    assert!(add_toast(&rt).is_empty());
+
+    undo_key(&mut rt);
+    assert!(names(&rt).is_empty(), "undo takes it out");
+    assert!(overlay_texts(&rt, "files-tab").iter().any(|t| t == "No attached files"));
+    assert!(!rt.state.dirty());
+    redo_key(&mut rt);
+    assert_eq!(names(&rt), ["notes.txt, 18 B"]);
+
+    // It saves like a page edit, and the saved file carries it.
+    ctrl_shift_s(&mut rt);
+    let out = dir.path("with-notes.pdf");
+    answer_file_dialog(&mut rt, ScriptedFileDialog { kind: FileDialogKind::Save, path: Some(out.clone()) });
+    assert!(!rt.state.dirty());
+    let mut saved = app_on(out.to_str().unwrap());
+    open_files(&mut saved);
+    assert_eq!(names(&saved), ["notes.txt, 18 B"]);
+    click_on(&mut saved, "file0");
+    settle(&mut saved);
+    press(&mut saved, "save-file-copy");
+    save_copy_as(&mut saved, "notes.txt", Some(dir.path("copy.txt")));
+    assert_eq!(fs::read(dir.path("copy.txt")).unwrap(), b"Remember the milk.");
+}
+
+#[test]
+fn a_file_of_a_name_already_there_goes_alongside_selected_and_in_view() {
+    let dir = TempDir::new("add-same-name");
+    let report = dir.path("report.pdf");
+    fs::write(&report, "%PDF-1.7 the third one").unwrap();
+    let mut rt = small_app_on(ATTACHED);
+    open_files(&mut rt);
+    let page = rt.state.page;
+    let scroll = rt.state.scroll.get();
+    add_file(&mut rt, &report);
+    assert_eq!(names(&rt).iter().filter(|n| n.starts_with("report.pdf")).count(), 3);
+    assert_eq!(names(&rt).len(), 7);
+    let selected = rows(&rt).iter().position(|r| r.2).expect("one selected");
+    assert_eq!(names(&rt)[selected], "report.pdf, 22 B", "the new one");
+    let [_, vy, _, vh] = rt.presented("files-scroll").unwrap().0;
+    let [_, y, _, h] = rt.presented(&format!("file{selected}")).unwrap().0;
+    assert!(y >= vy - 0.5 && y + h <= vy + vh + 0.5, "in view");
+    assert_eq!((rt.state.page, rt.state.scroll.get()), (page, scroll), "the reading view stays put");
+}
+
+#[test]
+fn a_file_that_cant_be_read_adds_nothing_and_says_why() {
+    let dir = TempDir::new("add-missing");
+    let mut rt = app_on(ATTACHED);
+    open_files(&mut rt);
+    add_file(&mut rt, &dir.path("missing.txt"));
+    assert_eq!(names(&rt).len(), 6, "nothing added");
+    assert!(!rt.state.dirty());
+    let toast = add_toast(&rt).join(" ");
+    assert!(toast.contains("Couldn't add the file") && toast.contains("missing.txt"), "{toast}");
+}
+
+#[test]
+fn add_file_is_disabled_on_documents_whose_files_cant_change() {
+    for (fixture, why) in [
+        (ENCRYPTED, "Can't change attached files of an encrypted PDF yet"),
+        (CERTIFIED, "The document's signature doesn't allow changes to attached files"),
+    ] {
+        let mut rt = app_on(fixture);
+        open_files(&mut rt);
+        assert_eq!(toolbar_button(&rt, "add-file"), (Role::Button, "Add file…".into(), true), "{fixture}");
+        assert_eq!(description(&rt, "add-file").as_deref(), Some(why));
+        let [x, y, w, h] = rt.presented("add-file").unwrap().0;
+        assert_eq!(tooltip_at(&mut rt, (x + w / 2.0, y + h / 2.0)).as_deref(), Some(why));
+        press(&mut rt, "add-file");
+        assert!(rt.file_dialog().is_none(), "no dialog on {fixture}");
+    }
+}
+
+#[test]
+fn a_file_added_to_an_approval_signed_document_warns_on_save() {
+    let dir = TempDir::new("add-signed");
+    let signed = dir.copy_fixture(SIGNED, "signed.pdf");
+    let notes = dir.path("notes.txt");
+    fs::write(&notes, "n").unwrap();
+    let mut rt = app_on(signed.to_str().unwrap());
+    open_files(&mut rt);
+    add_file(&mut rt, &notes);
+    assert_eq!(names(&rt).len(), 2);
+    ctrl_s(&mut rt);
+    assert!(save_prompt_texts(&rt).iter().any(|t| t == SIGNED_SAVE_NOTE));
+}
+
+#[test]
+fn add_file_in_the_empty_list_says_why_its_disabled() {
+    let why = "The document's signature doesn't allow changes to attached files";
+    let mut rt = app_on(CERTIFIED);
+    // The certified fixture has a file: the list as for one without.
+    rt.update(|s, _| s.attached_files = Default::default());
+    open_files(&mut rt);
+    assert!(names(&rt).is_empty());
+    assert_eq!(toolbar_button(&rt, "add-file"), (Role::Button, "Add file…".into(), true));
+    assert_eq!(description(&rt, "add-file").as_deref(), Some(why), "for assistive technology");
+    let [x, y, w, h] = rt.presented("add-file").unwrap().0;
+    assert_eq!(tooltip_at(&mut rt, (x + w / 2.0, y + h / 2.0)).as_deref(), Some(why));
+}
+
+#[test]
+fn an_add_file_answer_for_a_document_no_longer_open_does_nothing() {
+    let dir = TempDir::new("add-stale");
+    let notes = dir.path("notes.txt");
+    fs::write(&notes, "n").unwrap();
+    let mut rt = app_on(ATTACHED);
+    open_files(&mut rt);
+    press(&mut rt, "add-file");
+    open_document(&mut rt, Path::new(ATTACHED_OPEN));
+    answer_file_dialog(&mut rt, ScriptedFileDialog { kind: FileDialogKind::Open, path: Some(notes) });
+    assert_eq!(names(&rt), ["readme.txt, 14 B"], "nothing added to the document open now");
+    assert!(!rt.state.dirty());
 }

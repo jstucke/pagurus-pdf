@@ -8,6 +8,8 @@ description = "The viewer's PDF backend: open, page sizes, render, text layer. E
 
 [dependencies]
 hayro.workspace = true
+# Compresses the files attached to a document (pure Rust; already in the tree through hayro-syntax).
+miniz_oxide = "0.8"
 
 [dev-dependencies]
 # For the inspect example's overlay PNGs.

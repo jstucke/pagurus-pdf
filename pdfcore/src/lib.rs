@@ -29,6 +29,7 @@
 //! nothing else of hayro is part of this interface.
 
 mod area;
+mod attach;
 pub mod attached_files;
 pub mod comments;
 mod edit;
@@ -54,6 +55,7 @@ use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
 
 pub use area::Area;
+pub use attach::NewFile;
 pub use attached_files::{AttachedFile, FileSize};
 pub use comments::{Attachment, Comment, CommentKind, Date, Reply, ReviewState, Verdict};
 pub use edit::{Edit, EditError, apply_edits, source_page_count};

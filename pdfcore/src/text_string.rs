@@ -17,6 +17,17 @@ pub(crate) fn one_line(text: &str) -> String {
     text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().to_string()
 }
 
+/// `text` as a text string's bytes: as it is if every character is printable ASCII (which
+/// PDFDocEncoding has as ASCII does), else UTF-16BE with a byte order mark.
+pub(crate) fn text_bytes(text: &str) -> Vec<u8> {
+    if text.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
+        return text.as_bytes().to_vec();
+    }
+    let mut out = vec![0xFE, 0xFF];
+    out.extend(text.encode_utf16().flat_map(u16::to_be_bytes));
+    out
+}
+
 /// `bytes` as text. Bytes that don't decode become U+FFFD.
 pub(crate) fn text_string(bytes: &[u8]) -> String {
     if let Some(utf16) = bytes.strip_prefix(&[0xFE, 0xFF]) {
@@ -47,5 +58,20 @@ fn pdf_doc_char(b: u8) -> char {
         0x7F => char::REPLACEMENT_CHARACTER,
         0x80..=0xA0 => HIGH[usize::from(b - 0x80)],
         _ => char::from(b),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{text_bytes, text_string};
+
+    #[test]
+    fn text_bytes_are_printable_ascii_or_utf16_and_read_back() {
+        assert_eq!(text_bytes("a.txt"), b"a.txt");
+        assert_eq!(text_bytes("ë"), [0xFE, 0xFF, 0x00, 0xEB]);
+        assert_eq!(text_bytes("a\u{18}"), [0xFE, 0xFF, 0, b'a', 0, 0x18], "0x18 is no ASCII in PDFDocEncoding");
+        for text in ["a.txt", "Zoë's notes.txt", "a\u{18}", "tab\there"] {
+            assert_eq!(text_string(&text_bytes(text)), text);
+        }
     }
 }

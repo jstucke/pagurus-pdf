@@ -1,6 +1,7 @@
 //! The attached files (see the glossary) on the sidebar's Files tab: the open document's files,
-//! read from pdfcore when it opens, sorted by name ignoring case (files of the same name in the
-//! document's order), with at most one selected.
+//! read from pdfcore when it opens and after every edit (see `edit`), sorted by name ignoring
+//! case (files of the same name in the document's order), with at most one selected. A file
+//! still there after an edit stays selected; files added are in `attach`.
 //!
 //! The list is one focus stop: a click on a row selects it and gives the list the keys; Up and
 //! Down move the selection a row (from nothing, Down starts at the first), Home and End to the
@@ -88,6 +89,33 @@ impl AttachedFiles {
     fn selected_file(&self) -> Option<(&AttachedFile, usize)> {
         let i = self.selected?;
         Some((&self.files[i], self.places[i]))
+    }
+
+    /// The document's files now `files`, in the document's order: the file selected stays
+    /// selected if it's still there (the first of equal ones), and the context menu closes.
+    pub(crate) fn refresh(&mut self, files: Vec<AttachedFile>) {
+        let selected = self.selected_file().map(|(f, _)| f.clone());
+        *self = AttachedFiles::new(files);
+        self.selected = selected.and_then(|s| self.files.iter().position(|f| *f == s));
+    }
+
+    /// After files were added to a list that was `before`: selects the first new file named
+    /// `first` (the first added), or else the first new file. Returns its place in the list.
+    pub(crate) fn select_added(&mut self, before: &[AttachedFile], first: &str) -> Option<usize> {
+        // Each file of `before` matches one equal file in the list; the rest are new.
+        let mut old: Vec<&AttachedFile> = before.iter().collect();
+        let new: Vec<usize> = (0..self.files.len())
+            .filter(|&i| match old.iter().position(|f| **f == self.files[i]) {
+                Some(at) => {
+                    old.swap_remove(at);
+                    false
+                }
+                None => true,
+            })
+            .collect();
+        let at = new.iter().copied().find(|&i| self.files[i].name == first).or(new.first().copied())?;
+        self.selected = Some(at);
+        Some(at)
     }
 
     /// Why Save a copy… is disabled, if it is: no file is selected.

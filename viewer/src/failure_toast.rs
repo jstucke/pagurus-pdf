@@ -1,7 +1,7 @@
 //! Error toasts at the bottom right of the window: a web address that didn't open (with Copy
-//! link), a document that couldn't be saved, pages that couldn't be inserted, or a copy of an
-//! attached file that couldn't be saved. Each stays for [`TOAST_SECS`] unless closed first.
-//! Drawn by `view::failure_toast`.
+//! link), a document that couldn't be saved, pages that couldn't be inserted, a file that
+//! couldn't be attached, or a copy of an attached file that couldn't be saved. Each stays for
+//! [`TOAST_SECS`] unless closed first. Drawn by `view::failure_toast`.
 
 use std::time::Duration;
 
@@ -22,6 +22,8 @@ pub(crate) enum ToastContent {
     },
     /// Pages couldn't be inserted: why, naming the file if it's one of them.
     Insert(String),
+    /// A file couldn't be attached: why, naming the file if it's the reason.
+    Attach(String),
     /// A copy of an attached file couldn't be saved: what failed, and why if there's more to say.
     Copy {
         title: String,
@@ -50,6 +52,18 @@ impl State {
     /// Shows a toast explaining why pages couldn't be inserted.
     pub(crate) fn show_insert_error(&mut self, why: String) {
         self.show_toast(ToastContent::Insert(why));
+    }
+
+    /// Shows a toast explaining why a file couldn't be attached.
+    pub(crate) fn show_attach_error(&mut self, why: String) {
+        self.show_toast(ToastContent::Attach(why));
+    }
+
+    /// Dismisses the toast of a file that couldn't be attached, after one is.
+    pub(crate) fn clear_attach_error(&mut self) {
+        if matches!(&self.failure_toast, Some(FailureToast { content: ToastContent::Attach(_), .. })) {
+            self.failure_toast = None;
+        }
     }
 
     /// Shows a toast saying a copy of an attached file couldn't be saved: `title`, and `why`.

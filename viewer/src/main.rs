@@ -9,6 +9,7 @@
 //! zoom gesture runs, the old images stretch, and sharp ones replace them once it settles.
 
 mod annotations;
+mod attach;
 mod attached_files;
 mod comments;
 mod edit;

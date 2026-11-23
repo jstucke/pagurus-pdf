@@ -24,7 +24,7 @@ use crate::Bytes;
 use crate::edit::EditError;
 use crate::links::named_destination;
 use crate::page_tree::INHERITED;
-use crate::writer::{Dict, Obj, Update, Value};
+use crate::writer::{Dict, Obj, Update, Value, alloc, current_dict};
 use crate::{page_tree, restrictions};
 
 /// How many top-level outline items are followed before an outline is taken as looping.
@@ -45,13 +45,6 @@ pub(crate) fn open_source(bytes: &Bytes) -> Result<Pdf, EditError> {
         return Err(EditError::SourceInvalid);
     }
     Ok(pdf)
-}
-
-/// A new object's identifier: number `next`, which moves on.
-fn alloc(next: &mut u32) -> ObjectIdentifier {
-    let id = ObjectIdentifier::new(*next, 0);
-    *next += 1;
-    id
 }
 
 /// Copies objects of a source into an update under new numbers.
@@ -186,16 +179,6 @@ impl<'a> Copier<'a> {
             };
             update.set(copy, obj);
         }
-    }
-}
-
-/// The new version of object `id` of `xref`'s document: as `update` has it so far, else as the
-/// document has it. None if it's no dictionary.
-fn current_dict(update: &Update, xref: &XRef, id: ObjectIdentifier) -> Option<Dict> {
-    match update.get(id) {
-        Some(Obj::Value(Value::Dict(d))) => Some(d.clone()),
-        Some(_) => None,
-        None => xref.get::<HayroDict<'_>>(id).map(|d| Dict::from_hayro(&d)),
     }
 }
 

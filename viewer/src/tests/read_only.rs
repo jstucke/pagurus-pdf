@@ -12,7 +12,7 @@ pub(super) const ENCRYPTED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixt
 pub(super) const CERTIFIED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-certified.pdf");
 pub(super) const CERTIFIED_COMMENTS: &str =
     concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-certified-comments.pdf");
-const SIGNED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed.pdf");
+pub(super) const SIGNED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed.pdf");
 
 const ENCRYPTED_TIP: &str = "Can't edit pages of an encrypted PDF yet";
 const SIGNATURE_TIP: &str = "The document's signature doesn't allow page changes";

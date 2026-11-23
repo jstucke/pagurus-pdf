@@ -100,8 +100,19 @@ fn decoded(file: &Stream<'_>, size: Option<FileSize>) -> Option<Vec<u8>> {
 }
 
 /// Calls `visit` with each value of the `/Names /EmbeddedFiles` name tree of the document whose
-/// cross-reference table is `xref`, and its key, in the tree's order, until it returns false.
+/// cross-reference table is `xref`, and its key, in the tree's order, until it returns false;
+/// values that lead nowhere are skipped.
 fn each_value<'a>(xref: &'a XRef, mut visit: impl FnMut(Object<'a>, String) -> bool) {
+    each_entry(xref, |key, value| match resolve(value, xref) {
+        Some(value) => visit(value, text_string(key.as_bytes())),
+        None => true,
+    });
+}
+
+/// Calls `visit` with each key and value, as written, of the `/Names /EmbeddedFiles` name tree
+/// of the document whose cross-reference table is `xref`, in the tree's order, until it returns
+/// false.
+pub(crate) fn each_entry<'a>(xref: &'a XRef, mut visit: impl FnMut(PdfString<'a>, MaybeRef<Object<'a>>) -> bool) {
     let names = xref.get::<Dict<'_>>(xref.root_id()).and_then(|c| c.get::<Dict<'_>>(b"Names"));
     if let Some(names) = names
         && let Some(root) = names.get::<Dict<'_>>(b"EmbeddedFiles")
@@ -111,18 +122,19 @@ fn each_value<'a>(xref: &'a XRef, mut visit: impl FnMut(Object<'a>, String) -> b
     }
 }
 
-/// Visits the values in the name tree under `node` (object `id`, if it's an object of its own),
-/// `depth` levels down, with their keys: a leaf's `/Names` pairs, then its `/Kids`' in order,
-/// skipping entries that lead nowhere. False if `visit` asked to stop. `seen` holds the nodes
-/// already read, so a tree that loops ends. (A node inside another has its enclosing object's
-/// `obj_id`, so only references count.)
+/// Visits the entries in the name tree under `node` (object `id`, if it's an object of its
+/// own), `depth` levels down: a leaf's `/Names` pairs whose key is a string (an object of its
+/// own or not), then its `/Kids`'
+/// in order, skipping kids that lead nowhere. False if `visit` asked to stop. `seen` holds the
+/// nodes already read, so a tree that loops ends. (A node inside another has its enclosing
+/// object's `obj_id`, so only references count.)
 fn leaves<'a>(
     node: &Dict<'a>,
     id: Option<ObjectIdentifier>,
     xref: &'a XRef,
     depth: usize,
     seen: &mut HashSet<ObjectIdentifier>,
-    visit: &mut impl FnMut(Object<'a>, String) -> bool,
+    visit: &mut impl FnMut(PdfString<'a>, MaybeRef<Object<'a>>) -> bool,
 ) -> bool {
     if depth > MAX_TREE_DEPTH || id.is_some_and(|id| !seen.insert(id)) {
         return true;
@@ -131,10 +143,8 @@ fn leaves<'a>(
         // Raw, as hayro's resolving iterator ends at a reference to nothing.
         let mut pairs = names.raw_iter();
         while let (Some(key), Some(value)) = (pairs.next(), pairs.next()) {
-            let MaybeRef::NotRef(Object::String(key)) = key else { continue };
-            if let Some(value) = resolve(value, xref)
-                && !visit(value, text_string(key.as_bytes()))
-            {
+            let Some(Object::String(key)) = resolve(key, xref) else { continue };
+            if !visit(key, value) {
                 return false;
             }
         }

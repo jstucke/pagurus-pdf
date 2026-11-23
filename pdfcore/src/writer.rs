@@ -17,6 +17,7 @@ use std::fmt::Write as _;
 use std::hash::Hasher as _;
 
 use hayro::hayro_syntax::object::{self, FromBytes, MaybeRef, Object, ObjectIdentifier};
+use hayro::hayro_syntax::xref::XRef;
 
 /// A PDF value, owned, so edits can change it.
 #[derive(Clone, Debug, PartialEq)]
@@ -124,6 +125,23 @@ impl Update {
     /// The new version of object `id` the update holds so far, if any.
     pub(crate) fn get(&self, id: ObjectIdentifier) -> Option<&Obj> {
         self.objects.get(&id)
+    }
+}
+
+/// A new object's identifier: number `next`, which moves on.
+pub(crate) fn alloc(next: &mut u32) -> ObjectIdentifier {
+    let id = ObjectIdentifier::new(*next, 0);
+    *next += 1;
+    id
+}
+
+/// The new version of object `id` of `xref`'s document: as `update` has it so far, else as the
+/// document has it. None if it's no dictionary.
+pub(crate) fn current_dict(update: &Update, xref: &XRef, id: ObjectIdentifier) -> Option<Dict> {
+    match update.get(id) {
+        Some(Obj::Value(Value::Dict(d))) => Some(d.clone()),
+        Some(_) => None,
+        None => xref.get::<object::Dict<'_>>(id).map(|d| Dict::from_hayro(&d)),
     }
 }
 
