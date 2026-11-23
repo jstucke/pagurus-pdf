@@ -1,6 +1,7 @@
 //! App tests for the sidebar's Files tab (see the glossary: Attached file): its list, sorted by
 //! name, each row's name, size, description and date, the empty state, single selection, the
-//! documents that ask to open on it, saving a copy of a file, and adding one.
+//! documents that ask to open on it, saving a copy of a file, adding one, dropping files onto
+//! the list, and the question before attaching more than 50 MB.
 
 use std::fs;
 
@@ -10,7 +11,7 @@ use rune::{FileDialogKind, ScriptedFileDialog};
 use super::edits::{press, redo_key, toolbar_button, undo_key};
 use super::pages::small_app_on;
 use super::read_only::{CERTIFIED, CERTIFIED_COMMENTS, ENCRYPTED, SIGNED, description, menu_entries};
-use super::save::{TempDir, answer_file_dialog, ctrl_s, ctrl_shift_s, save_prompt_texts};
+use super::save::{TempDir, answer_file_dialog, ctrl_s, ctrl_shift_s, save_prompt_texts, simulate_close_request};
 use super::*;
 use crate::save::SIGNED_SAVE_NOTE;
 
@@ -532,4 +533,224 @@ fn an_add_file_answer_for_a_document_no_longer_open_does_nothing() {
     answer_file_dialog(&mut rt, ScriptedFileDialog { kind: FileDialogKind::Open, path: Some(notes) });
     assert_eq!(names(&rt), ["readme.txt, 14 B"], "nothing added to the document open now");
     assert!(!rt.state.dirty());
+}
+
+/// The middle of the Files list, in window points.
+fn on_list(rt: &Runtime<State>) -> (f32, f32) {
+    let [x, y, w, h] = rt.presented("files").expect("the list drawn").0;
+    (x + w / 2.0, y + h / 2.0)
+}
+
+#[test]
+fn files_dropped_on_the_list_go_in_as_one_edit_that_undoes() {
+    let dir = TempDir::new("drop");
+    let notes = dir.path("notes.txt");
+    fs::write(&notes, "Remember the milk.").unwrap();
+    let mut rt = app_on(ATTACHED);
+    open_files(&mut rt);
+    let at = on_list(&rt);
+    // Any file, PDFs too: on the list they're attached, not opened or inserted.
+    rt.drop_files(vec![notes, ATTACHED_OPEN.into()], Some(at));
+    settle(&mut rt);
+    assert_eq!(rt.state.doc.as_ref().unwrap().name, "viewer-test-attached-files.pdf", "not opened");
+    assert_eq!(rt.state.page_count(), 1, "no pages inserted");
+    assert_eq!(names(&rt).len(), 8);
+    assert!(names(&rt).contains(&"notes.txt, 18 B".to_string()));
+    assert!(names(&rt).iter().any(|n| n.starts_with("viewer-test-attached-files-open.pdf")));
+    assert_eq!(selected_row(&rt).as_deref(), Some("notes.txt, 18 B"), "the first file dropped is selected");
+    undo_key(&mut rt);
+    assert_eq!(names(&rt).len(), 6, "one undo takes both out");
+    assert!(!rt.state.can_undo());
+}
+
+#[test]
+fn a_pdf_dropped_on_the_reading_view_or_pages_still_opens_or_inserts_with_files_open() {
+    let mut rt = app_on(ATTACHED);
+    open_files(&mut rt);
+    rt.drop_files(vec![ATTACHED_OPEN.into()], Some((WINDOW.0 - 200.0, WINDOW.1 / 2.0)));
+    settle(&mut rt);
+    assert_eq!(rt.state.doc.as_ref().unwrap().name, "viewer-test-attached-files-open.pdf", "opened");
+
+    let mut rt = app_on(ATTACHED);
+    open_sidebar(&mut rt);
+    click_on(&mut rt, "segment0");
+    settle(&mut rt);
+    let [x, y, w, h] = rt.presented("thumb0").expect("Pages shows").0;
+    rt.drop_files(vec![ATTACHED_OPEN.into()], Some((x + w / 2.0, y + h / 2.0)));
+    settle(&mut rt);
+    assert_eq!(rt.state.page_count(), 2, "inserted");
+    assert_eq!(rt.state.attached_files.files().len(), 6, "not attached");
+}
+
+#[test]
+fn a_drop_with_a_file_that_cant_be_read_adds_none_and_names_it() {
+    let dir = TempDir::new("drop-missing");
+    let notes = dir.path("notes.txt");
+    fs::write(&notes, "n").unwrap();
+    let mut rt = app_on(ATTACHED);
+    open_files(&mut rt);
+    let at = on_list(&rt);
+    rt.drop_files(vec![notes, dir.path("missing.txt")], Some(at));
+    settle(&mut rt);
+    assert_eq!(names(&rt).len(), 6, "none added");
+    assert!(!rt.state.can_undo());
+    let toast = add_toast(&rt).join(" ");
+    assert!(toast.contains("missing.txt"), "{toast}");
+}
+
+#[test]
+fn a_drop_on_a_document_whose_files_cant_change_adds_none_and_says_why() {
+    let pdf = std::path::PathBuf::from(ATTACHED_OPEN);
+    for (fixture, why) in [
+        (ENCRYPTED, "Can't change attached files of an encrypted PDF yet"),
+        (CERTIFIED, "The document's signature doesn't allow changes to attached files"),
+    ] {
+        let mut rt = app_on(fixture);
+        open_files(&mut rt);
+        let before = rt.state.attached_files.files().len();
+        let [x, y, w, h] = rt.presented("files-heading").unwrap().0;
+        rt.drop_files(vec![pdf.clone()], Some((x + w / 2.0, y + h / 2.0)));
+        settle(&mut rt);
+        let doc = rt.state.doc.as_ref().unwrap();
+        assert!(fixture.ends_with(&doc.name), "{fixture}: not opened");
+        assert_eq!(rt.state.attached_files.files().len(), before, "{fixture}: none added");
+        assert!(add_toast(&rt).join(" ").contains(why), "{fixture}");
+    }
+}
+
+/// The texts of the dialog asking to attach a lot; empty while it doesn't show.
+fn attach_prompt(rt: &Runtime<State>) -> Vec<String> {
+    overlay(rt, "attachprompt-dialog").map(|_| overlay_texts(rt, "attachprompt-dialog")).unwrap_or_default()
+}
+
+/// A megabyte, as file sizes show.
+const MB: u64 = 1024 * 1024;
+
+/// A file of `bytes` zeros at `path`.
+fn big_file(path: &std::path::Path, bytes: u64) {
+    fs::File::create(path).unwrap().set_len(bytes).unwrap();
+}
+
+#[test]
+fn a_drop_of_more_than_50_mb_asks_first_and_cancel_adds_nothing() {
+    let dir = TempDir::new("drop-big");
+    let (a, b, c) = (dir.path("a.bin"), dir.path("b.bin"), dir.path("c.txt"));
+    big_file(&a, 30 * MB);
+    big_file(&b, 150 * MB);
+    fs::write(&c, "small").unwrap();
+    let mut rt = app_on(ATTACHED);
+    open_files(&mut rt);
+    let at = on_list(&rt);
+    rt.drop_files(vec![a.clone(), b.clone(), c.clone()], Some(at));
+    settle(&mut rt);
+    let texts = attach_prompt(&rt);
+    assert!(texts.iter().any(|t| t == "Attach 3 files (180 MB)?"), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "The document will grow by about that much."), "{texts:?}");
+    // Read from the state: the modal hides the list from the accessibility tree.
+    assert_eq!(rt.state.attached_files.files().len(), 6, "nothing added while it asks");
+    press(&mut rt, "attachprompt-cancel");
+    settle(&mut rt);
+    assert!(attach_prompt(&rt).is_empty());
+    assert_eq!(names(&rt).len(), 6, "cancel adds nothing");
+    assert!(!rt.state.can_undo());
+
+    rt.drop_files(vec![a, b, c], Some(at));
+    settle(&mut rt);
+    press(&mut rt, "attachprompt-attach");
+    settle(&mut rt);
+    assert!(attach_prompt(&rt).is_empty());
+    assert_eq!(names(&rt).len(), 9, "all three added");
+    assert_eq!(selected_row(&rt).as_deref(), Some("a.bin, 30 MB"));
+    undo_key(&mut rt);
+    assert_eq!(names(&rt).len(), 6, "as one edit");
+}
+
+#[test]
+fn add_file_asks_first_above_50_mb_but_not_at_it() {
+    let dir = TempDir::new("add-big");
+    let (exact, over) = (dir.path("exact.bin"), dir.path("over.bin"));
+    big_file(&exact, 50 * MB);
+    big_file(&over, 50 * MB + 1);
+    let mut rt = app();
+    open_files(&mut rt);
+    add_file(&mut rt, &exact);
+    assert!(attach_prompt(&rt).is_empty(), "50 MB goes in without asking");
+    assert_eq!(names(&rt), ["exact.bin, 50 MB"]);
+    add_file(&mut rt, &over);
+    settle(&mut rt);
+    assert!(attach_prompt(&rt).iter().any(|t| t == "Attach 1 file (50 MB)?"), "{:?}", attach_prompt(&rt));
+    press(&mut rt, "attachprompt-attach");
+    settle(&mut rt);
+    assert_eq!(names(&rt), ["exact.bin, 50 MB", "over.bin, 50 MB"]);
+}
+
+#[test]
+fn closing_the_window_while_attach_asks_shows_only_the_unsaved_changes_prompt() {
+    let dir = TempDir::new("close-asking");
+    let (small, big) = (dir.path("small.txt"), dir.path("big.bin"));
+    fs::write(&small, "s").unwrap();
+    big_file(&big, 60 * MB);
+    let mut rt = app_on(ATTACHED);
+    open_files(&mut rt);
+    let at = on_list(&rt);
+    rt.drop_files(vec![small], Some(at));
+    settle(&mut rt);
+    rt.drop_files(vec![big], Some(at));
+    settle(&mut rt);
+    assert!(!attach_prompt(&rt).is_empty());
+    assert!(!simulate_close_request(&mut rt), "dirty: asks first");
+    settle(&mut rt);
+    assert!(attach_prompt(&rt).is_empty(), "one dialog at a time");
+    assert!(save_prompt_texts(&rt).iter().any(|t| t == "Save changes?"));
+}
+
+#[test]
+fn files_dropped_on_the_empty_list_go_in() {
+    let dir = TempDir::new("drop-empty");
+    let notes = dir.path("notes.txt");
+    fs::write(&notes, "n").unwrap();
+    let mut rt = app();
+    open_files(&mut rt);
+    let [x, y, w, h] = rt.presented("files-empty").expect("the empty list").0;
+    rt.drop_files(vec![notes], Some((x + w / 2.0, y + h / 2.0)));
+    settle(&mut rt);
+    assert_eq!(names(&rt), ["notes.txt, 1 B"]);
+}
+
+#[test]
+fn a_drop_with_a_folder_asks_nothing_and_adds_none() {
+    let dir = TempDir::new("drop-folder");
+    let (big, folder) = (dir.path("big.bin"), dir.path("folder"));
+    big_file(&big, 60 * MB);
+    fs::create_dir(&folder).unwrap();
+    let mut rt = app_on(ATTACHED);
+    open_files(&mut rt);
+    let at = on_list(&rt);
+    rt.drop_files(vec![big, folder], Some(at));
+    settle(&mut rt);
+    assert!(attach_prompt(&rt).is_empty(), "nothing to ask about");
+    assert_eq!(names(&rt).len(), 6, "none added");
+    let toast = add_toast(&rt).join(" ");
+    assert!(toast.contains("folder: It's a folder"), "{toast}");
+}
+
+#[test]
+fn an_add_file_answer_while_a_dialog_is_open_does_nothing() {
+    let dir = TempDir::new("add-behind-modal");
+    let (small, big) = (dir.path("small.txt"), dir.path("big.bin"));
+    fs::write(&small, "s").unwrap();
+    big_file(&big, 60 * MB);
+    let mut rt = app_on(ATTACHED);
+    open_files(&mut rt);
+    let at = on_list(&rt);
+    rt.drop_files(vec![small], Some(at));
+    settle(&mut rt);
+    press(&mut rt, "add-file");
+    assert!(!simulate_close_request(&mut rt), "dirty: asks first");
+    settle(&mut rt);
+    answer_file_dialog(&mut rt, ScriptedFileDialog { kind: FileDialogKind::Open, path: Some(big) });
+    settle(&mut rt);
+    assert!(attach_prompt(&rt).is_empty(), "no second dialog");
+    assert!(save_prompt_texts(&rt).iter().any(|t| t == "Save changes?"));
+    assert_eq!(rt.state.attached_files.files().len(), 7, "nothing added behind it");
 }

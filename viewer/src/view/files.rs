@@ -24,7 +24,16 @@ pub(super) fn files_tab(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>)
         .w_full()
         .px(space::S1)
         .child(text("Attached files").role("heading").level(2).font(k.ty.body_medium).color(k.c.text_strong));
-    let tab = col().key("files-tab").w_full().grow(1.0).min_h(0.0).gap(space::S1).child(heading);
+    // Files of any type dropped from another app anywhere on the tab are attached, PDFs too
+    // (rather than opened); a read-only document takes none, saying why.
+    let tab = col()
+        .key("files-tab")
+        .on_drop_files(|s: &mut State, files, tx| s.add_files(files, tx))
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .gap(space::S1)
+        .child(heading);
     let files = s.attached_files.files();
     if files.is_empty() {
         return tab.child(empty(s, k));

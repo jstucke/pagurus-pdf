@@ -11,6 +11,7 @@ use rune::{FileDialogOptions, Pixels, Tx};
 use rune_kit::TreeModel;
 
 use crate::annotations::AnnotationGesture;
+use crate::attach::AttachPrompt;
 use crate::attached_files::AttachedFiles;
 use crate::comments::CommentId;
 use crate::edit::{EditList, PageId};
@@ -198,6 +199,8 @@ pub(crate) struct State {
     pub(crate) warned_overwrite_session: bool,
     /// The save / unsaved-changes modal showing over the window; None while closed.
     pub(crate) save_prompt: Option<SavePrompt>,
+    /// The files the "Attach files?" dialog asks about (see `attach`); None while it's closed.
+    pub(crate) attach_prompt: Option<AttachPrompt>,
     /// Opens web addresses (see `opener`).
     pub(crate) opener: Box<dyn Opener>,
     /// The web addresses that didn't open, as the opener reports them.
@@ -263,6 +266,7 @@ pub(crate) fn new_state(headless: bool) -> State {
         asking_to_open: None,
         warned_overwrite_session: false,
         save_prompt: None,
+        attach_prompt: None,
         opener: if headless { Box::new(HeadlessOpener) } else { Box::new(SystemOpener::new()) },
         // Wakes nothing until `setup` has the window's waker.
         failed_opens: FailedOpens::new(Arc::new(|| {})),
@@ -339,6 +343,7 @@ impl State {
         }
         self.asking_to_open = None;
         self.save_prompt = None;
+        self.attach_prompt = None;
         self.card = None;
         self.copy_pending = false;
         self.page = 0;
@@ -354,6 +359,12 @@ impl State {
             tx.scroll_to_instant(crate::pages::SCROLL, 0.0, 0.0);
             tx.scroll_to_instant(crate::attached_files::SCROLL, 0.0, 0.0);
         }
+    }
+
+    /// Is a modal dialog open ("Open link?", a save prompt or "Attach files?")? Nothing behind
+    /// it takes keys or dropped files meanwhile.
+    pub(crate) fn dialog_open(&self) -> bool {
+        self.asking_to_open.is_some() || self.save_prompt.is_some() || self.attach_prompt.is_some()
     }
 
     /// How many pages the open document has (0 without one).

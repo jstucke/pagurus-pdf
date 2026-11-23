@@ -26,7 +26,7 @@ const OPEN_AT_ONCE: &str = "Ctrl+click to open";
 /// fainter.
 const SELECTED: Color = Color { r: 0.22, g: 0.47, b: 1.0, a: 0.22 };
 use comment_card::comment_card;
-use dialog::{link_dialog, save_dialog};
+use dialog::{attach_dialog, link_dialog, save_dialog};
 use document::document;
 use failure_toast::failure_toast;
 use kit::kit;
@@ -65,6 +65,9 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
     if let Some(address) = &s.asking_to_open {
         link_dialog(address, &k, &mut layer);
     }
+    if let Some(prompt) = &s.attach_prompt {
+        attach_dialog(prompt, &k, &mut layer);
+    }
     if let Some(prompt) = &s.save_prompt
         && let Some(doc) = &s.doc
     {
@@ -88,7 +91,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
     rune_kit::root(content, layer)
         .accepts_extensions(&["pdf"])
         .on_drop_files(|s: &mut State, files, tx| {
-            if s.save_prompt.is_some() || s.asking_to_open.is_some() {
+            if s.dialog_open() {
                 return;
             }
             if let Some(f) = files.first() {

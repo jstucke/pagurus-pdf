@@ -1,19 +1,24 @@
 //! Attaching files to the open document (see the glossary: Attached file): Add file… on the
 //! Files tab (its action strip, or the empty list) picks one file in the Open dialog, which
-//! takes any file. The viewer reads the files and compresses them (`pdfcore::NewFile`) when they
-//! go in, and adds them as one edit (see `edit`), so undo takes them out and they save like page
-//! edits. If a file can't be read, nothing is added and a toast names it. The first file added
-//! is selected and brought into view in the list; the reading view stays where it is.
+//! takes any file; files of any type dropped onto the tab, PDFs too, go in together. (A PDF
+//! dropped onto the reading view still opens, and one dropped onto Pages inserts its pages.)
+//! The viewer reads the files and compresses them (`pdfcore::NewFile`) when they go in, and
+//! adds them as one edit (see `edit`), so one undo takes them all out and they save like page
+//! edits. If a file can't be read, none is added and a toast names it. The first file added is
+//! selected and brought into view in the list; the reading view stays where it is.
+//!
+//! Files of more than [`ASK_ABOVE`] together go in only once the reader agrees ("Attach 3 files
+//! (180 MB)?"), before any is read; there's no hard limit.
 //!
 //! A document whose pages can't change takes no files either: Add file… is disabled, saying
-//! why ([`State::files_blocked`]).
+//! why ([`State::files_blocked`]), and a drop adds nothing, a toast saying why.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use std::io::Read as _;
 
-use pdfcore::{Edit, NewFile};
+use pdfcore::{Edit, FileSize, NewFile};
 use rune::{FileDialogOptions, Tx};
 
 use crate::attached_files::{LIST, row_key};
@@ -24,6 +29,25 @@ use crate::state::State;
 const ENCRYPTED: &str = "Can't change attached files of an encrypted PDF yet";
 /// Why it is on a document whose certifying signature forbids changes.
 const SIGNED: &str = "The document's signature doesn't allow changes to attached files";
+
+/// Files of more than this many bytes together are attached only once the reader agrees: 50 MB.
+pub(crate) const ASK_ABOVE: u64 = 50 * 1024 * 1024;
+
+/// The files the "Attach files?" dialog asks about.
+pub(crate) struct AttachPrompt {
+    paths: Vec<PathBuf>,
+    /// Their size together, in bytes.
+    total: u64,
+}
+
+impl AttachPrompt {
+    /// The dialog's question: "Attach 3 files (180 MB)?".
+    pub(crate) fn question(&self) -> String {
+        let n = self.paths.len();
+        let files = if n == 1 { "file" } else { "files" };
+        format!("Attach {n} {files} ({})?", FileSize(self.total))
+    }
+}
 
 /// The data of the file at `path`, and when it was last changed if the system says.
 fn read(path: &Path) -> std::io::Result<(Vec<u8>, Option<SystemTime>)> {
@@ -65,17 +89,55 @@ impl State {
         });
     }
 
-    /// Attaches files `paths`, in order, as one edit; nothing if any of them can't be read, a
-    /// toast naming it. Selects the first file added and brings it into view. Returns whether
-    /// they went in.
-    pub(crate) fn add_files(&mut self, paths: &[PathBuf], tx: &mut Tx) -> bool {
-        if paths.is_empty() || self.doc.is_none() {
-            return false;
+    /// Attaches files `paths`, in order, as one edit, first asking if they're more than
+    /// [`ASK_ABOVE`] together; nothing if any of them isn't a file or can't be read, a toast
+    /// naming it. Nothing while a dialog is open (an Add file… answer can come meanwhile).
+    pub(crate) fn add_files(&mut self, paths: &[PathBuf], tx: &mut Tx) {
+        if paths.is_empty() || self.doc.is_none() || self.dialog_open() {
+            return;
         }
         if let Some(why) = self.files_blocked() {
             self.show_attach_error(why.to_string());
-            return false;
+            return;
         }
+        // Their sizes as the system gives them, so nothing is read before the reader agrees.
+        // Only files: reading a folder fails, and reading a pipe could wait forever.
+        let mut total = 0u64;
+        for path in paths {
+            let why = match std::fs::metadata(path) {
+                Ok(m) if m.is_file() => {
+                    total = total.saturating_add(m.len());
+                    continue;
+                }
+                Ok(m) if m.is_dir() => "It's a folder".to_string(),
+                Ok(_) => "It isn't a file".to_string(),
+                Err(e) => e.to_string(),
+            };
+            self.show_attach_error(format!("{}: {why}", file_name(path)));
+            return;
+        }
+        if total > ASK_ABOVE {
+            self.attach_prompt = Some(AttachPrompt { paths: paths.to_vec(), total });
+            return;
+        }
+        self.attach(paths, tx);
+    }
+
+    /// "Attach files?" answered Attach: attaches them.
+    pub(crate) fn confirm_attach_prompt(&mut self, tx: &mut Tx) {
+        if let Some(prompt) = self.attach_prompt.take() {
+            self.attach(&prompt.paths, tx);
+        }
+    }
+
+    /// "Attach files?" cancelled: attaches nothing.
+    pub(crate) fn cancel_attach_prompt(&mut self) {
+        self.attach_prompt = None;
+    }
+
+    /// Reads files `paths` and attaches them, in order, as one edit; nothing if any of them
+    /// can't be read, a toast naming it. Selects the first file added and brings it into view.
+    fn attach(&mut self, paths: &[PathBuf], tx: &mut Tx) {
         let mut files = Vec::new();
         for path in paths {
             let name = file_name(path);
@@ -83,7 +145,7 @@ impl State {
                 Ok((data, modified)) => files.push(NewFile::new(&name, &data, modified)),
                 Err(e) => {
                     self.show_attach_error(format!("{name}: {e}"));
-                    return false;
+                    return;
                 }
             }
         }
@@ -92,12 +154,11 @@ impl State {
         let before = self.attached_files.files().to_vec();
         if !self.edit_bringing(Edit::AttachFiles { files }, Vec::new(), tx) {
             self.show_attach_error("The file couldn't be added to this document.".into());
-            return false;
+            return;
         }
         self.clear_attach_error();
         if let Some(at) = self.attached_files.select_added(&before, &first) {
             tx.scroll_into_view_in(LIST, row_key(at));
         }
-        true
     }
 }

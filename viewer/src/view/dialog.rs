@@ -4,6 +4,8 @@
 //!   unshortened with Cancel and Open (default).
 //! - Save confirmation: warns before the first in-place overwrite in a session and/or before
 //!   modifying an approval-signed document, with Cancel, Save As…, and Save (default).
+//! - "Attach files?": asks before files of more than [`crate::attach::ASK_ABOVE`] (50 MB)
+//!   together are attached, with Cancel and Attach (default).
 //! - Unsaved changes: Save / Discard / Cancel when closing or opening another file while dirty,
 //!   folding any unacknowledged overwrite or signed-document note into the same modal.
 
@@ -11,6 +13,7 @@ use pdfcore::WebAddress;
 use rune::{El, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit};
 
+use crate::attach::AttachPrompt;
 use crate::save::{SIGNED_SAVE_NOTE, SavePrompt};
 use crate::state::State;
 
@@ -71,6 +74,32 @@ pub(super) fn link_dialog(address: &WebAddress, k: &Kit, layer: &mut Vec<El>) {
         .fit()
         .open(true)
         .on_close(State::cancel_asked_link)
+        .child(body)
+        .child(actions)
+        .build(k, layer);
+}
+
+/// Adds the "Attach files?" dialog asking about `prompt` to `layer`.
+pub(super) fn attach_dialog(prompt: &AttachPrompt, k: &Kit, layer: &mut Vec<El>) {
+    let body = col().w_full().px(16.0).child(
+        text("The document will grow by about that much.")
+            .key("attachprompt-body")
+            .font(k.ty.body)
+            .color(k.c.text_base)
+            .wrap()
+            .w_full(),
+    );
+    let actions = row()
+        .w_full()
+        .padding(16.0)
+        .gap(8.0)
+        .justify_end()
+        .child(cancel_button("attachprompt-cancel", State::cancel_attach_prompt, k))
+        .child(primary_button("Attach", "attachprompt-attach", State::confirm_attach_prompt, k));
+    Dialog::new("attachprompt", prompt.question())
+        .fit()
+        .open(true)
+        .on_close(State::cancel_attach_prompt)
         .child(body)
         .child(actions)
         .build(k, layer);

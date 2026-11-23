@@ -124,6 +124,7 @@ impl State {
         self.thumb_menu = None;
         self.attached_files.menu = None;
         self.asking_to_open = None;
+        self.attach_prompt = None;
     }
 
     /// Saves the open document in place (Ctrl+S or toolbar Save), warning on the first in-place

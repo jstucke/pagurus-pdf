@@ -111,7 +111,7 @@ pub(super) fn answer_file_dialog(rt: &mut Runtime<State>, scripted: ScriptedFile
 }
 
 /// Simulates clicking the OS close button (`App::on_close_request`).
-fn simulate_close_request(rt: &mut Runtime<State>) -> bool {
+pub(super) fn simulate_close_request(rt: &mut Runtime<State>) -> bool {
     let mut allow = false;
     rt.update(|s, tx| allow = close_request(s, tx));
     settle(rt);

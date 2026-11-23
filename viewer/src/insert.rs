@@ -62,7 +62,7 @@ impl State {
     /// drop has no position), unless a dialog is open.
     pub(crate) fn drop_pdfs_on_thumbnails(&mut self, files: &[PathBuf], tx: &mut Tx) {
         self.file_drop = None;
-        if self.save_prompt.is_some() || self.asking_to_open.is_some() {
+        if self.dialog_open() {
             return;
         }
         let at = tx.drop_point().map_or(self.page_count(), |p| self.drop_target_at(p.window_x, p.window_y).slot);
@@ -72,7 +72,7 @@ impl State {
     /// A file drag over the thumbnails is at window point `(wx, wy)`: the insertion indicator
     /// shows where its PDFs would go (not on a read-only document, which takes none).
     pub(crate) fn file_drop_move(&mut self, wx: f32, wy: f32) {
-        let takes = self.page_edits_blocked().is_none() && self.save_prompt.is_none() && self.asking_to_open.is_none();
+        let takes = self.page_edits_blocked().is_none() && !self.dialog_open();
         self.file_drop = takes.then(|| self.drop_target_at(wx, wy));
     }
 
