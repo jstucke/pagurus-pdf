@@ -34,6 +34,7 @@ pub mod comments;
 mod edit;
 mod insert;
 pub mod links;
+mod objects;
 pub mod outline;
 mod page_tree;
 mod restrictions;
@@ -205,7 +206,7 @@ impl Document {
             .page_index
             .get_or_init(|| pages.iter().enumerate().filter_map(|(i, p)| Some((p.raw().obj_id()?, i))).collect());
         let xref = self.pdf.xref();
-        links::Resolver { pages, index_of: page_index, catalog: xref.get(xref.root_id()) }
+        links::Resolver { pages, index_of: page_index, xref, catalog: xref.get(xref.root_id()) }
     }
 }
 

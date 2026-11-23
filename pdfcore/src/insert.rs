@@ -167,7 +167,7 @@ impl<'a> Copier<'a> {
 
     /// The source's explicit destination named `name`, as a value still to remap.
     fn named(&self, name: &[u8]) -> Option<Value> {
-        let arr = named_destination(self.catalog.as_ref()?, name)?;
+        let arr = named_destination(self.xref, name)?;
         Some(Value::from_object(&Object::Array(arr)))
     }
 

@@ -248,7 +248,7 @@ fn headings_for_deleted(pdf: &Pdf, deleted: &BTreeSet<usize>, update: &mut Updat
     let xref = pdf.xref();
     let catalog = xref.get::<HayroDict<'_>>(xref.root_id());
     let Some(outlines) = catalog.as_ref().and_then(|c| c.get::<HayroDict<'_>>(b"Outlines")) else { return };
-    let resolver = Resolver { pages, index_of: &index_of, catalog };
+    let resolver = Resolver { pages, index_of: &index_of, xref, catalog };
     for item in outline::items(&outlines) {
         let Some(Action::Jump(dest)) = resolver.action(&item) else { continue };
         let Some(id) = item.obj_id().filter(|_| deleted.contains(&dest.page)) else { continue };

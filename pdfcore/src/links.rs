@@ -4,13 +4,15 @@
 //! Positions are page points with the origin at the top-left, y down, after the page's rotation
 //! and crop box, as in the text layer.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use hayro::hayro_interpret::util::TransformExt;
 use hayro::hayro_syntax::object::{Array, Dict, MaybeRef, Name, Object, ObjectIdentifier, String as PdfString};
 use hayro::hayro_syntax::page::Page;
+use hayro::hayro_syntax::xref::XRef;
 use hayro::kurbo::{Affine, Point, Rect};
 
+use crate::objects::{dicts, resolve};
 use crate::text_string::text_string;
 
 /// A place in the document: page `page` (0-based) and, where the document gives them, the left
@@ -133,6 +135,8 @@ impl Quad {
 pub(crate) struct Resolver<'a> {
     pub(crate) pages: &'a [Page<'a>],
     pub(crate) index_of: &'a HashMap<ObjectIdentifier, usize>,
+    /// The document's cross-reference table, which named destinations are resolved through.
+    pub(crate) xref: &'a XRef,
     pub(crate) catalog: Option<Dict<'a>>,
 }
 
@@ -188,7 +192,7 @@ impl<'a> Resolver<'a> {
     /// its old-style `/Dests` dictionary (whichever has it; names given as names and as strings
     /// look in both). Its value is the array, or a dictionary with the array as `/D`.
     fn named(&self, name: &[u8]) -> Option<Array<'a>> {
-        named_destination(self.catalog.as_ref()?, name)
+        named_destination(self.xref, name)
     }
 
     /// An explicit destination: `[page /Form numbers...]`, the page by reference. Every form is
@@ -228,12 +232,14 @@ impl<'a> Resolver<'a> {
     }
 }
 
-/// The explicit destination named `name` in the document whose catalog is `catalog` (see
-/// [`Resolver::named`]).
-pub(crate) fn named_destination<'a>(catalog: &Dict<'a>, name: &[u8]) -> Option<Array<'a>> {
+/// The explicit destination named `name` in the document whose cross-reference table is `xref`
+/// (see [`Resolver::named`]).
+pub(crate) fn named_destination<'a>(xref: &'a XRef, name: &[u8]) -> Option<Array<'a>> {
+    let catalog = xref.get::<Dict<'a>>(xref.root_id())?;
     let in_tree = || {
-        let root = catalog.get::<Dict<'a>>(b"Names")?.get::<Dict<'a>>(b"Dests")?;
-        tree_lookup(&root, name, 0, &mut Vec::new())
+        let names = catalog.get::<Dict<'a>>(b"Names")?;
+        let id = names.get_ref(b"Dests").map(|r| ObjectIdentifier::new(r.obj_number, r.gen_number));
+        tree_lookup(&names.get::<Dict<'a>>(b"Dests")?, id, name, xref, 0, &mut HashSet::new())
     };
     let value = in_tree().or_else(|| catalog.get::<Dict<'a>>(b"Dests")?.get::<Object<'a>>(name))?;
     match value {
@@ -291,29 +297,31 @@ fn quads(annot: &Dict<'_>, rect: Rect) -> Option<Vec<Quad>> {
     quads.iter().all(|q| q.has_area() && q.corners.iter().all(|p| slack.contains(*p))).then_some(quads)
 }
 
-/// The value for `key` in the name tree under `node`: a leaf's `/Names` pairs, or the `/Kids`
-/// whose `/Limits` take in `key`. `seen` holds the nodes already looked in, so a tree that
-/// loops ends.
-fn tree_lookup<'a>(node: &Dict<'a>, key: &[u8], depth: usize, seen: &mut Vec<ObjectIdentifier>) -> Option<Object<'a>> {
-    if depth > MAX_TREE_DEPTH {
+/// The value for `key` in the name tree under `node` (object `id`, if it's an object of its
+/// own): a leaf's `/Names` pairs, or the `/Kids` whose `/Limits` take in `key`, references
+/// resolved through `xref` and entries that lead nowhere skipped (see `objects`). `seen` holds
+/// the nodes already looked in, so a tree that loops ends.
+fn tree_lookup<'a>(
+    node: &Dict<'a>,
+    id: Option<ObjectIdentifier>,
+    key: &[u8],
+    xref: &'a XRef,
+    depth: usize,
+    seen: &mut HashSet<ObjectIdentifier>,
+) -> Option<Object<'a>> {
+    if depth > MAX_TREE_DEPTH || id.is_some_and(|id| !seen.insert(id)) {
         return None;
     }
-    if let Some(id) = node.obj_id() {
-        if seen.contains(&id) {
-            return None;
-        }
-        seen.push(id);
-    }
     if let Some(names) = node.get::<Array<'a>>(b"Names") {
-        let mut pairs = names.iter::<Object<'a>>();
+        let mut pairs = names.raw_iter();
         while let (Some(k), Some(v)) = (pairs.next(), pairs.next()) {
-            if matches!(k, Object::String(ref k) if k.as_bytes() == key) {
-                return Some(v);
+            if matches!(k, MaybeRef::NotRef(Object::String(ref k)) if k.as_bytes() == key) {
+                return resolve(v, xref);
             }
         }
         return None;
     }
-    node.get::<Array<'a>>(b"Kids")?.iter::<Dict<'a>>().find_map(|kid| {
+    dicts(node.get::<Array<'a>>(b"Kids")?, xref).find_map(|(id, kid)| {
         if let Some(limits) = kid.get::<Array<'a>>(b"Limits") {
             let mut ends = limits.iter::<PdfString<'a>>();
             if let (Some(first), Some(last)) = (ends.next(), ends.next())
@@ -322,7 +330,7 @@ fn tree_lookup<'a>(node: &Dict<'a>, key: &[u8], depth: usize, seen: &mut Vec<Obj
                 return None;
             }
         }
-        tree_lookup(&kid, key, depth + 1, seen)
+        tree_lookup(&kid, id, key, xref, depth + 1, seen)
     })
 }
 
@@ -578,6 +586,18 @@ pub(crate) mod tests {
         // A tree whose node is its own kid ends.
         let looping = pdf_with("/Names << /Dests 9 0 R >>", &tree, &["/Dest (a)"], 0);
         assert!(looping.links(0).is_empty());
+    }
+
+    #[test]
+    fn named_destinations_in_direct_kids_and_after_entries_that_lead_nowhere_are_found() {
+        let found =
+            |tree: &[&str], name: &str| !jumps(&pdf_with("/Names << /Dests 7 0 R >>", tree, &[name], 0)).is_empty();
+        let leaf = "<< /Limits [(c) (c)] /Names [(c) [{p2} /FitH 500]] >>";
+        assert!(found(&["<< /Kids [<< /Names [(a) [{p2} /Fit]] >>] >>"], "/Dest (a)"), "a leaf inside the root");
+        assert!(found(&["<< /Kids [99 0 R 8 0 R] >>", leaf], "/Dest (c)"), "after a kid leading nowhere");
+        assert!(found(&["<< /Kids [5 8 0 R] >>", leaf], "/Dest (c)"), "after a kid that isn't a node");
+        let pairs = "<< /Names [(b) 99 0 R (c) [{p2} /FitH 500]] >>";
+        assert!(found(&[pairs], "/Dest (c)"), "after a value leading nowhere");
     }
 
     #[test]

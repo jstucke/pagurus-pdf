@@ -5,8 +5,10 @@
 
 use std::collections::HashSet;
 
-use hayro::hayro_syntax::object::{Array, Dict, MaybeRef, Name, Object, ObjectIdentifier};
+use hayro::hayro_syntax::object::{Array, Dict, Name, ObjectIdentifier};
 use hayro::hayro_syntax::xref::XRef;
+
+use crate::objects::dicts;
 
 /// How deep a form's field tree may go: real ones have a few levels.
 const MAX_DEPTH: usize = 32;
@@ -84,23 +86,6 @@ fn docmdp_level(sig: &Dict<'_>, xref: &XRef) -> u8 {
         .and_then(|p| u8::try_from(p).ok())
         .filter(|p| (1..=3).contains(p))
         .unwrap_or(2)
-}
-
-/// The dictionaries in `array` (references resolved through `xref`), each with its object id if
-/// it's a reference to one, skipping whatever else it holds (`null`, references to nothing),
-/// which would end hayro's own resolving iterator.
-pub(crate) fn dicts<'a>(
-    array: Array<'a>,
-    xref: &'a XRef,
-) -> impl Iterator<Item = (Option<ObjectIdentifier>, Dict<'a>)> {
-    array.raw_iter().filter_map(move |item| match item {
-        MaybeRef::Ref(r) => {
-            let id = ObjectIdentifier::new(r.obj_number, r.gen_number);
-            Some((Some(id), xref.get::<Dict<'a>>(id)?))
-        }
-        MaybeRef::NotRef(Object::Dict(d)) => Some((None, d)),
-        MaybeRef::NotRef(_) => None,
-    })
 }
 
 /// Is any field in `fields` (and under them, `depth` levels down) a signed signature field: of

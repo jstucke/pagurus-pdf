@@ -10,7 +10,7 @@ use hayro::hayro_syntax::xref::XRef;
 
 use crate::comments::Date;
 use crate::links::MAX_TREE_DEPTH;
-use crate::restrictions::dicts;
+use crate::objects::{dicts, resolve};
 use crate::text_string::{one_line, text_entry, text_string};
 
 /// A file the document carries, as its file specification describes it.
@@ -80,11 +80,7 @@ fn leaves(
         let mut pairs = names.raw_iter();
         while let (Some(key), Some(value)) = (pairs.next(), pairs.next()) {
             let MaybeRef::NotRef(Object::String(key)) = key else { continue };
-            let value = match value {
-                MaybeRef::Ref(r) => xref.get::<Object<'_>>(r.into()),
-                MaybeRef::NotRef(v) => Some(v),
-            };
-            out.extend(value.and_then(|v| attached_file(v, text_string(key.as_bytes()))));
+            out.extend(resolve(value, xref).and_then(|v| attached_file(v, text_string(key.as_bytes()))));
         }
     }
     if let Some(kids) = node.get::<Array<'_>>(b"Kids") {
