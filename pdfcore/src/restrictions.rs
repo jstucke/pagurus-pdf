@@ -39,6 +39,15 @@ impl EditRestrictions {
         matches!(self, EditRestrictions::None | EditRestrictions::HasApprovalSignature)
     }
 
+    /// May files be attached or removed? Not on a certified document: no DocMDP level allows
+    /// it.
+    pub fn can_edit_attached_files(self) -> bool {
+        match self {
+            EditRestrictions::None | EditRestrictions::HasApprovalSignature => true,
+            EditRestrictions::Encrypted | EditRestrictions::CertifiedDocMdp { .. } => false,
+        }
+    }
+
     /// May comments be added, changed or removed?
     pub fn can_edit_comments(self) -> bool {
         match self {

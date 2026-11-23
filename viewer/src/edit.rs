@@ -166,50 +166,12 @@ const SIGNED: &str = "The document's signature doesn't allow page changes";
 /// Why Delete is disabled when every page is selected.
 const EVERY_PAGE: &str = "Can't delete every page";
 
-/// Does `restrictions` allow `edit`?
-fn allowed(restrictions: EditRestrictions, edit: &Edit) -> bool {
-    match edit {
-        Edit::RotatePages { .. }
-        | Edit::DeletePages { .. }
-        | Edit::ReorderPages { .. }
-        | Edit::InsertPages { .. }
-        | Edit::AttachFiles { .. }
-        | Edit::RemoveAttachedFile { .. } => restrictions.can_edit_pages(),
-    }
-}
-
-/// The pages `edit` changes, so a rebuild drops only their cached contents (deleted, reordered
-/// and inserted pages aren't changed: they go, move, come back as they were, or are new).
-fn changed_pages(edit: &Edit) -> &[usize] {
-    match edit {
-        Edit::RotatePages { pages, .. } => pages,
-        Edit::DeletePages { .. }
-        | Edit::ReorderPages { .. }
-        | Edit::InsertPages { .. }
-        | Edit::AttachFiles { .. }
-        | Edit::RemoveAttachedFile { .. } => &[],
-    }
-}
-
 /// The ids of the pages `edits` leave, the base document's pages having ids `base` and each
 /// edit bringing in the pages of its list in `new_ids`.
 fn page_ids(base: &[PageId], edits: &[Edit], new_ids: &[Vec<PageId>]) -> Vec<PageId> {
     let mut ids = base.to_vec();
     for (edit, new) in edits.iter().zip(new_ids) {
-        match edit {
-            Edit::InsertPages { at, .. } => {
-                let at = (*at).min(ids.len());
-                ids.splice(at..at, new.iter().copied());
-            }
-            Edit::RotatePages { .. } | Edit::AttachFiles { .. } | Edit::RemoveAttachedFile { .. } => {}
-            Edit::DeletePages { pages } => {
-                let gone: BTreeSet<usize> = pages.iter().copied().collect();
-                ids = ids.into_iter().enumerate().filter(|(i, _)| !gone.contains(i)).map(|(_, id)| id).collect();
-            }
-            Edit::ReorderPages { new_order } => {
-                ids = new_order.iter().map(|&p| ids[p]).collect();
-            }
-        }
+        edit.move_pages(&mut ids, new);
     }
     ids
 }
@@ -240,16 +202,21 @@ impl State {
     /// Why the open document's pages can't change, to show on the page actions; `None` if they
     /// can.
     pub(crate) fn page_edits_blocked(&self) -> Option<&'static str> {
-        self.edits_blocked(ENCRYPTED, SIGNED)
+        self.edits_blocked(EditRestrictions::can_edit_pages, ENCRYPTED, SIGNED)
     }
 
-    /// Whether the open document takes edits (see [`EditRestrictions::can_edit_pages`]): `None`
-    /// if it does, else why not, `encrypted` for an encrypted document and `signed` for one
-    /// whose signature forbids them.
-    pub(crate) fn edits_blocked(&self, encrypted: &'static str, signed: &'static str) -> Option<&'static str> {
+    /// Whether the open document takes the edits `can` allows: `None` if it does, else why
+    /// not, `encrypted` for an encrypted document and `signed` for one whose signature forbids
+    /// them.
+    pub(crate) fn edits_blocked(
+        &self,
+        can: fn(EditRestrictions) -> bool,
+        encrypted: &'static str,
+        signed: &'static str,
+    ) -> Option<&'static str> {
         let restrictions = self.doc.as_ref()?.restrictions;
         match restrictions {
-            _ if restrictions.can_edit_pages() => None,
+            _ if can(restrictions) => None,
             EditRestrictions::Encrypted => Some(encrypted),
             _ => Some(signed),
         }
@@ -345,7 +312,7 @@ impl State {
     fn step_edit(&mut self, forward: bool, tx: &mut Tx) {
         let Some((target, changed)) = self.doc.as_ref().and_then(|d| {
             let (target, edit) = d.edits.step(forward)?;
-            Some((target, changed_pages(edit).to_vec()))
+            Some((target, edit.changed_pages().to_vec()))
         }) else {
             return;
         };
@@ -362,10 +329,10 @@ impl State {
     /// [`State::edit`] for an edit that brings in pages, which get ids `new_ids`, in order.
     pub(crate) fn edit_bringing(&mut self, edit: Edit, new_ids: Vec<PageId>, tx: &mut Tx) -> bool {
         let Some(doc) = self.doc.as_mut() else { return false };
-        if !allowed(doc.restrictions, &edit) {
+        if !edit.allowed_by(doc.restrictions) {
             return false;
         }
-        let changed = changed_pages(&edit).to_vec();
+        let changed = edit.changed_pages().to_vec();
         let (target, undone) = doc.edits.push(edit, new_ids);
         if !self.rebuild(target, &changed, tx) {
             if let Some(doc) = self.doc.as_mut() {

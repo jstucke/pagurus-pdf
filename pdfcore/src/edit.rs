@@ -14,7 +14,7 @@ use crate::attach::{FileTree, NewFile};
 use crate::insert::{self, OutlineAppend};
 use crate::links::{Action, Resolver};
 use crate::writer::{self, Dict, Obj, Update, Value, WriteError};
-use crate::{Bytes, OpenError};
+use crate::{Bytes, EditRestrictions, OpenError};
 use crate::{outline, page_tree};
 
 /// A change to a document. Page numbers count from 0 in the document as the edits before
@@ -44,8 +44,10 @@ pub enum Edit {
     RemoveAttachedFile { index: usize },
 }
 
+/// What each kind of edit is, for the code that keeps the edit list: everything that differs
+/// between kinds, apart from making the edit (in [`apply_edits`]), is answered here.
 impl Edit {
-    /// Does it change nothing (no pages named)?
+    /// Does it change nothing (no pages or files named)?
     fn is_empty(&self) -> bool {
         match self {
             Edit::RotatePages { pages, .. } | Edit::DeletePages { pages } => pages.is_empty(),
@@ -53,6 +55,56 @@ impl Edit {
             Edit::InsertPages { sources, .. } => sources.is_empty(),
             Edit::AttachFiles { files } => files.is_empty(),
             Edit::RemoveAttachedFile { .. } => false,
+        }
+    }
+
+    /// May a document with `restrictions` take it?
+    pub fn allowed_by(&self, restrictions: EditRestrictions) -> bool {
+        match self {
+            Edit::RotatePages { .. }
+            | Edit::DeletePages { .. }
+            | Edit::ReorderPages { .. }
+            | Edit::InsertPages { .. } => restrictions.can_edit_pages(),
+            Edit::AttachFiles { .. } | Edit::RemoveAttachedFile { .. } => restrictions.can_edit_attached_files(),
+        }
+    }
+
+    /// The pages whose contents it changes, by number before it, so that whatever was drawn or
+    /// read from the others still holds. Deleted, reordered and inserted pages aren't changed:
+    /// they go, move, or are new (see [`Edit::move_pages`]).
+    pub fn changed_pages(&self) -> &[usize] {
+        match self {
+            Edit::RotatePages { pages, .. } => pages,
+            Edit::DeletePages { .. }
+            | Edit::ReorderPages { .. }
+            | Edit::InsertPages { .. }
+            | Edit::AttachFiles { .. }
+            | Edit::RemoveAttachedFile { .. } => &[],
+        }
+    }
+
+    /// Moves `pages`, one item per page of the document before it, as it moves the pages, so it
+    /// holds one item per page after it; `inserted` are the items for the pages it brings in,
+    /// in order. Pages it names that `pages` doesn't have are passed over (on such an edit
+    /// [`apply_edits`] fails anyway).
+    pub fn move_pages<T: Copy>(&self, pages: &mut Vec<T>, inserted: &[T]) {
+        match self {
+            Edit::InsertPages { at, .. } => {
+                let at = (*at).min(pages.len());
+                pages.splice(at..at, inserted.iter().copied());
+            }
+            Edit::DeletePages { pages: gone } => {
+                let gone: BTreeSet<usize> = gone.iter().copied().collect();
+                let mut i = 0;
+                pages.retain(|_| {
+                    i += 1;
+                    !gone.contains(&(i - 1))
+                });
+            }
+            Edit::ReorderPages { new_order } => {
+                *pages = new_order.iter().filter_map(|&p| pages.get(p).copied()).collect();
+            }
+            Edit::RotatePages { .. } | Edit::AttachFiles { .. } | Edit::RemoveAttachedFile { .. } => {}
         }
     }
 }
@@ -291,5 +343,42 @@ fn degrees(r: Rotation) -> i32 {
         Rotation::Horizontal => 90,
         Rotation::Flipped => 180,
         Rotation::FlippedHorizontal => 270,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn moved(edit: Edit, inserted: &[char]) -> String {
+        let mut pages: Vec<char> = "abcd".chars().collect();
+        edit.move_pages(&mut pages, inserted);
+        pages.into_iter().collect()
+    }
+
+    #[test]
+    fn each_kind_of_edit_moves_a_page_list_as_it_moves_the_pages() {
+        assert_eq!(moved(Edit::InsertPages { at: 1, sources: Vec::new() }, &['x', 'y']), "axybcd");
+        assert_eq!(moved(Edit::InsertPages { at: 9, sources: Vec::new() }, &['x']), "abcdx");
+        assert_eq!(moved(Edit::DeletePages { pages: vec![3, 0, 3] }, &[]), "bc");
+        assert_eq!(moved(Edit::ReorderPages { new_order: vec![3, 0, 1, 2] }, &[]), "dabc");
+        assert_eq!(moved(Edit::RotatePages { pages: vec![0], delta_deg: 90 }, &[]), "abcd");
+        assert_eq!(moved(Edit::RemoveAttachedFile { index: 0 }, &[]), "abcd");
+    }
+
+    #[test]
+    fn file_edits_change_no_page_and_follow_the_attached_files_restriction() {
+        let remove = Edit::RemoveAttachedFile { index: 0 };
+        assert!(remove.changed_pages().is_empty());
+        assert_eq!(Edit::RotatePages { pages: vec![2], delta_deg: 90 }.changed_pages(), &[2]);
+        for r in [
+            EditRestrictions::None,
+            EditRestrictions::Encrypted,
+            EditRestrictions::CertifiedDocMdp { p: 3 },
+            EditRestrictions::HasApprovalSignature,
+        ] {
+            assert_eq!(remove.allowed_by(r), r.can_edit_attached_files(), "{r:?}");
+            assert_eq!(Edit::DeletePages { pages: vec![0] }.allowed_by(r), r.can_edit_pages(), "{r:?}");
+        }
     }
 }

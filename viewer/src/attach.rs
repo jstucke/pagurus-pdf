@@ -18,7 +18,7 @@ use std::time::SystemTime;
 
 use std::io::Read as _;
 
-use pdfcore::{Edit, FileSize, NewFile};
+use pdfcore::{Edit, EditRestrictions, FileSize, NewFile};
 use rune::{FileDialogOptions, Tx};
 
 use crate::attached_files::{LIST, row_key};
@@ -60,9 +60,9 @@ fn read(path: &Path) -> std::io::Result<(Vec<u8>, Option<SystemTime>)> {
 
 impl State {
     /// Why the open document's attached files can't change, to show on Add file…; `None` if
-    /// they can. The same rule as for its pages.
+    /// they can (see [`EditRestrictions::can_edit_attached_files`]).
     pub(crate) fn files_blocked(&self) -> Option<&'static str> {
-        self.edits_blocked(ENCRYPTED, SIGNED)
+        self.edits_blocked(EditRestrictions::can_edit_attached_files, ENCRYPTED, SIGNED)
     }
 
     /// Add file…: asks for a file and attaches it, if the document it was asked for is still
