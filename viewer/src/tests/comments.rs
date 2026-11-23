@@ -4,7 +4,7 @@
 //! author and a hidden note, then a link to page 2 with a highlight drawn over its middle and a
 //! highlight with a link to page 3 drawn over its middle, a text box without replies and one with
 //! a reply, a highlight grouped with a note, three drawings with text: a red circle around a
-//! paragraph, an ink stroke and a filled square, and two attached files, one with a size and a
+//! paragraph, an ink stroke and a filled square, and two attachments, one with a size and a
 //! text, one with just its name, a stamp, an inserted text, a replaced text (a struck-out word)
 //! and a dimension line with leader lines;
 //! page 2, turned sideways, a highlight. Anna's note
@@ -28,10 +28,10 @@ const HIGHLIGHT_UNDER_A_LINK: usize = 7;
 const TEXT_BOX_WITH_A_REPLY: usize = 8;
 /// The highlight heading a group with a note: its area's second quad is the note's.
 const GROUPED_HIGHLIGHT: usize = 9;
-/// Anna's attached budget, with its size and a text.
-const ATTACHED_BUDGET: usize = 13;
-/// Ben's attached notes, with just their name.
-const ATTACHED_NOTES: usize = 14;
+/// Anna's attachment carrying a budget, with its size and a text.
+const ATTACHMENT_BUDGET: usize = 13;
+/// Ben's attachment carrying notes, with just their name.
+const ATTACHMENT_NOTES: usize = 14;
 /// Ben's "Approved" stamp.
 const STAMP: usize = 15;
 /// Anna's inserted text, where something goes in.
@@ -814,14 +814,14 @@ fn an_attachments_card_names_the_file_it_carries_above_its_text() {
     let mut rt = comments_app();
     // Without a size, just the name; without a text, nothing under it. A file name is enough
     // to react. (Ben's first: Anna's card, on her attachment's right, covers his.)
-    let at = over_comment(&rt, 0, ATTACHED_NOTES, 0);
+    let at = over_comment(&rt, 0, ATTACHMENT_NOTES, 0);
     assert_eq!(cursor_at(&mut rt, at), Cursor::Pointer);
-    click_comment(&mut rt, 0, ATTACHED_NOTES);
-    assert_eq!(card_lines(&rt), ["Ben · 2026-11-16 16:50", "Attached file: notes.txt"]);
-    click_comment(&mut rt, 0, ATTACHED_BUDGET);
+    click_comment(&mut rt, 0, ATTACHMENT_NOTES);
+    assert_eq!(card_lines(&rt), ["Ben · 2026-11-16 16:50", "File: notes.txt"]);
+    click_comment(&mut rt, 0, ATTACHMENT_BUDGET);
     assert_eq!(
         card_lines(&rt),
-        ["Anna · 2026-11-16 16:45", "Attached file: budget.xlsx (12 KB)", "Next year's budget, for the meeting."]
+        ["Anna · 2026-11-16 16:45", "File: budget.xlsx (12 KB)", "Next year's budget, for the meeting."]
     );
     let tree = rt.accessibility_tree();
     assert!(card_group(&tree, "Attachment by Anna").is_some(), "the card is named after the attachment");
@@ -831,13 +831,13 @@ fn an_attachments_card_names_the_file_it_carries_above_its_text() {
 fn resting_on_an_attachment_names_the_file_it_carries() {
     let mut rt = comments_app();
     // In the card's order: the file, then the text.
-    let at = over_comment(&rt, 0, ATTACHED_BUDGET, 0);
+    let at = over_comment(&rt, 0, ATTACHMENT_BUDGET, 0);
     assert_eq!(
         tooltip_at(&mut rt, at).as_deref(),
-        Some("Anna · 2026-11-16 16:45\nAttached file: budget.xlsx (12 KB)\nNext year's budget, for the meeting.")
+        Some("Anna · 2026-11-16 16:45\nFile: budget.xlsx (12 KB)\nNext year's budget, for the meeting.")
     );
-    let at = over_comment(&rt, 0, ATTACHED_NOTES, 0);
-    assert_eq!(tooltip_at(&mut rt, at).as_deref(), Some("Ben · 2026-11-16 16:50\nAttached file: notes.txt"));
+    let at = over_comment(&rt, 0, ATTACHMENT_NOTES, 0);
+    assert_eq!(tooltip_at(&mut rt, at).as_deref(), Some("Ben · 2026-11-16 16:50\nFile: notes.txt"));
 }
 
 #[test]
@@ -851,9 +851,9 @@ fn assistive_tech_names_the_file_an_attachment_carries() {
     };
     assert_eq!(
         description("Attachment by Anna").as_deref(),
-        Some("Attached file: budget.xlsx (12 KB)\nNext year's budget, for the meeting.")
+        Some("File: budget.xlsx (12 KB)\nNext year's budget, for the meeting.")
     );
-    assert_eq!(description("Attachment by Ben").as_deref(), Some("Attached file: notes.txt"));
+    assert_eq!(description("Attachment by Ben").as_deref(), Some("File: notes.txt"));
 }
 
 #[test]

@@ -97,10 +97,10 @@ pub(crate) fn tooltip_rows(comment: &Comment) -> Vec<String> {
     [byline, attachment, text, replies].into_iter().flatten().collect()
 }
 
-/// An attachment's line in the card, naming the file it carries: "Attached file: budget.xlsx
-/// (12 KB)", or without the size when the document doesn't give it.
+/// An attachment's line in the card, naming the file it carries: "File: budget.xlsx (12 KB)", or without
+/// the size when the document doesn't give it.
 pub(crate) fn attachment_line(attachment: &Attachment) -> String {
-    format!("Attached file: {attachment}")
+    format!("File: {attachment}")
 }
 
 /// The start of a comment's text `text` for its tooltip: at most [`TOOLTIP_LINES`] lines and

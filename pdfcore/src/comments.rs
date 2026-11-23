@@ -121,7 +121,7 @@ impl Comment {
 }
 
 /// The file an attachment comment carries, as its file specification names it. Never its
-/// content: the viewer neither reads, opens nor saves an attached file.
+/// content: the viewer neither reads, opens nor saves the file.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Attachment {
     /// The file's name: the file specification's `/UF`, else its `/F` (or the file specification
