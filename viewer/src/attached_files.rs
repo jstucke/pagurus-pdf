@@ -4,12 +4,23 @@
 //!
 //! The list is one focus stop: a click on a row selects it and gives the list the keys; Up and
 //! Down move the selection a row (from nothing, Down starts at the first), Home and End to the
-//! ends, and Esc goes back to the document.
+//! ends, Enter saves a copy of the selected file, and Esc goes back to the document.
+//!
+//! Save a copy… (the action strip, a row's context menu, or Enter) decodes the selected file
+//! from the document and, if that works, asks where to write it, suggesting its own name
+//! without folders ([`default_name`]); the copy is written atomically, as a save is. The viewer
+//! never opens or runs an attached file.
 
-use pdfcore::AttachedFile;
-use rune::{Key, KeyEvent, Mods, Tx};
+use std::path::Path;
 
+use pdfcore::{AttachedFile, Document};
+use rune::{FileDialogOptions, FileDialogResult, Key, KeyEvent, Mods, PointerPress, Tx};
+
+use crate::save::{file_name, write_atomic};
 use crate::state::State;
+
+/// Why Save a copy… is disabled while no file is selected.
+pub(crate) const SELECT_FIRST: &str = "Select a file to save a copy of it";
 
 /// The list's key: its element's, and the scroll area its rows are brought into view in.
 pub(crate) const LIST: &str = "files";
@@ -21,21 +32,46 @@ pub(crate) fn row_key(i: usize) -> String {
     format!("file{i}")
 }
 
+/// The name Save a copy… suggests for a file named `name`: its last part that has one (the
+/// document can't steer where the file lands), without control characters or text direction
+/// marks; `attachment` if nothing is left, or only `.` or `..`.
+pub(crate) fn default_name(name: &str) -> String {
+    let unsafe_char = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    };
+    let clean = |part: &str| part.chars().filter(|&c| !unsafe_char(c)).collect::<String>().trim().to_string();
+    // Control characters go first, so they can't hide a separator's part.
+    let name = clean(name);
+    let last = name.rsplit(['/', '\\']).map(clean).find(|p| !p.is_empty()).unwrap_or_default();
+    match last.as_str() {
+        "" | "." | ".." => "attachment".to_string(),
+        _ => last,
+    }
+}
+
 /// The open document's attached files, as the Files tab lists them.
 #[derive(Default)]
 pub(crate) struct AttachedFiles {
     /// Sorted by name, ignoring case.
     files: Vec<AttachedFile>,
+    /// Each file's place in the document's order (`pdfcore::Document::attached_files`), as
+    /// `files` lists them.
+    places: Vec<usize>,
     /// The selected file's place in `files`; None while none is.
     selected: Option<usize>,
+    /// Where the context menu opened, while it's open on the selected file's row.
+    pub(crate) menu: Option<PointerPress>,
 }
 
 impl AttachedFiles {
-    /// `files` in the list's order, none selected.
-    pub(crate) fn new(mut files: Vec<AttachedFile>) -> AttachedFiles {
+    /// `files`, in the document's order, in the list's order, none selected.
+    pub(crate) fn new(files: Vec<AttachedFile>) -> AttachedFiles {
+        let mut files: Vec<(usize, AttachedFile)> = files.into_iter().enumerate().collect();
         // Stable, so files of the same name keep the document's order.
-        files.sort_by_cached_key(|f| f.name.to_lowercase());
-        AttachedFiles { files, selected: None }
+        files.sort_by_cached_key(|(_, f)| f.name.to_lowercase());
+        let (places, files) = files.into_iter().unzip();
+        AttachedFiles { files, places, selected: None, menu: None }
     }
 
     /// The files, in the list's order.
@@ -47,6 +83,17 @@ impl AttachedFiles {
     pub(crate) fn selected(&self) -> Option<usize> {
         self.selected
     }
+
+    /// The selected file and its place in the document's order, if one is selected.
+    fn selected_file(&self) -> Option<(&AttachedFile, usize)> {
+        let i = self.selected?;
+        Some((&self.files[i], self.places[i]))
+    }
+
+    /// Why Save a copy… is disabled, if it is: no file is selected.
+    pub(crate) fn save_copy_blocked(&self) -> Option<&'static str> {
+        self.selected.is_none().then_some(SELECT_FIRST)
+    }
 }
 
 impl State {
@@ -56,6 +103,52 @@ impl State {
             self.attached_files.selected = Some(i);
         }
         tx.focus(LIST, false);
+    }
+
+    /// A right-click on the row of the file at `i`, at window point `at`: selects it alone and
+    /// opens its context menu.
+    pub(crate) fn open_file_menu(&mut self, i: usize, at: PointerPress, tx: &mut Tx) {
+        self.press_file(i, tx);
+        if self.attached_files.selected == Some(i) {
+            self.attached_files.menu = Some(at);
+        }
+    }
+
+    /// Save a copy…: decodes the selected file and asks where to write it, or says it couldn't
+    /// be read. Nothing without a selected file.
+    pub(crate) fn save_file_copy(&mut self, tx: &mut Tx) {
+        self.attached_files.menu = None;
+        let (Some((file, place)), Some(doc)) = (self.attached_files.selected_file(), &self.doc) else { return };
+        let name = file.name.clone();
+        let data = Document::open(doc.bytes.clone()).ok().and_then(|d| d.attached_file_data(place));
+        let Some(data) = data else {
+            self.show_copy_error(format!("Couldn't read {name} from the document"), None);
+            return;
+        };
+        let options = FileDialogOptions {
+            title: "Save a Copy".into(),
+            directory: doc.path.parent().filter(|p| !p.as_os_str().is_empty()).map(Path::to_path_buf),
+            file_name: Some(default_name(&name)),
+            ..Default::default()
+        };
+        tx.save_file(options, move |s: &mut State, result, _| s.finish_save_copy(&name, &data, result));
+    }
+
+    /// The Save dialog's answer for a copy of file `name`, whose bytes are `data`: writes them
+    /// there, or says why it couldn't.
+    fn finish_save_copy(&mut self, name: &str, data: &[u8], result: FileDialogResult) {
+        let why = match result {
+            Ok(None) => return,
+            Ok(Some(path)) => match write_atomic(&path, data) {
+                Ok(()) => {
+                    self.clear_copy_error();
+                    return;
+                }
+                Err(e) => format!("{}: {e}", file_name(&path)),
+            },
+            Err(e) => format!("Couldn't show the Save dialog: {e}"),
+        };
+        self.show_copy_error(format!("Couldn't save a copy of {name}"), Some(why));
     }
 
     /// A key in the list, which has the focus. True if the list used it; the rest go on to the
@@ -76,6 +169,10 @@ impl State {
                 tx.blur();
                 return true;
             }
+            (Key::Enter, ..) => {
+                self.save_file_copy(tx);
+                return true;
+            }
             (Key::Up | Key::Down | Key::Home | Key::End, _, None) => return true,
             (Key::Down, None, _) | (Key::Home, ..) => 0,
             (Key::Down, Some(at), Some(last)) => (at + 1).min(last),
@@ -86,5 +183,29 @@ impl State {
         files.selected = Some(to);
         tx.scroll_into_view_in(LIST, row_key(to));
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::default_name;
+
+    #[test]
+    fn the_default_name_is_the_files_own_name_without_folders_or_control_characters() {
+        assert_eq!(default_name("budget.xlsx"), "budget.xlsx");
+        assert_eq!(default_name("Zoë's notes.txt"), "Zoë's notes.txt");
+        assert_eq!(default_name("../../.bashrc"), ".bashrc");
+        assert_eq!(default_name("/etc/passwd"), "passwd");
+        assert_eq!(default_name("C:\\Users\\me\\report.pdf"), "report.pdf");
+        assert_eq!(default_name("folder/"), "folder", "the last part that has a name");
+        assert_eq!(default_name("bud\u{7}get\u{0}.xlsx\u{1b}"), "budget.xlsx");
+        assert_eq!(default_name("a\u{202e}txt.exe"), "atxt.exe", "no direction overrides either");
+    }
+
+    #[test]
+    fn a_name_with_nothing_left_is_attachment() {
+        for name in ["", "/", "\\\\", "..", ".", "../..", "\u{7}\u{8}", "  "] {
+            assert_eq!(default_name(name), "attachment", "{name:?}");
+        }
     }
 }

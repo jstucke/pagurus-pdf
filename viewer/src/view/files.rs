@@ -1,21 +1,24 @@
-//! The sidebar's Files tab: the heading "Attached files", then the open document's attached
-//! files (see `crate::attached_files`), or a line saying it has none and Add file….
+//! The sidebar's Files tab: the heading "Attached files", then the action strip and the open
+//! document's attached files (see `crate::attached_files`) with a context menu on each, or a line
+//! saying it has none and Add file….
 //!
 //! A row shows the file's name and size on its first line, its description on a second, each
 //! cut with "…" when too long; its tooltip gives the whole name and the date it was last changed.
 //! Assistive technology reads the name and size as its name, the description after it.
 
 use pdfcore::AttachedFile;
-use rune::tok::{radius, space};
+use rune::tok::{self, radius, space};
 use rune::{El, ScrollSpec, col, row, text};
-use rune_kit::{Button, Kit};
+use rune_kit::{Button, Kit, MenuItem, context_menu};
 
 use super::SELECTED;
+use super::icons::FILE_ARROW_DOWN;
+use super::toolbar::action_icon_button;
 use crate::attached_files::{LIST, SCROLL, row_key};
 use crate::state::State;
 
-/// The Files tab.
-pub(super) fn files_tab(s: &State, k: &Kit) -> El {
+/// The Files tab. The open context menu goes in `layer`.
+pub(super) fn files_tab(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     let heading = row()
         .key("files-heading")
         .w_full()
@@ -40,7 +43,36 @@ pub(super) fn files_tab(s: &State, k: &Kit) -> El {
     if let Some(i) = s.attached_files.selected() {
         list = list.active_descendant(row_key(i));
     }
-    tab.child(list.on_key(|s: &mut State, e, tx| s.files_key(e, tx)).child(viewport))
+    let list = list.on_key(|s: &mut State, e, tx| s.files_key(e, tx)).child(viewport);
+    tab.child(action_strip(s, t)).child(file_menu(s, list, k, layer))
+}
+
+/// The buttons for the file actions, which act on the selected file. One that can't act is
+/// disabled, its tooltip saying why.
+fn action_strip(s: &State, t: &tok::Theme) -> El {
+    let blocked = s.attached_files.save_copy_blocked();
+    let save =
+        action_icon_button(&FILE_ARROW_DOWN, "Save a copy…", "save-file-copy", blocked.is_none(), t, |s, tx| {
+            s.save_file_copy(tx)
+        });
+    let save = match blocked {
+        Some(why) => save.help(why),
+        None => save,
+    };
+    row().key("file-actions").role("toolbar").label("File actions").w_full().gap(space::S1).child(save)
+}
+
+/// The context menu of the row it's open on (the selected one), around `list`.
+fn file_menu(s: &State, list: El, k: &Kit, layer: &mut Vec<El>) -> El {
+    context_menu("filemenu", list, s.attached_files.menu)
+        .item(
+            MenuItem::new("Save a copy…").icon(&FILE_ARROW_DOWN).on_select_tx(|s: &mut State, tx| s.save_file_copy(tx)),
+        )
+        .on_close(|s: &mut State| s.attached_files.menu = None)
+        .build(k, layer)
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
 }
 
 /// The row of file `f`, at `i` in the list.
@@ -83,6 +115,7 @@ fn file_row(f: &AttachedFile, i: usize, selected: bool, k: &Kit) -> El {
         .radius(radius::MD)
         .hover(k.c.hover)
         .on_press_tx(move |s: &mut State, tx| s.press_file(i, tx))
+        .on_secondary_press(move |s: &mut State, at, tx| s.open_file_menu(i, at, tx))
         .child(look.a11y_hidden());
     if let Some(date) = f.modified {
         e = e.help_row(format!("Modified {date}"));

@@ -35,7 +35,7 @@ pub(super) fn sidebar(s: &State, window_w: f32, k: &Kit, t: &tok::Theme, layer: 
             // The room inside the padding and the grip.
             SidebarTab::Pages => pages_tab(s, shown - space::S1 - GRIP, k, t, layer),
             SidebarTab::Outline => tree(s, k),
-            SidebarTab::Files => files_tab(s, k),
+            SidebarTab::Files => files_tab(s, k, t, layer),
         })
         .child(grip(shown, window_w))
 }

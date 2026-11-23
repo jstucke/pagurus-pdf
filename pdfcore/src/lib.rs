@@ -178,6 +178,12 @@ impl Document {
         attached_files::read(self.pdf.xref())
     }
 
+    /// The decoded bytes of the attached file at `index` in [`Document::attached_files`]' order.
+    /// None if there's no such file, it carries no data, or its data can't be decoded.
+    pub fn attached_file_data(&self, index: usize) -> Option<Vec<u8>> {
+        attached_files::data(self.pdf.xref(), index)
+    }
+
     /// Does the document ask to open with its attached files shown (`/PageMode /UseAttachments`)?
     pub fn opens_with_attached_files(&self) -> bool {
         self.page_mode_is(b"UseAttachments")

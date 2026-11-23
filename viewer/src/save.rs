@@ -122,6 +122,7 @@ impl State {
 
     fn dismiss_overlays(&mut self) {
         self.thumb_menu = None;
+        self.attached_files.menu = None;
         self.asking_to_open = None;
     }
 

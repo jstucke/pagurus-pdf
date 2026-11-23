@@ -196,9 +196,11 @@ impl State {
         self.sidebar_shown() && self.sidebar_tab() == SidebarTab::Pages
     }
 
-    /// Clears transient thumbnail interaction state (context menu and pointer gesture).
-    pub(crate) fn clear_thumb_transient(&mut self) {
+    /// Clears transient sidebar interaction state: the thumbnails' and the attached files'
+    /// context menus and the thumbnails' pointer gesture.
+    pub(crate) fn clear_sidebar_transient(&mut self) {
         self.thumb_menu = None;
+        self.attached_files.menu = None;
         self.thumb_gesture = None;
         self.file_drop = None;
     }

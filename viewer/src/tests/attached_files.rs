@@ -1,8 +1,16 @@
 //! App tests for the sidebar's Files tab (see the glossary: Attached file): its list, sorted by
-//! name, each row's name, size, description and date, the empty state, single selection, and
-//! the documents that ask to open on it.
+//! name, each row's name, size, description and date, the empty state, single selection, the
+//! documents that ask to open on it, and saving a copy of a file.
 
+use std::fs;
+
+use rune::accesskit::{Action, Role};
+use rune::{FileDialogKind, ScriptedFileDialog};
+
+use super::edits::{press, toolbar_button};
 use super::pages::small_app_on;
+use super::read_only::{CERTIFIED, CERTIFIED_COMMENTS, ENCRYPTED, description, menu_entries};
+use super::save::{TempDir, answer_file_dialog};
 use super::*;
 
 /// Made by `make_fixture`: one page and six attached files in a nested name tree.
@@ -195,4 +203,190 @@ fn a_document_asking_for_its_attached_files_opens_the_sidebar_on_files() {
     open_document(&mut rt, Path::new(ATTACHED_OPEN));
     assert!(sidebar_shown(&rt) && files_shown(&rt), "/PageMode /UseAttachments opens on Files");
     assert_eq!(names(&rt), ["readme.txt, 14 B"]);
+}
+
+/// The text Save a copy… is disabled with while no file is selected.
+const SELECT_FIRST: &str = "Select a file to save a copy of it";
+
+/// The failure toast's texts; empty while it doesn't show.
+fn copy_toast(rt: &Runtime<State>) -> Vec<String> {
+    overlay(rt, "copyfailed").map(|_| overlay_texts(rt, "copyfailed")).unwrap_or_default()
+}
+
+/// The files in `dir`, by name.
+fn files_in(dir: &TempDir) -> Vec<String> {
+    let mut names: Vec<String> =
+        fs::read_dir(&dir.0).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    names
+}
+
+/// Answers the open Save dialog with `path`, checking it's titled for a copy and suggests
+/// `name`.
+fn save_copy_as(rt: &mut Runtime<State>, name: &str, path: Option<std::path::PathBuf>) {
+    let opts = answer_file_dialog(rt, ScriptedFileDialog { kind: FileDialogKind::Save, path });
+    assert_eq!(opts.title, "Save a Copy");
+    assert_eq!(opts.file_name.as_deref(), Some(name));
+}
+
+#[test]
+fn save_a_copy_writes_the_selected_files_bytes_where_the_reader_chooses() {
+    let dir = TempDir::new("copy");
+    let mut rt = app_on(ATTACHED);
+    open_files(&mut rt);
+    assert_eq!(toolbar_button(&rt, "save-file-copy"), (Role::Button, "Save a copy…".into(), true), "nothing selected");
+    assert_eq!(description(&rt, "save-file-copy").as_deref(), Some(SELECT_FIRST));
+    let [x, y, w, h] = rt.presented("save-file-copy").unwrap().0;
+    assert_eq!(tooltip_at(&mut rt, (x + w / 2.0, y + h / 2.0)).as_deref(), Some(SELECT_FIRST));
+    press(&mut rt, "save-file-copy");
+    assert!(rt.file_dialog().is_none(), "no dialog without a file");
+
+    click_on(&mut rt, "file1");
+    settle(&mut rt);
+    assert_eq!(toolbar_button(&rt, "save-file-copy"), (Role::Button, "Save a copy…".into(), false));
+    press(&mut rt, "save-file-copy");
+    let out = dir.path("budget copy.xlsx");
+    save_copy_as(&mut rt, "budget.xlsx", Some(out.clone()));
+    let budget = fs::read(&out).unwrap();
+    assert!(budget.starts_with(b"year,amount\n2027,1000\n") && budget.len() == 2062, "the decoded bytes");
+    assert_eq!(files_in(&dir), ["budget copy.xlsx"], "no temporary file left");
+    assert!(!rt.state.dirty(), "the document doesn't change");
+    assert!(copy_toast(&rt).is_empty());
+
+    // Cancelling the dialog writes nothing.
+    press(&mut rt, "save-file-copy");
+    save_copy_as(&mut rt, "budget.xlsx", None);
+    assert_eq!(files_in(&dir), ["budget copy.xlsx"]);
+}
+
+#[test]
+fn enter_and_the_rows_context_menu_save_a_copy_too() {
+    let dir = TempDir::new("copy-keys");
+    let mut rt = app_on(ATTACHED);
+    open_files(&mut rt);
+    click_on(&mut rt, "file2");
+    settle(&mut rt);
+    press_key(&mut rt, Key::Enter);
+    save_copy_as(&mut rt, "report.pdf", Some(dir.path("draft.pdf")));
+    assert_eq!(fs::read(dir.path("draft.pdf")).unwrap(), b"%PDF-1.7 draft");
+
+    // A right-click selects the row it's on and offers Save a copy….
+    let [x, y, w, h] = rt.presented("file3").unwrap().0;
+    rt.secondary_down(x + w / 2.0, y + h / 2.0);
+    rt.secondary_up(x + w / 2.0, y + h / 2.0);
+    settle(&mut rt);
+    assert_eq!(menu_entries(&rt), [("Save a copy…".to_string(), None, false)]);
+    press(&mut rt, "filemenu-item0");
+    assert!(menu_entries(&rt).is_empty(), "the menu closes");
+    assert_eq!(rows(&rt).iter().position(|r| r.2), Some(3), "the second report.pdf is selected");
+    save_copy_as(&mut rt, "report.pdf", Some(dir.path("final.pdf")));
+    assert_eq!(fs::read(dir.path("final.pdf")).unwrap(), b"%PDF-1.7 final");
+
+    // Assistive technology presses the strip's button.
+    assert!(rt.accessibility_action("save-file-copy", Action::Click, None));
+    settle(&mut rt);
+    assert!(rt.file_dialog().is_some());
+}
+
+#[test]
+fn a_file_that_cant_be_read_gives_a_toast_and_writes_nothing() {
+    let mut rt = app_on(ATTACHED);
+    open_files(&mut rt);
+    for i in [0, 4] {
+        click_on(&mut rt, &format!("file{i}"));
+        settle(&mut rt);
+        press(&mut rt, "save-file-copy");
+        assert!(rt.file_dialog().is_none(), "no dialog for a file that can't be read");
+    }
+    let toast = copy_toast(&rt).join(" ");
+    assert!(toast.contains("Couldn't read Summary.txt from the document"), "{toast}");
+    click_on(&mut rt, "file0");
+    settle(&mut rt);
+    press(&mut rt, "save-file-copy");
+    assert!(copy_toast(&rt).join(" ").contains("Couldn't read broken.bin from the document"), "damaged data");
+}
+
+#[test]
+fn a_copy_that_cant_be_written_gives_a_toast() {
+    let dir = TempDir::new("copy-fails");
+    let mut rt = app_on(ATTACHED);
+    open_files(&mut rt);
+    click_on(&mut rt, "file1");
+    settle(&mut rt);
+    press(&mut rt, "save-file-copy");
+    save_copy_as(&mut rt, "budget.xlsx", Some(dir.path("missing-dir/budget.xlsx")));
+    let toast = copy_toast(&rt).join(" ");
+    assert!(toast.contains("Couldn't save a copy of budget.xlsx"), "{toast}");
+    assert!(files_in(&dir).is_empty());
+}
+
+#[test]
+fn save_a_copy_works_on_read_only_documents() {
+    let dir = TempDir::new("copy-read-only");
+    for (fixture, name, bytes) in [
+        (ENCRYPTED, "notes.txt", &b"Kept under lock."[..]),
+        (CERTIFIED, "terms.txt", b"Signed as agreed."),
+        (CERTIFIED_COMMENTS, "terms.txt", b"Signed as agreed."),
+    ] {
+        let mut rt = app_on(fixture);
+        open_files(&mut rt);
+        click_on(&mut rt, "file0");
+        settle(&mut rt);
+        assert!(!toolbar_button(&rt, "save-file-copy").2, "enabled on {fixture}");
+        press(&mut rt, "save-file-copy");
+        let out = dir.path(&format!("{}-{name}", files_in(&dir).len()));
+        save_copy_as(&mut rt, name, Some(out.clone()));
+        assert_eq!(fs::read(&out).unwrap(), bytes, "{fixture}");
+    }
+}
+
+#[test]
+fn the_strip_is_a_named_toolbar() {
+    let mut rt = app_on(ATTACHED);
+    open_files(&mut rt);
+    let tree = rt.accessibility_tree();
+    let strip = tree.nodes.iter().find(|(_, n)| n.author_id() == Some("file-actions")).expect("the strip").1.clone();
+    assert_eq!((strip.role(), strip.label()), (Role::Toolbar, Some("File actions")));
+}
+
+/// Right-clicks the row of file `i`, opening its context menu.
+fn right_click_file(rt: &mut Runtime<State>, i: usize) {
+    let [x, y, w, h] = rt.presented(&format!("file{i}")).unwrap().0;
+    rt.secondary_down(x + w / 2.0, y + h / 2.0);
+    rt.secondary_up(x + w / 2.0, y + h / 2.0);
+    settle(rt);
+}
+
+#[test]
+fn the_rows_context_menu_keeps_the_windows_keys_and_goes_with_the_sidebar() {
+    let mut rt = app_on(ATTACHED);
+    open_files(&mut rt);
+    right_click_file(&mut rt, 1);
+    assert!(!menu_entries(&rt).is_empty());
+    press_key(&mut rt, Key::Function(9));
+    assert!(sidebar_shown(&rt), "F9 doesn't reach the window behind the menu");
+    // Should the sidebar close and open again under it, the menu goes with it.
+    rt.update(|s, _| {
+        s.toggle_sidebar();
+        s.toggle_sidebar();
+    });
+    settle(&mut rt);
+    assert!(files_shown(&rt));
+    assert!(menu_entries(&rt).is_empty(), "the menu doesn't come back");
+}
+
+#[test]
+fn a_copy_that_works_takes_away_the_toast_of_one_that_didnt() {
+    let dir = TempDir::new("copy-after-failure");
+    let mut rt = app_on(ATTACHED);
+    open_files(&mut rt);
+    click_on(&mut rt, "file0");
+    settle(&mut rt);
+    press(&mut rt, "save-file-copy");
+    assert!(!copy_toast(&rt).is_empty());
+    click_on(&mut rt, "file1");
+    settle(&mut rt);
+    press(&mut rt, "save-file-copy");
+    save_copy_as(&mut rt, "budget.xlsx", Some(dir.path("budget.xlsx")));
+    assert!(copy_toast(&rt).is_empty());
 }

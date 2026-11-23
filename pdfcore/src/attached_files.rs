@@ -1,6 +1,6 @@
 //! Attached files (see the glossary): the files the document as a whole carries, listed in the
-//! catalog's `/Names /EmbeddedFiles` name tree. Only what describes them is read (name,
-//! description, size, date), never their bytes.
+//! catalog's `/Names /EmbeddedFiles` name tree. Listing them reads only what describes them
+//! (name, description, size, date); a file's bytes are decoded only when asked for one.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -50,67 +50,130 @@ impl fmt::Display for FileSize {
 /// tree's order.
 pub(crate) fn read(xref: &XRef) -> Vec<AttachedFile> {
     let mut out = Vec::new();
+    each_value(xref, |value, key| {
+        out.extend(attached_file(value, key));
+        true
+    });
+    out
+}
+
+/// The decoded data of the attached file at `index` in [`read`]'s order, in the document whose
+/// cross-reference table is `xref`. None if there's no such file, it carries no data, or its
+/// data can't be decoded.
+pub(crate) fn data(xref: &XRef, index: usize) -> Option<Vec<u8>> {
+    let mut left = index;
+    let mut out = None;
+    each_value(xref, |value, key| {
+        if attached_file(value.clone(), key).is_none() {
+            return true;
+        }
+        if left > 0 {
+            left -= 1;
+            return true;
+        }
+        if let Object::Dict(fs) = value {
+            out = embedded_file(&fs).and_then(|f| decoded(&f, file_size(&fs)));
+        }
+        false
+    });
+    out
+}
+
+/// The decoded data of embedded file stream `file`, whose size the document gives as `size`.
+/// hayro hands back what it could decode of damaged data, and skips filters it doesn't know, so
+/// data under such a filter, data that doesn't have the size the document gives, and data that
+/// decodes to nothing although the stream has some (unless the document says it's empty) count
+/// as damaged.
+fn decoded(file: &Stream<'_>, size: Option<FileSize>) -> Option<Vec<u8>> {
+    let declared = match file.dict().get::<Object<'_>>(b"Filter") {
+        None => 0,
+        Some(Object::Array(filters)) => filters.raw_iter().count(),
+        Some(_) => 1,
+    };
+    if declared != file.filters().len() {
+        return None;
+    }
+    let data = file.decoded_data().ok()?;
+    let lost = data.is_empty() && !file.raw_data().is_empty() && size != Some(FileSize(0));
+    let wrong_size = size.is_some_and(|FileSize(size)| size != data.len() as u64);
+    (!lost && !wrong_size).then(|| data.into_owned())
+}
+
+/// Calls `visit` with each value of the `/Names /EmbeddedFiles` name tree of the document whose
+/// cross-reference table is `xref`, and its key, in the tree's order, until it returns false.
+fn each_value<'a>(xref: &'a XRef, mut visit: impl FnMut(Object<'a>, String) -> bool) {
     let names = xref.get::<Dict<'_>>(xref.root_id()).and_then(|c| c.get::<Dict<'_>>(b"Names"));
     if let Some(names) = names
         && let Some(root) = names.get::<Dict<'_>>(b"EmbeddedFiles")
     {
         let id = names.get_ref(b"EmbeddedFiles").map(|r| ObjectIdentifier::new(r.obj_number, r.gen_number));
-        leaves(&root, id, xref, 0, &mut HashSet::new(), &mut out);
+        leaves(&root, id, xref, 0, &mut HashSet::new(), &mut visit);
     }
-    out
 }
 
-/// The files in the name tree under `node` (object `id`, if it's an object of its own), `depth`
-/// levels down, added to `out`: a leaf's `/Names` pairs, then its `/Kids`' in order, skipping
-/// entries that lead nowhere. `seen` holds the nodes already read, so a tree that loops ends.
-/// (A node inside another has its enclosing object's `obj_id`, so only references count.)
-fn leaves(
-    node: &Dict<'_>,
+/// Visits the values in the name tree under `node` (object `id`, if it's an object of its own),
+/// `depth` levels down, with their keys: a leaf's `/Names` pairs, then its `/Kids`' in order,
+/// skipping entries that lead nowhere. False if `visit` asked to stop. `seen` holds the nodes
+/// already read, so a tree that loops ends. (A node inside another has its enclosing object's
+/// `obj_id`, so only references count.)
+fn leaves<'a>(
+    node: &Dict<'a>,
     id: Option<ObjectIdentifier>,
-    xref: &XRef,
+    xref: &'a XRef,
     depth: usize,
     seen: &mut HashSet<ObjectIdentifier>,
-    out: &mut Vec<AttachedFile>,
-) {
+    visit: &mut impl FnMut(Object<'a>, String) -> bool,
+) -> bool {
     if depth > MAX_TREE_DEPTH || id.is_some_and(|id| !seen.insert(id)) {
-        return;
+        return true;
     }
-    if let Some(names) = node.get::<Array<'_>>(b"Names") {
+    if let Some(names) = node.get::<Array<'a>>(b"Names") {
         // Raw, as hayro's resolving iterator ends at a reference to nothing.
         let mut pairs = names.raw_iter();
         while let (Some(key), Some(value)) = (pairs.next(), pairs.next()) {
             let MaybeRef::NotRef(Object::String(key)) = key else { continue };
-            out.extend(resolve(value, xref).and_then(|v| attached_file(v, text_string(key.as_bytes()))));
+            if let Some(value) = resolve(value, xref)
+                && !visit(value, text_string(key.as_bytes()))
+            {
+                return false;
+            }
         }
     }
-    if let Some(kids) = node.get::<Array<'_>>(b"Kids") {
+    if let Some(kids) = node.get::<Array<'a>>(b"Kids") {
         for (id, kid) in dicts(kids, xref) {
-            leaves(&kid, id, xref, depth + 1, seen, out);
+            if !leaves(&kid, id, xref, depth + 1, seen, visit) {
+                return false;
+            }
         }
     }
+    true
 }
 
 /// The file the name tree's value `value` describes, under key `key`: a file specification, or
-/// just a file's name. None if it has no name, nor a key that isn't blank.
+/// just a file's name. None if neither it nor its key gives a name that shows something.
 fn attached_file(value: Object<'_>, key: String) -> Option<AttachedFile> {
-    let key = Some(key.trim().to_string()).filter(|k| !k.is_empty());
+    let key = Some(key);
     let fs = match value {
         Object::Dict(fs) => fs,
         Object::String(name) => {
-            let name = text_string(name.as_bytes()).trim().to_string();
-            let name = Some(name).filter(|n| !n.is_empty()).or(key)?;
-            return Some(AttachedFile { name: one_line(&name), description: None, size: None, modified: None });
+            let name = first_shown([Some(text_string(name.as_bytes())), key])?;
+            return Some(AttachedFile { name, description: None, size: None, modified: None });
         }
         _ => return None,
     };
     let params = embedded_file(&fs).and_then(|f| f.dict().get::<Dict<'_>>(b"Params"));
     let modified = params.and_then(|p| Date::parse(&text_string(p.get::<PdfString<'_>>(b"ModDate")?.as_bytes())));
     Some(AttachedFile {
-        name: one_line(&file_name(&fs).or(key)?),
+        name: first_shown([text_entry(&fs, b"UF"), text_entry(&fs, b"F"), key])?,
         description: text_entry(&fs, b"Desc").map(|d| one_line(&d)),
         size: file_size(&fs),
         modified,
     })
+}
+
+/// The first of `names` that shows something on one line, on one line.
+fn first_shown<const N: usize>(names: [Option<String>; N]) -> Option<String> {
+    names.into_iter().flatten().map(|n| one_line(&n)).find(|n| !n.is_empty())
 }
 
 /// The name file specification `fs` gives its file: its `/UF`, else its `/F`.
@@ -277,5 +340,55 @@ mod tests {
         assert!(asks.opens_with_attached_files());
         assert_eq!(rows(&asks), ["readme.txt | 14 B | - | -"]);
         assert!(fixture("viewer-test.pdf").attached_files().is_empty());
+    }
+
+    #[test]
+    fn a_files_data_is_decoded_only_if_it_can_be() {
+        let doc = fixture("viewer-test-attached-files.pdf");
+        let budget = doc.attached_file_data(2).expect("budget.xlsx decodes");
+        assert!(budget.starts_with(b"year,amount\n2027,1000\n"));
+        assert_eq!(budget.len(), 12 + 205 * 10);
+        assert_eq!(doc.attached_file_data(4).as_deref(), Some(&b"%PDF-1.7 draft"[..]));
+        assert_eq!(doc.attached_file_data(5).as_deref(), Some(&b"%PDF-1.7 final"[..]), "each under its own key");
+        assert_eq!(doc.attached_file_data(1), None, "broken.bin's data isn't deflate data");
+        assert_eq!(doc.attached_file_data(0), None, "Summary.txt has no data");
+        assert_eq!(doc.attached_file_data(3), None, "nor has notes.txt");
+        assert_eq!(doc.attached_file_data(6), None, "there's no seventh file");
+    }
+
+    #[test]
+    fn data_that_isnt_whole_isnt_handed_out() {
+        let data = |dict: &str, data: &str| {
+            let stream = format!("<< {dict} /Length {} >>\nstream\n{data}\nendstream", data.len());
+            with_tree("", &["<< /Names [(a) << /F (a.txt) /EF << /F 8 0 R >> >>] >>", &stream]).attached_file_data(0)
+        };
+        assert_eq!(data("", "plain").as_deref(), Some(&b"plain"[..]), "no size, no filter");
+        assert_eq!(data("/Params << /Size 5 >>", "plain").as_deref(), Some(&b"plain"[..]));
+        assert_eq!(data("/Params << /Size 9 >>", "plain"), None, "shorter than the document says");
+        assert_eq!(data("/Filter /FlateDecode", "not deflate"), None, "nothing decoded from something");
+        assert_eq!(data("", "").as_deref(), Some(&b""[..]), "an empty file is a file");
+        let empty = data("/Filter /ASCIIHexDecode /Params << /Size 0 >>", ">");
+        assert_eq!(empty.as_deref(), Some(&b""[..]), "nothing decoded from something, as the document says");
+        assert_eq!(data("/Filter /CustomDecode", "plain"), None, "a filter hayro doesn't know");
+        assert_eq!(data("/Filter [/ASCIIHexDecode /CustomDecode]", "706C61696E>"), None);
+        assert_eq!(data("/Filter [/ASCIIHexDecode]", "706C61696E>").as_deref(), Some(&b"plain"[..]));
+    }
+
+    #[test]
+    fn a_name_with_nothing_to_show_gives_way_to_the_next() {
+        let doc = with_tree(
+            "",
+            &["<< /Names [(real.txt) << /UF (\\007\\010) /F (\\001) >> (other.txt) << /UF (\\007) /F (f.txt) >>] >>"],
+        );
+        let names: Vec<String> = doc.attached_files().into_iter().map(|f| f.name).collect();
+        assert_eq!(names, ["real.txt", "f.txt"], "control characters alone are no name");
+    }
+
+    #[test]
+    fn a_files_data_reads_through_the_documents_encryption() {
+        let doc = fixture("viewer-test-encrypted.pdf");
+        let names: Vec<String> = doc.attached_files().into_iter().map(|f| f.name).collect();
+        assert_eq!(names, ["notes.txt"]);
+        assert_eq!(doc.attached_file_data(0).as_deref(), Some(&b"Kept under lock."[..]));
     }
 }

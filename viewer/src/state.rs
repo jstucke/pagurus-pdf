@@ -343,7 +343,7 @@ impl State {
         self.copy_pending = false;
         self.page = 0;
         self.selected_pages = SelectedPages::only(0);
-        self.clear_thumb_transient();
+        self.clear_sidebar_transient();
         // The grid reports the new document's rows once it's laid out.
         self.thumbs_in_view = ThumbsInView::default();
         self.submitted.clear();

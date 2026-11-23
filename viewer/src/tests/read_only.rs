@@ -8,9 +8,10 @@ use super::edits::{menu_items, press, right_click_thumb, sizes, toolbar_button};
 use super::pages::{click_thumb, selected};
 use super::*;
 
-const ENCRYPTED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-encrypted.pdf");
-const CERTIFIED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-certified.pdf");
-const CERTIFIED_COMMENTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-certified-comments.pdf");
+pub(super) const ENCRYPTED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-encrypted.pdf");
+pub(super) const CERTIFIED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-certified.pdf");
+pub(super) const CERTIFIED_COMMENTS: &str =
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-certified-comments.pdf");
 const SIGNED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed.pdf");
 
 const ENCRYPTED_TIP: &str = "Can't edit pages of an encrypted PDF yet";
@@ -24,7 +25,7 @@ fn pages_app(path: &str) -> Runtime<State> {
 }
 
 /// What assistive technology reads as element `key`'s description.
-fn description(rt: &Runtime<State>, key: &str) -> Option<String> {
+pub(super) fn description(rt: &Runtime<State>, key: &str) -> Option<String> {
     let tree = rt.accessibility_tree();
     let (_, n) =
         tree.nodes.iter().find(|(_, n)| n.author_id() == Some(key)).unwrap_or_else(|| panic!("{key} in the tree"));
@@ -32,7 +33,7 @@ fn description(rt: &Runtime<State>, key: &str) -> Option<String> {
 }
 
 /// The context menu's items as assistive technology reads them: label, description, disabled.
-fn menu_entries(rt: &Runtime<State>) -> Vec<(String, Option<String>, bool)> {
+pub(super) fn menu_entries(rt: &Runtime<State>) -> Vec<(String, Option<String>, bool)> {
     let tree = rt.accessibility_tree();
     tree.nodes
         .iter()

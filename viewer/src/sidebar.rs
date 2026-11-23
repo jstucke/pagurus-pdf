@@ -54,7 +54,7 @@ impl State {
     pub(crate) fn toggle_sidebar(&mut self) {
         if self.doc.is_some() {
             self.sidebar_open = !self.sidebar_open;
-            self.clear_thumb_transient();
+            self.clear_sidebar_transient();
         }
     }
 
@@ -62,7 +62,7 @@ impl State {
     pub(crate) fn choose_sidebar_tab(&mut self, tab: SidebarTab) {
         if tab != SidebarTab::Outline || self.has_outline() {
             self.sidebar_tab = tab;
-            self.clear_thumb_transient();
+            self.clear_sidebar_transient();
         }
     }
 }

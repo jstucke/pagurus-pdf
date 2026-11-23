@@ -1,6 +1,6 @@
 //! Error toasts at the window's bottom right: a web link that didn't open (with Copy link), a
-//! save that failed, or pages that couldn't be inserted. Each goes on its own after
-//! `failure_toast::TOAST_SECS`.
+//! save that failed, pages that couldn't be inserted, or a copy of an attached file that couldn't
+//! be saved. Each goes on its own after `failure_toast::TOAST_SECS`.
 
 use rune::El;
 use rune_kit::{Kit, Toast, ToastRegion};
@@ -31,6 +31,15 @@ pub(super) fn failure_toast(content: &ToastContent, k: &Kit, layer: &mut Vec<El>
             .description(why.clone())
             .on_close(State::close_failure_toast)
             .build(k),
+        ToastContent::Copy { title, why } => {
+            let toast = Toast::new("copyfailed", title.clone()).icon(k, k.glyph.circle_x);
+            match why {
+                Some(why) => toast.description(why.clone()),
+                None => toast,
+            }
+            .on_close(State::close_failure_toast)
+            .build(k)
+        }
     };
     let toast = toast
         // Presses on the toast are its own: they don't select or follow links behind it.

@@ -22,10 +22,10 @@ const SIGNED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-te
 static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
 
 /// A fresh temporary directory removed on drop, so tests never touch `fixtures/`.
-struct TempDir(PathBuf);
+pub(super) struct TempDir(pub(super) PathBuf);
 
 impl TempDir {
-    fn new(label: &str) -> Self {
+    pub(super) fn new(label: &str) -> Self {
         let n = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!("pagurus-save-test-{label}-{}-{n}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
@@ -38,7 +38,7 @@ impl TempDir {
         dst
     }
 
-    fn path(&self, name: &str) -> PathBuf {
+    pub(super) fn path(&self, name: &str) -> PathBuf {
         self.0.join(name)
     }
 }
@@ -101,7 +101,7 @@ fn rotate_page_1(rt: &mut Runtime<State>) {
 }
 
 /// Checks the open file dialog matches `scripted.kind` and answers it with `scripted.path`.
-fn answer_file_dialog(rt: &mut Runtime<State>, scripted: ScriptedFileDialog) -> rune::FileDialogOptions {
+pub(super) fn answer_file_dialog(rt: &mut Runtime<State>, scripted: ScriptedFileDialog) -> rune::FileDialogOptions {
     let (kind, opts) = rt.file_dialog().expect("a file dialog is open");
     assert_eq!(kind, scripted.kind, "file dialog kind");
     let opts = opts.clone();

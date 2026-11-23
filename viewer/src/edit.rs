@@ -305,7 +305,7 @@ impl State {
         let last = self.page_count().saturating_sub(1);
         self.page = moved(self.page).or(slot).unwrap_or(0).min(last);
         self.sel = None;
-        self.clear_thumb_transient();
+        self.clear_sidebar_transient();
         self.history.remap(moved);
         match self.card.map(|c| (c, moved(c.page))) {
             Some((mut c, Some(page))) => {

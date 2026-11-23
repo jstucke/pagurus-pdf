@@ -1219,7 +1219,7 @@ fn two_pages(title: &'static str, annots: &str) -> Vec<String> {
 /// A signed document: a signature field (10, its own widget, on page 1) whose value is signature
 /// 9. `docmdp` makes it a certifying signature allowing changes of that level (`/P`: 1 none,
 /// 2 forms, 3 forms and comments), named by the catalog's `/Perms /DocMDP`; `None` an approval
-/// signature.
+/// signature. The document carries one attached file, `terms.txt` (11, 12).
 fn signed(docmdp: Option<u8>) -> Vec<String> {
     let (title, perms, reference) = match docmdp {
         Some(p) => (
@@ -1236,7 +1236,9 @@ fn signed(docmdp: Option<u8>) -> Vec<String> {
         None => ("Signed for approval", "", String::new()),
     };
     let mut objects = vec![
-        format!("<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [10 0 R] /SigFlags 3 >>{perms} >>"),
+        format!(
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [10 0 R] /SigFlags 3 >>{perms} /Names << /EmbeddedFiles << /Names [(terms.txt) 11 0 R] >> >> >>"
+        ),
         "<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>".to_string(),
     ];
     objects.extend(two_pages(title, " /Annots [10 0 R]"));
@@ -1248,6 +1250,9 @@ fn signed(docmdp: Option<u8>) -> Vec<String> {
         "<< /FT /Sig /T (Signature1) /V 9 0 R /Type /Annot /Subtype /Widget /Rect [0 0 0 0] /F 132 /P 4 0 R >>"
             .to_string(),
     );
+    // 11, 12: the attached file terms.txt.
+    objects.push("<< /Type /Filespec /F (terms.txt) /EF << /F 12 0 R >> >>".to_string());
+    objects.push(embedded_file("Signed as agreed.", "/Size 17", ""));
     objects
 }
 
@@ -1259,8 +1264,8 @@ const PASSWORD_PAD: [u8; 32] = [
 
 /// The encrypted document: the standard security handler, revision 2 (40-bit RC4), with the
 /// empty user password and owner password `owner`, forbidding changes and comments (`/P -44`),
-/// as files "protected" against editing are. Only its content streams hold encrypted data (it
-/// has no strings).
+/// as files "protected" against editing are. Its content streams hold encrypted data, and so do
+/// its one attached file, `notes.txt` (objects 9 and 10), and that file's name.
 fn encrypted() -> Vec<u8> {
     let id = b"PagurusEncrypted";
     let p: i32 = -44;
@@ -1277,28 +1282,45 @@ fn encrypted() -> Vec<u8> {
     let u = rc4(&key, &PASSWORD_PAD);
     let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02X}")).collect::<String>();
 
+    // Object `n`'s strings and stream data are encrypted with a key for that object.
+    let seal = |n: usize, data: &[u8]| {
+        let mut object_key = key.clone();
+        object_key.extend_from_slice(&(n as u32).to_le_bytes()[..3]);
+        object_key.extend_from_slice(&[0, 0]);
+        rc4(&md5(&object_key)[..10], data)
+    };
+    let stream = |n: usize, dict: &str, data: &[u8]| {
+        let mut bytes = format!("{dict}stream\n").into_bytes();
+        bytes.extend_from_slice(&seal(n, data));
+        bytes.extend_from_slice(b"endstream");
+        bytes
+    };
+
     let mut objects: Vec<Vec<u8>> = vec![
-        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        format!(
+            "<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [<{}> 9 0 R] >> >> >>",
+            hex(&seal(1, b"notes.txt"))
+        )
+        .into_bytes(),
         b"<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>".to_vec(),
     ];
     for (i, obj) in two_pages("Encrypted, no user password", "").into_iter().enumerate() {
         let n = i + 3;
-        // A stream's data is encrypted with a key for its object.
         let obj = match obj.split_once("stream\n") {
-            Some((dict, rest)) => {
-                let data = rest.strip_suffix("endstream").unwrap();
-                let mut object_key = key.clone();
-                object_key.extend_from_slice(&(n as u32).to_le_bytes()[..3]);
-                object_key.extend_from_slice(&[0, 0]);
-                let mut bytes = format!("{dict}stream\n").into_bytes();
-                bytes.extend_from_slice(&rc4(&md5(&object_key)[..10], data.as_bytes()));
-                bytes.extend_from_slice(b"endstream");
-                bytes
-            }
+            Some((dict, rest)) => stream(n, dict, rest.strip_suffix("endstream").unwrap().as_bytes()),
             None => obj.into_bytes(),
         };
         objects.push(obj);
     }
+    // 9, 10: the attached file notes.txt.
+    objects
+        .push(format!("<< /Type /Filespec /F <{}> /EF << /F 10 0 R >> >>", hex(&seal(9, b"notes.txt"))).into_bytes());
+    let notes = b"Kept under lock.";
+    objects.push(stream(
+        10,
+        &format!("<< /Type /EmbeddedFile /Params << /Size {0} >> /Length {0} >>\n", notes.len()),
+        notes,
+    ));
     objects.push(
         format!("<< /Filter /Standard /V 1 /R 2 /Length 40 /O <{}> /U <{}> /P {p} >>", hex(&o), hex(&u)).into_bytes(),
     );

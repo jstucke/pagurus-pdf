@@ -124,10 +124,11 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 }
 
 fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
-    // Modal dialogs and a thumbnail's context menu take the keys they use; the document behind
+    // Modal dialogs and the sidebar's context menus take the keys they use; the document behind
     // them takes none. Consume Ctrl/Cmd+W and Ctrl/Cmd+Q while a modal is open so Rune's macOS
     // unhandled-Close fallback cannot close the window behind an unsaved-changes dialog.
-    if s.asking_to_open.is_some() || s.thumb_menu.is_some() || s.save_prompt.is_some() {
+    let menu_open = s.thumb_menu.is_some() || s.attached_files.menu.is_some();
+    if s.asking_to_open.is_some() || menu_open || s.save_prompt.is_some() {
         return (e.is_command('w') || e.is_command('q')) && !e.mods.alt && !e.mods.shift;
     }
     // Esc closes the comment card before it does anything else.
