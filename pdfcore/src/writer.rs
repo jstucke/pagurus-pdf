@@ -10,6 +10,10 @@
 //! objects. A changed object that lived in a compressed object
 //! stream (`/ObjStm`) is written as a plain object, whose entry shadows the old one; the object
 //! stream itself stays as it was. Everything not in the update stays byte for byte.
+//!
+//! An encrypted base takes no update from [`append`] (writing encrypted objects isn't
+//! supported), only one from [`append_plain`], whose objects hold no strings or streams and so
+//! need no encrypting; its trailer carries the base's `/Encrypt` over.
 
 use std::collections::BTreeMap;
 use std::collections::hash_map::DefaultHasher;
@@ -145,8 +149,19 @@ pub(crate) fn current_dict(update: &Update, xref: &XRef, id: ObjectIdentifier) -
     }
 }
 
-/// The first object number an update can give a new object: the base's `/Size`.
+/// The first object number an update [`append`] writes can give a new object: the base's
+/// `/Size`.
 pub(crate) fn next_object_number(base: &[u8]) -> Result<u32, WriteError> {
+    let xref = base_xref(base)?;
+    if xref.encrypt.is_some() {
+        return Err(WriteError::Encrypted);
+    }
+    Ok(xref.size)
+}
+
+/// The first object number an update [`append_plain`] writes can give a new object: the base's
+/// `/Size`, encrypted or not.
+pub(crate) fn next_plain_object_number(base: &[u8]) -> Result<u32, WriteError> {
     Ok(base_xref(base)?.size)
 }
 
@@ -156,7 +171,8 @@ pub(crate) enum WriteError {
     /// The base file's last xref section or trailer can't be read: it's damaged (hayro may
     /// still open it by rebuilding its xref, but an update can't point back to it).
     NoXref,
-    /// The base file is encrypted (writing encrypted objects isn't supported).
+    /// The base file is encrypted (writing encrypted objects isn't supported), and the update
+    /// isn't one that needs no encrypting.
     Encrypted,
 }
 
@@ -177,6 +193,8 @@ struct BaseXref {
     info: Option<ObjectIdentifier>,
     /// The base's `/ID` strings: the permanent first element and optional previous second element.
     id: Option<(Vec<u8>, Option<Vec<u8>>)>,
+    /// The base's `/Encrypt`, if it's encrypted.
+    encrypt: Option<Value>,
 }
 
 /// Reads the base file's last xref section: where `startxref` says it is, and its trailer
@@ -207,9 +225,10 @@ fn base_xref(base: &[u8]) -> Result<BaseXref, WriteError> {
         return Err(WriteError::NoXref);
     }
     // `/Encrypt null` is no `/Encrypt`.
-    if dict.get_raw::<Object<'_>>(b"Encrypt").is_some_and(|e| !matches!(e, object::MaybeRef::NotRef(Object::Null(_)))) {
-        return Err(WriteError::Encrypted);
-    }
+    let encrypt = dict
+        .get_raw::<Object<'_>>(b"Encrypt")
+        .filter(|e| !matches!(e, MaybeRef::NotRef(Object::Null(_))))
+        .map(|e| Value::from_hayro(&e));
     let size = dict.get::<i64>(b"Size").and_then(|s| u32::try_from(s).ok()).ok_or(WriteError::NoXref)?;
     let id_of = |r: object::ObjRef| ObjectIdentifier::new(r.obj_number, r.gen_number);
     let root = dict.get_ref(b"Root").map(id_of).ok_or(WriteError::NoXref)?;
@@ -220,12 +239,51 @@ fn base_xref(base: &[u8]) -> Result<BaseXref, WriteError> {
         let second = strings.next().map(|s| s.as_bytes().to_vec());
         Some((first, second))
     });
-    Ok(BaseXref { kind, offset, size, root, info, id })
+    Ok(BaseXref { kind, offset, size, root, info, id, encrypt })
 }
 
-/// `base` with `update` appended as one incremental update.
+/// `base`'s trailer's `/Encrypt` (a reference to the encryption dictionary, or the dictionary
+/// itself). None if it isn't encrypted, or its last xref section can't be read.
+pub(crate) fn encrypt(base: &[u8]) -> Option<Value> {
+    base_xref(base).ok()?.encrypt
+}
+
+/// `base` with `update` appended as one incremental update. An error if `base` is encrypted.
 pub(crate) fn append(base: &[u8], update: &Update) -> Result<Vec<u8>, WriteError> {
     let xref = base_xref(base)?;
+    if xref.encrypt.is_some() {
+        return Err(WriteError::Encrypted);
+    }
+    write_update(base, &xref, update)
+}
+
+/// `base` with `update` appended as one incremental update, `base` encrypted or not: on an
+/// encrypted one, an error if any object of `update` holds a string or is a stream, as those
+/// would need encrypting.
+pub(crate) fn append_plain(base: &[u8], update: &Update) -> Result<Vec<u8>, WriteError> {
+    let xref = base_xref(base)?;
+    let needs_encrypting = update.objects.values().any(|o| match o {
+        Obj::Stream { .. } => true,
+        Obj::Value(v) => holds_string(v),
+    });
+    if xref.encrypt.is_some() && needs_encrypting {
+        return Err(WriteError::Encrypted);
+    }
+    write_update(base, &xref, update)
+}
+
+/// Does `v` hold a string, at any depth?
+fn holds_string(v: &Value) -> bool {
+    match v {
+        Value::String(_) | Value::HexString(_) => true,
+        Value::Array(items) => items.iter().any(holds_string),
+        Value::Dict(d) => d.0.iter().any(|(_, v)| holds_string(v)),
+        Value::Null | Value::Bool(_) | Value::Int(_) | Value::Real(_) | Value::Name(_) | Value::Ref(_) => false,
+    }
+}
+
+/// `base`, whose last xref section is `xref`, with `update` appended.
+fn write_update(base: &[u8], xref: &BaseXref, update: &Update) -> Result<Vec<u8>, WriteError> {
     // An xref table needs a subsection; with nothing to write there's no update.
     if update.objects.is_empty() {
         return Ok(base.to_vec());
@@ -242,7 +300,7 @@ pub(crate) fn append(base: &[u8], update: &Update) -> Result<Vec<u8>, WriteError
     }
     let max = entries.iter().map(|(id, _)| id.obj_number + 1).max().unwrap_or(0);
     let xref_at = out.len();
-    let file_id = next_id(base, &xref, &out[update_start..xref_at]);
+    let file_id = next_id(base, xref, &out[update_start..xref_at]);
     match xref.kind {
         XrefKind::Table => {
             let size = xref.size.max(max);
@@ -256,7 +314,7 @@ pub(crate) fn append(base: &[u8], update: &Update) -> Result<Vec<u8>, WriteError
             }
             out.extend_from_slice(s.as_bytes());
             out.extend_from_slice(b"trailer\n");
-            let mut trailer = trailer_dict(&xref, size, &file_id);
+            let mut trailer = trailer_dict(xref, size, &file_id);
             trailer.set(b"Prev", Value::Int(xref.offset as i64));
             write_value(&mut out, &Value::Dict(trailer));
             out.push(b'\n');
@@ -279,7 +337,7 @@ pub(crate) fn append(base: &[u8], update: &Update) -> Result<Vec<u8>, WriteError
             }
             let mut dict = Dict::default();
             dict.set(b"Type", Value::Name(b"XRef".to_vec()));
-            let mut dict = Dict(dict.0.into_iter().chain(trailer_dict(&xref, size, &file_id).0).collect());
+            let mut dict = Dict(dict.0.into_iter().chain(trailer_dict(xref, size, &file_id).0).collect());
             dict.set(b"W", Value::Array(vec![Value::Int(1), Value::Int(width as i64), Value::Int(2)]));
             dict.set(b"Index", Value::Array(index));
             dict.set(b"Prev", Value::Int(xref.offset as i64));
@@ -330,14 +388,17 @@ fn next_id(base: &[u8], xref: &BaseXref, update_bytes: &[u8]) -> [Vec<u8>; 2] {
     [first, second]
 }
 
-/// The trailer entries an update carries: `/Size`, the base's `/Root` and `/Info`, and the
-/// updated `/ID`.
+/// The trailer entries an update carries: `/Size`, the base's `/Root`, `/Info` and `/Encrypt`,
+/// and the updated `/ID` (whose first element, which an encrypted file's key comes from, stays).
 fn trailer_dict(xref: &BaseXref, size: u32, file_id: &[Vec<u8>; 2]) -> Dict {
     let mut d = Dict::default();
     d.set(b"Size", Value::Int(i64::from(size)));
     d.set(b"Root", Value::Ref(xref.root));
     if let Some(info) = xref.info {
         d.set(b"Info", Value::Ref(info));
+    }
+    if let Some(encrypt) = &xref.encrypt {
+        d.set(b"Encrypt", encrypt.clone());
     }
     d.set(b"ID", Value::Array(vec![Value::HexString(file_id[0].clone()), Value::HexString(file_id[1].clone())]));
     d

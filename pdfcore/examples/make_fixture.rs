@@ -36,7 +36,8 @@
 //!
 //! The read-only documents, two pages each, the second turned sideways:
 //! - `fixtures/viewer-test-encrypted.pdf`, encrypted with an owner password only, so it opens
-//!   with the empty user password (see [`encrypted`]);
+//!   with the empty user password (see [`encrypted`]), and
+//!   `fixtures/viewer-test-encrypted-no-print.pdf`, the same but forbidding printing too;
 //! - `fixtures/viewer-test-certified.pdf` and `fixtures/viewer-test-certified-comments.pdf`,
 //!   with a certifying (DocMDP) signature allowing no changes (`/P 1`) or comments (`/P 3`), and
 //!   `fixtures/viewer-test-signed.pdf`, with an approval signature only (see [`signed`]). The
@@ -416,7 +417,8 @@ fn main() {
     write_pdf(&outline_open(), "viewer-test-outline-open.pdf");
     write_pdf(&comments(), "viewer-test-comments.pdf");
     write_file(&xref_stream(), "viewer-test-xref-stream.pdf");
-    write_file(&encrypted(), "viewer-test-encrypted.pdf");
+    write_file(&encrypted("Encrypted, no user password", -44), "viewer-test-encrypted.pdf");
+    write_file(&encrypted("Encrypted, no printing", -48), "viewer-test-encrypted-no-print.pdf");
     write_pdf(&signed(Some(1)), "viewer-test-certified.pdf");
     write_pdf(&signed(Some(3)), "viewer-test-certified-comments.pdf");
     write_pdf(&signed(None), "viewer-test-signed.pdf");
@@ -1262,13 +1264,13 @@ const PASSWORD_PAD: [u8; 32] = [
     0xB6, 0xD0, 0x68, 0x3E, 0x80, 0x2F, 0x0C, 0xA9, 0xFE, 0x64, 0x53, 0x69, 0x7A,
 ];
 
-/// The encrypted document: the standard security handler, revision 2 (40-bit RC4), with the
-/// empty user password and owner password `owner`, forbidding changes and comments (`/P -44`),
-/// as files "protected" against editing are. Its content streams hold encrypted data, and so do
-/// its one attached file, `notes.txt` (objects 9 and 10), and that file's name.
-fn encrypted() -> Vec<u8> {
+/// An encrypted document titled `title`: the standard security handler, revision 2 (40-bit
+/// RC4), with the empty user password and owner password `owner`, and permissions `p`: `-44`
+/// forbids changes and comments, as files "protected" against editing are, and `-48` printing
+/// too (bit 3 clear). Its content streams hold encrypted data, and so do its one attached file,
+/// `notes.txt` (objects 9 and 10), and that file's name.
+fn encrypted(title: &'static str, p: i32) -> Vec<u8> {
     let id = b"PagurusEncrypted";
-    let p: i32 = -44;
     // The owner entry: the user password, encrypted with a key from the owner password.
     let mut owner_pw = b"owner".to_vec();
     owner_pw.extend_from_slice(&PASSWORD_PAD[..32 - owner_pw.len()]);
@@ -1304,7 +1306,7 @@ fn encrypted() -> Vec<u8> {
         .into_bytes(),
         b"<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>".to_vec(),
     ];
-    for (i, obj) in two_pages("Encrypted, no user password", "").into_iter().enumerate() {
+    for (i, obj) in two_pages(title, "").into_iter().enumerate() {
         let n = i + 3;
         let obj = match obj.split_once("stream\n") {
             Some((dict, rest)) => stream(n, dict, rest.strip_suffix("endstream").unwrap().as_bytes()),

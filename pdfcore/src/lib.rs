@@ -15,6 +15,8 @@
 //!   [`Document::opens_with_attached_files`] whether it asks to show them,
 //! - [`Document::restrictions`] says what the document allows to change ([`EditRestrictions`]):
 //!   nothing if encrypted, little if certified by a signature,
+//! - [`Document::allows_printing`] says whether an encrypted document's permissions allow
+//!   printing, and [`pages_to_print`] cuts the pages chosen in a print dialog out of the bytes,
 //! - [`apply_edits`] changes a document ([`Edit`]): the original bytes plus one incremental
 //!   update, written by our own writer (`writer.rs`, ADR 0003); [`source_page_count`] checks a
 //!   PDF to insert.
@@ -38,6 +40,7 @@ pub mod links;
 mod objects;
 pub mod outline;
 mod page_tree;
+mod print;
 mod restrictions;
 pub mod text;
 mod text_string;
@@ -62,6 +65,7 @@ pub use edit::{Edit, EditError, apply_edits, source_page_count};
 pub use hayro::kurbo::{Point, Rect};
 pub use links::{Action, Destination, Link, Quad, WebAddress};
 pub use outline::OutlineEntry;
+pub use print::{PrintError, pages_to_print};
 pub use restrictions::EditRestrictions;
 pub use text::TextPage;
 
@@ -205,6 +209,12 @@ impl Document {
         // finds the trailer that says so, damaged or linearized files included.
         let encrypted = Pdf::new_with_password(self.pdf.data().clone(), restrictions::NO_PASSWORD).is_err();
         restrictions::read(encrypted, self.pdf.xref())
+    }
+
+    /// May the document be printed? Not if it's encrypted and its permissions forbid printing
+    /// (as Acrobat obeys them); unencrypted documents always may.
+    pub fn allows_printing(&self) -> bool {
+        print::allows_printing(self.pdf.data().as_ref(), self.pdf.xref())
     }
 
     /// What turns destinations into places in this document.
