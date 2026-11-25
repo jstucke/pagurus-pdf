@@ -28,3 +28,9 @@ table after a table, xref stream after a stream) with `/Prev` pointing to the pr
   documents.
 - Merging/inserting another PDF imports each copied page's reachable object graph with
   renumbered object IDs into the incremental update.
+- Encrypted documents take no edits (writing encrypted objects isn't supported). The one
+  exception is printing (ADR 0005): the update that cuts out the chosen pages holds only page
+  tree nodes, with no strings or streams, so nothing in it needs encrypting. The writer takes it
+  on an encrypted base (`append_plain`, which refuses an update holding either) and carries the
+  base's `/Encrypt`, and its `/ID` (which the file key comes from) exactly as it was, into its
+  trailer.

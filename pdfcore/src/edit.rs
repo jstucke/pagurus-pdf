@@ -184,9 +184,9 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
     if edits.iter().all(Edit::is_empty) {
         return Ok(base.clone());
     }
-    let pdf = Pdf::new(base.clone()).map_err(|e| match e {
-        hayro::hayro_syntax::LoadPdfError::Decryption(_) => EditError::Encrypted,
-        _ => EditError::Open(OpenError::Invalid),
+    let pdf = crate::load(base.clone()).map_err(|e| match e {
+        OpenError::Encrypted => EditError::Encrypted,
+        e => EditError::Open(e),
     })?;
     let pages = pdf.pages();
     // The inserted PDFs, in edit order.

@@ -37,8 +37,7 @@ pub(crate) fn open_source(bytes: &Bytes) -> Result<Pdf, EditError> {
         hayro::hayro_syntax::LoadPdfError::Decryption(_) => EditError::SourceEncrypted,
         _ => EditError::SourceInvalid,
     })?;
-    // It opened with the empty password; one no file has fails only if it's encrypted.
-    if Pdf::new_with_password(bytes.clone(), restrictions::NO_PASSWORD).is_err() {
+    if restrictions::is_encrypted(&pdf) {
         return Err(EditError::SourceEncrypted);
     }
     if pdf.pages().is_empty() || page_tree::read(&pdf).is_err() {

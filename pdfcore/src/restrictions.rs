@@ -5,6 +5,7 @@
 
 use std::collections::HashSet;
 
+use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::object::{Array, Dict, Name, ObjectIdentifier};
 use hayro::hayro_syntax::xref::XRef;
 
@@ -14,8 +15,15 @@ use crate::objects::dicts;
 const MAX_DEPTH: usize = 32;
 
 /// A password no document has, to tell whether one that opened with the empty password is
-/// encrypted (see [`crate::Document::restrictions`]).
-pub(crate) const NO_PASSWORD: &str = "\u{1}pagurus: not a password\u{1}";
+/// encrypted (see [`is_encrypted`]).
+const NO_PASSWORD: &str = "\u{1}pagurus: not a password\u{1}";
+
+/// Is `pdf` (opened with the empty password) encrypted? Opening it with a password no file has
+/// fails only if it is; hayro finds the trailer that says so, damaged or linearized files
+/// included.
+pub(crate) fn is_encrypted(pdf: &Pdf) -> bool {
+    Pdf::new_with_password(pdf.data().clone(), NO_PASSWORD).is_err()
+}
 
 /// What a document allows to change, from the most restrictive reason that applies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

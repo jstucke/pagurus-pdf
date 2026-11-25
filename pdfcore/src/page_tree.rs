@@ -6,8 +6,11 @@
 //! above it: `/MediaBox`, `/CropBox`, `/Rotate` and `/Resources`. A page that hangs under
 //! another node than the root gets those written on itself when the tree is flattened, so it
 //! shows the same once the node it inherited them from is no longer its parent.
+//!
+//! Printing chosen pages prunes the tree instead ([`Tree::pruned`]): the nodes keep their
+//! places, and lose the kids that lead to no chosen page, so every `/Parent` stays true.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::object::{Array, Dict as HayroDict, MaybeRef, Name, Object, ObjectIdentifier};
@@ -29,6 +32,16 @@ pub(crate) struct Leaf {
     pub(crate) under_root: bool,
     /// What it inherits, the nearest node's value for each key it doesn't have itself.
     pub(crate) inherited: Vec<(&'static [u8], Value)>,
+    /// The nodes it hangs under, from the root down to its parent (None for a node that's no
+    /// object of its own).
+    path: Vec<Option<ObjectIdentifier>>,
+}
+
+/// A node as the tree has it, by its object.
+struct Node<'a> {
+    dict: HayroDict<'a>,
+    /// The node the walk found it under (None for the root).
+    parent: Option<ObjectIdentifier>,
 }
 
 /// The page tree: its root node and its pages, in order.
@@ -39,6 +52,8 @@ pub(crate) struct Tree<'a> {
     pub(crate) root: HayroDict<'a>,
     /// The pages, in the order hayro lists them.
     pub(crate) leaves: Vec<Leaf>,
+    /// The nodes that are objects of their own, the root included.
+    nodes: HashMap<ObjectIdentifier, Node<'a>>,
 }
 
 impl Tree<'_> {
@@ -54,6 +69,58 @@ impl Tree<'_> {
         }
         dict.set(b"Parent", Value::Ref(self.root_id));
         Some(dict)
+    }
+
+    /// The nodes to rewrite so that the tree holds only pages `keep` (by number): each node above
+    /// a kept page that loses pages, with only the kids that lead to a kept page (each once) and
+    /// its `/Count` to match. Pages and nodes keep their objects, places and `/Parent`, so what
+    /// the pages inherit stays where it is. An error if such a node isn't an object of its own or
+    /// lists a kid that isn't.
+    pub(crate) fn pruned(&self, keep: &BTreeSet<usize>) -> Result<Vec<(ObjectIdentifier, Dict)>, EditError> {
+        // Under each node: how many pages, and how many of them are kept.
+        let mut under: HashMap<Option<ObjectIdentifier>, (i64, i64)> = HashMap::new();
+        // Each page by its object: the node the walk found it under, and whether it's kept.
+        let mut pages: HashMap<ObjectIdentifier, (Option<ObjectIdentifier>, bool)> = HashMap::new();
+        for (i, leaf) in self.leaves.iter().enumerate() {
+            let kept = keep.contains(&i);
+            pages.insert(leaf.id, (leaf.path.last().copied().flatten(), kept));
+            for &node in &leaf.path {
+                let n = under.entry(node).or_default();
+                n.0 += 1;
+                n.1 += i64::from(kept);
+            }
+        }
+        // Does `kid`, listed by node `node`, stay there? Only where the walk found it, as hayro
+        // reads a kid listed twice only there.
+        let stays = |node: ObjectIdentifier, kid: ObjectIdentifier| match pages.get(&kid) {
+            Some(&(parent, kept)) => parent == Some(node) && kept,
+            None => {
+                self.nodes.get(&kid).is_some_and(|n| n.parent == Some(node))
+                    && under.get(&Some(kid)).is_some_and(|&(_, kept)| kept > 0)
+            }
+        };
+        let mut rewritten = Vec::new();
+        for (&node, &(all, kept)) in &under {
+            if kept == 0 || kept == all {
+                continue;
+            }
+            let id = node.ok_or(EditError::Damaged)?;
+            let dict = &self.nodes.get(&id).ok_or(EditError::Damaged)?.dict;
+            let mut seen = HashSet::new();
+            let mut kids = Vec::new();
+            for kid in dict.get::<Array<'_>>(b"Kids").ok_or(EditError::Damaged)?.raw_iter() {
+                let MaybeRef::Ref(r) = kid else { return Err(EditError::Damaged) };
+                let kid = ObjectIdentifier::new(r.obj_number, r.gen_number);
+                if stays(id, kid) && seen.insert(kid) {
+                    kids.push(Value::Ref(kid));
+                }
+            }
+            let mut dict = Dict::from_hayro(dict);
+            dict.set(b"Kids", Value::Array(kids));
+            dict.set(b"Count", Value::Int(kept));
+            rewritten.push((id, dict));
+        }
+        Ok(rewritten)
     }
 
     /// Does the root node give its pages `key` (one of the entries pages inherit)?
@@ -117,6 +184,7 @@ pub(crate) fn read<'a>(pdf: &'a Pdf) -> Result<Tree<'a>, EditError> {
     let root = xref.get::<HayroDict<'a>>(root_id).ok_or(EditError::Damaged)?;
     let mut visited = HashSet::from([root_id]);
     let mut leaves = Vec::new();
+    let mut nodes = HashMap::from([(root_id, Node { dict: root.clone(), parent: None })]);
     let mut stack = vec![Frame::new(Some(root_id), &root, Vec::new()).ok_or(EditError::Damaged)?];
     while let Some(frame) = stack.last_mut() {
         let Some(kid) = frame.kids.next() else {
@@ -136,9 +204,13 @@ pub(crate) fn read<'a>(pdf: &'a Pdf) -> Result<Tree<'a>, EditError> {
         let Some(dict) = dict else { continue };
         if dict.get::<Name<'_>>(b"Type").as_deref() == Some(b"Pages".as_slice()) {
             let inherited = frame.inherited.clone();
+            let parent = frame.id;
             if let Some(child) = Frame::new(id, &dict, inherited) {
                 if stack.len() > MAX_DEPTH {
                     return Err(EditError::Damaged);
+                }
+                if let Some(id) = id {
+                    nodes.insert(id, Node { dict, parent });
                 }
                 stack.push(child);
             }
@@ -147,7 +219,9 @@ pub(crate) fn read<'a>(pdf: &'a Pdf) -> Result<Tree<'a>, EditError> {
             let id = id.ok_or(EditError::Damaged)?;
             let parent = dict.get_ref(b"Parent").map(|r| ObjectIdentifier::new(r.obj_number, r.gen_number));
             let inherited = frame.inherited.iter().filter(|(k, _)| !has(&dict, k)).cloned().collect::<Vec<_>>();
-            leaves.push(Leaf { id, under_root: frame.id == Some(root_id) && parent == Some(root_id), inherited });
+            let under_root = frame.id == Some(root_id) && parent == Some(root_id);
+            let path = stack.iter().map(|f| f.id).collect();
+            leaves.push(Leaf { id, under_root, inherited, path });
         }
     }
     let pages = pdf.pages();
@@ -156,5 +230,5 @@ pub(crate) fn read<'a>(pdf: &'a Pdf) -> Result<Tree<'a>, EditError> {
     if !matches {
         return Err(EditError::Damaged);
     }
-    Ok(Tree { root_id, root, leaves })
+    Ok(Tree { root_id, root, leaves, nodes })
 }

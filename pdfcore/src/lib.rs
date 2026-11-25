@@ -113,10 +113,7 @@ pub struct Document {
 
 impl Document {
     pub fn open(bytes: Bytes) -> Result<Document, OpenError> {
-        let pdf = Pdf::new(bytes).map_err(|e| match e {
-            LoadPdfError::Decryption(_) => OpenError::Encrypted,
-            _ => OpenError::Invalid,
-        })?;
+        let pdf = load(bytes)?;
         if pdf.pages().is_empty() {
             return Err(OpenError::NoPages);
         }
@@ -205,16 +202,13 @@ impl Document {
     /// password, which opens without asking), what a certifying signature allows, anything if
     /// it has approval signatures only (flagged).
     pub fn restrictions(&self) -> EditRestrictions {
-        // It opened with the empty password; one no file has fails only if it's encrypted. hayro
-        // finds the trailer that says so, damaged or linearized files included.
-        let encrypted = Pdf::new_with_password(self.pdf.data().clone(), restrictions::NO_PASSWORD).is_err();
-        restrictions::read(encrypted, self.pdf.xref())
+        restrictions::read(restrictions::is_encrypted(&self.pdf), self.pdf.xref())
     }
 
     /// May the document be printed? Not if it's encrypted and its permissions forbid printing
-    /// (as Acrobat obeys them); unencrypted documents always may.
+    /// (as Acrobat obeys them), or can't be read; unencrypted documents always may.
     pub fn allows_printing(&self) -> bool {
-        print::allows_printing(self.pdf.data().as_ref(), self.pdf.xref())
+        print::allows_printing(&self.pdf)
     }
 
     /// What turns destinations into places in this document.
@@ -226,6 +220,14 @@ impl Document {
         let xref = self.pdf.xref();
         links::Resolver { pages, index_of: page_index, xref, catalog: xref.get(xref.root_id()) }
     }
+}
+
+/// `bytes` parsed by hayro, with what keeps it from opening.
+pub(crate) fn load(bytes: Bytes) -> Result<Pdf, OpenError> {
+    Pdf::new(bytes).map_err(|e| match e {
+        LoadPdfError::Decryption(_) => OpenError::Encrypted,
+        _ => OpenError::Invalid,
+    })
 }
 
 /// Renders pages of one [`Document`], reusing parsed fonts and images between them.

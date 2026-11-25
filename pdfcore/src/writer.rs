@@ -13,7 +13,8 @@
 //!
 //! An encrypted base takes no update from [`append`] (writing encrypted objects isn't
 //! supported), only one from [`append_plain`], whose objects hold no strings or streams and so
-//! need no encrypting; its trailer carries the base's `/Encrypt` over.
+//! need no encrypting; its trailer carries the base's `/Encrypt` over, and its `/ID` (which the
+//! file key comes from) exactly as it was, or none if it had none.
 
 use std::collections::BTreeMap;
 use std::collections::hash_map::DefaultHasher;
@@ -159,12 +160,6 @@ pub(crate) fn next_object_number(base: &[u8]) -> Result<u32, WriteError> {
     Ok(xref.size)
 }
 
-/// The first object number an update [`append_plain`] writes can give a new object: the base's
-/// `/Size`, encrypted or not.
-pub(crate) fn next_plain_object_number(base: &[u8]) -> Result<u32, WriteError> {
-    Ok(base_xref(base)?.size)
-}
-
 /// Why an update can't be written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum WriteError {
@@ -195,6 +190,9 @@ struct BaseXref {
     id: Option<(Vec<u8>, Option<Vec<u8>>)>,
     /// The base's `/Encrypt`, if it's encrypted.
     encrypt: Option<Value>,
+    /// The base's `/ID` as written (also a reference, or none), which an encrypted file's key
+    /// comes from.
+    raw_id: Option<Value>,
 }
 
 /// Reads the base file's last xref section: where `startxref` says it is, and its trailer
@@ -239,7 +237,8 @@ fn base_xref(base: &[u8]) -> Result<BaseXref, WriteError> {
         let second = strings.next().map(|s| s.as_bytes().to_vec());
         Some((first, second))
     });
-    Ok(BaseXref { kind, offset, size, root, info, id, encrypt })
+    let raw_id = dict.get_raw::<Object<'_>>(b"ID").map(|v| Value::from_hayro(&v));
+    Ok(BaseXref { kind, offset, size, root, info, id, encrypt, raw_id })
 }
 
 /// `base`'s trailer's `/Encrypt` (a reference to the encryption dictionary, or the dictionary
@@ -389,7 +388,8 @@ fn next_id(base: &[u8], xref: &BaseXref, update_bytes: &[u8]) -> [Vec<u8>; 2] {
 }
 
 /// The trailer entries an update carries: `/Size`, the base's `/Root`, `/Info` and `/Encrypt`,
-/// and the updated `/ID` (whose first element, which an encrypted file's key comes from, stays).
+/// and the updated `/ID`. An encrypted base's file key comes from its `/ID` (from nothing if it
+/// has none), so its update carries the `/ID` exactly as it was.
 fn trailer_dict(xref: &BaseXref, size: u32, file_id: &[Vec<u8>; 2]) -> Dict {
     let mut d = Dict::default();
     d.set(b"Size", Value::Int(i64::from(size)));
@@ -397,10 +397,17 @@ fn trailer_dict(xref: &BaseXref, size: u32, file_id: &[Vec<u8>; 2]) -> Dict {
     if let Some(info) = xref.info {
         d.set(b"Info", Value::Ref(info));
     }
-    if let Some(encrypt) = &xref.encrypt {
-        d.set(b"Encrypt", encrypt.clone());
+    match (&xref.encrypt, &xref.raw_id) {
+        (Some(encrypt), id) => {
+            d.set(b"Encrypt", encrypt.clone());
+            if let Some(id) = id {
+                d.set(b"ID", id.clone());
+            }
+        }
+        (None, _) => {
+            d.set(b"ID", Value::Array(vec![Value::HexString(file_id[0].clone()), Value::HexString(file_id[1].clone())]))
+        }
     }
-    d.set(b"ID", Value::Array(vec![Value::HexString(file_id[0].clone()), Value::HexString(file_id[1].clone())]));
     d
 }
 
