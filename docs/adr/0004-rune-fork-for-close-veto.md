@@ -1,6 +1,6 @@
 # A Rune fork with a close-request hook, until upstream has one
 
-Status: accepted (2026-11-21)
+Status: superseded (2026-11-27): upstream has the hook, and we pin upstream `dev` again
 
 When the open document has unsaved changes, clicking the window's close button must ask the
 reader to Save, Discard, or Cancel before the window disappears. In Rune at our pinned `dev`
@@ -33,3 +33,9 @@ normally), and depend on our fork until upstream has such a hook. Rune takes no 
   `tx.close_window()` / `tx.quit()`, bypassing the dirty prompt once the close is confirmed.
 - 2026-11-23: the fork was rebased onto upstream `dev` 2899b3d (for printing, ADR 0005); the
   previous fork commit stays reachable as branch `close-request-65f8eb4`.
+- 2026-11-27: upstream added `App::on_close_request(fn(&mut S, &mut Tx) -> CloseResponse)`
+  (`Close` / `Defer`) in #2024, and routed Cmd+W and the assistive close action through it in
+  #2074. `Cargo.toml` pins upstream `dev` 6bc11e1 and its eight patched crates, and the viewer's
+  hook maps our `true` / `false` to `Close` / `Defer`. Programmatic closes (`tx.close_window()`,
+  `tx.quit()`) still bypass the hook. The fork's `close-request` branches stay, for older commits.
+  Printing (ADR 0005) is the fork's remaining feature, so the fork comes back only for that.

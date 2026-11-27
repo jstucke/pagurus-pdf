@@ -226,7 +226,7 @@ impl State {
         self.guard_dirty(PendingAction::Quit, tx);
     }
 
-    /// OS close button (`App::on_close_request`, ADR 0004): returns `true` to close immediately
+    /// OS close button (`App::on_close_request`): returns `true` to close immediately
     /// when clean, or opens the Save / Discard / Cancel modal and returns `false` when dirty.
     pub(crate) fn on_close_request(&mut self) -> bool {
         if !self.dirty() {

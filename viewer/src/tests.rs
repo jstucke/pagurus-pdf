@@ -2525,6 +2525,8 @@ fn a_press_on_a_link_cancelled_with_esc_follows_nothing_and_assistive_tech_still
         mods: Mods::default(),
         pressed: true,
         repeat: false,
+        text: None,
+        consumed_mods: Mods::default(),
     });
     rt.frame(1.0 / 60.0);
     rt.pointer_up(at.0, at.1);

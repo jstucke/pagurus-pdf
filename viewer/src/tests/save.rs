@@ -113,7 +113,7 @@ pub(super) fn answer_file_dialog(rt: &mut Runtime<State>, scripted: ScriptedFile
 /// Simulates clicking the OS close button (`App::on_close_request`).
 pub(super) fn simulate_close_request(rt: &mut Runtime<State>) -> bool {
     let mut allow = false;
-    rt.update(|s, tx| allow = close_request(s, tx));
+    rt.update(|s, tx| allow = close_request(s, tx) == CloseResponse::Close);
     settle(rt);
     allow
 }

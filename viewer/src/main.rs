@@ -40,7 +40,7 @@ mod worker;
 use std::path::Path;
 use std::time::Duration;
 
-use rune::{AppSpec, Key, KeyEvent, Tx, Waker};
+use rune::{AppSpec, CloseResponse, Key, KeyEvent, Tx, Waker};
 
 use navigation::{Direction, Fit, Landing};
 use schedule::SETTLE;
@@ -203,10 +203,10 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-/// The window's close button (ADR 0004): returns `true` to close immediately when clean, or
-/// opens the Save / Discard / Cancel prompt and vetoes the close when dirty.
-fn close_request(s: &mut State, _: &mut Tx) -> bool {
-    s.on_close_request()
+/// The window's close button: closes when clean, or opens the Save / Discard / Cancel prompt and
+/// defers the close when dirty.
+fn close_request(s: &mut State, _: &mut Tx) -> CloseResponse {
+    if s.on_close_request() { CloseResponse::Close } else { CloseResponse::Defer }
 }
 
 fn main() {

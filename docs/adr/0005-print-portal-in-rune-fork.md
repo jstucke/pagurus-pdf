@@ -4,8 +4,7 @@ Status: accepted (2026-11-23)
 
 Rune has no print API. On Linux we print through the XDG desktop portal
 (`org.freedesktop.portal.Print`): the desktop's own print dialog, then the PDF bytes handed to
-CUPS. The portal client goes into our Rune fork (which we keep for ADR 0004 and rebase onto
-current `dev` first), next to Rune's own FileChooser portal client, not into the viewer. Rune
+CUPS. The portal client goes into our Rune fork (branch `print-portal`), next to Rune's own FileChooser portal client, not into the viewer. Rune
 already tracks the window the dialog must be modal over, and has the zbus connection and the
 Request/Response handling the file dialog uses. The viewer only sees a `Tx` call and a callback,
 and its `Runtime` tests can answer it with a scripted reply as they do file dialogs. The use
@@ -28,5 +27,10 @@ case goes upstream as an issue (Rune takes no pull requests).
 
 - The fork grows by one feature, so it lives at least as long as both this and the close hook
   are missing upstream; each Rune update means rebasing both.
+- 2026-11-27: upstream now has the close hook (ADR 0004), and the viewer pins upstream `dev`
+  6bc11e1. The `print-portal` commit (3301c92) sits on the old close-request base. When the
+  viewer starts printing, rebase it alone onto the upstream rev we pin then (onto 6bc11e1 it
+  conflicts in `crates/rune/Cargo.toml`, `file_dialog.rs`, `runtime/frame/wakes.rs`,
+  `runtime/input/action.rs` and `runtime/web/runtime.rs`), and point `Cargo.toml` at the fork again.
 - The portal ignores page ranges (GTK and KDE backends), so `pdfcore` cuts the pages itself.
 - Windows and macOS need separate native code later; this choice doesn't carry over.
