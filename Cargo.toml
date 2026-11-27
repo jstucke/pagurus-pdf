@@ -10,7 +10,7 @@ license = "GPL-3.0-or-later"
 hayro = "0.9.0"
 # Rune is pre-release: pin a `dev` rev, and patch every crate Rune's own [patch.crates-io] lists
 # at that rev (a dependency's [patch] doesn't reach this workspace; see Rune's README, "Depending
-# on Rune"). The rev is our fork's branch print-portal-6bc11e1: Rune's dev 6bc11e1 plus
+# on Rune"). The rev is our fork's branch print-portal: Rune's dev 6bc11e1 plus
 # `Tx::prepare_print` / `Tx::print_pdf` (ADR 0005), until upstream can print. (Upstream has had
 # `App::on_close_request` since #2024, ADR 0004.)
 rune = { git = "https://github.com/jstucke/rune", rev = "ec882f60efea2879587acf0730d739a66b3d4691" }
