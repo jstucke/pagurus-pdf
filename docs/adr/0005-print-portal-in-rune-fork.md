@@ -29,7 +29,9 @@ case goes upstream as an issue (Rune takes no pull requests).
   are missing upstream; each Rune update means rebasing both.
 - 2026-11-27: upstream now has the close hook (ADR 0004), so the fork carries printing alone:
   branch `print-portal` (also `print-portal-6bc11e1`) is upstream `dev` 6bc11e1 plus the print
-  commit (ec882f6), which `Cargo.toml` pins. Each Rune update rebases that one commit. Branch
+  commits (ec882f6, and a1cd136: `Print` waits 250 ms after the dialog, as GTK's backend
+  1.15.1 writes nothing to a file when it comes 2 ms after), which `Cargo.toml` pins. Each Rune
+  update rebases those commits. Branch
   `print-portal-2899b3d` keeps the first version (3301c92, on the old close-request base).
 - The portal ignores page ranges (GTK and KDE backends), so `pdfcore` cuts the pages itself.
 - Windows and macOS need separate native code later; this choice doesn't carry over.
