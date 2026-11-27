@@ -51,11 +51,13 @@ pub(super) fn failure_toast(content: &ToastContent, k: &Kit, layer: &mut Vec<El>
             .description(name.clone())
             .on_close(State::close_failure_toast)
             .build(k),
-        ToastContent::Print { title, why } => Toast::new("printfailed", *title)
-            .icon(k, k.glyph.circle_x)
-            .description(why.clone())
-            .on_close(State::close_failure_toast)
-            .build(k),
+        ToastContent::Print { title, why, failed } => {
+            let toast = Toast::new("printfailed", *title);
+            if *failed { toast.icon(k, k.glyph.circle_x) } else { toast }
+                .description(why.clone())
+                .on_close(State::close_failure_toast)
+                .build(k)
+        }
     };
     let toast = toast
         // Presses on the toast are its own: they don't select or follow links behind it.

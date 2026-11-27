@@ -9,8 +9,8 @@
   a commit if the code isn't formatted, clippy warns, or a staged `make_fixture.rs` writes
   fixtures that aren't staged. Per clone: `git config core.hooksPath .githooks` and
   `git config blame.ignoreRevsFile .git-blame-ignore-revs`.
-- Rune docs: `crates/rune/README.md` and `examples/` in github.com/anomalyco/rune at the rev
-  pinned in Cargo.toml; clone it to look up APIs.
+- Rune docs: `crates/rune/README.md` and `examples/` at the rev pinned in Cargo.toml; clone the
+  repo it names (our fork github.com/jstucke/rune while it pins one, for printing: ADR 0005).
 - Verify UI changes headlessly: `Runtime` tests in `viewer/src/main.rs` (read drawn positions
   with `rt.presented`, not `rect`), and `target/debug/pdf-viewer FILE --snap out.png --at 1`.
 - Tests use `fixtures/viewer-test.pdf`; extend `pdfcore/examples/make_fixture.rs` for new cases.

@@ -99,10 +99,14 @@ fn without_a_print_service_a_toast_says_none_was_found() {
 }
 
 #[test]
-fn a_dialog_that_couldnt_show_says_why() {
-    let rt = dialog_answered(PrintPrepared::Unavailable("A print is already in progress.".into()));
-    assert!(rt.print_request().is_none());
-    assert_eq!(overlay_texts(&rt, "printfailed"), ["Couldn't print", "A print is already in progress."]);
+fn a_dialog_that_couldnt_show_says_why_in_a_sentence() {
+    let mut rt = app();
+    command(&mut rt, 'p');
+    settle(&mut rt);
+    command(&mut rt, 'p');
+    settle(&mut rt);
+    assert_eq!(dialog_shown(&rt).0, "viewer-test.pdf", "the first dialog still shows");
+    assert_eq!(overlay_texts(&rt, "printfailed"), ["Couldn't print", "A print dialog is already open."]);
 }
 
 /// Each page's text in PDF `bytes`, to tell pages apart.
@@ -262,4 +266,8 @@ fn a_dialog_answered_after_another_document_opened_prints_nothing() {
     settle(&mut rt);
     choose(&mut rt, &[]);
     assert!(rt.print_request().is_none(), "the dialog was for the document no longer open");
+    assert_eq!(
+        overlay_texts(&rt, "printfailed"),
+        ["Couldn't print", "Another document was opened while the print dialog showed."]
+    );
 }

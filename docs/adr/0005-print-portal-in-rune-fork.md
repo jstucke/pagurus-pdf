@@ -4,7 +4,8 @@ Status: accepted (2026-11-23)
 
 Rune has no print API. On Linux we print through the XDG desktop portal
 (`org.freedesktop.portal.Print`): the desktop's own print dialog, then the PDF bytes handed to
-CUPS. The portal client goes into our Rune fork (branch `print-portal`), next to Rune's own FileChooser portal client, not into the viewer. Rune
+CUPS. The portal client goes into our Rune fork (now branch `print-portal-6bc11e1`, see the last
+consequence), next to Rune's own FileChooser portal client, not into the viewer. Rune
 already tracks the window the dialog must be modal over, and has the zbus connection and the
 Request/Response handling the file dialog uses. The viewer only sees a `Tx` call and a callback,
 and its `Runtime` tests can answer it with a scripted reply as they do file dialogs. The use

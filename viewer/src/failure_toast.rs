@@ -31,10 +31,13 @@ pub(crate) enum ToastContent {
     },
     /// A print job was handed to the print service: the document's name.
     Printed(String),
-    /// A print didn't happen, or the print service didn't confirm it: what, and why.
+    /// A print didn't happen, or the print service didn't confirm it: what, and why. Shown
+    /// without the error icon when `failed` is false: KDE's print service doesn't confirm even
+    /// jobs that print.
     Print {
         title: &'static str,
         why: String,
+        failed: bool,
     },
 }
 
@@ -85,7 +88,13 @@ impl State {
 
     /// Shows a toast saying a print didn't happen or wasn't confirmed: `title`, and `why`.
     pub(crate) fn show_print_error(&mut self, title: &'static str, why: String) {
-        self.show_toast(ToastContent::Print { title, why });
+        self.show_toast(ToastContent::Print { title, why, failed: true });
+    }
+
+    /// Shows a toast saying the print service didn't confirm a job, which may still print:
+    /// `title`, and `why`.
+    pub(crate) fn show_print_unconfirmed(&mut self, title: &'static str, why: String) {
+        self.show_toast(ToastContent::Print { title, why, failed: false });
     }
 
     /// Dismisses the toast of a copy that couldn't be saved, after one is.

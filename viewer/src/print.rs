@@ -62,11 +62,14 @@ impl State {
             PrintPrepared::NoService => {
                 return self.show_print_error(COULDNT_PRINT, "No print service found (xdg-desktop-portal).".into());
             }
-            PrintPrepared::Unavailable(why) => return self.show_print_error(COULDNT_PRINT, why),
+            PrintPrepared::Unavailable(why) => return self.show_print_error(COULDNT_PRINT, sentence(&why)),
         };
         self.print_memory =
             PrintMemory { settings: setup.settings.without_pages(), page_setup: setup.page_setup.clone() };
-        let Some(doc) = self.doc.as_ref().filter(|d| d.opened_id == opened_id) else { return };
+        let Some(doc) = self.doc.as_ref().filter(|d| d.opened_id == opened_id) else {
+            let why = "Another document was opened while the print dialog showed.";
+            return self.show_print_error(COULDNT_PRINT, why.into());
+        };
         let name = doc.name.clone();
         let bytes = match &setup.pages {
             PrintPages::All => doc.bytes.clone(),
@@ -86,10 +89,22 @@ impl State {
     fn print_sent(&mut self, name: String, sent: PrintSent) {
         match sent {
             PrintSent::Sent => self.show_printed(name),
-            PrintSent::NotConfirmed => self.show_print_error(
+            PrintSent::NotConfirmed => self.show_print_unconfirmed(
                 "Print not confirmed",
                 format!("The print service didn't confirm {name}; check the printer's queue."),
             ),
         }
     }
+}
+
+/// Rune's reason `why` (`a print dialog is already open`) as a sentence, as the other toasts say
+/// theirs.
+fn sentence(why: &str) -> String {
+    let mut chars = why.trim().chars();
+    let Some(first) = chars.next() else { return String::new() };
+    let mut out: String = first.to_uppercase().chain(chars).collect();
+    if !out.ends_with(['.', '!', '?']) {
+        out.push('.');
+    }
+    out
 }
