@@ -1,11 +1,11 @@
-//! The toolbar: the sidebar, open, save and save as, undo and redo, file name, copy progress,
+//! The toolbar: the sidebar, open, save and save as, print, undo and redo, file name, copy progress,
 //! tools, view modes, Back and Forward, page navigation, zoom.
 
 use rune::tok::{self, radius, space, type_};
 use rune::{El, Icon, Tx, el, icon, row, text};
 
 use super::icons::{
-    ARROW_LEFT, ARROW_RIGHT, CURSOR_TEXT, FILE, FILE_ARROW_DOWN, FLOPPY_DISK, HAND, REDO, ROWS, SIDEBAR, UNDO,
+    ARROW_LEFT, ARROW_RIGHT, CURSOR_TEXT, FILE, FILE_ARROW_DOWN, FLOPPY_DISK, HAND, PRINTER, REDO, ROWS, SIDEBAR, UNDO,
 };
 use crate::TOOLBAR_H;
 use crate::navigation::Fit;
@@ -83,6 +83,16 @@ pub(super) fn with_reason(button: El, why: Option<&'static str>) -> El {
     }
 }
 
+/// Print…: disabled with no document, and saying why when the document can't be printed.
+fn print_button(s: &State, t: &tok::Theme) -> El {
+    let blocked = s.print_blocked();
+    let enabled = s.doc.is_some() && blocked.is_none();
+    with_reason(
+        action_icon_button(&PRINTER, "Print… (Ctrl+P)", "print", enabled, t, |s, tx| s.request_print(tx)),
+        blocked,
+    )
+}
+
 /// An icon button that chooses `tool`, drawn pressed while it's the current tool.
 fn tool_button(s: &State, tool: Tool, icon_: &'static Icon, name: &'static str, key: &str, t: &tok::Theme) -> El {
     icon_button(icon_, name, key, s.current_tool() == tool, t).on_press(move |s: &mut State| s.tool = tool)
@@ -123,12 +133,13 @@ pub(super) fn toolbar(s: &State, t: &tok::Theme) -> El {
         bar = bar.child(sidebar).child(el().w(space::S1));
     }
     bar = bar.child(button("Open…", "open", t).on_press_tx(|s: &mut State, tx| s.request_open_dialog(tx)));
-    let Some(doc) = &s.doc else { return bar };
+    let Some(doc) = &s.doc else { return bar.child(print_button(s, t)) };
     bar = bar
         .child(action_icon_button(&FLOPPY_DISK, "Save (Ctrl+S)", "save", s.dirty(), t, |s, _| s.request_save()))
         .child(action_icon_button(&FILE_ARROW_DOWN, "Save As… (Ctrl+Shift+S)", "save-as", true, t, |s, tx| {
             s.ask_save_as(tx)
         }))
+        .child(print_button(s, t))
         .child(el().w(space::S1))
         .child(action_icon_button(&UNDO, "Undo (Ctrl+Z)", "undo", s.can_undo(), t, |s, tx| s.undo(tx)))
         .child(action_icon_button(&REDO, "Redo (Ctrl+Shift+Z)", "redo", s.can_redo(), t, |s, tx| s.redo(tx)))

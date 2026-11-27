@@ -27,10 +27,9 @@ case goes upstream as an issue (Rune takes no pull requests).
 
 - The fork grows by one feature, so it lives at least as long as both this and the close hook
   are missing upstream; each Rune update means rebasing both.
-- 2026-11-27: upstream now has the close hook (ADR 0004), and the viewer pins upstream `dev`
-  6bc11e1. The `print-portal` commit (3301c92) sits on the old close-request base. When the
-  viewer starts printing, rebase it alone onto the upstream rev we pin then (onto 6bc11e1 it
-  conflicts in `crates/rune/Cargo.toml`, `file_dialog.rs`, `runtime/frame/wakes.rs`,
-  `runtime/input/action.rs` and `runtime/web/runtime.rs`), and point `Cargo.toml` at the fork again.
+- 2026-11-27: upstream now has the close hook (ADR 0004), so the fork carries printing alone:
+  branch `print-portal-6bc11e1` is upstream `dev` 6bc11e1 plus the print commit (ec882f6), which
+  `Cargo.toml` pins. Each Rune update rebases that one commit. Branch `print-portal` keeps the
+  first version (3301c92, on the old close-request base) for older commits.
 - The portal ignores page ranges (GTK and KDE backends), so `pdfcore` cuts the pages itself.
 - Windows and macOS need separate native code later; this choice doesn't carry over.

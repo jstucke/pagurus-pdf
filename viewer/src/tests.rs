@@ -22,6 +22,7 @@ mod delete;
 mod edits;
 mod insert;
 mod pages;
+mod print;
 mod read_only;
 mod reorder;
 mod save;

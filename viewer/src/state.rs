@@ -22,6 +22,7 @@ use crate::navigation::Fit;
 use crate::opener::{FailedOpens, HeadlessOpener, Opener, SystemOpener};
 use crate::outline::{self, Entry};
 use crate::pages::{DropTarget, SelectedPages, ThumbGesture, ThumbMenu, ThumbsInView};
+use crate::print::PrintMemory;
 use crate::save::{SavePrompt, file_name};
 use crate::selection::{DragMode, Selection};
 use crate::sidebar::{SidebarTab, SidebarWidth};
@@ -99,6 +100,8 @@ pub(crate) struct Doc {
     pub(crate) pages: Vec<Page>,
     /// What the document allows to change (encrypted and certified ones are read-only).
     pub(crate) restrictions: EditRestrictions,
+    /// False when it's encrypted and its permissions forbid printing.
+    pub(crate) allows_printing: bool,
     /// True once saved to a path via Save As…, suppressing the first-save overwrite warning for it.
     pub(crate) saved_as_new_file: bool,
     /// True once the reader confirmed saving this approval-signed document in place.
@@ -207,6 +210,10 @@ pub(crate) struct State {
     pub(crate) failed_opens: FailedOpens,
     /// The toast saying a web address didn't open; None while it doesn't show.
     pub(crate) failure_toast: Option<FailureToast>,
+    /// The last print dialog's choice this session, without the pages (see `print`).
+    pub(crate) print_memory: PrintMemory,
+    /// Whether this system can print (only Linux, through the XDG desktop portal, so far).
+    pub(crate) print_supported: bool,
     pub(crate) title: Option<String>,
     /// Jobs last handed to the workers, to resubmit only when they change.
     pub(crate) submitted: Vec<(usize, Kind, u32)>,
@@ -271,6 +278,8 @@ pub(crate) fn new_state(headless: bool) -> State {
         // Wakes nothing until `setup` has the window's waker.
         failed_opens: FailedOpens::new(Arc::new(|| {})),
         failure_toast: None,
+        print_memory: PrintMemory::default(),
+        print_supported: cfg!(target_os = "linux"),
         title: None,
         submitted: Vec::new(),
         copy_pending: false,
@@ -291,9 +300,10 @@ impl State {
         };
         let opened = Document::open(bytes.clone()).map(|d| {
             let files = (d.attached_files(), d.opens_with_attached_files());
-            (d.page_sizes(), d.outline(), d.opens_with_outline(), files, d.restrictions())
+            (d.page_sizes(), d.outline(), d.opens_with_outline(), files, (d.restrictions(), d.allows_printing()))
         });
-        let (sizes, entries, asks_for_outline, (files, asks_for_files), restrictions) = match opened {
+        let (sizes, entries, asks_for_outline, (files, asks_for_files), (restrictions, allows_printing)) = match opened
+        {
             Ok(opened) => opened,
             Err(e) => {
                 self.error = Some(format!("{name}: {e}"));
@@ -323,6 +333,7 @@ impl State {
             bytes,
             pages,
             restrictions,
+            allows_printing,
             saved_as_new_file: false,
             warned_signed: false,
             max_w,

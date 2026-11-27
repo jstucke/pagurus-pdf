@@ -24,6 +24,7 @@ mod outline;
 mod pages;
 mod pan;
 mod position;
+mod print;
 mod save;
 mod schedule;
 mod selection;
@@ -151,6 +152,8 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         } else {
             s.request_save();
         }
+    } else if e.is_command('p') && !e.mods.alt && !e.mods.shift {
+        s.request_print(tx);
     } else if e.key == Key::Function(9) {
         s.toggle_sidebar();
     } else if e.is_command('z') && !e.mods.alt {

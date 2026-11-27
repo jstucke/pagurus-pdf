@@ -1,7 +1,7 @@
 //! Error toasts at the bottom right of the window: a web address that didn't open (with Copy
 //! link), a document that couldn't be saved, pages that couldn't be inserted, a file that
-//! couldn't be attached, or a copy of an attached file that couldn't be saved. Each stays for
-//! [`TOAST_SECS`] unless closed first. Drawn by `view::failure_toast`.
+//! couldn't be attached, a copy of an attached file that couldn't be saved, or a print: sent,
+//! or why not. Each stays for [`TOAST_SECS`] unless closed first. Drawn by `view::failure_toast`.
 
 use std::time::Duration;
 
@@ -28,6 +28,13 @@ pub(crate) enum ToastContent {
     Copy {
         title: String,
         why: Option<String>,
+    },
+    /// A print job was handed to the print service: the document's name.
+    Printed(String),
+    /// A print didn't happen, or the print service didn't confirm it: what, and why.
+    Print {
+        title: &'static str,
+        why: String,
     },
 }
 
@@ -69,6 +76,16 @@ impl State {
     /// Shows a toast saying a copy of an attached file couldn't be saved: `title`, and `why`.
     pub(crate) fn show_copy_error(&mut self, title: String, why: Option<String>) {
         self.show_toast(ToastContent::Copy { title, why });
+    }
+
+    /// Shows a toast saying document `name` went to the printer.
+    pub(crate) fn show_printed(&mut self, name: String) {
+        self.show_toast(ToastContent::Printed(name));
+    }
+
+    /// Shows a toast saying a print didn't happen or wasn't confirmed: `title`, and `why`.
+    pub(crate) fn show_print_error(&mut self, title: &'static str, why: String) {
+        self.show_toast(ToastContent::Print { title, why });
     }
 
     /// Dismisses the toast of a copy that couldn't be saved, after one is.
