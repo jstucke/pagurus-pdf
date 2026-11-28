@@ -222,9 +222,10 @@ pub(crate) struct State {
     pub(crate) copy_pending: bool,
     /// A text mark waits for it likewise (see `marks`).
     pub(crate) mark_pending: Option<PendingMark>,
-    /// The kind of text mark the Mark button makes, and the colour of new marks (see `marks`):
-    /// the last ones picked this session.
+    /// The kind of text mark the Mark button makes (see `marks`): the last one picked this
+    /// session.
     pub(crate) mark_kind: TextMarkKind,
+    /// The colour of new marks: the last one picked this session.
     pub(crate) mark_swatch: Swatch,
     /// Where the Mark menu is open; None while it's closed.
     pub(crate) mark_menu: Option<MarkMenu>,

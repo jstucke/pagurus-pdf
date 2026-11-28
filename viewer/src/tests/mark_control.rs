@@ -237,3 +237,13 @@ fn a_document_certified_to_allow_comments_takes_marks_from_the_button() {
     press(&mut rt, "mark");
     assert!(rt.state.dirty());
 }
+
+#[test]
+fn the_menus_highlight_entry_shows_ctrl_h() {
+    let mut rt = app_on(SIX_PAGES);
+    select_on(&mut rt, 2, SECOND);
+    open_menu(&mut rt);
+    let texts = overlay_texts(&rt, "markmenu-menu");
+    let at = texts.iter().position(|t| t == "Highlight").expect("Highlight shown");
+    assert_eq!(texts.get(at + 1).map(String::as_str), Some("Ctrl+H"), "{texts:?}");
+}

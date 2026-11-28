@@ -178,58 +178,74 @@ pub(crate) fn write(
 const UNDERLINE_AT: f64 = 0.1;
 /// How thick an underline or strike-out is, as a share of its quad's height.
 const LINE_WIDTH: f64 = 0.07;
-/// A squiggly underline's line: its thickness, how far it swings either way, and how long one
-/// swing is, as shares of its quad's height.
+/// How thick a squiggly underline's line is, as a share of its quad's height.
 const SQUIGGLE_WIDTH: f64 = 0.05;
+/// How far it swings above and below its middle, as a share of its quad's height.
 const SQUIGGLE_SWING: f64 = 0.05;
+/// How long one swing is along it, as a share of its quad's height.
 const SQUIGGLE_STEP: f64 = 0.12;
 
 /// The content stream drawing a mark of `kind` in colour `rgb` over `quads` (each top-left,
 /// top-right, bottom-left, bottom-right), in the page's space.
 fn appearance(kind: TextMarkKind, [r, g, b]: [f64; 3], quads: &[[Point; 4]]) -> String {
     let colour = format!("{} {} {}", fmt(r), fmt(g), fmt(b));
-    let mut s = String::new();
-    let point = |s: &mut String, op: &str, p: Point| write!(s, "{} {} {op} ", fmt(p.x), fmt(p.y)).unwrap();
-    if kind == TextMarkKind::Highlight {
-        writeln!(s, "/GS0 gs {colour} rg").unwrap();
-        for &[tl, tr, bl, br] in quads {
-            for (op, p) in [("m", tl), ("l", tr), ("l", br), ("l", bl)] {
-                point(&mut s, op, p);
-            }
-            s.push_str("h\n");
-        }
-        s.push_str("f\n");
-        return s;
+    match kind {
+        TextMarkKind::Highlight => fill(&colour, quads),
+        TextMarkKind::Underline => stroke(&colour, quads, LINE_WIDTH, |a, b, _| vec![a(UNDERLINE_AT), b(UNDERLINE_AT)]),
+        TextMarkKind::StrikeOut => stroke(&colour, quads, LINE_WIDTH, |a, b, _| vec![a(0.5), b(0.5)]),
+        TextMarkKind::Squiggly => stroke(&colour, quads, SQUIGGLE_WIDTH, |a, b, steps| {
+            (0..=steps)
+                .map(|i| {
+                    let swing = if i % 2 == 0 { -SQUIGGLE_SWING } else { SQUIGGLE_SWING };
+                    let (start, end) = (a(UNDERLINE_AT + swing), b(UNDERLINE_AT + swing));
+                    start.lerp(end, i as f64 / steps as f64)
+                })
+                .collect()
+        }),
     }
-    writeln!(s, "{colour} RG 1 j").unwrap();
+}
+
+/// Writes point `p` and operator `op` to content stream `s`.
+fn point(s: &mut String, op: &str, p: Point) {
+    write!(s, "{} {} {op} ", fmt(p.x), fmt(p.y)).unwrap();
+}
+
+/// A highlight's content: `quads` filled in `colour`, multiplied with the page (`/GS0`).
+fn fill(colour: &str, quads: &[[Point; 4]]) -> String {
+    let mut s = format!("/GS0 gs {colour} rg\n");
+    for &[tl, tr, bl, br] in quads {
+        for (op, p) in [("m", tl), ("l", tr), ("l", br), ("l", bl)] {
+            point(&mut s, op, p);
+        }
+        s.push_str("h\n");
+    }
+    s.push_str("f\n");
+    s
+}
+
+/// A line mark's content: in each of `quads`, a line `width` of its height thick in `colour`
+/// through the points `path` gives. `path` gets the points a share of the quad's height up its
+/// start edge and up its end edge, and how many swings of a squiggle fit along it.
+fn stroke(
+    colour: &str,
+    quads: &[[Point; 4]],
+    width: f64,
+    path: impl Fn(&dyn Fn(f64) -> Point, &dyn Fn(f64) -> Point, usize) -> Vec<Point>,
+) -> String {
+    let mut s = format!("{colour} RG 1 j\n");
     for &[tl, _, bl, br] in quads {
         let up = tl - bl;
-        let h = up.hypot();
-        if h <= 0.0 || (br - bl).hypot() <= 0.0 {
+        let (h, length) = (up.hypot(), (br - bl).hypot());
+        if h <= 0.0 || length <= 0.0 {
             continue;
         }
-        // Up the quad, and the points `t` of the way up its bottom (start) and end edges.
         let u = up / h;
-        let at = |t: f64| (bl + u * (t * h), br + u * (t * h));
-        match kind {
-            TextMarkKind::Underline | TextMarkKind::StrikeOut => {
-                let (a, b) = at(if kind == TextMarkKind::Underline { UNDERLINE_AT } else { 0.5 });
-                write!(s, "{} w ", fmt(LINE_WIDTH * h)).unwrap();
-                point(&mut s, "m", a);
-                point(&mut s, "l", b);
-            }
-            TextMarkKind::Squiggly => {
-                let (a, b) = at(UNDERLINE_AT);
-                let along = b - a;
-                let steps = (along.hypot() / (SQUIGGLE_STEP * h)).ceil().max(1.0) as usize;
-                write!(s, "{} w ", fmt(SQUIGGLE_WIDTH * h)).unwrap();
-                for i in 0..=steps {
-                    let swing = if i % 2 == 0 { -SQUIGGLE_SWING } else { SQUIGGLE_SWING };
-                    let p = a + along * (i as f64 / steps as f64) + u * (swing * h);
-                    point(&mut s, if i == 0 { "m" } else { "l" }, p);
-                }
-            }
-            TextMarkKind::Highlight => unreachable!("filled above"),
+        let start = |t: f64| bl + u * (t * h);
+        let end = |t: f64| br + u * (t * h);
+        let steps = (length / (SQUIGGLE_STEP * h)).ceil().max(1.0) as usize;
+        write!(s, "{} w ", fmt(width * h)).unwrap();
+        for (i, p) in path(&start, &end, steps).into_iter().enumerate() {
+            point(&mut s, if i == 0 { "m" } else { "l" }, p);
         }
         s.push_str("S\n");
     }
@@ -338,6 +354,17 @@ mod tests {
         dict.get::<PdfString<'_>>(key).map(|s| String::from_utf8_lossy(s.as_bytes()).into_owned())
     }
 
+    /// The content stream of `mark`'s appearance.
+    fn appearance_of(mark: &HayroDict<'_>) -> String {
+        let ap = mark.get::<HayroDict<'_>>(b"AP").unwrap().get::<Stream<'_>>(b"N").unwrap();
+        String::from_utf8(ap.decoded().unwrap().to_vec()).unwrap()
+    }
+
+    /// The first line width (`w`) `content` sets.
+    fn line_width(content: &str) -> f64 {
+        content.split(" w").next().unwrap().rsplit(char::is_whitespace).next().unwrap().parse().unwrap()
+    }
+
     fn near(got: f64, want: f64) -> bool {
         (got - want).abs() < 0.6
     }
@@ -414,16 +441,14 @@ mod tests {
             let name = mark.get::<Name<'_>>(b"Subtype").map(|n| String::from_utf8_lossy(n.as_ref()).into_owned());
             assert_eq!(name.as_deref(), Some(subtype));
             assert_eq!(numbers(mark, b"C"), [0.0, 0.0, 1.0], "{subtype}");
-            let ap = mark.get::<HayroDict<'_>>(b"AP").unwrap().get::<Stream<'_>>(b"N").unwrap();
-            contents.push(String::from_utf8(ap.decoded().unwrap().to_vec()).unwrap());
+            contents.push(appearance_of(mark));
         }
         assert!(contents[0].contains(" rg") && contents[0].ends_with("f\n"), "a fill: {}", contents[0]);
         for (kind, content) in contents.iter().enumerate().skip(1) {
             assert!(content.starts_with("0 0 1 RG") && content.ends_with("S\n"), "a stroke: {content}");
             assert!(!content.contains("gs"), "drawn as it is, not multiplied: {content}");
             // As thick as the line is tall allows: 11 points tall, so under a point.
-            let width: f64 =
-                content.split(" w").next().unwrap().rsplit(char::is_whitespace).next().unwrap().parse().unwrap();
+            let width = line_width(content);
             assert!((0.4..1.0).contains(&width), "kind {kind}: {width}");
         }
         assert!(contents[2].matches(" l ").count() > 10, "a zigzag of many segments: {}", contents[2]);
@@ -444,10 +469,7 @@ mod tests {
                 pages: vec![(0, text.mark_quads(find(&text, needle)))],
             });
             let doc = Document::open(apply_edits(&base, &[edit]).unwrap()).unwrap();
-            let mark = annots(&doc, 0).pop().unwrap();
-            let ap = mark.get::<HayroDict<'_>>(b"AP").unwrap().get::<Stream<'_>>(b"N").unwrap();
-            let content = String::from_utf8(ap.decoded().unwrap().to_vec()).unwrap();
-            content.split(" w").next().unwrap().rsplit(char::is_whitespace).next().unwrap().parse::<f64>().unwrap()
+            line_width(&appearance_of(&annots(&doc, 0).pop().unwrap()))
         };
         let (title, body) = (width("Comments"), width("A note with a reply"));
         assert!((title / body - 20.0 / 11.0).abs() < 0.05, "{title} for 20 points, {body} for 11");

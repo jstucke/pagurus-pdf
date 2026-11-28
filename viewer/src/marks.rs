@@ -32,10 +32,15 @@ use crate::state::State;
 /// A colour of the palette text marks are made in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Swatch {
+    /// The colour new marks start in.
     Yellow,
+    /// Green.
     Green,
+    /// Blue.
     Blue,
+    /// Pink.
     Pink,
+    /// Red.
     Red,
 }
 
@@ -89,8 +94,11 @@ pub(crate) enum MarkMenu {
 /// A mark that waits for the text of the pages it covers: the selection it marks, and how.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct PendingMark {
+    /// The selection it marks; another one drops it.
     pub(crate) sel: Selection,
+    /// The kind of mark, as asked for.
     pub(crate) kind: TextMarkKind,
+    /// Its colour, as current when it was asked for.
     pub(crate) swatch: Swatch,
 }
 
@@ -169,16 +177,14 @@ impl State {
     }
 
     /// A right-click at doc point (`x`, `y`), window point `at`: opens the Mark menu there if
-    /// it's inside the selection. True if it did.
-    pub(crate) fn open_mark_menu_at(&mut self, x: f32, y: f32, at: PointerPress) -> bool {
-        let inside = self.hit(x, y).is_some_and(|(page, p)| self.selection_contains(page, p));
-        if inside {
+    /// it's inside the selection.
+    pub(crate) fn open_mark_menu_at(&mut self, x: f32, y: f32, at: PointerPress) {
+        if self.hit(x, y).is_some_and(|(page, p)| self.selection_contains(page, p)) {
             self.mark_menu = Some(MarkMenu::At(at));
         }
-        inside
     }
 
-    /// Is page point `p` of page `page` on the selection's highlight?
+    /// Is page point `p` of page `page` on the selection, as it's drawn (a quad per line)?
     fn selection_contains(&self, page: usize, p: Point) -> bool {
         let (Some(sel), Some(text)) = (self.sel.filter(|s| !s.is_empty()), self.page_text(page)) else {
             return false;

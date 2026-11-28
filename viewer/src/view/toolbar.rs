@@ -16,15 +16,15 @@ use crate::tool::Tool;
 use crate::view_mode::ViewMode;
 
 /// How opaque a disabled button is drawn, as rune-kit draws its disabled controls.
-const DISABLED_OPACITY: f32 = 0.5;
+pub(super) const DISABLED_OPACITY: f32 = 0.5;
 
 /// What every toolbar button shares: a rounded box 28 points high.
-fn button_shape(key: &str) -> El {
+pub(super) fn button_shape(key: &str) -> El {
     el().key(key.to_string()).h(28.0).min_w(28.0).radius(radius::SM).center()
 }
 
 /// A toolbar button that can be used: lit on hover and press.
-fn button_base(key: &str, t: &tok::Theme) -> El {
+pub(super) fn button_base(key: &str, t: &tok::Theme) -> El {
     button_shape(key).hover(t.hover).press(t.press)
 }
 

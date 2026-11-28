@@ -3,16 +3,15 @@
 //! landed.
 
 use pdfcore::TextMarkKind;
-use rune::tok::{self, radius};
+use rune::tok;
 use rune::{Color, El, el, icon, row};
 use rune_kit::{Kit, Menu, MenuItem, context_menu};
 
 use super::icons::{CARET_DOWN, HIGHLIGHTER};
+use super::toolbar::{DISABLED_OPACITY, button_base, button_shape};
 use crate::marks::{MarkMenu, Swatch, kind_name};
 use crate::state::State;
 
-/// How opaque a disabled button is drawn, as rune-kit draws its disabled controls.
-const DISABLED_OPACITY: f32 = 0.5;
 /// How wide the menu is on a read-only document, so the reason under each entry shows whole.
 const BLOCKED_MENU_W: f32 = 330.0;
 
@@ -28,19 +27,12 @@ fn swatch_color(swatch: Swatch) -> Color {
 }
 
 /// A toolbar button of the Mark pair, `key`, `w` points wide, showing `content`, named `name`
-/// with tooltip `tip`: lit on hover and press while `enabled`, else dimmed and disabled.
+/// with tooltip `tip`: lit on hover and press while `enabled`, else dimmed and disabled (as
+/// the toolbar's other buttons).
 fn mark_button(key: &str, w: f32, name: &'static str, tip: String, enabled: bool, content: El, t: &tok::Theme) -> El {
-    let b = el()
-        .key(key.to_string())
-        .h(28.0)
-        .w(w)
-        .radius(radius::SM)
-        .center()
-        .role("button")
-        .label_static(name)
-        .help(tip)
-        .child(content);
-    if enabled { b.hover(t.hover).press(t.press) } else { b.disabled(true).layer_opacity(DISABLED_OPACITY) }
+    let b =
+        if enabled { button_base(key, t) } else { button_shape(key).disabled(true).layer_opacity(DISABLED_OPACITY) };
+    b.min_w(w).w(w).role("button").label_static(name).help(tip).child(content)
 }
 
 /// Mark, which makes the last kind of mark in the current colour (the bar under its icon), and
