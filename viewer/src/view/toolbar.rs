@@ -153,7 +153,7 @@ pub(super) fn toolbar(s: &State, t: &tok::Theme) -> El {
                 .min_w(0.0)
                 .ml(space::S1),
         );
-    if s.copy_pending || s.highlight_pending {
+    if s.copy_pending || s.highlight_pending.is_some() {
         let left = s.missing_text().len();
         let doing = if s.copy_pending { "Copying" } else { "Highlighting" };
         bar = bar.child(

@@ -3,9 +3,11 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// `time` as a PDF date in the time zone `utc_offset_minutes` ahead of UTC:
-/// `D:YYYYMMDDHHmmSSZ` in UTC itself, else `D:YYYYMMDDHHmmSS+HH'mm'` (or `-`). None if the date
+/// `D:YYYYMMDDHHmmSSZ` in UTC itself, else `D:YYYYMMDDHHmmSS+HH'mm'` (or `-`). An offset of a day
+/// or more, which no time zone has and a PDF date can't write, counts as UTC. None if the date
 /// there falls before 1970 or after 9999.
 pub(crate) fn pdf_date(time: SystemTime, utc_offset_minutes: i32) -> Option<String> {
+    let utc_offset_minutes = if utc_offset_minutes.unsigned_abs() < 24 * 60 { utc_offset_minutes } else { 0 };
     let secs = i64::try_from(time.duration_since(UNIX_EPOCH).ok()?.as_secs()).ok()?;
     let local = secs.checked_add(i64::from(utc_offset_minutes) * 60)?;
     if local < 0 {
@@ -59,5 +61,7 @@ mod tests {
         assert_eq!(at(1_794_834_180, -330).as_deref(), Some("D:20261116073300-05'30'"));
         assert_eq!(at(1_794_834_180, 11 * 60).as_deref(), Some("D:20261117000300+11'00'"), "the next day there");
         assert_eq!(at(0, -60), None, "1969 there");
+        assert_eq!(at(1_794_834_180, 24 * 60).as_deref(), Some("D:20261116130300Z"), "no such zone: UTC");
+        assert_eq!(at(1_794_834_180, i32::MIN).as_deref(), Some("D:20261116130300Z"));
     }
 }

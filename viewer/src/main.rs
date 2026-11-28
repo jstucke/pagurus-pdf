@@ -83,13 +83,12 @@ fn setup(s: &mut State, waker: Waker) {
 fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     s.now = now;
     let mut changed = false;
-    if let Some(title) = s.title.take() {
-        tx.set_title(title);
-    }
     if let Some(w) = &s.workers {
         w.run_pending();
     }
     changed |= s.apply_texts();
+    // Before scheduling: a highlight changes pages, which then render again.
+    changed |= s.poll_highlight(tx);
     changed |= s.poll_failure_toast(tx);
     changed |= s.schedule();
     if s.headless {
@@ -101,10 +100,6 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     if s.copy_pending && s.missing_text().is_empty() {
         s.copy_now(tx);
-        changed = true;
-    }
-    if s.highlight_pending && s.missing_text().is_empty() {
-        s.highlight_now(tx);
         changed = true;
     }
     // Wake again once a zoom has settled, to re-render sharp.
@@ -127,6 +122,10 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     s.drop_stale_wheel_build();
     // Clear any leftover thumbnail-release marker after the frame's press queue has drained.
     s.clear_released_thumb_gesture();
+    // Last, as an edit made above changes it.
+    if let Some(title) = s.title.take() {
+        tx.set_title(title);
+    }
     changed
 }
 

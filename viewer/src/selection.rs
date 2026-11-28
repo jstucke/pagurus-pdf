@@ -17,7 +17,7 @@ pub(crate) struct Caret {
 
 /// The text a reader has marked, from `anchor` (where it started) to `focus` (where it ends);
 /// it can span pages.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Selection {
     pub(crate) anchor: Caret,
     pub(crate) focus: Caret,

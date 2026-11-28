@@ -221,9 +221,59 @@ fn select_all_then_ctrl_h_waits_for_every_pages_text_and_highlights_them_all_as_
     rt.state.doc.as_mut().unwrap().pages.iter_mut().for_each(|p| p.text = None);
     command(&mut rt, 'a');
     ctrl_h(&mut rt);
-    assert!(!rt.state.highlight_pending);
+    assert!(rt.state.highlight_pending.is_none());
     assert!(highlighted(&rt, 2, SECOND) && highlighted(&rt, 5, "Page 6 is here"), "far pages too");
     undo_key(&mut rt);
     assert!(!rt.state.can_undo(), "one step");
     assert!(!highlighted(&rt, 5, "Page 6 is here"));
+}
+
+#[test]
+fn a_highlight_and_its_undo_keep_the_view_where_it_was() {
+    let mut rt = app_on(SIX_PAGES);
+    // Partway down page 1, its marked line still in view.
+    key(&mut rt, Key::Down);
+    settle(&mut rt);
+    let at = rt.state.scroll.get();
+    assert!(at[1] > 0.0, "scrolled down: {at:?}");
+    select_on(&mut rt, 0, "An underlined phrase");
+    ctrl_h(&mut rt);
+    assert!(highlighted(&rt, 0, "An underlined phrase"));
+    assert_eq!(rt.state.scroll.get(), at, "the view stays");
+    undo_key(&mut rt);
+    assert_eq!(rt.state.scroll.get(), at, "on undo too");
+}
+
+#[test]
+fn a_highlight_waiting_for_text_is_dropped_when_the_selection_changes() {
+    let mut rt = app_on(SIX_PAGES);
+    // Ctrl+H waiting for the far pages' text to highlight everything (as on a long document),
+    // when the reader selects something else.
+    let everything = Selection { anchor: Caret { page: 0, idx: 0 }, focus: Caret { page: 5, idx: usize::MAX } };
+    let words = glyphs(&reopened(&rt), 0, "An underlined phrase");
+    let other = Selection { anchor: Caret { page: 0, idx: words.start }, focus: Caret { page: 0, idx: words.end } };
+    rt.update(|s, _| {
+        s.highlight_pending = Some(everything);
+        s.sel = Some(other);
+    });
+    settle(&mut rt);
+    assert!(!rt.state.dirty(), "the new selection isn't marked");
+    assert!(rt.state.highlight_pending.is_none(), "the wait is over");
+    assert!(rt.state.sel.is_some(), "the new selection stays");
+}
+
+#[test]
+fn the_frame_a_waiting_highlight_lands_in_renders_its_page_again() {
+    let mut rt = app_on(SIX_PAGES);
+    let words = glyphs(&reopened(&rt), 0, "An underlined phrase");
+    let sel = Selection { anchor: Caret { page: 0, idx: words.start }, focus: Caret { page: 0, idx: words.end } };
+    // Its text has just arrived: the next poll makes the highlight.
+    rt.update(|s, _| {
+        s.sel = Some(sel);
+        s.highlight_pending = Some(sel);
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.dirty(), "highlighted");
+    let page = &rt.state.doc.as_ref().unwrap().pages[0];
+    assert!(page.rendered_scale() > 0.0, "page 1 asked for and rendered again in the same frame");
 }

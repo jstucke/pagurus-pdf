@@ -6,7 +6,8 @@
 //! account's real name, else its login name; its time is now, in the local time zone.
 //!
 //! Like a copy, a mark over pages whose text isn't extracted yet (a select-all on a long
-//! document) waits for it, and is made from `poll` once it's there.
+//! document) waits for it, and is made from `poll` once it's there; a new selection meanwhile
+//! drops it.
 //!
 //! A document whose restrictions forbid comments takes no mark: Ctrl+H does nothing there
 //! ([`State::comment_edits_blocked`] says why).
@@ -56,14 +57,28 @@ impl State {
         if self.missing_text().is_empty() {
             self.highlight_now(tx);
         } else {
-            self.highlight_pending = true;
+            self.highlight_pending = self.sel;
             self.submitted.clear();
         }
     }
 
+    /// From `poll`: makes the highlight that waits for text once the text is there, or drops it
+    /// if the selection changed. True if either happened.
+    pub(crate) fn poll_highlight(&mut self, tx: &mut Tx) -> bool {
+        let Some(waiting) = self.highlight_pending else { return false };
+        if self.sel != Some(waiting) {
+            self.highlight_pending = None;
+        } else if self.missing_text().is_empty() {
+            self.highlight_now(tx);
+        } else {
+            return false;
+        }
+        true
+    }
+
     /// Highlights the selection on every page whose text is there, as one edit, and clears it.
-    pub(crate) fn highlight_now(&mut self, tx: &mut Tx) {
-        self.highlight_pending = false;
+    fn highlight_now(&mut self, tx: &mut Tx) {
+        self.highlight_pending = None;
         let (Some(sel), Some(doc)) = (self.sel, &self.doc) else { return };
         let (a, b) = sel.ordered();
         let pages: Vec<_> = (a.page..=b.page)

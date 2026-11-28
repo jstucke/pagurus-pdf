@@ -368,6 +368,7 @@ impl State {
         let here = self.position_on(self.page, [0.0, 0.0]);
         let Some(doc) = self.doc.as_mut() else { return false };
         let old_ids: Vec<PageId> = doc.pages.iter().map(|p| p.id).collect();
+        let old_sizes: Vec<[f32; 2]> = doc.pages.iter().map(|p| p.size).collect();
         // The pages it changed, by id: the edits to come may move pages.
         let changed_ids: Vec<PageId> = changed.iter().filter_map(|&i| old_ids.get(i)).copied().collect();
         // A new id: work the old bytes still have under way is dropped as it lands.
@@ -430,15 +431,15 @@ impl State {
         self.title = self.window_title();
         // The widest or tallest page may have changed.
         self.refit();
-        // The same place; on its page's top if it changed (as far left as the view was); on the
-        // top of the page now in its place if it went.
+        // The same place; on its page's top if it changed size (as far left as the view was); on
+        // the top of the page now in its place if it went.
         if let Some(here) = here {
             let top = |page: usize| {
                 let width = self.page_size(page)[0];
                 Position { page, point: Point::new(here.point.x.min(f64::from(width)), here.point.y.min(0.0)) }
             };
             let pos = match moved(here.page) {
-                Some(page) if changed.contains(&here.page) => top(page),
+                Some(page) if old_sizes.get(here.page) != Some(&self.page_size(page)) => top(page),
                 Some(page) => Position { page, ..here },
                 None => top(slot.unwrap_or(0)),
             };
