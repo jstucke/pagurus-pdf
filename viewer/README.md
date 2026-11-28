@@ -77,7 +77,9 @@ cargo run --release -p pdf-viewer               # then Open… or drop a file on
 - **Mark text**: the toolbar's Mark button marks the selection with the last kind and colour
   (Highlight in yellow at first; its tooltip says which); Mark options beside it, or a
   right-click inside the selection, opens the Mark menu: Highlight, Underline, Squiggly,
-  Strike-out, and five colours (a colour picked stays for the session). Ctrl+H highlights in the
+  Strike-out, and five colours (a colour picked stays for the session). Mark options also opens
+  without a selection, to choose the kind and colour first; then Mark is one press after
+  selecting. Ctrl+H highlights in the
   current colour. A mark per page the selection covers, one undo step; the selection clears; the
   author is the OS account's name. Not on encrypted documents, nor on ones whose certifying
   signature forbids comments (the controls say why).

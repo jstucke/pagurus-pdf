@@ -162,17 +162,23 @@ fn the_squiggly_entry_marks_with_a_squiggly_underline() {
 }
 
 #[test]
-fn the_mark_buttons_are_named_and_disabled_without_a_selection() {
+fn without_a_selection_mark_is_disabled_but_the_menu_chooses_what_it_makes() {
     let mut rt = app_on(SIX_PAGES);
     assert_eq!(toolbar_button(&rt, "mark"), (Role::Button, "Mark".to_string(), true));
-    assert_eq!(toolbar_button(&rt, "mark-options"), (Role::Button, "Mark options".to_string(), true));
-    press(&mut rt, "mark-options");
-    assert!(menu_items(&rt).is_empty(), "no menu");
+    assert_eq!(toolbar_button(&rt, "mark-options"), (Role::Button, "Mark options".to_string(), false));
     press(&mut rt, "mark");
     assert!(!rt.state.dirty(), "no mark");
+    open_menu(&mut rt);
+    assert_eq!(menu_items(&rt), MENU, "the menu opens without a selection");
+    press(&mut rt, "swatch-green");
+    press(&mut rt, "mark-underline");
+    assert!(menu_items(&rt).is_empty(), "a kind closes it");
+    assert!(!rt.state.dirty(), "and marks nothing");
+    assert_eq!(description(&rt, "mark").as_deref(), Some("Underline in green"), "Mark makes them now");
     select_on(&mut rt, 2, SECOND);
     assert_eq!(toolbar_button(&rt, "mark"), (Role::Button, "Mark".to_string(), false));
-    assert_eq!(toolbar_button(&rt, "mark-options"), (Role::Button, "Mark options".to_string(), false));
+    press(&mut rt, "mark");
+    assert!(underlined_in(&rt, 2, SECOND, Swatch::Green), "one press after selecting");
 }
 
 #[test]
@@ -249,16 +255,23 @@ fn the_menus_highlight_entry_shows_ctrl_h() {
 }
 
 #[test]
-fn the_mark_menu_closes_when_the_selection_goes() {
+fn the_right_click_menu_closes_when_the_selection_goes_and_the_toolbars_stays() {
     let mut rt = app_on(SIX_PAGES);
-    select_on(&mut rt, 2, SECOND);
-    open_menu(&mut rt);
+    select_on(&mut rt, 0, "Above: a note by Zoe in several lines");
+    let at = over_words(&rt, 0, "a note by Zoe");
+    right_click(&mut rt, at);
     assert_eq!(menu_items(&rt), MENU);
     // A mark that waited for text lands, or an edit clears the selection, under the open menu.
     rt.update(|s, _| s.sel = None);
     settle(&mut rt);
     assert!(menu_items(&rt).is_empty(), "no menu for a selection that's gone");
     assert!(rt.state.mark_menu.is_none());
+
+    select_on(&mut rt, 2, SECOND);
+    open_menu(&mut rt);
+    rt.update(|s, _| s.sel = None);
+    settle(&mut rt);
+    assert_eq!(menu_items(&rt), MENU, "the toolbar's menu chooses the kind and colour without one");
 }
 
 #[test]
@@ -273,4 +286,17 @@ fn closing_the_window_with_unsaved_changes_closes_the_mark_menu_under_the_prompt
     });
     settle(&mut rt);
     assert!(rt.state.mark_menu.is_none(), "only the prompt shows");
+}
+
+#[test]
+fn the_mark_menu_works_in_a_narrow_window_too() {
+    let mut rt = app_on(SIX_PAGES);
+    resize(&mut rt, 480.0, WINDOW.1);
+    assert!(rt.presented("more").is_some(), "the toolbar overflows here");
+    select_on(&mut rt, 2, FIRST);
+    open_menu(&mut rt);
+    assert_eq!(menu_items(&rt), MENU);
+    press(&mut rt, "swatch-green");
+    press(&mut rt, "mark-underline");
+    assert!(underlined_in(&rt, 2, FIRST, Swatch::Green), "underlined in green");
 }

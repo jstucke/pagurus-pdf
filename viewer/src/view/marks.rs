@@ -36,11 +36,13 @@ fn mark_button(key: &str, w: f32, name: &'static str, tip: String, enabled: bool
 }
 
 /// Mark, which makes the last kind of mark in the current colour (the bar under its icon), and
-/// Mark options beside it, which opens the Mark menu under it. Disabled without a selection, and
-/// on a read-only document saying why.
+/// Mark options beside it, which opens the Mark menu under it. Mark is disabled without a
+/// selection; Mark options isn't, so the kind and colour can be chosen first. Both are disabled
+/// on a read-only document, saying why.
 pub(super) fn mark_buttons(s: &State, t: &tok::Theme, k: &Kit, layer: &mut Vec<El>) -> El {
     let blocked = s.comment_edits_blocked();
     let enabled = s.can_mark();
+    let choosable = blocked.is_none();
     let content = rune::col()
         .center()
         .gap(1.0)
@@ -58,10 +60,17 @@ pub(super) fn mark_buttons(s: &State, t: &tok::Theme, k: &Kit, layer: &mut Vec<E
     );
     let mark = if enabled { mark.on_press_tx(|s: &mut State, tx| s.mark_again(tx)) } else { mark };
     let caret = icon(&CARET_DOWN, 12.0).color(t.text).a11y_hidden();
+    let options = mark_button(
+        "mark-options",
+        16.0,
+        "Mark options",
+        blocked.unwrap_or("Mark options").into(),
+        choosable,
+        caret,
+        t,
+    );
     let options =
-        mark_button("mark-options", 16.0, "Mark options", blocked.unwrap_or("Mark options").into(), enabled, caret, t);
-    let options =
-        if enabled { options.on_press(|s: &mut State| s.mark_menu = Some(MarkMenu::Toolbar)) } else { options };
+        if choosable { options.on_press(|s: &mut State| s.mark_menu = Some(MarkMenu::Toolbar)) } else { options };
     let menu = Menu::new("markmenu").trigger(options).open(s.mark_menu == Some(MarkMenu::Toolbar));
     row().key("mark-controls").child(mark).child(with_mark_entries(menu, s).build(k, layer))
 }
@@ -77,8 +86,9 @@ pub(super) fn mark_context_menu(s: &State, area: El, k: &Kit, layer: &mut Vec<El
     with_mark_entries(context_menu("markctx", area, at), s).build(k, layer).w_full().grow(1.0).min_h(0.0)
 }
 
-/// `menu` with the Mark menu's entries: the four kinds, which mark the selection, then the five
-/// colours, the current one checked, which choose the colour. On a read-only document they're
+/// `menu` with the Mark menu's entries: the four kinds, which mark the selection (or, without
+/// one, choose the kind Mark makes), then the five colours, the current one checked, which
+/// choose the colour. On a read-only document they're
 /// disabled, a line under each saying why (a menu entry has no tooltip).
 fn with_mark_entries(menu: Menu, s: &State) -> Menu {
     let blocked = s.comment_edits_blocked();

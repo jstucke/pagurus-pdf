@@ -3,8 +3,10 @@
 //!
 //! The toolbar's Mark button makes the last kind in the last colour (Highlight and yellow until
 //! the reader picks others, for the session), its tooltip naming them ("Underline in green").
-//! Mark options beside it opens the Mark menu: the four kinds, which mark the selection, and the
-//! five colours, which choose the colour (the menu stays open). The same menu opens on a
+//! Mark options beside it opens the Mark menu: the four kinds, which mark the selection and
+//! become the kind Mark makes, and the five colours, which choose the colour (the menu stays
+//! open). It opens without a selection too, a kind then only choosing, so the kind and colour
+//! can be set before selecting and Mark is one press after it. The same menu opens on a
 //! right-click inside the selection, comments under it included; a right-click elsewhere does
 //! nothing. Ctrl+H highlights in the current colour.
 //!
@@ -17,8 +19,8 @@
 //! document) waits for it, and is made from `poll` once it's there; a new selection meanwhile
 //! drops it.
 //!
-//! Without a selection the Mark buttons are disabled, and the Mark menu closes when its
-//! selection goes. A document whose restrictions forbid
+//! Without a selection the Mark button is disabled, and the Mark menu opened by a right-click
+//! closes when its selection goes. A document whose restrictions forbid
 //! comments takes no mark: the buttons and the menu's entries are disabled, saying why
 //! ([`State::comment_edits_blocked`]), and Ctrl+H does nothing.
 
@@ -159,21 +161,21 @@ impl State {
         self.mark(self.mark_kind, tx);
     }
 
-    /// A kind picked in the Mark menu: closes it, marks the selection with it, and makes it the
-    /// kind the Mark button makes.
+    /// A kind picked in the Mark menu: closes it, makes it the kind the Mark button makes, and
+    /// marks the selection with it, if there's one.
     pub(crate) fn choose_mark_kind(&mut self, kind: TextMarkKind, tx: &mut Tx) {
         self.mark_menu = None;
-        if !self.can_mark() {
+        if self.comment_edits_blocked().is_some() {
             return;
         }
         self.mark_kind = kind;
         self.mark(kind, tx);
     }
 
-    /// Closes the Mark menu if the selection it was for is gone (a mark or an edit cleared it).
-    /// True if it did.
+    /// Closes the Mark menu a right-click opened if the selection it was for is gone (a mark or
+    /// an edit cleared it); the toolbar's stays, as it chooses without one. True if it did.
     pub(crate) fn close_stale_mark_menu(&mut self) -> bool {
-        let stale = self.mark_menu.is_some() && self.sel.is_none_or(|s| s.is_empty());
+        let stale = matches!(self.mark_menu, Some(MarkMenu::At(_))) && self.sel.is_none_or(|s| s.is_empty());
         if stale {
             self.mark_menu = None;
         }
