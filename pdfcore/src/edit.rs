@@ -13,13 +13,14 @@ use hayro::hayro_syntax::page::Rotation;
 use crate::attach::{FileTree, NewFile};
 use crate::insert::{self, OutlineAppend};
 use crate::links::{Action, Resolver};
+use crate::mark::{self, TextMark};
 use crate::writer::{self, Dict, Obj, Update, Value, WriteError};
 use crate::{Bytes, EditRestrictions, OpenError};
 use crate::{outline, page_tree};
 
 /// A change to a document. Page numbers count from 0 in the document as the edits before
 /// this one left it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Edit {
     /// Turn pages `pages` by `delta_deg` degrees clockwise (a multiple of 90; negative turns
     /// counter-clockwise).
@@ -42,6 +43,9 @@ pub enum Edit {
     /// Take the attached file at `index` (in [`crate::Document::attached_files`]' order) out of
     /// the document; its bytes stay in the earlier revision (see `attach`). Changes no page.
     RemoveAttachedFile { index: usize },
+    /// Mark words with a text mark (see `mark`): one comment on each page they're on, appended
+    /// to its comments. A mark on a page an edit after it deletes goes with it.
+    AddTextMark(TextMark),
 }
 
 /// What each kind of edit is, for the code that keeps the edit list: everything that differs
@@ -55,6 +59,7 @@ impl Edit {
             Edit::InsertPages { sources, .. } => sources.is_empty(),
             Edit::AttachFiles { files } => files.is_empty(),
             Edit::RemoveAttachedFile { .. } => false,
+            Edit::AddTextMark(mark) => mark.pages.iter().all(|(_, quads)| quads.is_empty()),
         }
     }
 
@@ -66,20 +71,24 @@ impl Edit {
             | Edit::ReorderPages { .. }
             | Edit::InsertPages { .. } => restrictions.can_edit_pages(),
             Edit::AttachFiles { .. } | Edit::RemoveAttachedFile { .. } => restrictions.can_edit_attached_files(),
+            Edit::AddTextMark(_) => restrictions.can_edit_comments(),
         }
     }
 
     /// The pages whose contents it changes, by number before it, so that whatever was drawn or
     /// read from the others still holds. Deleted, reordered and inserted pages aren't changed:
     /// they go, move, or are new (see [`Edit::move_pages`]).
-    pub fn changed_pages(&self) -> &[usize] {
+    pub fn changed_pages(&self) -> Vec<usize> {
         match self {
-            Edit::RotatePages { pages, .. } => pages,
+            Edit::RotatePages { pages, .. } => pages.clone(),
+            Edit::AddTextMark(mark) => {
+                mark.pages.iter().filter(|(_, quads)| !quads.is_empty()).map(|(p, _)| *p).collect()
+            }
             Edit::DeletePages { .. }
             | Edit::ReorderPages { .. }
             | Edit::InsertPages { .. }
             | Edit::AttachFiles { .. }
-            | Edit::RemoveAttachedFile { .. } => &[],
+            | Edit::RemoveAttachedFile { .. } => Vec::new(),
         }
     }
 
@@ -104,7 +113,10 @@ impl Edit {
             Edit::ReorderPages { new_order } => {
                 *pages = new_order.iter().filter_map(|&p| pages.get(p).copied()).collect();
             }
-            Edit::RotatePages { .. } | Edit::AttachFiles { .. } | Edit::RemoveAttachedFile { .. } => {}
+            Edit::RotatePages { .. }
+            | Edit::AttachFiles { .. }
+            | Edit::RemoveAttachedFile { .. }
+            | Edit::AddTextMark(_) => {}
         }
     }
 }
@@ -199,6 +211,9 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
     let mut files: Option<FileTree> = None;
     // The pages, in the order the edits leave them.
     let mut order: Vec<PageKey> = (0..pages.len()).map(PageKey::Base).collect();
+    // The text marks to write, in edit order: the page, the mark, its quads there, and which of
+    // its pages it is.
+    let mut marks: Vec<(PageKey, &TextMark, &[_], usize)> = Vec::new();
     for edit in edits {
         match edit {
             Edit::RotatePages { pages: which, delta_deg } => {
@@ -255,6 +270,11 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
             Edit::RemoveAttachedFile { index } => {
                 files.get_or_insert_with(|| FileTree::read(pdf.xref())).remove(*index)?;
             }
+            Edit::AddTextMark(mark) => {
+                for (nth, (p, quads)) in mark.pages.iter().enumerate().filter(|(_, (_, q))| !q.is_empty()) {
+                    marks.push((*order.get(*p).ok_or(EditError::NoSuchPage(*p))?, mark, quads, nth));
+                }
+            }
         }
     }
     let structural = !order.iter().copied().eq((0..pages.len()).map(PageKey::Base));
@@ -263,11 +283,11 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
     // The base page dictionaries to write, by base page number.
     let mut changed: BTreeMap<usize, Dict> = BTreeMap::new();
     let mut next = writer::next_object_number(base)?;
+    // The inserted pages' copies.
+    let mut copies: HashMap<PageKey, ObjectIdentifier> = HashMap::new();
     if structural {
         let tree = page_tree::read(&pdf)?;
         let mut outline = OutlineAppend::new(&pdf);
-        // The inserted pages' copies.
-        let mut copies: HashMap<PageKey, ObjectIdentifier> = HashMap::new();
         for (source, src) in sources.iter().enumerate() {
             let key = |page| PageKey::Inserted { source, page };
             let which: Vec<usize> = (0..src.pages().len()).filter(|&p| kept.contains(&key(p))).collect();
@@ -302,6 +322,27 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
         let dict = changed.entry(p).or_insert_with(|| Dict::from_hayro(pages[p].raw()));
         // On the page itself, which overrides one it inherits.
         dict.set(b"Rotate", Value::Int(i64::from(rotation[key])));
+    }
+    for (key, mark, quads, nth) in marks.into_iter().filter(|(key, ..)| kept.contains(key)) {
+        let (id, mut dict) = match key {
+            PageKey::Base(p) => {
+                let id = pages[p].raw().obj_id().ok_or(EditError::Damaged)?;
+                (id, changed.remove(&p).unwrap_or_else(|| Dict::from_hayro(pages[p].raw())))
+            }
+            PageKey::Inserted { .. } => {
+                let id = copies[&key];
+                (id, writer::current_dict(&update, pdf.xref(), id).ok_or(EditError::SourceInvalid)?)
+            }
+        };
+        let mut annots = mark::annots(&dict, &update, pdf.xref());
+        mark::write(mark, quads, nth, id, &mut annots, &mut next, &mut update);
+        dict.set(b"Annots", Value::Array(annots));
+        match key {
+            PageKey::Base(p) => {
+                changed.insert(p, dict);
+            }
+            PageKey::Inserted { .. } => update.set(id, Obj::Value(Value::Dict(dict))),
+        }
     }
     for (p, dict) in changed {
         let id = pages[p].raw().obj_id().ok_or(EditError::Damaged)?;
@@ -370,7 +411,7 @@ mod tests {
     fn file_edits_change_no_page_and_follow_the_attached_files_restriction() {
         let remove = Edit::RemoveAttachedFile { index: 0 };
         assert!(remove.changed_pages().is_empty());
-        assert_eq!(Edit::RotatePages { pages: vec![2], delta_deg: 90 }.changed_pages(), &[2]);
+        assert_eq!(Edit::RotatePages { pages: vec![2], delta_deg: 90 }.changed_pages(), [2]);
         for r in [
             EditRestrictions::None,
             EditRestrictions::Encrypted,

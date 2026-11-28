@@ -35,7 +35,8 @@ impl State {
     /// from view. True when the view must re-run (an image was released).
     pub(crate) fn schedule(&mut self) -> bool {
         let Some((first, last)) = self.visible() else { return false };
-        let copying = if self.copy_pending { self.missing_text() } else { Vec::new() };
+        let waiting = self.copy_pending || self.highlight_pending;
+        let copying = if waiting { self.missing_text() } else { Vec::new() };
         let settled = self.now - self.zoom_at >= SETTLE;
         let device = self.scale.get().max(1.0);
         let zoom = self.zoom;
@@ -105,7 +106,7 @@ impl State {
                 slot.pixels = Pixels::new();
                 released = true;
             }
-            if !self.copy_pending {
+            if !waiting {
                 slot.text = None;
             }
         }

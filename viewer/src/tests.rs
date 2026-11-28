@@ -21,6 +21,7 @@ mod comments;
 mod delete;
 mod edits;
 mod insert;
+mod marks;
 mod pages;
 mod print;
 mod read_only;

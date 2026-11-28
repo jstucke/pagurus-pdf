@@ -70,6 +70,9 @@ cargo run --release -p pdf-viewer               # then Open… or drop a file on
 - **Select text** (Select tool): drag (across columns and pages, auto-scrolling past the edge), double-click a
   word, triple-click a line, Shift+click to extend, Ctrl+A for everything, Esc to clear.
 - **Copy**: Ctrl+C, in reading order; lines end with a newline, blocks and pages with a blank line.
+- **Highlight**: Ctrl+H highlights the selection in yellow (a mark per page it covers, one undo
+  step) and clears it; the author is the OS account's name. Not on encrypted documents, nor on
+  ones whose certifying signature forbids comments.
 
 ## Layout
 
@@ -87,6 +90,7 @@ cargo run --release -p pdf-viewer               # then Open… or drop a file on
 | `src/tool.rs` | The Hand and Select tools: choosing one, holding Space, the drag's tool |
 | `src/pan.rs` | Panning, and the document's drag handler that picks a pan or a select drag |
 | `src/selection.rs` | Carets, the select drag, select all, copy, the Select tool's cursor |
+| `src/marks.rs` | Text marks from the selection: Ctrl+H, the author and the local time |
 | `src/links.rs` | Links: the one under a point, click vs drag on one, following one (a web link asks first) |
 | `src/opener.rs` | Opening web addresses: `xdg-open` on a background thread, behind a trait tests replace, which reports failures |
 | `src/failure_toast.rs` | The toast about a web address that didn't open: the last failure, its 10 s, Copy link |

@@ -153,10 +153,11 @@ pub(super) fn toolbar(s: &State, t: &tok::Theme) -> El {
                 .min_w(0.0)
                 .ml(space::S1),
         );
-    if s.copy_pending {
+    if s.copy_pending || s.highlight_pending {
         let left = s.missing_text().len();
+        let doing = if s.copy_pending { "Copying" } else { "Highlighting" };
         bar = bar.child(
-            text(format!("Copying… {left} pages to go"))
+            text(format!("{doing}… {left} pages to go"))
                 .key("copying")
                 .font(type_::BODY)
                 .color(t.text_secondary)

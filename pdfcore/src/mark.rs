@@ -1,0 +1,406 @@
+//! Text marks a reader makes from a selection (see the glossary: Text mark), for
+//! [`Edit::AddTextMark`]: a highlight today.
+//!
+//! A mark is one annotation per page its words are on, written as Acrobat writes one: `/Type
+//! /Annot`, its `/Subtype`, `/Rect` around its quads, `/QuadPoints` (one quad per line), `/C`, `/T`
+//! (the author), `/M` and `/CreationDate` (when it was made, in the reader's time zone), `/NM` (a
+//! name of its own, from that time), `/P` (its page) and `/F 4` (Print), and an appearance that
+//! other viewers draw as it is: a form over `/Rect` (with `/BBox` the same, so its space is the
+//! page's) filling the quads in its colour, multiplied with what's under it so the words stay
+//! readable. It is appended to a new version of the page's `/Annots`, so it's drawn on top.
+//!
+//! [`Edit::AddTextMark`]: crate::Edit::AddTextMark
+
+use std::fmt::Write as _;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use hayro::hayro_syntax::object::{Array, ObjectIdentifier};
+use hayro::hayro_syntax::xref::XRef;
+use hayro::kurbo::{Point, Rect};
+
+use crate::pdf_date::pdf_date;
+use crate::text_string::text_bytes;
+use crate::writer::{Dict, Obj, Update, Value, alloc};
+
+/// What a text mark does to its words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextMarkKind {
+    /// Colours them, as a highlighter pen does.
+    Highlight,
+}
+
+impl TextMarkKind {
+    fn subtype(self) -> &'static [u8] {
+        match self {
+            TextMarkKind::Highlight => b"Highlight",
+        }
+    }
+}
+
+/// A colour in RGB, 0 to 255 each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Colour {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
+
+impl Colour {
+    /// Its components from 0 to 1, as PDF colours go, to three places.
+    fn components(self) -> [f64; 3] {
+        [self.r, self.g, self.b].map(|c| (f64::from(c) / 255.0 * 1000.0).round() / 1000.0)
+    }
+}
+
+/// A moment, and the time zone it's written in: `utc_offset_minutes` ahead of UTC.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocalTime {
+    pub time: SystemTime,
+    pub utc_offset_minutes: i32,
+}
+
+/// A text mark to make: what it does, in which colour, by whom and when, over which words.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextMark {
+    pub kind: TextMarkKind,
+    pub colour: Colour,
+    /// Who makes it, if known.
+    pub author: Option<String>,
+    /// When.
+    pub time: LocalTime,
+    /// The words it marks: for each page they're on (numbered as [`crate::Edit`] numbers pages),
+    /// one quad per line, in the PDF's user space, each one's corners as Acrobat writes them (see
+    /// [`crate::TextPage::mark_quads`]). A page without quads gets no mark.
+    pub pages: Vec<(usize, Vec<[Point; 4]>)>,
+}
+
+/// `v` to three places, as marks write their numbers.
+fn round(v: f64) -> f64 {
+    (v * 1000.0).round() / 1000.0
+}
+
+/// Writes into `update` the annotation of `mark` over `quads` on page `page` (its object),
+/// whose `/Annots` are `annots`, appending it there; `nth` tells it apart from the mark's
+/// annotations on other pages, for its `/NM`. New objects are numbered from `next`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn write(
+    mark: &TextMark,
+    quads: &[[Point; 4]],
+    nth: usize,
+    page: ObjectIdentifier,
+    annots: &mut Vec<Value>,
+    next: &mut u32,
+    update: &mut Update,
+) {
+    let quads: Vec<[Point; 4]> = quads.iter().map(|q| q.map(|p| Point::new(round(p.x), round(p.y)))).collect();
+    let Some(rect) = bounds(&quads) else { return };
+    let [r, g, b] = mark.colour.components();
+    let num = Value::Real;
+    let rect_value = Value::Array([rect.x0, rect.y0, rect.x1, rect.y1].map(num).to_vec());
+
+    let mut content = format!("/GS0 gs {} {} {} rg\n", fmt(r), fmt(g), fmt(b));
+    for [tl, tr, bl, br] in &quads {
+        for (op, p) in [("m", tl), ("l", tr), ("l", br), ("l", bl)] {
+            write!(content, "{} {} {op} ", fmt(p.x), fmt(p.y)).unwrap();
+        }
+        content.push_str("h\n");
+    }
+    content.push_str("f\n");
+    let mut gs = Dict::default();
+    gs.set(b"Type", Value::Name(b"ExtGState".to_vec()));
+    gs.set(b"BM", Value::Name(b"Multiply".to_vec()));
+    let mut ext = Dict::default();
+    ext.set(b"GS0", Value::Dict(gs));
+    let mut resources = Dict::default();
+    resources.set(b"ExtGState", Value::Dict(ext));
+    let mut form = Dict::default();
+    form.set(b"Type", Value::Name(b"XObject".to_vec()));
+    form.set(b"Subtype", Value::Name(b"Form".to_vec()));
+    form.set(b"BBox", rect_value.clone());
+    form.set(b"Resources", Value::Dict(resources));
+    let appearance = alloc(next);
+    update.set(appearance, Obj::Stream { dict: form, data: content.into_bytes() });
+
+    let date = pdf_date(mark.time.time, mark.time.utc_offset_minutes).map(|d| Value::String(d.into_bytes()));
+    let since = mark.time.time.duration_since(UNIX_EPOCH).unwrap_or_default();
+    let mut ap = Dict::default();
+    ap.set(b"N", Value::Ref(appearance));
+    let mut dict = Dict::default();
+    dict.set(b"Type", Value::Name(b"Annot".to_vec()));
+    dict.set(b"Subtype", Value::Name(mark.kind.subtype().to_vec()));
+    dict.set(b"Rect", rect_value);
+    dict.set(b"QuadPoints", Value::Array(quads.iter().flatten().flat_map(|p| [num(p.x), num(p.y)]).collect()));
+    dict.set(b"C", Value::Array([r, g, b].map(num).to_vec()));
+    if let Some(author) = &mark.author {
+        dict.set(b"T", Value::String(text_bytes(author)));
+    }
+    if let Some(date) = date {
+        dict.set(b"M", date.clone());
+        dict.set(b"CreationDate", date);
+    }
+    let name = format!("pagurus-{}{:09}-{nth}", since.as_secs(), since.subsec_nanos());
+    dict.set(b"NM", Value::String(name.into_bytes()));
+    dict.set(b"P", Value::Ref(page));
+    dict.set(b"F", Value::Int(4));
+    dict.set(b"AP", Value::Dict(ap));
+    let id = alloc(next);
+    update.set(id, Obj::Value(Value::Dict(dict)));
+    annots.push(Value::Ref(id));
+}
+
+/// The entries of page dictionary `page`'s `/Annots` as the update so far leaves them: written in
+/// the page or in an array object of their own (as `update` or else `xref` has it).
+pub(crate) fn annots(page: &Dict, update: &Update, xref: &XRef) -> Vec<Value> {
+    match page.get(b"Annots") {
+        Some(Value::Array(a)) => a.clone(),
+        Some(&Value::Ref(id)) => match update.get(id) {
+            Some(Obj::Value(Value::Array(a))) => a.clone(),
+            Some(_) => Vec::new(),
+            None => xref
+                .get::<Array<'_>>(id)
+                .map_or_else(Vec::new, |a| a.raw_iter().map(|v| Value::from_hayro(&v)).collect()),
+        },
+        _ => Vec::new(),
+    }
+}
+
+/// The smallest rectangle around every corner of `quads`; None without any.
+fn bounds(quads: &[[Point; 4]]) -> Option<Rect> {
+    let mut points = quads.iter().flatten();
+    let first = *points.next()?;
+    Some(points.fold(Rect::from_points(first, first), |r, p| r.union_pt(*p)))
+}
+
+/// `v` as a content stream number: up to three places, no trailing zeros.
+fn fmt(v: f64) -> String {
+    let s = format!("{v:.3}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" { "0".into() } else { s.into() }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ops::Range;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use hayro::hayro_syntax::object::{Dict as HayroDict, Name, Object, Stream, String as PdfString};
+
+    use super::*;
+    use crate::{Bytes, Document, Edit, TextPage, apply_edits, source_page_count};
+
+    fn fixture(name: &str) -> Bytes {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures").join(name);
+        Arc::new(std::fs::read(path).unwrap())
+    }
+
+    /// The comments fixture: page 2 turned by `/Rotate 90`, page 3 with two paragraphs of plain
+    /// text (lines at y 680 and 666, then 640, in 11 point Times from x 72).
+    const COMMENTS: &str = "viewer-test-comments.pdf";
+
+    const YELLOW: Colour = Colour { r: 255, g: 230, b: 0 };
+    /// 2026-11-16 13:03 UTC.
+    const AT: u64 = 1_794_834_180;
+
+    /// The glyphs of `text` that spell `needle` (spaces left out).
+    fn find(text: &TextPage, needle: &str) -> Range<usize> {
+        let needle: String = needle.chars().filter(|c| !c.is_whitespace()).collect();
+        let flat: String = text.glyphs.iter().map(|g| g.text.as_str()).collect();
+        let at = flat.find(&needle).unwrap_or_else(|| panic!("{needle:?} not on the page"));
+        let starts: Vec<usize> = text
+            .glyphs
+            .iter()
+            .scan(0, |len, g| {
+                *len += g.text.len();
+                Some(*len - g.text.len())
+            })
+            .collect();
+        let first = starts.iter().position(|&s| s == at).unwrap();
+        let last = starts.iter().rposition(|&s| s < at + needle.len()).unwrap();
+        first..last + 1
+    }
+
+    fn highlight(doc: &Document, author: Option<&str>, pages: &[(usize, &str)]) -> Edit {
+        Edit::AddTextMark(TextMark {
+            kind: TextMarkKind::Highlight,
+            colour: YELLOW,
+            author: author.map(str::to_string),
+            time: LocalTime { time: UNIX_EPOCH + Duration::from_secs(AT), utc_offset_minutes: 60 },
+            pages: pages
+                .iter()
+                .map(|&(p, needle)| {
+                    let text = doc.text(p);
+                    (p, text.mark_quads(find(&text, needle)))
+                })
+                .collect(),
+        })
+    }
+
+    /// The annotations of page `page` of `doc`, in `/Annots` order.
+    fn annots(doc: &Document, page: usize) -> Vec<HayroDict<'_>> {
+        let page = &doc.pdf.pages()[page];
+        page.raw().get::<Array<'_>>(b"Annots").map_or_else(Vec::new, |a| a.iter::<HayroDict<'_>>().collect())
+    }
+
+    fn numbers(dict: &HayroDict<'_>, key: &[u8]) -> Vec<f64> {
+        dict.get::<Array<'_>>(key).map_or_else(Vec::new, |a| a.iter::<f64>().collect())
+    }
+
+    fn string(dict: &HayroDict<'_>, key: &[u8]) -> Option<String> {
+        dict.get::<PdfString<'_>>(key).map(|s| String::from_utf8_lossy(s.as_bytes()).into_owned())
+    }
+
+    fn near(got: f64, want: f64) -> bool {
+        (got - want).abs() < 0.6
+    }
+
+    #[test]
+    fn a_highlight_across_a_line_break_is_one_annotation_with_a_quad_per_line() {
+        let base = fixture(COMMENTS);
+        let doc = Document::open(base.clone()).unwrap();
+        let before = annots(&doc, 2).len();
+        let words = "runs over the end of this line and on to the next one";
+        let out = apply_edits(&base, &[highlight(&doc, Some("Zoë"), &[(2, words)])]).unwrap();
+        let doc = Document::open(out).unwrap();
+        let annots = annots(&doc, 2);
+        assert_eq!(annots.len(), before + 1, "appended");
+        let mark = annots.last().unwrap();
+        let name = |k: &[u8]| mark.get::<Name<'_>>(k).map(|n| n.as_ref().to_vec());
+        assert_eq!(name(b"Type").as_deref(), Some(&b"Annot"[..]));
+        assert_eq!(name(b"Subtype").as_deref(), Some(&b"Highlight"[..]));
+        assert_eq!(numbers(mark, b"C"), [1.0, 0.902, 0.0]);
+        assert_eq!(crate::text_string::text_entry(mark, b"T").as_deref(), Some("Zoë"));
+        assert_eq!(string(mark, b"M").as_deref(), Some("D:20261116140300+01'00'"));
+        assert_eq!(string(mark, b"CreationDate").as_deref(), Some("D:20261116140300+01'00'"));
+        assert!(string(mark, b"NM").is_some_and(|n| n.starts_with("pagurus-")), "a name of its own");
+        assert_eq!(mark.get::<i64>(b"F"), Some(4), "printed");
+        assert_eq!(mark.get_ref(b"P").map(|r| r.obj_number), doc.pdf.pages()[2].raw().obj_id().map(|i| i.obj_number));
+        // Two quads, top-left, top-right, bottom-left, bottom-right: the first line's from "runs" to
+        // its end at baseline 680, the second's from the line's start at 666. An em box of 11 points
+        // reaches 8.8 above the baseline and 2.2 below.
+        let q = numbers(mark, b"QuadPoints");
+        assert_eq!(q.len(), 16, "{q:?}");
+        let (line1, line2) = (&q[..8], &q[8..]);
+        for (line, base) in [(line1, 680.0), (line2, 666.0)] {
+            let [tlx, tly, trx, try_, blx, bly, brx, bry] = line.try_into().unwrap();
+            assert!(near(tly, base + 8.8) && near(try_, base + 8.8), "top {line:?}");
+            assert!(near(bly, base - 2.2) && near(bry, base - 2.2), "bottom {line:?}");
+            assert!(near(tlx, blx) && near(trx, brx) && trx > tlx + 50.0, "left then right {line:?}");
+        }
+        assert!(line1[0] > 150.0, "line 1 starts at \"runs\": {line1:?}");
+        assert!(near(line2[0], 72.0), "line 2 at the margin: {line2:?}");
+        // The rect holds the quads, and the appearance fills them over the rect.
+        let rect = numbers(mark, b"Rect");
+        assert!(near(rect[0], 72.0) && near(rect[1], 663.8) && near(rect[3], 688.8), "{rect:?}");
+        let ap = mark.get::<HayroDict<'_>>(b"AP").unwrap().get::<Stream<'_>>(b"N").unwrap();
+        assert_eq!(numbers(ap.dict(), b"BBox"), rect);
+        let content = String::from_utf8(ap.decoded().unwrap().to_vec()).unwrap();
+        assert!(content.starts_with("/GS0 gs 1 0.902 0 rg\n") && content.ends_with("f\n"), "{content}");
+        assert_eq!(content.matches(" h\n").count(), 2, "a path per quad: {content}");
+        let gs = ap.dict().get::<HayroDict<'_>>(b"Resources").unwrap();
+        let gs = gs.get::<HayroDict<'_>>(b"ExtGState").unwrap().get::<HayroDict<'_>>(b"GS0").unwrap();
+        assert_eq!(gs.get::<Name<'_>>(b"BM").map(|n| n.as_ref().to_vec()).as_deref(), Some(&b"Multiply"[..]));
+    }
+
+    #[test]
+    fn a_highlight_on_a_turned_page_has_its_quads_in_the_pages_own_space() {
+        let base = fixture(COMMENTS);
+        let doc = Document::open(base.clone()).unwrap();
+        let words = "Plain words on the turned page, to mark.";
+        let out = apply_edits(&base, &[highlight(&doc, None, &[(1, words)])]).unwrap();
+        let doc = Document::open(out).unwrap();
+        let mark = annots(&doc, 1).pop().unwrap();
+        assert!(mark.get::<Object<'_>>(b"T").is_none(), "no author, no /T");
+        // Drawn up the page's own space from (152, 72) (the line shows at x 72, 460 points up the
+        // 612 point tall turned page), its top 8.8 points left of the baseline.
+        let q = numbers(&mark, b"QuadPoints");
+        let [tlx, tly, trx, try_, blx, bly, _, bry]: [f64; 8] = q.try_into().unwrap();
+        assert!(near(tlx, 143.2) && near(tly, 72.0), "top-left {tlx} {tly}");
+        assert!(near(trx, 143.2) && try_ > 200.0, "top-right {trx} {try_}");
+        assert!(near(blx, 154.2) && near(bly, 72.0) && near(bry, try_), "bottom {blx} {bly} {bry}");
+    }
+
+    #[test]
+    fn a_selection_across_pages_is_one_edit_with_a_mark_on_each_page_in_one_update() {
+        let base = fixture(COMMENTS);
+        let doc = Document::open(base.clone()).unwrap();
+        let counts = |doc: &Document| [1, 2].map(|p| annots(doc, p).len());
+        let before = counts(&doc);
+        let edit = highlight(&doc, None, &[(1, "turned page"), (2, "Page 3 is here")]);
+        assert_eq!(edit.changed_pages(), [1, 2]);
+        let out = apply_edits(&base, &[edit]).unwrap();
+        assert_eq!(out[base.len()..].windows(9).filter(|w| w == b"startxref").count(), 1, "one update");
+        let doc = Document::open(out).unwrap();
+        assert_eq!(counts(&doc), before.map(|n| n + 1));
+        let names: Vec<Option<String>> = [1, 2].map(|p| string(annots(&doc, p).last().unwrap(), b"NM")).into();
+        assert_ne!(names[0], names[1], "each its own name");
+    }
+
+    #[test]
+    fn a_mark_follows_its_page_and_goes_with_it() {
+        let base = fixture(COMMENTS);
+        let doc = Document::open(base.clone()).unwrap();
+        let mark = highlight(&doc, None, &[(2, "Page 3 is here")]);
+        let count = |out: &Bytes, page| annots(&Document::open(out.clone()).unwrap(), page).len();
+        let before = annots(&doc, 2).len();
+        // Moved to the front by a reorder after it: on page 1 now.
+        let out =
+            apply_edits(&base, &[mark.clone(), Edit::ReorderPages { new_order: vec![2, 0, 1, 3, 4, 5] }]).unwrap();
+        assert_eq!(count(&out, 0), before + 1);
+        // Turned after it: still there.
+        let out = apply_edits(&base, &[mark.clone(), Edit::RotatePages { pages: vec![2], delta_deg: 90 }]).unwrap();
+        assert_eq!(count(&out, 2), before + 1);
+        // Deleted after it: gone with its page, and nothing else changed.
+        let out = apply_edits(&base, &[mark, Edit::DeletePages { pages: vec![2] }]).unwrap();
+        assert!(!String::from_utf8_lossy(&out[base.len()..]).contains("/Highlight"), "never written");
+    }
+
+    #[test]
+    fn a_mark_on_an_inserted_page_is_appended_to_its_copy() {
+        let base = fixture(COMMENTS);
+        let source = fixture("viewer-test-merge-source.pdf");
+        assert!(source_page_count(&source).unwrap() >= 1);
+        let insert = Edit::InsertPages { at: 0, sources: vec![source.clone()] };
+        let inserted = Document::open(apply_edits(&base, std::slice::from_ref(&insert)).unwrap()).unwrap();
+        let before = annots(&inserted, 0).len();
+        let first_word = inserted.text(0).text().split_whitespace().next().unwrap().to_string();
+        let mark = highlight(&inserted, None, &[(0, &first_word)]);
+        let out = apply_edits(&base, &[insert, mark]).unwrap();
+        let doc = Document::open(out).unwrap();
+        let annots = annots(&doc, 0);
+        assert_eq!(annots.len(), before + 1);
+        let last = annots.last().unwrap();
+        assert_eq!(last.get::<Name<'_>>(b"Subtype").map(|n| n.as_ref().to_vec()).as_deref(), Some(&b"Highlight"[..]));
+        assert_eq!(last.get_ref(b"P").map(|r| r.obj_number), doc.pdf.pages()[0].raw().obj_id().map(|i| i.obj_number));
+    }
+
+    #[test]
+    fn a_mark_without_quads_changes_nothing() {
+        let base = fixture(COMMENTS);
+        let edit = Edit::AddTextMark(TextMark {
+            kind: TextMarkKind::Highlight,
+            colour: YELLOW,
+            author: None,
+            time: LocalTime { time: UNIX_EPOCH, utc_offset_minutes: 0 },
+            pages: vec![(2, Vec::new())],
+        });
+        assert!(edit.changed_pages().is_empty());
+        assert!(Arc::ptr_eq(&apply_edits(&base, &[edit]).unwrap(), &base));
+    }
+
+    #[test]
+    fn text_marks_follow_the_comments_restriction() {
+        use crate::EditRestrictions;
+        let doc = Document::open(fixture(COMMENTS)).unwrap();
+        let edit = highlight(&doc, None, &[(2, "Page 3")]);
+        for r in [
+            EditRestrictions::None,
+            EditRestrictions::Encrypted,
+            EditRestrictions::CertifiedDocMdp { p: 1 },
+            EditRestrictions::CertifiedDocMdp { p: 3 },
+            EditRestrictions::HasApprovalSignature,
+        ] {
+            assert_eq!(edit.allowed_by(r), r.can_edit_comments(), "{r:?}");
+        }
+    }
+}

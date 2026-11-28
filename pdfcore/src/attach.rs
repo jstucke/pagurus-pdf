@@ -19,13 +19,14 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 use hayro::hayro_syntax::object::{MaybeRef, Object, ObjectIdentifier};
 use hayro::hayro_syntax::xref::XRef;
 
 use crate::attached_files::{each_entry, listed};
 use crate::edit::EditError;
+use crate::pdf_date::pdf_date;
 use crate::text_string::{one_line, text_bytes, text_string};
 use crate::writer::{Dict, Obj, Update, Value, alloc, current_dict};
 
@@ -51,7 +52,7 @@ impl NewFile {
             name,
             compressed: Arc::new(miniz_oxide::deflate::compress_to_vec_zlib(data, 6)),
             size: data.len() as u64,
-            modified: modified.and_then(pdf_date),
+            modified: modified.and_then(|t| pdf_date(t, 0)),
         }
     }
 }
@@ -61,27 +62,6 @@ impl NewFile {
     pub fn name(&self) -> &str {
         &self.name
     }
-}
-
-/// `time` as a PDF date in UTC (`D:YYYYMMDDHHmmSSZ`); None before 1970 or after 9999.
-fn pdf_date(time: SystemTime) -> Option<String> {
-    let secs = time.duration_since(UNIX_EPOCH).ok()?.as_secs();
-    let (days, rest) = (secs / 86_400, secs % 86_400);
-    // Days since 1970-01-01 to a civil date (Howard Hinnant's `civil_from_days`).
-    let z = days as i64 + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    if year > 9999 {
-        return None;
-    }
-    let (h, m, s) = (rest / 3600, rest % 3600 / 60, rest % 60);
-    Some(format!("D:{year:04}{month:02}{day:02}{h:02}{m:02}{s:02}Z"))
 }
 
 /// What an entry of the name tree holds.
@@ -302,18 +282,6 @@ fn set_embedded_files(xref: &XRef, tree: ObjectIdentifier, update: &mut Update) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
-
-    #[test]
-    fn pdf_dates_are_utc_civil_dates() {
-        let at = |secs| pdf_date(UNIX_EPOCH + Duration::from_secs(secs));
-        assert_eq!(at(0).as_deref(), Some("D:19700101000000Z"));
-        assert_eq!(at(1_794_834_180).as_deref(), Some("D:20261116130300Z"));
-        assert_eq!(at(951_782_400).as_deref(), Some("D:20000229000000Z"), "a leap day");
-        assert_eq!(pdf_date(UNIX_EPOCH - Duration::from_secs(1)), None);
-        assert_eq!(at(253_402_300_799).as_deref(), Some("D:99991231235959Z"));
-        assert_eq!(at(253_402_300_800), None, "a year of five digits isn't a PDF date");
-    }
 
     #[test]
     fn a_file_is_written_with_the_data_compressed_when_it_was_made() {

@@ -219,6 +219,10 @@ pub(crate) struct State {
     pub(crate) submitted: Vec<(usize, Kind, u32)>,
     /// Ctrl+C waits for the text of selected pages that haven't been extracted yet.
     pub(crate) copy_pending: bool,
+    /// Ctrl+H waits for it likewise (see `marks`).
+    pub(crate) highlight_pending: bool,
+    /// Who makes comments here (see `marks`), read once.
+    pub(crate) author: Option<String>,
     /// The page layout and what it was computed for, computed once per change.
     pub(crate) layout_cache: RefCell<Option<(LayoutKey, Rc<Layout>)>>,
     pub(crate) headless: bool,
@@ -283,6 +287,8 @@ pub(crate) fn new_state(headless: bool) -> State {
         title: None,
         submitted: Vec::new(),
         copy_pending: false,
+        highlight_pending: false,
+        author: crate::marks::os_author(),
         layout_cache: RefCell::new(None),
         headless,
     }
@@ -357,6 +363,7 @@ impl State {
         self.attach_prompt = None;
         self.card = None;
         self.copy_pending = false;
+        self.highlight_pending = false;
         self.page = 0;
         self.selected_pages = SelectedPages::only(0);
         self.clear_sidebar_transient();

@@ -18,6 +18,7 @@ mod history;
 mod insert;
 mod layout;
 mod links;
+mod marks;
 mod navigation;
 mod opener;
 mod outline;
@@ -102,6 +103,10 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         s.copy_now(tx);
         changed = true;
     }
+    if s.highlight_pending && s.missing_text().is_empty() {
+        s.highlight_now(tx);
+        changed = true;
+    }
     // Wake again once a zoom has settled, to re-render sharp.
     let since = now - s.zoom_at;
     if since < SETTLE {
@@ -164,6 +169,8 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         }
     } else if e.is_command('c') {
         s.copy(tx);
+    } else if e.is_command('h') && !e.mods.alt && !e.mods.shift {
+        s.highlight(tx);
     } else if e.is_command('a') {
         s.select_all();
     } else if e.is_command('=') || e.is_command('+') {

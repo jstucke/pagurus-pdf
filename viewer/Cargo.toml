@@ -16,3 +16,7 @@ pdfcore = { path = "../pdfcore" }
 rune = { workspace = true, features = ["native-file-dialog", "tooling"] }
 # The outline tree, the link dialog and toasts (docs/adr/0001-rune-kit-for-composite-widgets.md).
 rune-kit = { workspace = true }
+# The author of new comments: the OS account's real name, else its login name (pure Rust).
+whoami = { version = "2", default-features = false, features = ["std"] }
+# The local time zone, for when new comments were made (pure Rust; reads the system's tzdb).
+jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }

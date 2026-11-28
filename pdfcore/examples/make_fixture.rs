@@ -17,7 +17,8 @@
 //! It also writes `fixtures/viewer-test-outline-open.pdf`, a one-page document with a one-entry
 //! outline that asks to open with its outline shown (`/PageMode /UseOutlines`), and
 //! `fixtures/viewer-test-comments.pdf`, a document of comments (see [`ANNOTATIONS`]) on its first
-//! two pages, the second turned sideways, then four pages that make it long, with a one-entry
+//! two pages, the second turned sideways (with plain text to mark too), then four pages that
+//! make it long, the first of them with two paragraphs of plain text to mark, with a one-entry
 //! outline; kept apart so that the main document's pages and text stay as its tests expect.
 //!
 //! And `fixtures/viewer-test-xref-stream.pdf`, for edits on the other xref kind (see
@@ -705,11 +706,25 @@ fn comment_pages() -> Vec<(Vec<Line>, [f32; 2], Placement)> {
             Placement::Upright,
         ),
         (
-            vec![(BODY, 11.0, 72.0, 500.0, "A highlight on a page turned sideways.")],
+            vec![
+                (BODY, 11.0, 72.0, 500.0, "A highlight on a page turned sideways."),
+                // Plain text to mark on a turned page.
+                (BODY, 11.0, 72.0, 460.0, "Plain words on the turned page, to mark."),
+            ],
             [792.0, 612.0],
             Placement::Sideways,
         ),
-        filler_page("Page 3 is here to make the document longer."),
+        // Plain text to mark: two paragraphs, the first over a line break.
+        (
+            vec![
+                (BODY, 11.0, 72.0, 712.0, "Page 3 is here to make the document longer."),
+                (BODY, 11.0, 72.0, 680.0, "The first paragraph to mark runs over the end of this line"),
+                (BODY, 11.0, 72.0, 666.0, "and on to the next one, where it ends."),
+                (BODY, 11.0, 72.0, 640.0, "The second paragraph to mark is one line."),
+            ],
+            [612.0, 792.0],
+            Placement::Upright,
+        ),
         filler_page("Page 4 is here to make the document longer."),
         filler_page("Page 5 is here to make the document longer."),
         filler_page("Page 6 is here to make the document longer."),

@@ -22,7 +22,8 @@
 //! delete selects the pages it brings back. After a reorder, the moved pages stay selected and
 //! the view follows the current page.
 //!
-//! Attaching and removing files (see `attached_files`) are edits too, changing no page. After every
+//! Attaching and removing files (see `attached_files`) are edits too, changing no page; so are
+//! text marks (see `marks`), changing the pages they're on. After every
 //! rebuild the Files tab lists the files the document now has.
 //!
 //! A read-only document (see the glossary) takes no edit its restrictions forbid: the page
@@ -312,7 +313,7 @@ impl State {
     fn step_edit(&mut self, forward: bool, tx: &mut Tx) {
         let Some((target, changed)) = self.doc.as_ref().and_then(|d| {
             let (target, edit) = d.edits.step(forward)?;
-            Some((target, edit.changed_pages().to_vec()))
+            Some((target, edit.changed_pages()))
         }) else {
             return;
         };
@@ -322,7 +323,7 @@ impl State {
     /// Adds `edit` after the applied edits (dropping any undone ones) and shows the result,
     /// keeping the view where it was. If the edit can't be made, or the document doesn't allow
     /// it, the document stays as it was. Returns whether the rebuild succeeded.
-    fn edit(&mut self, edit: Edit, tx: &mut Tx) -> bool {
+    pub(crate) fn edit(&mut self, edit: Edit, tx: &mut Tx) -> bool {
         self.edit_bringing(edit, Vec::new(), tx)
     }
 
@@ -332,7 +333,7 @@ impl State {
         if !edit.allowed_by(doc.restrictions) {
             return false;
         }
-        let changed = edit.changed_pages().to_vec();
+        let changed = edit.changed_pages();
         let (target, undone) = doc.edits.push(edit, new_ids);
         if !self.rebuild(target, &changed, tx) {
             if let Some(doc) = self.doc.as_mut() {

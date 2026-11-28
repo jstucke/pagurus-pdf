@@ -19,7 +19,8 @@
 //!   printing, and [`pages_to_print`] cuts the pages chosen in a print dialog out of the bytes,
 //! - [`apply_edits`] changes a document ([`Edit`]): the original bytes plus one incremental
 //!   update, written by our own writer (`writer.rs`, ADR 0003); [`source_page_count`] checks a
-//!   PDF to insert.
+//!   PDF to insert; [`TextMark`] is a text mark to make from a selection (its quads from
+//!   [`TextPage::mark_quads`]).
 //!
 //! Replies to comments and the document's own popups are never drawn on the page (see
 //! `comments.rs`).
@@ -37,9 +38,11 @@ pub mod comments;
 mod edit;
 mod insert;
 pub mod links;
+mod mark;
 mod objects;
 pub mod outline;
 mod page_tree;
+mod pdf_date;
 mod print;
 mod restrictions;
 pub mod text;
@@ -64,6 +67,7 @@ pub use comments::{Attachment, Comment, CommentKind, Date, Reply, ReviewState, V
 pub use edit::{Edit, EditError, apply_edits, source_page_count};
 pub use hayro::kurbo::{Point, Rect};
 pub use links::{Action, Destination, Link, Quad, WebAddress};
+pub use mark::{Colour, LocalTime, TextMark, TextMarkKind};
 pub use outline::OutlineEntry;
 pub use print::{PrintError, pages_to_print};
 pub use restrictions::EditRestrictions;

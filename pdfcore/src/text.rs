@@ -18,7 +18,7 @@ use hayro::hayro_interpret::{
     InterpreterSettings, SoftMask, interpret_page,
 };
 use hayro::hayro_syntax::page::Page;
-use hayro::kurbo::{BezPath, Point, Rect, Vec2};
+use hayro::kurbo::{Affine, BezPath, Point, Rect, Vec2};
 
 /// Font descent assumed below the baseline, as a fraction of the em. PDFs rarely give reliable
 /// per-glyph ascent/descent, so every glyph gets the same em box: 0.2 below, 0.8 above.
@@ -95,6 +95,8 @@ pub struct TextPage {
     pub lines: Vec<Line>,
     pub blocks: Vec<Block>,
     line_of: Vec<usize>,
+    /// From the PDF's user space to these page points (the page's initial transform).
+    to_page: Affine,
 }
 
 pub struct Selection {
@@ -123,7 +125,7 @@ pub fn extract(page: &Page<'_>, settings: &InterpreterSettings) -> TextPage {
     let mut collector = Collector { glyphs: Vec::new(), page: Rect::new(0.0, 0.0, w, h).inflate(2.0, 2.0) };
     interpret_page(page, &mut ctx, &mut collector);
     let glyphs = dedup(collector.glyphs);
-    layout(glyphs, w, h)
+    TextPage { to_page: page.initial_transform(true).to_kurbo(), ..layout(glyphs, w, h) }
 }
 
 struct Collector {
@@ -442,8 +444,15 @@ fn layout(glyphs: Vec<Glyph>, width: f64, height: f64) -> TextPage {
 
     // 7. Flatten into reading order.
     let mut slots: Vec<Option<Glyph>> = glyphs.into_iter().map(Some).collect();
-    let mut page =
-        TextPage { width, height, glyphs: Vec::new(), lines: Vec::new(), blocks: Vec::new(), line_of: Vec::new() };
+    let mut page = TextPage {
+        width,
+        height,
+        glyphs: Vec::new(),
+        lines: Vec::new(),
+        blocks: Vec::new(),
+        line_of: Vec::new(),
+        to_page: Affine::IDENTITY,
+    };
     for bi in order {
         let rb = &raw_blocks[bi];
         let first_line = page.lines.len();
@@ -605,6 +614,15 @@ impl TextPage {
             i = end;
         }
         quads
+    }
+
+    /// The quads a text mark over glyph range `range` covers: one per line it touches, as
+    /// [`TextPage::quads`], taken back to the PDF's user space (before the page's rotation and
+    /// crop box), each one's corners in the order Acrobat writes `/QuadPoints`: top-left,
+    /// top-right, bottom-left, bottom-right of the line as it reads.
+    pub fn mark_quads(&self, range: Range<usize>) -> Vec<[Point; 4]> {
+        let to_user = self.to_page.inverse();
+        self.quads(range).into_iter().map(|[bs, be, te, ts]| [ts, te, bs, be].map(|p| to_user * p)).collect()
     }
 
     /// The word around glyph `glyph` (a double click, with [`TextPage::glyph_at`]): glyphs up to
