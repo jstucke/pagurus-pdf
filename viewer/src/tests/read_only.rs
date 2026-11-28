@@ -37,7 +37,7 @@ pub(super) fn menu_entries(rt: &Runtime<State>) -> Vec<(String, Option<String>, 
     let tree = rt.accessibility_tree();
     tree.nodes
         .iter()
-        .filter(|(_, n)| n.role() == Role::MenuItem)
+        .filter(|(_, n)| matches!(n.role(), Role::MenuItem | Role::MenuItemRadio | Role::MenuItemCheckBox))
         .map(|(_, n)| (n.label().unwrap_or_default().to_string(), n.description().map(str::to_string), n.is_disabled()))
         .collect()
 }

@@ -1,12 +1,14 @@
-//! The toolbar: the sidebar, open, save and save as, print, undo and redo, file name, copy progress,
-//! tools, view modes, Back and Forward, page navigation, zoom.
+//! The toolbar: the sidebar, open, save and save as, print, undo and redo, file name, copy and
+//! mark progress, tools, the Mark controls (see `marks`), view modes, Back and Forward, page navigation, zoom.
 
 use rune::tok::{self, radius, space, type_};
 use rune::{El, Icon, Tx, el, icon, row, text};
+use rune_kit::Kit;
 
 use super::icons::{
     ARROW_LEFT, ARROW_RIGHT, CURSOR_TEXT, FILE, FILE_ARROW_DOWN, FLOPPY_DISK, HAND, PRINTER, REDO, ROWS, SIDEBAR, UNDO,
 };
+use super::marks::mark_buttons;
 use crate::TOOLBAR_H;
 use crate::navigation::Fit;
 use crate::state::State;
@@ -117,7 +119,8 @@ fn fit_button(s: &State, fit: Fit, label: &'static str, key: &str, t: &tok::Them
         .on_press(move |s: &mut State| s.set_fit(fit))
 }
 
-pub(super) fn toolbar(s: &State, t: &tok::Theme) -> El {
+/// The toolbar; the Mark menu, while open under its button, goes into `layer`.
+pub(super) fn toolbar(s: &State, t: &tok::Theme, k: &Kit, layer: &mut Vec<El>) -> El {
     let mut bar = row()
         .w_full()
         .h(TOOLBAR_H)
@@ -153,9 +156,9 @@ pub(super) fn toolbar(s: &State, t: &tok::Theme) -> El {
                 .min_w(0.0)
                 .ml(space::S1),
         );
-    if s.copy_pending || s.highlight_pending.is_some() {
+    if s.copy_pending || s.mark_pending.is_some() {
         let left = s.missing_text().len();
-        let doing = if s.copy_pending { "Copying" } else { "Highlighting" };
+        let doing = if s.copy_pending { "Copying" } else { "Marking" };
         bar = bar.child(
             text(format!("{doing}… {left} pages to go"))
                 .key("copying")
@@ -167,6 +170,8 @@ pub(super) fn toolbar(s: &State, t: &tok::Theme) -> El {
     bar = bar
         .child(tool_button(s, Tool::Hand, &HAND, "Hand tool (H)", "hand", t))
         .child(tool_button(s, Tool::Select, &CURSOR_TEXT, "Select tool (V)", "select", t))
+        .child(el().w(space::S1))
+        .child(mark_buttons(s, t, k, layer))
         .child(el().w(space::S1))
         .child(view_mode_button(s, ViewMode::Continuous, &ROWS, "Continuous", "continuous", t))
         .child(view_mode_button(s, ViewMode::SinglePage, &FILE, "Single page", "singlepage", t))

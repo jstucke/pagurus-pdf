@@ -70,9 +70,13 @@ cargo run --release -p pdf-viewer               # then Open… or drop a file on
 - **Select text** (Select tool): drag (across columns and pages, auto-scrolling past the edge), double-click a
   word, triple-click a line, Shift+click to extend, Ctrl+A for everything, Esc to clear.
 - **Copy**: Ctrl+C, in reading order; lines end with a newline, blocks and pages with a blank line.
-- **Highlight**: Ctrl+H highlights the selection in yellow (a mark per page it covers, one undo
-  step) and clears it; the author is the OS account's name. Not on encrypted documents, nor on
-  ones whose certifying signature forbids comments.
+- **Mark text**: the toolbar's Mark button marks the selection with the last kind and colour
+  (Highlight in yellow at first; its tooltip says which); Mark options beside it, or a
+  right-click inside the selection, opens the Mark menu: Highlight, Underline, Squiggly,
+  Strike-out, and five colours (a colour picked stays for the session). Ctrl+H highlights in the
+  current colour. A mark per page the selection covers, one undo step; the selection clears; the
+  author is the OS account's name. Not on encrypted documents, nor on ones whose certifying
+  signature forbids comments (the controls say why).
 
 ## Layout
 
@@ -90,7 +94,7 @@ cargo run --release -p pdf-viewer               # then Open… or drop a file on
 | `src/tool.rs` | The Hand and Select tools: choosing one, holding Space, the drag's tool |
 | `src/pan.rs` | Panning, and the document's drag handler that picks a pan or a select drag |
 | `src/selection.rs` | Carets, the select drag, select all, copy, the Select tool's cursor |
-| `src/marks.rs` | Text marks from the selection: Ctrl+H, the author and the local time |
+| `src/marks.rs` | Text marks from the selection: the palette, the last kind and colour, the Mark menu's state, Ctrl+H, the author and the local time |
 | `src/links.rs` | Links: the one under a point, click vs drag on one, following one (a web link asks first) |
 | `src/opener.rs` | Opening web addresses: `xdg-open` on a background thread, behind a trait tests replace, which reports failures |
 | `src/failure_toast.rs` | The toast about a web address that didn't open: the last failure, its 10 s, Copy link |

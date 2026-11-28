@@ -239,6 +239,7 @@ fn assistive_tech_finds_comments_by_kind_and_author_and_opens_their_cards() {
         .nodes
         .iter()
         .filter(|(_, n)| n.role() == rune::accesskit::Role::Button && n.description().is_some())
+        .filter(|(_, n)| n.author_id().is_some_and(|k| k.starts_with("comment")))
         .map(|(_, n)| (n.label().unwrap_or_default().to_string(), n.description().unwrap_or_default().to_string()))
         .collect();
     let names: Vec<&str> = buttons.iter().map(|(name, _)| name.as_str()).collect();

@@ -1,4 +1,12 @@
-//! Text marks (see the glossary) made from the selection: Ctrl+H highlights it in yellow.
+//! Text marks (see the glossary) made from the selection: a highlight, an underline, a squiggly
+//! underline or a strike-out, in one of five colours.
+//!
+//! The toolbar's Mark button makes the last kind in the last colour (Highlight and yellow until
+//! the reader picks others, for the session), its tooltip naming them ("Underline in green").
+//! Mark options beside it opens the Mark menu: the four kinds, which mark the selection, and the
+//! five colours, which choose the colour (the menu stays open). The same menu opens on a
+//! right-click inside the selection, comments under it included; a right-click elsewhere does
+//! nothing. Ctrl+H highlights in the current colour.
 //!
 //! A mark covers exactly the selected words, a quad per line, and one across pages is a mark on
 //! each page, made as one edit (one undo step; see `edit`). After it the selection clears, and
@@ -9,19 +17,93 @@
 //! document) waits for it, and is made from `poll` once it's there; a new selection meanwhile
 //! drops it.
 //!
-//! A document whose restrictions forbid comments takes no mark: Ctrl+H does nothing there
-//! ([`State::comment_edits_blocked`] says why).
+//! Without a selection the Mark buttons are disabled. A document whose restrictions forbid
+//! comments takes no mark: the buttons and the menu's entries are disabled, saying why
+//! ([`State::comment_edits_blocked`]), and Ctrl+H does nothing.
 
 use std::time::SystemTime;
 
-use pdfcore::{Colour, Edit, EditRestrictions, LocalTime, TextMark, TextMarkKind};
-use rune::Tx;
+use pdfcore::{Colour, Edit, EditRestrictions, LocalTime, Point, TextMark, TextMarkKind};
+use rune::{PointerPress, Tx};
 
-use crate::selection::page_range;
+use crate::selection::{Selection, page_range};
 use crate::state::State;
 
-/// The colour of a highlight.
-pub(crate) const YELLOW: Colour = Colour { r: 255, g: 230, b: 0 };
+/// A colour of the palette text marks are made in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Swatch {
+    Yellow,
+    Green,
+    Blue,
+    Pink,
+    Red,
+}
+
+impl Swatch {
+    /// The palette, in the order the Mark menu offers it.
+    pub(crate) const ALL: [Swatch; 5] = [Swatch::Yellow, Swatch::Green, Swatch::Blue, Swatch::Pink, Swatch::Red];
+
+    /// Its name, as the menu and assistive technology say it.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Swatch::Yellow => "Yellow",
+            Swatch::Green => "Green",
+            Swatch::Blue => "Blue",
+            Swatch::Pink => "Pink",
+            Swatch::Red => "Red",
+        }
+    }
+
+    /// The colour written as a mark's `/C`.
+    pub(crate) fn colour(self) -> Colour {
+        let (r, g, b) = match self {
+            Swatch::Yellow => (255, 230, 0),
+            Swatch::Green => (100, 220, 90),
+            Swatch::Blue => (80, 170, 255),
+            Swatch::Pink => (255, 120, 200),
+            Swatch::Red => (235, 50, 50),
+        };
+        Colour { r, g, b }
+    }
+}
+
+/// A kind of text mark's name, as the menu and the Mark button's tooltip say it.
+pub(crate) fn kind_name(kind: TextMarkKind) -> &'static str {
+    match kind {
+        TextMarkKind::Highlight => "Highlight",
+        TextMarkKind::Underline => "Underline",
+        TextMarkKind::Squiggly => "Squiggly",
+        TextMarkKind::StrikeOut => "Strike-out",
+    }
+}
+
+/// Where the Mark menu is open.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum MarkMenu {
+    /// Under the toolbar's Mark options button.
+    Toolbar,
+    /// Where a right-click inside the selection landed, in window points.
+    At(PointerPress),
+}
+
+/// A mark that waits for the text of the pages it covers: the selection it marks, and how.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PendingMark {
+    pub(crate) sel: Selection,
+    pub(crate) kind: TextMarkKind,
+    pub(crate) swatch: Swatch,
+}
+
+/// Is point `p` inside quad `q` (corners in order around it, either way)?
+fn in_quad(q: &[Point; 4], p: Point) -> bool {
+    let sides = (0..4).map(|i| (q[(i + 1) % 4] - q[i]).cross(p - q[i]));
+    let (mut pos, mut neg) = (false, false);
+    for c in sides {
+        pos |= c > 0.0;
+        neg |= c < 0.0;
+    }
+    !(pos && neg)
+}
 
 /// Why comments can't change on an encrypted document.
 const ENCRYPTED: &str = "Can't add comments to an encrypted PDF yet";
@@ -48,38 +130,98 @@ impl State {
         self.edits_blocked(EditRestrictions::can_edit_comments, ENCRYPTED, SIGNED)
     }
 
-    /// Ctrl+H: highlights the selection, now if every selected page's text is there, else once
-    /// it is (see the module's doc). Nothing without a selection or on a read-only document.
+    /// Can the selection be marked: is there one, on a document that takes comments?
+    pub(crate) fn can_mark(&self) -> bool {
+        self.sel.is_some_and(|s| !s.is_empty()) && self.comment_edits_blocked().is_none()
+    }
+
+    /// The Mark button's tooltip: what it makes ("Underline in green").
+    pub(crate) fn mark_tooltip(&self) -> String {
+        format!("{} in {}", kind_name(self.mark_kind), self.mark_swatch.name().to_lowercase())
+    }
+
+    /// Ctrl+H: highlights the selection in the current colour.
     pub(crate) fn highlight(&mut self, tx: &mut Tx) {
-        if self.sel.is_none_or(|s| s.is_empty()) || self.comment_edits_blocked().is_some() {
+        self.mark(TextMarkKind::Highlight, tx);
+    }
+
+    /// The Mark button: marks the selection with the last kind, in the current colour.
+    pub(crate) fn mark_again(&mut self, tx: &mut Tx) {
+        self.mark(self.mark_kind, tx);
+    }
+
+    /// A kind picked in the Mark menu: closes it, marks the selection with it, and makes it the
+    /// kind the Mark button makes.
+    pub(crate) fn choose_mark_kind(&mut self, kind: TextMarkKind, tx: &mut Tx) {
+        self.mark_menu = None;
+        if !self.can_mark() {
             return;
         }
+        self.mark_kind = kind;
+        self.mark(kind, tx);
+    }
+
+    /// A colour picked in the Mark menu: the colour of the marks to come. The menu stays open.
+    pub(crate) fn choose_mark_colour(&mut self, swatch: Swatch) {
+        if self.comment_edits_blocked().is_none() {
+            self.mark_swatch = swatch;
+        }
+    }
+
+    /// A right-click at doc point (`x`, `y`), window point `at`: opens the Mark menu there if
+    /// it's inside the selection. True if it did.
+    pub(crate) fn open_mark_menu_at(&mut self, x: f32, y: f32, at: PointerPress) -> bool {
+        let inside = self.hit(x, y).is_some_and(|(page, p)| self.selection_contains(page, p));
+        if inside {
+            self.mark_menu = Some(MarkMenu::At(at));
+        }
+        inside
+    }
+
+    /// Is page point `p` of page `page` on the selection's highlight?
+    fn selection_contains(&self, page: usize, p: Point) -> bool {
+        let (Some(sel), Some(text)) = (self.sel.filter(|s| !s.is_empty()), self.page_text(page)) else {
+            return false;
+        };
+        let (a, b) = sel.ordered();
+        (a.page..=b.page).contains(&page)
+            && text.quads(page_range(page, a, b, text.len())).iter().any(|q| in_quad(q, p))
+    }
+
+    /// Marks the selection with a mark of `kind` in the current colour, now if every selected
+    /// page's text is there, else once it is (see the module's doc). Nothing without a selection
+    /// or on a read-only document.
+    fn mark(&mut self, kind: TextMarkKind, tx: &mut Tx) {
+        let Some(sel) = self.sel.filter(|_| self.can_mark()) else { return };
+        let pending = PendingMark { sel, kind, swatch: self.mark_swatch };
         if self.missing_text().is_empty() {
-            self.highlight_now(tx);
+            self.mark_now(pending, tx);
         } else {
-            self.highlight_pending = self.sel;
+            self.mark_pending = Some(pending);
             self.submitted.clear();
         }
     }
 
-    /// From `poll`: makes the highlight that waits for text once the text is there, or drops it
-    /// if the selection changed. True if either happened.
-    pub(crate) fn poll_highlight(&mut self, tx: &mut Tx) -> bool {
-        let Some(waiting) = self.highlight_pending else { return false };
-        if self.sel != Some(waiting) {
-            self.highlight_pending = None;
+    /// From `poll`: makes the mark that waits for text once the text is there, or drops it if
+    /// the selection changed. True if either happened.
+    pub(crate) fn poll_mark(&mut self, tx: &mut Tx) -> bool {
+        let Some(waiting) = self.mark_pending else { return false };
+        if self.sel != Some(waiting.sel) {
+            self.mark_pending = None;
         } else if self.missing_text().is_empty() {
-            self.highlight_now(tx);
+            self.mark_now(waiting, tx);
         } else {
             return false;
         }
         true
     }
 
-    /// Highlights the selection on every page whose text is there, as one edit, and clears it.
-    fn highlight_now(&mut self, tx: &mut Tx) {
-        self.highlight_pending = None;
-        let (Some(sel), Some(doc)) = (self.sel, &self.doc) else { return };
+    /// Makes mark `mark` on every page of its selection whose text is there, as one edit, and
+    /// clears the selection.
+    fn mark_now(&mut self, mark: PendingMark, tx: &mut Tx) {
+        self.mark_pending = None;
+        let Some(doc) = &self.doc else { return };
+        let sel = mark.sel;
         let (a, b) = sel.ordered();
         let pages: Vec<_> = (a.page..=b.page)
             .filter_map(|page| {
@@ -92,7 +234,7 @@ impl State {
             return;
         }
         let mark =
-            TextMark { kind: TextMarkKind::Highlight, colour: YELLOW, author: self.author.clone(), time: now(), pages };
+            TextMark { kind: mark.kind, colour: mark.swatch.colour(), author: self.author.clone(), time: now(), pages };
         if self.edit(Edit::AddTextMark(mark), tx) {
             self.sel = None;
         }

@@ -87,8 +87,8 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         w.run_pending();
     }
     changed |= s.apply_texts();
-    // Before scheduling: a highlight changes pages, which then render again.
-    changed |= s.poll_highlight(tx);
+    // Before scheduling: a mark changes pages, which then render again.
+    changed |= s.poll_mark(tx);
     changed |= s.poll_failure_toast(tx);
     changed |= s.schedule();
     if s.headless {
@@ -133,7 +133,7 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     // Modal dialogs and the sidebar's context menus take the keys they use; the document behind
     // them takes none. Consume Ctrl/Cmd+W and Ctrl/Cmd+Q while a modal is open so Rune's macOS
     // unhandled-Close fallback cannot close the window behind an unsaved-changes dialog.
-    let menu_open = s.thumb_menu.is_some() || s.attached_files.menu.is_some();
+    let menu_open = s.thumb_menu.is_some() || s.attached_files.menu.is_some() || s.mark_menu.is_some();
     if s.dialog_open() || menu_open {
         return (e.is_command('w') || e.is_command('q')) && !e.mods.alt && !e.mods.shift;
     }

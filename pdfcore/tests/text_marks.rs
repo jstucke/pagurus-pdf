@@ -195,3 +195,67 @@ fn qpdf_check(pdf: &[u8], name: &str) {
     assert!(out.status.success() && !text.to_lowercase().contains("warning"), "qpdf --check {name}:\n{text}");
     std::fs::remove_file(path).ok();
 }
+
+const BLUE: Colour = Colour { r: 0, g: 0, b: 255 };
+
+/// Marks "The second paragraph…" on the comments fixture's page 3 with a blue mark of `kind`,
+/// renders it at 4 pixels per point, and gives for each blue pixel in the line's box how far up
+/// the box it is (0 its bottom, 1 its top), and the box's width in pixels.
+fn blue_heights(kind: TextMarkKind) -> (Vec<f64>, f64) {
+    let base = fixture(COMMENTS);
+    let doc = Document::open(base.clone()).unwrap();
+    let text = doc.text(2);
+    let words = find(&text, "The second paragraph to mark is one line.");
+    let [bs, be, _, ts] = text.quads(words.clone())[0];
+    let edit = Edit::AddTextMark(TextMark {
+        kind,
+        colour: BLUE,
+        author: None,
+        time: LocalTime { time: UNIX_EPOCH, utc_offset_minutes: 0 },
+        pages: vec![(2, text.mark_quads(words))],
+    });
+    let page = Document::open(apply_edits(&base, &[edit]).unwrap()).unwrap().render(2, 4.0);
+    let (top, bottom) = (ts.y * 4.0, bs.y * 4.0);
+    let mut heights = Vec::new();
+    for y in top.floor() as u32..bottom.ceil() as u32 {
+        for x in (bs.x * 4.0) as u32..(be.x * 4.0) as u32 {
+            let i = ((y * page.width + x) * 4) as usize;
+            let [r, g, b] = [page.rgba[i], page.rgba[i + 1], page.rgba[i + 2]];
+            if b > 200 && r < 120 && g < 120 {
+                heights.push((bottom - (f64::from(y) + 0.5)) / (bottom - top));
+            }
+        }
+    }
+    (heights, (be.x - bs.x) * 4.0)
+}
+
+#[test]
+fn an_underline_is_a_line_just_above_the_bottom_of_its_words() {
+    let (heights, width) = blue_heights(TextMarkKind::Underline);
+    assert!(heights.len() as f64 > width, "a line along the words: {} pixels", heights.len());
+    assert!(heights.iter().all(|&h| (0.0..0.2).contains(&h)), "near the bottom: {heights:?}");
+}
+
+#[test]
+fn a_strike_out_is_a_line_through_the_middle_of_its_words() {
+    let (heights, width) = blue_heights(TextMarkKind::StrikeOut);
+    assert!(heights.len() as f64 > width, "a line along the words: {} pixels", heights.len());
+    assert!(heights.iter().all(|&h| (0.4..0.6).contains(&h)), "through the middle: {heights:?}");
+}
+
+#[test]
+fn a_squiggly_underline_zigzags_along_the_bottom_of_its_words() {
+    let (heights, width) = blue_heights(TextMarkKind::Squiggly);
+    assert!(heights.len() as f64 > width, "along the words: {} pixels", heights.len());
+    assert!(heights.iter().all(|&h| (0.0..0.25).contains(&h)), "near the bottom: {heights:?}");
+    let (low, high) = heights.iter().fold((1.0f64, 0.0f64), |(lo, hi), &h| (lo.min(h), hi.max(h)));
+    let thickness = 0.05;
+    assert!(high - low > thickness * 1.5, "it swings up and down: {low}..{high}");
+}
+
+#[test]
+fn a_highlight_has_nothing_but_its_fill() {
+    let (heights, _) = blue_heights(TextMarkKind::Highlight);
+    // Blue multiplied with white is blue: the whole box.
+    assert!(heights.iter().any(|&h| h > 0.8) && heights.iter().any(|&h| h < 0.2));
+}

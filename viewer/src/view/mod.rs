@@ -9,6 +9,7 @@ mod failure_toast;
 mod files;
 mod icons;
 mod kit;
+mod marks;
 mod outline;
 mod pages;
 mod sidebar;
@@ -39,6 +40,9 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
     s.scale.set(cx.env().scale);
     // The sidebar's overlay (a thumbnail's context menu) goes over the card and the toast.
     let mut sidebar_layer = Vec::new();
+    // So do the Mark menus, under the toolbar's button or on the document.
+    let mut mark_layer = Vec::new();
+    let bar = toolbar(s, &t, &k, &mut mark_layer);
     let body = match &s.doc {
         Some(doc) => {
             // The document takes the width the sidebar leaves; its viewport reports that, and
@@ -49,7 +53,8 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
                 let window_w = cx.layout_size("main").map_or(f32::INFINITY, |[w, _]| w);
                 main = main.child(sidebar(s, window_w, &k, &t, &mut sidebar_layer));
             }
-            main.child(col().key("docarea").grow(1.0).min_w(0.0).h_full().child(document(s, doc)))
+            let document = document(s, doc, &k, &mut mark_layer);
+            main.child(col().key("docarea").grow(1.0).min_w(0.0).h_full().child(document))
         }
         None => empty(s, &t),
     };
@@ -61,6 +66,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         failure_toast(&toast.content, &k, &mut layer);
     }
     layer.append(&mut sidebar_layer);
+    layer.append(&mut mark_layer);
     // Over the toast: the dialogs are modal.
     if let Some(address) = &s.asking_to_open {
         link_dialog(address, &k, &mut layer);
@@ -77,7 +83,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         .w_full()
         .h_full()
         .fill(t.bg)
-        .child(toolbar(s, &t))
+        .child(bar)
         .child(body)
         // The mouse's back and forward buttons, anywhere: nothing else takes them.
         .pointer_buttons([PointerButton::Back, PointerButton::Forward])

@@ -1,13 +1,16 @@
 //! Text marks a reader makes from a selection (see the glossary: Text mark), for
-//! [`Edit::AddTextMark`]: a highlight today.
+//! [`Edit::AddTextMark`]: a highlight, an underline, a squiggly underline or a strike-out.
 //!
 //! A mark is one annotation per page its words are on, written as Acrobat writes one: `/Type
 //! /Annot`, its `/Subtype`, `/Rect` around its quads, `/QuadPoints` (one quad per line), `/C`, `/T`
 //! (the author), `/M` and `/CreationDate` (when it was made, in the reader's time zone), `/NM` (a
 //! name of its own, from that time), `/P` (its page) and `/F 4` (Print), and an appearance that
 //! other viewers draw as it is: a form over `/Rect` (with `/BBox` the same, so its space is the
-//! page's) filling the quads in its colour, multiplied with what's under it so the words stay
-//! readable. It is appended to a new version of the page's `/Annots`, so it's drawn on top.
+//! page's) drawing each quad in the mark's colour. A highlight fills it, multiplied with what's
+//! under it so the words stay readable; an underline is a line near its bottom edge, a squiggly
+//! one a zigzag along it, a strike-out a line through its middle, each as thick as the quad is
+//! tall allows (as Acrobat's are). It is appended to a new version of the page's `/Annots`, so
+//! it's drawn on top.
 //!
 //! [`Edit::AddTextMark`]: crate::Edit::AddTextMark
 
@@ -27,12 +30,25 @@ use crate::writer::{Dict, Obj, Update, Value, alloc};
 pub enum TextMarkKind {
     /// Colours them, as a highlighter pen does.
     Highlight,
+    /// Underlines them.
+    Underline,
+    /// Underlines them with a wavy line.
+    Squiggly,
+    /// Strikes them out.
+    StrikeOut,
 }
 
 impl TextMarkKind {
+    /// Every kind, in the order the viewer offers them.
+    pub const ALL: [TextMarkKind; 4] =
+        [TextMarkKind::Highlight, TextMarkKind::Underline, TextMarkKind::Squiggly, TextMarkKind::StrikeOut];
+
     fn subtype(self) -> &'static [u8] {
         match self {
             TextMarkKind::Highlight => b"Highlight",
+            TextMarkKind::Underline => b"Underline",
+            TextMarkKind::Squiggly => b"Squiggly",
+            TextMarkKind::StrikeOut => b"StrikeOut",
         }
     }
 }
@@ -112,21 +128,16 @@ pub(crate) fn write(
     let num = Value::Real;
     let rect_value = Value::Array([rect.x0, rect.y0, rect.x1, rect.y1].map(num).to_vec());
 
-    let mut content = format!("/GS0 gs {} {} {} rg\n", fmt(r), fmt(g), fmt(b));
-    for [tl, tr, bl, br] in &quads {
-        for (op, p) in [("m", tl), ("l", tr), ("l", br), ("l", bl)] {
-            write!(content, "{} {} {op} ", fmt(p.x), fmt(p.y)).unwrap();
-        }
-        content.push_str("h\n");
-    }
-    content.push_str("f\n");
-    let mut gs = Dict::default();
-    gs.set(b"Type", Value::Name(b"ExtGState".to_vec()));
-    gs.set(b"BM", Value::Name(b"Multiply".to_vec()));
-    let mut ext = Dict::default();
-    ext.set(b"GS0", Value::Dict(gs));
+    let content = appearance(mark.kind, [r, g, b], &quads);
     let mut resources = Dict::default();
-    resources.set(b"ExtGState", Value::Dict(ext));
+    if mark.kind == TextMarkKind::Highlight {
+        let mut gs = Dict::default();
+        gs.set(b"Type", Value::Name(b"ExtGState".to_vec()));
+        gs.set(b"BM", Value::Name(b"Multiply".to_vec()));
+        let mut ext = Dict::default();
+        ext.set(b"GS0", Value::Dict(gs));
+        resources.set(b"ExtGState", Value::Dict(ext));
+    }
     let mut form = Dict::default();
     form.set(b"Type", Value::Name(b"XObject".to_vec()));
     form.set(b"Subtype", Value::Name(b"Form".to_vec()));
@@ -160,6 +171,69 @@ pub(crate) fn write(
     let id = alloc(next);
     update.set(id, Obj::Value(Value::Dict(dict)));
     annots.push(Value::Ref(id));
+}
+
+/// How far above a quad's bottom edge an underline runs, as a share of the quad's height. The
+/// text layer's quads reach a fifth of the em below the baseline: this is just under it.
+const UNDERLINE_AT: f64 = 0.1;
+/// How thick an underline or strike-out is, as a share of its quad's height.
+const LINE_WIDTH: f64 = 0.07;
+/// A squiggly underline's line: its thickness, how far it swings either way, and how long one
+/// swing is, as shares of its quad's height.
+const SQUIGGLE_WIDTH: f64 = 0.05;
+const SQUIGGLE_SWING: f64 = 0.05;
+const SQUIGGLE_STEP: f64 = 0.12;
+
+/// The content stream drawing a mark of `kind` in colour `rgb` over `quads` (each top-left,
+/// top-right, bottom-left, bottom-right), in the page's space.
+fn appearance(kind: TextMarkKind, [r, g, b]: [f64; 3], quads: &[[Point; 4]]) -> String {
+    let colour = format!("{} {} {}", fmt(r), fmt(g), fmt(b));
+    let mut s = String::new();
+    let point = |s: &mut String, op: &str, p: Point| write!(s, "{} {} {op} ", fmt(p.x), fmt(p.y)).unwrap();
+    if kind == TextMarkKind::Highlight {
+        writeln!(s, "/GS0 gs {colour} rg").unwrap();
+        for &[tl, tr, bl, br] in quads {
+            for (op, p) in [("m", tl), ("l", tr), ("l", br), ("l", bl)] {
+                point(&mut s, op, p);
+            }
+            s.push_str("h\n");
+        }
+        s.push_str("f\n");
+        return s;
+    }
+    writeln!(s, "{colour} RG 1 j").unwrap();
+    for &[tl, _, bl, br] in quads {
+        let up = tl - bl;
+        let h = up.hypot();
+        if h <= 0.0 || (br - bl).hypot() <= 0.0 {
+            continue;
+        }
+        // Up the quad, and the points `t` of the way up its bottom (start) and end edges.
+        let u = up / h;
+        let at = |t: f64| (bl + u * (t * h), br + u * (t * h));
+        match kind {
+            TextMarkKind::Underline | TextMarkKind::StrikeOut => {
+                let (a, b) = at(if kind == TextMarkKind::Underline { UNDERLINE_AT } else { 0.5 });
+                write!(s, "{} w ", fmt(LINE_WIDTH * h)).unwrap();
+                point(&mut s, "m", a);
+                point(&mut s, "l", b);
+            }
+            TextMarkKind::Squiggly => {
+                let (a, b) = at(UNDERLINE_AT);
+                let along = b - a;
+                let steps = (along.hypot() / (SQUIGGLE_STEP * h)).ceil().max(1.0) as usize;
+                write!(s, "{} w ", fmt(SQUIGGLE_WIDTH * h)).unwrap();
+                for i in 0..=steps {
+                    let swing = if i % 2 == 0 { -SQUIGGLE_SWING } else { SQUIGGLE_SWING };
+                    let p = a + along * (i as f64 / steps as f64) + u * (swing * h);
+                    point(&mut s, if i == 0 { "m" } else { "l" }, p);
+                }
+            }
+            TextMarkKind::Highlight => unreachable!("filled above"),
+        }
+        s.push_str("S\n");
+    }
+    s
 }
 
 /// The entries of page dictionary `page`'s `/Annots` as the update so far leaves them: written in
@@ -314,6 +388,69 @@ mod tests {
         let gs = ap.dict().get::<HayroDict<'_>>(b"Resources").unwrap();
         let gs = gs.get::<HayroDict<'_>>(b"ExtGState").unwrap().get::<HayroDict<'_>>(b"GS0").unwrap();
         assert_eq!(gs.get::<Name<'_>>(b"BM").map(|n| n.as_ref().to_vec()).as_deref(), Some(&b"Multiply"[..]));
+    }
+
+    #[test]
+    fn each_kind_is_written_with_its_subtype_and_an_appearance_of_its_own() {
+        let base = fixture(COMMENTS);
+        let doc = Document::open(base.clone()).unwrap();
+        let text = doc.text(2);
+        let quads = text.mark_quads(find(&text, "The second paragraph"));
+        let mark = |kind| {
+            Edit::AddTextMark(TextMark {
+                kind,
+                colour: Colour { r: 0, g: 0, b: 255 },
+                author: None,
+                time: LocalTime { time: UNIX_EPOCH + Duration::from_secs(AT), utc_offset_minutes: 0 },
+                pages: vec![(2, quads.clone())],
+            })
+        };
+        let edits: Vec<Edit> = TextMarkKind::ALL.into_iter().map(mark).collect();
+        let doc = Document::open(apply_edits(&base, &edits).unwrap()).unwrap();
+        let annots = annots(&doc, 2);
+        let written = &annots[annots.len() - 4..];
+        let mut contents = Vec::new();
+        for (mark, subtype) in written.iter().zip(["Highlight", "Underline", "Squiggly", "StrikeOut"]) {
+            let name = mark.get::<Name<'_>>(b"Subtype").map(|n| String::from_utf8_lossy(n.as_ref()).into_owned());
+            assert_eq!(name.as_deref(), Some(subtype));
+            assert_eq!(numbers(mark, b"C"), [0.0, 0.0, 1.0], "{subtype}");
+            let ap = mark.get::<HayroDict<'_>>(b"AP").unwrap().get::<Stream<'_>>(b"N").unwrap();
+            contents.push(String::from_utf8(ap.decoded().unwrap().to_vec()).unwrap());
+        }
+        assert!(contents[0].contains(" rg") && contents[0].ends_with("f\n"), "a fill: {}", contents[0]);
+        for (kind, content) in contents.iter().enumerate().skip(1) {
+            assert!(content.starts_with("0 0 1 RG") && content.ends_with("S\n"), "a stroke: {content}");
+            assert!(!content.contains("gs"), "drawn as it is, not multiplied: {content}");
+            // As thick as the line is tall allows: 11 points tall, so under a point.
+            let width: f64 =
+                content.split(" w").next().unwrap().rsplit(char::is_whitespace).next().unwrap().parse().unwrap();
+            assert!((0.4..1.0).contains(&width), "kind {kind}: {width}");
+        }
+        assert!(contents[2].matches(" l ").count() > 10, "a zigzag of many segments: {}", contents[2]);
+    }
+
+    #[test]
+    fn a_thicker_line_marks_taller_words() {
+        let base = fixture(COMMENTS);
+        let doc = Document::open(base.clone()).unwrap();
+        // Page 1's title is 20 points tall, its body 11.
+        let width = |needle: &str| {
+            let text = doc.text(0);
+            let edit = Edit::AddTextMark(TextMark {
+                kind: TextMarkKind::Underline,
+                colour: YELLOW,
+                author: None,
+                time: LocalTime { time: UNIX_EPOCH, utc_offset_minutes: 0 },
+                pages: vec![(0, text.mark_quads(find(&text, needle)))],
+            });
+            let doc = Document::open(apply_edits(&base, &[edit]).unwrap()).unwrap();
+            let mark = annots(&doc, 0).pop().unwrap();
+            let ap = mark.get::<HayroDict<'_>>(b"AP").unwrap().get::<Stream<'_>>(b"N").unwrap();
+            let content = String::from_utf8(ap.decoded().unwrap().to_vec()).unwrap();
+            content.split(" w").next().unwrap().rsplit(char::is_whitespace).next().unwrap().parse::<f64>().unwrap()
+        };
+        let (title, body) = (width("Comments"), width("A note with a reply"));
+        assert!((title / body - 20.0 / 11.0).abs() < 0.05, "{title} for 20 points, {body} for 11");
     }
 
     #[test]

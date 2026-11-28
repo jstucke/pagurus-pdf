@@ -21,6 +21,7 @@ mod comments;
 mod delete;
 mod edits;
 mod insert;
+mod mark_control;
 mod marks;
 mod pages;
 mod print;
@@ -1678,6 +1679,9 @@ fn fit_width_and_fit_height_follow_the_window_in_single_page_too() {
     click_on(&mut rt, "fitwidth");
     resize(&mut rt, 800.0, WINDOW.1);
     assert!((rt.state.zoom - 0.960).abs() < 0.001, "{}", rt.state.zoom);
+    // At 800 points the toolbar is wider than the window, Fit height past its edge: chosen at
+    // the window's first width.
+    resize(&mut rt, WINDOW.0, WINDOW.1);
     click_on(&mut rt, "fitheight");
     resize(&mut rt, 800.0, 620.0);
     assert!((rt.state.zoom - 0.677).abs() < 0.001, "{}", rt.state.zoom);

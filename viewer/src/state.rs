@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use pdfcore::{Bytes, Comment, Document, EditRestrictions, Link, TextPage, WebAddress};
+use pdfcore::{Bytes, Comment, Document, EditRestrictions, Link, TextMarkKind, TextPage, WebAddress};
 use rune::{FileDialogOptions, Pixels, Tx};
 use rune_kit::TreeModel;
 
@@ -18,6 +18,7 @@ use crate::edit::{EditList, PageId};
 use crate::failure_toast::FailureToast;
 use crate::history::History;
 use crate::layout::{Layout, LayoutKey};
+use crate::marks::{MarkMenu, PendingMark, Swatch};
 use crate::navigation::Fit;
 use crate::opener::{FailedOpens, HeadlessOpener, Opener, SystemOpener};
 use crate::outline::{self, Entry};
@@ -219,8 +220,14 @@ pub(crate) struct State {
     pub(crate) submitted: Vec<(usize, Kind, u32)>,
     /// Ctrl+C waits for the text of selected pages that haven't been extracted yet.
     pub(crate) copy_pending: bool,
-    /// Ctrl+H waits for it likewise, to highlight this selection (see `marks`).
-    pub(crate) highlight_pending: Option<Selection>,
+    /// A text mark waits for it likewise (see `marks`).
+    pub(crate) mark_pending: Option<PendingMark>,
+    /// The kind of text mark the Mark button makes, and the colour of new marks (see `marks`):
+    /// the last ones picked this session.
+    pub(crate) mark_kind: TextMarkKind,
+    pub(crate) mark_swatch: Swatch,
+    /// Where the Mark menu is open; None while it's closed.
+    pub(crate) mark_menu: Option<MarkMenu>,
     /// Who makes comments here (see `marks`), read once.
     pub(crate) author: Option<String>,
     /// The page layout and what it was computed for, computed once per change.
@@ -287,7 +294,10 @@ pub(crate) fn new_state(headless: bool) -> State {
         title: None,
         submitted: Vec::new(),
         copy_pending: false,
-        highlight_pending: None,
+        mark_pending: None,
+        mark_kind: TextMarkKind::Highlight,
+        mark_swatch: Swatch::Yellow,
+        mark_menu: None,
         author: crate::marks::os_author(),
         layout_cache: RefCell::new(None),
         headless,
@@ -363,7 +373,8 @@ impl State {
         self.attach_prompt = None;
         self.card = None;
         self.copy_pending = false;
-        self.highlight_pending = None;
+        self.mark_pending = None;
+        self.mark_menu = None;
         self.page = 0;
         self.selected_pages = SelectedPages::only(0);
         self.clear_sidebar_transient();

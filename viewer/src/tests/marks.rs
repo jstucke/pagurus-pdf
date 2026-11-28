@@ -16,12 +16,12 @@ use super::*;
 use crate::selection::{Caret, Selection};
 
 /// The open document as its bytes now stand, opened afresh.
-fn reopened(rt: &Runtime<State>) -> Document {
+pub(super) fn reopened(rt: &Runtime<State>) -> Document {
     Document::open(rt.state.doc.as_ref().unwrap().bytes.clone()).unwrap()
 }
 
 /// The glyphs of page `page`'s text that spell `needle` (spaces left out).
-fn glyphs(doc: &Document, page: usize, needle: &str) -> Range<usize> {
+pub(super) fn glyphs(doc: &Document, page: usize, needle: &str) -> Range<usize> {
     let text = doc.text(page);
     let needle: String = needle.chars().filter(|c| !c.is_whitespace()).collect();
     let flat: String = text.glyphs.iter().map(|g| g.text.as_str()).collect();
@@ -38,19 +38,19 @@ fn glyphs(doc: &Document, page: usize, needle: &str) -> Range<usize> {
 }
 
 /// Selects from the start of `from` on its page to the end of `to` on its page.
-fn select(rt: &mut Runtime<State>, (page_a, from): (usize, &str), (page_b, to): (usize, &str)) {
+pub(super) fn select(rt: &mut Runtime<State>, (page_a, from): (usize, &str), (page_b, to): (usize, &str)) {
     let doc = reopened(rt);
     let anchor = Caret { page: page_a, idx: glyphs(&doc, page_a, from).start };
     let focus = Caret { page: page_b, idx: glyphs(&doc, page_b, to).end };
-    rt.state.sel = Some(Selection { anchor, focus });
+    rt.update(|s, _| s.sel = Some(Selection { anchor, focus }));
     rt.frame(1.0 / 60.0);
 }
 
-fn select_on(rt: &mut Runtime<State>, page: usize, words: &str) {
+pub(super) fn select_on(rt: &mut Runtime<State>, page: usize, words: &str) {
     select(rt, (page, words), (page, words));
 }
 
-fn ctrl_h(rt: &mut Runtime<State>) {
+pub(super) fn ctrl_h(rt: &mut Runtime<State>) {
     command(rt, 'h');
     settle(rt);
 }
@@ -221,7 +221,7 @@ fn select_all_then_ctrl_h_waits_for_every_pages_text_and_highlights_them_all_as_
     rt.state.doc.as_mut().unwrap().pages.iter_mut().for_each(|p| p.text = None);
     command(&mut rt, 'a');
     ctrl_h(&mut rt);
-    assert!(rt.state.highlight_pending.is_none());
+    assert!(rt.state.mark_pending.is_none());
     assert!(highlighted(&rt, 2, SECOND) && highlighted(&rt, 5, "Page 6 is here"), "far pages too");
     undo_key(&mut rt);
     assert!(!rt.state.can_undo(), "one step");
@@ -253,12 +253,16 @@ fn a_highlight_waiting_for_text_is_dropped_when_the_selection_changes() {
     let words = glyphs(&reopened(&rt), 0, "An underlined phrase");
     let other = Selection { anchor: Caret { page: 0, idx: words.start }, focus: Caret { page: 0, idx: words.end } };
     rt.update(|s, _| {
-        s.highlight_pending = Some(everything);
+        s.mark_pending = Some(crate::marks::PendingMark {
+            sel: everything,
+            kind: pdfcore::TextMarkKind::Highlight,
+            swatch: crate::marks::Swatch::Yellow,
+        });
         s.sel = Some(other);
     });
     settle(&mut rt);
     assert!(!rt.state.dirty(), "the new selection isn't marked");
-    assert!(rt.state.highlight_pending.is_none(), "the wait is over");
+    assert!(rt.state.mark_pending.is_none(), "the wait is over");
     assert!(rt.state.sel.is_some(), "the new selection stays");
 }
 
@@ -270,7 +274,11 @@ fn the_frame_a_waiting_highlight_lands_in_renders_its_page_again() {
     // Its text has just arrived: the next poll makes the highlight.
     rt.update(|s, _| {
         s.sel = Some(sel);
-        s.highlight_pending = Some(sel);
+        s.mark_pending = Some(crate::marks::PendingMark {
+            sel,
+            kind: pdfcore::TextMarkKind::Highlight,
+            swatch: crate::marks::Swatch::Yellow,
+        });
     });
     rt.frame(1.0 / 60.0);
     assert!(rt.state.dirty(), "highlighted");
