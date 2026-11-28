@@ -42,7 +42,9 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut sidebar_layer = Vec::new();
     // So do the Mark menus, under the toolbar's button or on the document.
     let mut mark_layer = Vec::new();
-    let bar = toolbar(s, &t, &k, &mut mark_layer);
+    // The window's width, as the toolbar spans it.
+    let bar_w = cx.layout_size("toolbar").map_or(f32::INFINITY, |[w, _]| w);
+    let bar = toolbar(s, bar_w, &t, &k, &mut mark_layer);
     let body = match &s.doc {
         Some(doc) => {
             // The document takes the width the sidebar leaves; its viewport reports that, and

@@ -91,6 +91,11 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= s.poll_mark(tx);
     // After it, as a mark clears the selection the Mark menu was for.
     changed |= s.close_stale_mark_menu();
+    // The More menu goes with its button, once the window is wide enough for every button.
+    if s.more_menu && !s.more_shown.get() {
+        s.more_menu = false;
+        changed = true;
+    }
     changed |= s.poll_failure_toast(tx);
     changed |= s.schedule();
     if s.headless {
@@ -135,7 +140,7 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     // Modal dialogs and the sidebar's context menus take the keys they use; the document behind
     // them takes none. Consume Ctrl/Cmd+W and Ctrl/Cmd+Q while a modal is open so Rune's macOS
     // unhandled-Close fallback cannot close the window behind an unsaved-changes dialog.
-    let menu_open = s.thumb_menu.is_some() || s.attached_files.menu.is_some() || s.mark_menu.is_some();
+    let menu_open = s.thumb_menu.is_some() || s.attached_files.menu.is_some() || s.mark_menu.is_some() || s.more_menu;
     if s.dialog_open() || menu_open {
         return (e.is_command('w') || e.is_command('q')) && !e.mods.alt && !e.mods.shift;
     }

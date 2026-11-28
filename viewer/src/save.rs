@@ -124,6 +124,7 @@ impl State {
         self.thumb_menu = None;
         self.attached_files.menu = None;
         self.mark_menu = None;
+        self.more_menu = false;
         self.asking_to_open = None;
         self.attach_prompt = None;
     }

@@ -1,15 +1,17 @@
 //! The toolbar: the sidebar, open, save and save as, print, undo and redo, copy and mark
 //! progress, tools, the Mark controls (see `marks`), view modes, Back and Forward, page
 //! navigation, zoom and the fits. Buttons show icons, their names in tooltips; the file's name
-//! is in the window's title (see `edit`), not here, so the toolbar fits narrow windows.
+//! is in the window's title (see `edit`), not here. In a window too narrow for them all, groups
+//! of buttons move into the More menu at the toolbar's end, the least needed first; the
+//! Sidebar, Open, Save and Mark buttons stay.
 
 use rune::tok::{self, radius, space, type_};
 use rune::{El, Icon, Tx, el, icon, row, text};
-use rune_kit::Kit;
+use rune_kit::{Kit, Menu, MenuItem, Placement};
 
 use super::icons::{
-    ARROW_LEFT, ARROW_RIGHT, CURSOR_TEXT, FILE, FILE_ARROW_DOWN, FIT_HEIGHT, FIT_WIDTH, FLOPPY_DISK, FOLDER_OPEN, HAND,
-    PRINTER, REDO, ROWS, SIDEBAR, UNDO,
+    ARROW_LEFT, ARROW_RIGHT, CURSOR_TEXT, DOTS_THREE, FILE, FILE_ARROW_DOWN, FIT_HEIGHT, FIT_WIDTH, FLOPPY_DISK,
+    FOLDER_OPEN, HAND, PRINTER, REDO, ROWS, SIDEBAR, UNDO,
 };
 use super::marks::mark_buttons;
 use crate::TOOLBAR_H;
@@ -117,9 +119,117 @@ fn fit_button(s: &State, fit: Fit, icon_: &'static Icon, name: &'static str, key
     icon_button(icon_, name, key, s.fit == Some(fit), t).on_press(move |s: &mut State| s.set_fit(fit))
 }
 
-/// The toolbar; the Mark menu, while open under its button, goes into `layer`.
-pub(super) fn toolbar(s: &State, t: &tok::Theme, k: &Kit, layer: &mut Vec<El>) -> El {
+/// A group of toolbar buttons that moves into the More menu, whole, when the window is too narrow
+/// for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Group {
+    /// Save As… and Print….
+    SaveAsPrint,
+    /// Undo and Redo.
+    UndoRedo,
+    /// The Hand and Select tools.
+    Tools,
+    /// Continuous and Single page.
+    ViewModes,
+    /// Back and Forward.
+    History,
+    /// Previous page, the page number and Next page.
+    Pages,
+    /// Zoom out, the zoom and Zoom in.
+    Zoom,
+    /// Fit width and Fit height.
+    Fits,
+}
+
+impl Group {
+    /// The groups in the order they move into the More menu, the least needed first: each has a
+    /// key or the window's edge for what it does.
+    const MOVE_ORDER: [Group; 8] = [
+        Group::ViewModes,
+        Group::Fits,
+        Group::History,
+        Group::Tools,
+        Group::SaveAsPrint,
+        Group::UndoRedo,
+        Group::Pages,
+        Group::Zoom,
+    ];
+
+    /// The groups at the toolbar's right, in its order; a gap goes between two that show (Fits
+    /// sits by Zoom, without one).
+    const RIGHT: [Group; 6] = [Group::Tools, Group::ViewModes, Group::History, Group::Pages, Group::Zoom, Group::Fits];
+
+    /// How wide it is in the toolbar, the gaps after its parts included.
+    fn width(self, s: &State, pages: usize) -> f32 {
+        let two = 2.0 * SLOT;
+        match self {
+            Group::SaveAsPrint | Group::Tools | Group::ViewModes | Group::History | Group::Fits => two,
+            // The gap before it.
+            Group::UndoRedo => SEPARATOR + two,
+            Group::Pages => two + text_width(&page_number(s, pages)) + space::S1,
+            Group::Zoom => two + ZOOM_W + space::S1,
+        }
+    }
+}
+
+/// How wide a button is in the toolbar, with the gap after it.
+const SLOT: f32 = 28.0 + space::S1;
+/// How wide a gap between two groups is, with the gap after it.
+const SEPARATOR: f32 = 2.0 * space::S1;
+/// How wide the zoom's text is at least.
+const ZOOM_W: f32 = 44.0;
+/// How wide the Mark controls are (Mark and Mark options).
+const MARK_W: f32 = 44.0;
+
+/// About how wide `text` is in the toolbar's font, erring wide (its glyphs average less).
+fn text_width(text: &str) -> f32 {
+    7.0 * text.chars().count() as f32
+}
+
+/// The page number, as the toolbar shows it ("3 / 12").
+fn page_number(s: &State, pages: usize) -> String {
+    format!("{} / {}", s.page + 1, pages)
+}
+
+/// What the toolbar says while a copy or a mark waits for text ("Copying… 12 pages to go").
+fn waiting(s: &State) -> Option<String> {
+    (s.copy_pending || s.mark_pending.is_some()).then(|| {
+        let doing = if s.copy_pending { "Copying" } else { "Marking" };
+        format!("{doing}… {} pages to go", s.missing_text().len())
+    })
+}
+
+/// The groups that move into the More menu for the toolbar to fit `width` points.
+fn moved(s: &State, pages: usize, width: f32) -> Vec<Group> {
+    let kept =
+        |moved: &[Group]| Group::RIGHT.iter().filter(|g| **g != Group::Fits && !moved.contains(g)).count() as f32;
+    let need = |moved: &[Group]| {
+        // Padding; the sidebar and the gap after it; Open; Save; the spacer; the Mark controls.
+        let mut w = 2.0 * space::S2 + SLOT + SEPARATOR + 2.0 * SLOT + space::S1 + MARK_W + space::S1;
+        w += waiting(s).map_or(0.0, |t| text_width(&t) + space::S2 + space::S1);
+        w += Group::MOVE_ORDER.iter().filter(|g| !moved.contains(g)).map(|g| g.width(s, pages)).sum::<f32>();
+        // A gap between each two groups at the right, the Mark controls among them.
+        w += kept(moved) * SEPARATOR;
+        if !moved.is_empty() {
+            w += SEPARATOR + SLOT;
+        }
+        w
+    };
+    let mut moved = Vec::new();
+    for g in Group::MOVE_ORDER {
+        if need(&moved) <= width {
+            break;
+        }
+        moved.push(g);
+    }
+    moved
+}
+
+/// The toolbar, `width` points wide: groups of buttons that don't fit move into the More menu at
+/// its end (see `Group`). The Mark menu and the More menu, while open, go into `layer`.
+pub(super) fn toolbar(s: &State, width: f32, t: &tok::Theme, k: &Kit, layer: &mut Vec<El>) -> El {
     let mut bar = row()
+        .key("toolbar")
         .w_full()
         .h(TOOLBAR_H)
         .px(space::S2)
@@ -137,75 +247,208 @@ pub(super) fn toolbar(s: &State, t: &tok::Theme, k: &Kit, layer: &mut Vec<El>) -
         with_icon(button_base("open", t), &FOLDER_OPEN, "Open… (Ctrl+O)", t)
             .on_press_tx(|s: &mut State, tx| s.request_open_dialog(tx)),
     );
-    let Some(doc) = &s.doc else { return bar.child(print_button(s, t)) };
-    bar = bar
-        .child(action_icon_button(&FLOPPY_DISK, "Save (Ctrl+S)", "save", s.dirty(), t, |s, _| s.request_save()))
-        .child(action_icon_button(&FILE_ARROW_DOWN, "Save As… (Ctrl+Shift+S)", "save-as", true, t, |s, tx| {
-            s.ask_save_as(tx)
-        }))
-        .child(print_button(s, t))
-        .child(el().w(space::S1))
-        .child(action_icon_button(&UNDO, "Undo (Ctrl+Z)", "undo", s.can_undo(), t, |s, tx| s.undo(tx)))
-        .child(action_icon_button(&REDO, "Redo (Ctrl+Shift+Z)", "redo", s.can_redo(), t, |s, tx| s.redo(tx)))
-        // What follows sits at the right.
-        .child(el().key("spacer").grow(1.0).min_w(0.0));
-    if s.copy_pending || s.mark_pending.is_some() {
-        let left = s.missing_text().len();
-        let doing = if s.copy_pending { "Copying" } else { "Marking" };
-        bar = bar.child(
-            text(format!("{doing}… {left} pages to go"))
-                .key("copying")
-                .font(type_::BODY)
-                .color(t.text_secondary)
-                .mr(space::S2),
-        );
+    let Some(doc) = &s.doc else {
+        s.more_shown.set(false);
+        return bar.child(print_button(s, t));
+    };
+    let pages = doc.pages.len();
+    let moved = moved(s, pages, width);
+    s.more_shown.set(!moved.is_empty());
+    let shows = |g: Group| !moved.contains(&g);
+    bar = bar.child(action_icon_button(&FLOPPY_DISK, "Save (Ctrl+S)", "save", s.dirty(), t, |s, _| s.request_save()));
+    if shows(Group::SaveAsPrint) {
+        bar = bar
+            .child(action_icon_button(&FILE_ARROW_DOWN, "Save As… (Ctrl+Shift+S)", "save-as", true, t, |s, tx| {
+                s.ask_save_as(tx)
+            }))
+            .child(print_button(s, t));
     }
-    bar = bar
-        .child(tool_button(s, Tool::Hand, &HAND, "Hand tool (H)", "hand", t))
-        .child(tool_button(s, Tool::Select, &CURSOR_TEXT, "Select tool (V)", "select", t))
-        .child(el().w(space::S1))
-        .child(mark_buttons(s, t, k, layer))
-        .child(el().w(space::S1))
-        .child(view_mode_button(s, ViewMode::Continuous, &ROWS, "Continuous", "continuous", t))
-        .child(view_mode_button(s, ViewMode::SinglePage, &FILE, "Single page", "singlepage", t))
-        .child(el().w(space::S1))
-        .child(action_icon_button(&ARROW_LEFT, "Back (Alt+Left)", "back", s.history.can_go_back(), t, |s, tx| {
-            s.go_back(tx)
-        }))
-        .child(action_icon_button(
-            &ARROW_RIGHT,
-            "Forward (Alt+Right)",
-            "forward",
-            s.history.can_go_forward(),
-            t,
-            |s, tx| s.go_forward(tx),
-        ))
-        .child(el().w(space::S1))
-        .child(
+    if shows(Group::UndoRedo) {
+        bar = bar
+            .child(el().w(space::S1))
+            .child(action_icon_button(&UNDO, "Undo (Ctrl+Z)", "undo", s.can_undo(), t, |s, tx| s.undo(tx)))
+            .child(action_icon_button(&REDO, "Redo (Ctrl+Shift+Z)", "redo", s.can_redo(), t, |s, tx| s.redo(tx)));
+    }
+    // What follows sits at the right.
+    bar = bar.child(el().key("spacer").grow(1.0).min_w(0.0));
+    if let Some(waiting) = waiting(s) {
+        bar = bar.child(text(waiting).key("copying").font(type_::BODY).color(t.text_secondary).mr(space::S2));
+    }
+    // The groups at the right, the Mark controls after the tools, a gap between each two.
+    let mut parts: Vec<Vec<El>> = Vec::new();
+    for g in Group::RIGHT.into_iter().filter(|g| shows(*g)) {
+        let els = group_buttons(s, g, pages, t);
+        match parts.last_mut() {
+            Some(last) if g == Group::Fits && shows(Group::Zoom) => last.extend(els),
+            _ => parts.push(els),
+        }
+        if g == Group::Tools {
+            parts.push(vec![mark_buttons(s, t, k, layer)]);
+        }
+    }
+    if !shows(Group::Tools) {
+        parts.insert(0, vec![mark_buttons(s, t, k, layer)]);
+    }
+    if !moved.is_empty() {
+        parts.push(vec![more_menu(s, &moved, pages, t, k, layer)]);
+    }
+    for (i, part) in parts.into_iter().enumerate() {
+        if i > 0 {
+            bar = bar.child(el().w(space::S1));
+        }
+        for e in part {
+            bar = bar.child(e);
+        }
+    }
+    bar
+}
+
+/// The buttons of right-hand group `g`.
+fn group_buttons(s: &State, g: Group, pages: usize, t: &tok::Theme) -> Vec<El> {
+    match g {
+        Group::Tools => vec![
+            tool_button(s, Tool::Hand, &HAND, "Hand tool (H)", "hand", t),
+            tool_button(s, Tool::Select, &CURSOR_TEXT, "Select tool (V)", "select", t),
+        ],
+        Group::ViewModes => vec![
+            view_mode_button(s, ViewMode::Continuous, &ROWS, "Continuous", "continuous", t),
+            view_mode_button(s, ViewMode::SinglePage, &FILE, "Single page", "singlepage", t),
+        ],
+        Group::History => vec![
+            action_icon_button(&ARROW_LEFT, "Back (Alt+Left)", "back", s.history.can_go_back(), t, |s, tx| {
+                s.go_back(tx)
+            }),
+            action_icon_button(
+                &ARROW_RIGHT,
+                "Forward (Alt+Right)",
+                "forward",
+                s.history.can_go_forward(),
+                t,
+                |s, tx| s.go_forward(tx),
+            ),
+        ],
+        Group::Pages => vec![
             glyph_button("‹", "Previous page", "prev", t)
                 .on_press_tx(|s: &mut State, tx| s.go_to_page(s.page.saturating_sub(1), tx)),
-        )
-        .child(
-            text(format!("{} / {}", s.page + 1, doc.pages.len()))
-                .key("pageno")
-                .font(type_::BODY)
-                .color(t.text_secondary),
-        )
-        .child(glyph_button("›", "Next page", "next", t).on_press_tx(|s: &mut State, tx| s.go_to_page(s.page + 1, tx)))
-        .child(el().w(space::S1))
-        .child(glyph_button("−", "Zoom out", "zoomout", t).on_press_tx(|s: &mut State, tx| s.zoom_step(false, tx)))
-        .child(
+            text(page_number(s, pages)).key("pageno").font(type_::BODY).color(t.text_secondary),
+            glyph_button("›", "Next page", "next", t).on_press_tx(|s: &mut State, tx| s.go_to_page(s.page + 1, tx)),
+        ],
+        Group::Zoom => vec![
+            glyph_button("−", "Zoom out", "zoomout", t).on_press_tx(|s: &mut State, tx| s.zoom_step(false, tx)),
             text(format!("{:.0} %", s.zoom * 100.0))
                 .key("zoom")
                 .font(type_::BODY)
                 .color(t.text_secondary)
-                .min_w(44.0)
+                .min_w(ZOOM_W)
                 .align(rune::Align::Center),
-        )
-        .child(glyph_button("+", "Zoom in", "zoomin", t).on_press_tx(|s: &mut State, tx| s.zoom_step(true, tx)))
-        .child(fit_button(s, Fit::Width, &FIT_WIDTH, "Fit width", "fitwidth", t))
-        .child(fit_button(s, Fit::Height, &FIT_HEIGHT, "Fit height", "fitheight", t));
-    bar
+            glyph_button("+", "Zoom in", "zoomin", t).on_press_tx(|s: &mut State, tx| s.zoom_step(true, tx)),
+        ],
+        Group::Fits => vec![
+            fit_button(s, Fit::Width, &FIT_WIDTH, "Fit width", "fitwidth", t),
+            fit_button(s, Fit::Height, &FIT_HEIGHT, "Fit height", "fitheight", t),
+        ],
+        Group::SaveAsPrint | Group::UndoRedo => Vec::new(),
+    }
+}
+
+/// Menu item `label`, keyed `more-<key>`, that closes the More menu and does `f`.
+fn more_item(label: &str, key: &str, f: impl Fn(&mut State, &mut Tx) + 'static) -> MenuItem {
+    MenuItem::new(label).key(format!("more-{key}")).on_select_tx(move |s: &mut State, tx| {
+        s.more_menu = false;
+        f(s, tx);
+    })
+}
+
+/// The More button and its menu, which offers what the buttons of the `moved` groups do, in
+/// the toolbar's order, a separator between groups.
+fn more_menu(s: &State, moved: &[Group], pages: usize, t: &tok::Theme, k: &Kit, layer: &mut Vec<El>) -> El {
+    let trigger =
+        with_icon(button_base("more", t), &DOTS_THREE, "More", t).on_press(|s: &mut State| s.more_menu = true);
+    let mut menu = Menu::new("moremenu")
+        .label("More")
+        .trigger(trigger)
+        .open(s.more_menu)
+        .placement(Placement::BottomEnd)
+        .on_close(|s: &mut State| s.more_menu = false);
+    let order = [
+        Group::SaveAsPrint,
+        Group::UndoRedo,
+        Group::Tools,
+        Group::ViewModes,
+        Group::History,
+        Group::Pages,
+        Group::Zoom,
+        Group::Fits,
+    ];
+    for (i, g) in order.into_iter().filter(|g| moved.contains(g)).enumerate() {
+        if i > 0 {
+            menu = menu.separator();
+        }
+        menu = match g {
+            Group::SaveAsPrint => {
+                let blocked = s.print_blocked();
+                let print = more_item("Print…", "print", |s, tx| s.request_print(tx)).shortcut("Ctrl+P");
+                let print = match blocked {
+                    Some(why) => print.disabled(true).description(why),
+                    None => print,
+                };
+                menu.item(more_item("Save As…", "save-as", |s, tx| s.ask_save_as(tx)).shortcut("Ctrl+Shift+S"))
+                    .item(print)
+            }
+            Group::UndoRedo => menu
+                .item(more_item("Undo", "undo", |s, tx| s.undo(tx)).shortcut("Ctrl+Z").disabled(!s.can_undo()))
+                .item(more_item("Redo", "redo", |s, tx| s.redo(tx)).shortcut("Ctrl+Shift+Z").disabled(!s.can_redo())),
+            Group::Tools => {
+                let tool = |tool: Tool, label: &str, key: &str, shortcut: &str| {
+                    more_item(label, key, move |s, _| s.tool = tool)
+                        .shortcut(shortcut)
+                        .checked(s.current_tool() == tool)
+                };
+                menu.item(tool(Tool::Hand, "Hand tool", "hand", "H")).item(tool(
+                    Tool::Select,
+                    "Select tool",
+                    "select",
+                    "V",
+                ))
+            }
+            Group::ViewModes => {
+                let mode = |m: ViewMode, label: &str, key: &str| {
+                    more_item(label, key, move |s, tx| s.set_view_mode(m, tx)).checked(s.view_mode == m)
+                };
+                menu.item(mode(ViewMode::Continuous, "Continuous", "continuous")).item(mode(
+                    ViewMode::SinglePage,
+                    "Single page",
+                    "singlepage",
+                ))
+            }
+            Group::History => menu
+                .item(
+                    more_item("Back", "back", |s, tx| s.go_back(tx))
+                        .shortcut("Alt+Left")
+                        .disabled(!s.history.can_go_back()),
+                )
+                .item(
+                    more_item("Forward", "forward", |s, tx| s.go_forward(tx))
+                        .shortcut("Alt+Right")
+                        .disabled(!s.history.can_go_forward()),
+                ),
+            Group::Pages => menu
+                .group_label(format!("Page {} of {pages}", s.page + 1))
+                .item(more_item("Previous page", "prev", |s, tx| s.go_to_page(s.page.saturating_sub(1), tx)))
+                .item(more_item("Next page", "next", |s, tx| s.go_to_page(s.page + 1, tx))),
+            Group::Zoom => menu
+                .group_label(format!("Zoom {:.0} %", s.zoom * 100.0))
+                .item(more_item("Zoom out", "zoomout", |s, tx| s.zoom_step(false, tx)).shortcut("Ctrl+−"))
+                .item(more_item("Zoom in", "zoomin", |s, tx| s.zoom_step(true, tx)).shortcut("Ctrl++")),
+            Group::Fits => {
+                let fit = |f: Fit, label: &str, key: &str| {
+                    more_item(label, key, move |s, _| s.set_fit(f)).checked(s.fit == Some(f))
+                };
+                menu.item(fit(Fit::Width, "Fit width", "fitwidth")).item(fit(Fit::Height, "Fit height", "fitheight"))
+            }
+        };
+    }
+    menu.build(k, layer)
 }
 
 #[cfg(test)]

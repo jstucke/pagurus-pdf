@@ -28,6 +28,7 @@ mod print;
 mod read_only;
 mod reorder;
 mod save;
+mod toolbar_overflow;
 
 /// The viewer on the test document, headless at 2x, settled.
 fn app() -> Runtime<State> {
@@ -1664,7 +1665,8 @@ fn fit_page_follows_the_window_and_fits_the_widest_page_in_a_narrow_one() {
     let page = drawn(&rt, 2);
     assert!((page[2] - (600.0 - 2.0 * PAD)).abs() < 1.0, "{page:?}");
     assert_centred(page, rect(&rt, "viewport"));
-    assert_eq!(pressed_fits(&rt), (false, false));
+    // Fit page, neither Fit width nor Fit height (their buttons are in the More menu here).
+    assert_eq!(rt.state.fit, Some(Fit::Page));
 
     resize(&mut rt, WINDOW.0, 620.0);
     // Fit height (620 - 44 - 2 * 20) / 792.

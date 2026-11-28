@@ -13,6 +13,9 @@ cargo run --release -p pdf-viewer               # then Open… or drop a file on
 
 - **Open**: toolbar button / Ctrl+O (desktop file chooser via the XDG portal), drag a PDF onto the
   window, or pass a path on the command line.
+- **Narrow windows**: groups of toolbar buttons that don't fit move into the More menu (⋯) at
+  the toolbar's end, the least needed first (view modes, fits, Back/Forward, tools, Save As and
+  Print, Undo/Redo, page buttons, zoom); Sidebar, Open, Save and Mark always stay.
 - **Read**: pages one under the other, centred; rendered on background threads at the screen's
   resolution, only around the visible pages (images far away are released).
 - **View modes**: the toolbar's Continuous and Single page icon buttons (after the tool buttons;
@@ -102,7 +105,7 @@ cargo run --release -p pdf-viewer               # then Open… or drop a file on
 | `src/position.rs` | Positions as page points: reading the one under a point, scrolling to one |
 | `src/schedule.rs` | Which pages to render and extract; releasing far pages |
 | `src/worker.rs` | Render/text threads; the UI replaces the queue as the view moves |
-| `src/view/` | Toolbar, document (pages, highlights, scrolling viewport, cursor), the Mark buttons and menu (`marks.rs`), empty state, the sidebar with its grip (`sidebar.rs`) and the outline's tree (`outline.rs`), the "Open link?" dialog and the toast about a link that didn't open (rune-kit, themed in `kit.rs`); the toolbar's icons (Phosphor); the file's name is in the window's title, not the toolbar |
+| `src/view/` | Toolbar, document (pages, highlights, scrolling viewport, cursor), the Mark buttons and menu (`marks.rs`), empty state, the sidebar with its grip (`sidebar.rs`) and the outline's tree (`outline.rs`), the "Open link?" dialog and the toast about a link that didn't open (rune-kit, themed in `kit.rs`); the toolbar's icons (Phosphor) and its More menu for narrow windows; the file's name is in the window's title, not the toolbar |
 | `src/tests.rs` | App tests driving the whole viewer headlessly |
 | `../pdfcore` | The only crate that knows about hayro: open, page sizes, render, text layer, links, outline |
 

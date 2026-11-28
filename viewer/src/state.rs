@@ -229,6 +229,10 @@ pub(crate) struct State {
     pub(crate) mark_swatch: Swatch,
     /// Where the Mark menu is open; None while it's closed.
     pub(crate) mark_menu: Option<MarkMenu>,
+    /// Is the toolbar's More menu open (see `view::toolbar`)?
+    pub(crate) more_menu: bool,
+    /// Did the last view show the More button: were some toolbar buttons moved into its menu?
+    pub(crate) more_shown: Cell<bool>,
     /// Who makes comments here (see `marks`), read once.
     pub(crate) author: Option<String>,
     /// The page layout and what it was computed for, computed once per change.
@@ -299,6 +303,8 @@ pub(crate) fn new_state(headless: bool) -> State {
         mark_kind: TextMarkKind::Highlight,
         mark_swatch: Swatch::Yellow,
         mark_menu: None,
+        more_menu: false,
+        more_shown: Cell::new(false),
         author: crate::marks::os_author(),
         layout_cache: RefCell::new(None),
         headless,
@@ -376,6 +382,7 @@ impl State {
         self.copy_pending = false;
         self.mark_pending = None;
         self.mark_menu = None;
+        self.more_menu = false;
         self.page = 0;
         self.selected_pages = SelectedPages::only(0);
         self.clear_sidebar_transient();
