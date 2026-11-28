@@ -15,7 +15,7 @@ use crate::insert::{self, OutlineAppend};
 use crate::links::{Action, Resolver};
 use crate::mark::{self, TextMark};
 use crate::writer::{self, Dict, Obj, Update, Value, WriteError};
-use crate::{Bytes, EditRestrictions, OpenError};
+use crate::{Bytes, EditRestrictions, OpenError, Point};
 use crate::{outline, page_tree};
 
 /// A change to a document. Page numbers count from 0 in the document as the edits before
@@ -59,7 +59,7 @@ impl Edit {
             Edit::InsertPages { sources, .. } => sources.is_empty(),
             Edit::AttachFiles { files } => files.is_empty(),
             Edit::RemoveAttachedFile { .. } => false,
-            Edit::AddTextMark(mark) => mark.pages.iter().all(|(_, quads)| quads.is_empty()),
+            Edit::AddTextMark(mark) => mark.marked_pages().next().is_none(),
         }
     }
 
@@ -81,9 +81,7 @@ impl Edit {
     pub fn changed_pages(&self) -> Vec<usize> {
         match self {
             Edit::RotatePages { pages, .. } => pages.clone(),
-            Edit::AddTextMark(mark) => {
-                mark.pages.iter().filter(|(_, quads)| !quads.is_empty()).map(|(p, _)| *p).collect()
-            }
+            Edit::AddTextMark(mark) => mark.marked_pages().map(|(p, _)| p).collect(),
             Edit::DeletePages { .. }
             | Edit::ReorderPages { .. }
             | Edit::InsertPages { .. }
@@ -190,6 +188,16 @@ enum PageKey {
     Inserted { source: usize, page: usize },
 }
 
+/// A text mark's annotation on one page, to write (see `mark`).
+struct PageMark<'e> {
+    /// The page it's on.
+    page: PageKey,
+    /// The mark it belongs to.
+    mark: &'e TextMark,
+    /// Its quads on that page.
+    quads: &'e [[Point; 4]],
+}
+
 /// `base` with `edits` applied, as `base` plus one incremental update holding them all; `base`
 /// itself if there are none.
 pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
@@ -211,9 +219,8 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
     let mut files: Option<FileTree> = None;
     // The pages, in the order the edits leave them.
     let mut order: Vec<PageKey> = (0..pages.len()).map(PageKey::Base).collect();
-    // The text marks to write, in edit order: the page, the mark, its quads there, and which of
-    // its pages it is.
-    let mut marks: Vec<(PageKey, &TextMark, &[_], usize)> = Vec::new();
+    // The text marks to write, a page at a time, in edit order.
+    let mut marks: Vec<PageMark<'_>> = Vec::new();
     for edit in edits {
         match edit {
             Edit::RotatePages { pages: which, delta_deg } => {
@@ -271,8 +278,8 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
                 files.get_or_insert_with(|| FileTree::read(pdf.xref())).remove(*index)?;
             }
             Edit::AddTextMark(mark) => {
-                for (nth, (p, quads)) in mark.pages.iter().enumerate().filter(|(_, (_, q))| !q.is_empty()) {
-                    marks.push((*order.get(*p).ok_or(EditError::NoSuchPage(*p))?, mark, quads, nth));
+                for (p, quads) in mark.marked_pages() {
+                    marks.push(PageMark { page: *order.get(p).ok_or(EditError::NoSuchPage(p))?, mark, quads });
                 }
             }
         }
@@ -323,7 +330,7 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
         // On the page itself, which overrides one it inherits.
         dict.set(b"Rotate", Value::Int(i64::from(rotation[key])));
     }
-    for (key, mark, quads, nth) in marks.into_iter().filter(|(key, ..)| kept.contains(key)) {
+    for (nth, PageMark { page: key, mark, quads }) in marks.into_iter().filter(|m| kept.contains(&m.page)).enumerate() {
         let (id, mut dict) = match key {
             PageKey::Base(p) => {
                 let id = pages[p].raw().obj_id().ok_or(EditError::Damaged)?;

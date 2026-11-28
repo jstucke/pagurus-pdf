@@ -216,6 +216,9 @@ fn ctrl_h_marks_a_document_certified_to_allow_comments_and_an_approval_signed_on
 #[test]
 fn select_all_then_ctrl_h_waits_for_every_pages_text_and_highlights_them_all_as_one_step() {
     let mut rt = app_on(SIX_PAGES);
+    // Only page 1 near the view, and no page's text there yet.
+    rt.state.viewport = [WINDOW.0, 200.0];
+    rt.state.doc.as_mut().unwrap().pages.iter_mut().for_each(|p| p.text = None);
     command(&mut rt, 'a');
     ctrl_h(&mut rt);
     assert!(!rt.state.highlight_pending);

@@ -40,29 +40,36 @@ impl TextMarkKind {
 /// A colour in RGB, 0 to 255 each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Colour {
+    /// Red.
     pub r: u8,
+    /// Green.
     pub g: u8,
+    /// Blue.
     pub b: u8,
 }
 
 impl Colour {
     /// Its components from 0 to 1, as PDF colours go, to three places.
     fn components(self) -> [f64; 3] {
-        [self.r, self.g, self.b].map(|c| (f64::from(c) / 255.0 * 1000.0).round() / 1000.0)
+        [self.r, self.g, self.b].map(|c| round(f64::from(c) / 255.0))
     }
 }
 
 /// A moment, and the time zone it's written in: `utc_offset_minutes` ahead of UTC.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LocalTime {
+    /// The moment.
     pub time: SystemTime,
+    /// How far ahead of UTC its time zone is, in minutes (negative behind it).
     pub utc_offset_minutes: i32,
 }
 
 /// A text mark to make: what it does, in which colour, by whom and when, over which words.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextMark {
+    /// What it does to its words.
     pub kind: TextMarkKind,
+    /// Its colour (`/C`).
     pub colour: Colour,
     /// Who makes it, if known.
     pub author: Option<String>,
@@ -74,15 +81,22 @@ pub struct TextMark {
     pub pages: Vec<(usize, Vec<[Point; 4]>)>,
 }
 
+impl TextMark {
+    /// The pages it marks, each with its quads there: those of [`TextMark::pages`] with quads.
+    pub(crate) fn marked_pages(&self) -> impl Iterator<Item = (usize, &[[Point; 4]])> {
+        self.pages.iter().filter(|(_, quads)| !quads.is_empty()).map(|(p, quads)| (*p, quads.as_slice()))
+    }
+}
+
 /// `v` to three places, as marks write their numbers.
 fn round(v: f64) -> f64 {
     (v * 1000.0).round() / 1000.0
 }
 
 /// Writes into `update` the annotation of `mark` over `quads` on page `page` (its object),
-/// whose `/Annots` are `annots`, appending it there; `nth` tells it apart from the mark's
-/// annotations on other pages, for its `/NM`. New objects are numbered from `next`.
-#[allow(clippy::too_many_arguments)]
+/// whose `/Annots` are `annots`, appending it there; `nth` (its place among the marks the update
+/// writes) makes its `/NM` one of its own, with the mark's time. New objects are numbered from
+/// `next`.
 pub(crate) fn write(
     mark: &TextMark,
     quads: &[[Point; 4]],
@@ -318,6 +332,17 @@ mod tests {
         assert!(near(tlx, 143.2) && near(tly, 72.0), "top-left {tlx} {tly}");
         assert!(near(trx, 143.2) && try_ > 200.0, "top-right {trx} {try_}");
         assert!(near(blx, 154.2) && near(bly, 72.0) && near(bry, try_), "bottom {blx} {bly} {bry}");
+    }
+
+    #[test]
+    fn marks_made_at_the_same_moment_have_names_of_their_own() {
+        let base = fixture(COMMENTS);
+        let doc = Document::open(base.clone()).unwrap();
+        let (a, b) = (highlight(&doc, None, &[(2, "Page 3")]), highlight(&doc, None, &[(2, "longer")]));
+        let doc = Document::open(apply_edits(&base, &[a, b]).unwrap()).unwrap();
+        let names: Vec<Option<String>> = annots(&doc, 2).iter().rev().take(2).map(|m| string(m, b"NM")).collect();
+        assert!(names.iter().all(Option::is_some));
+        assert_ne!(names[0], names[1]);
     }
 
     #[test]

@@ -111,6 +111,21 @@ fn a_highlight_tints_its_words_and_leaves_them_dark() {
 }
 
 #[test]
+fn a_highlight_on_a_cropped_page_covers_its_words_as_they_show() {
+    // The main fixture's page 2: a crop box 50 points in from the media box's corner.
+    let base = fixture("viewer-test.pdf");
+    let doc = Document::open(base.clone()).unwrap();
+    let text = doc.text(1);
+    let words = "Selections can continue from the first page onto";
+    let shown = text.quads(find(&text, words))[0];
+    let area = pdfcore::Rect::from_points(shown[3], shown[1]);
+    let out = apply_edits(&base, &[highlight(&doc, &[(1, words)])]).unwrap();
+    let after = pixels_in(&Document::open(out).unwrap().render(1, 1.0), area.inset(-1.0));
+    let yellow = after.iter().filter(|&&c| is_yellow(c)).count();
+    assert!(yellow * 2 > after.len(), "mostly yellow: {yellow} of {}", after.len());
+}
+
+#[test]
 fn a_highlight_on_a_turned_page_covers_its_words_as_they_show() {
     let base = fixture(COMMENTS);
     let doc = Document::open(base.clone()).unwrap();
