@@ -17,7 +17,8 @@
 //! document) waits for it, and is made from `poll` once it's there; a new selection meanwhile
 //! drops it.
 //!
-//! Without a selection the Mark buttons are disabled. A document whose restrictions forbid
+//! Without a selection the Mark buttons are disabled, and the Mark menu closes when its
+//! selection goes. A document whose restrictions forbid
 //! comments takes no mark: the buttons and the menu's entries are disabled, saying why
 //! ([`State::comment_edits_blocked`]), and Ctrl+H does nothing.
 
@@ -167,6 +168,16 @@ impl State {
         }
         self.mark_kind = kind;
         self.mark(kind, tx);
+    }
+
+    /// Closes the Mark menu if the selection it was for is gone (a mark or an edit cleared it).
+    /// True if it did.
+    pub(crate) fn close_stale_mark_menu(&mut self) -> bool {
+        let stale = self.mark_menu.is_some() && self.sel.is_none_or(|s| s.is_empty());
+        if stale {
+            self.mark_menu = None;
+        }
+        stale
     }
 
     /// A colour picked in the Mark menu: the colour of the marks to come. The menu stays open.

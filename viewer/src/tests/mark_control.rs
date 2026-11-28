@@ -247,3 +247,30 @@ fn the_menus_highlight_entry_shows_ctrl_h() {
     let at = texts.iter().position(|t| t == "Highlight").expect("Highlight shown");
     assert_eq!(texts.get(at + 1).map(String::as_str), Some("Ctrl+H"), "{texts:?}");
 }
+
+#[test]
+fn the_mark_menu_closes_when_the_selection_goes() {
+    let mut rt = app_on(SIX_PAGES);
+    select_on(&mut rt, 2, SECOND);
+    open_menu(&mut rt);
+    assert_eq!(menu_items(&rt), MENU);
+    // A mark that waited for text lands, or an edit clears the selection, under the open menu.
+    rt.update(|s, _| s.sel = None);
+    settle(&mut rt);
+    assert!(menu_items(&rt).is_empty(), "no menu for a selection that's gone");
+    assert!(rt.state.mark_menu.is_none());
+}
+
+#[test]
+fn closing_the_window_with_unsaved_changes_closes_the_mark_menu_under_the_prompt() {
+    let mut rt = app_on(SIX_PAGES);
+    select_on(&mut rt, 2, FIRST);
+    ctrl_h(&mut rt);
+    select_on(&mut rt, 2, SECOND);
+    open_menu(&mut rt);
+    rt.update(|s, _| {
+        s.on_close_request();
+    });
+    settle(&mut rt);
+    assert!(rt.state.mark_menu.is_none(), "only the prompt shows");
+}

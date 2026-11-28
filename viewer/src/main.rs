@@ -89,6 +89,8 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= s.apply_texts();
     // Before scheduling: a mark changes pages, which then render again.
     changed |= s.poll_mark(tx);
+    // After it, as a mark clears the selection the Mark menu was for.
+    changed |= s.close_stale_mark_menu();
     changed |= s.poll_failure_toast(tx);
     changed |= s.schedule();
     if s.headless {

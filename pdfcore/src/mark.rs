@@ -43,6 +43,16 @@ impl TextMarkKind {
     pub const ALL: [TextMarkKind; 4] =
         [TextMarkKind::Highlight, TextMarkKind::Underline, TextMarkKind::Squiggly, TextMarkKind::StrikeOut];
 
+    /// How thick its line is, as a share of the height of the quad it's in (none for a
+    /// highlight, which fills its quads).
+    fn line_width(self) -> f64 {
+        match self {
+            TextMarkKind::Highlight => 0.0,
+            TextMarkKind::Underline | TextMarkKind::StrikeOut => LINE_WIDTH,
+            TextMarkKind::Squiggly => SQUIGGLE_WIDTH,
+        }
+    }
+
     fn subtype(self) -> &'static [u8] {
         match self {
             TextMarkKind::Highlight => b"Highlight",
@@ -122,8 +132,13 @@ pub(crate) fn write(
     next: &mut u32,
     update: &mut Update,
 ) {
-    let quads: Vec<[Point; 4]> = quads.iter().map(|q| q.map(|p| Point::new(round(p.x), round(p.y)))).collect();
+    let quads: Vec<[Point; 4]> =
+        quads.iter().map(|q| q.map(|p| Point::new(round(p.x), round(p.y)))).filter(|&q| height(q).is_some()).collect();
     let Some(rect) = bounds(&quads) else { return };
+    // A line's stroke reaches half its width past the quads' bounds; a squiggle's ends do.
+    let tallest = quads.iter().filter_map(|&q| height(q)).fold(0.0, f64::max);
+    let rect =
+        rect.inflate(round(mark.kind.line_width() * tallest / 2.0), round(mark.kind.line_width() * tallest / 2.0));
     let [r, g, b] = mark.colour.components();
     let num = Value::Real;
     let rect_value = Value::Array([rect.x0, rect.y0, rect.x1, rect.y1].map(num).to_vec());
@@ -184,6 +199,18 @@ const SQUIGGLE_WIDTH: f64 = 0.05;
 const SQUIGGLE_SWING: f64 = 0.05;
 /// How long one swing is along it, as a share of its quad's height.
 const SQUIGGLE_STEP: f64 = 0.12;
+/// The most swings a squiggle takes in one quad.
+const MAX_SQUIGGLE_STEPS: usize = 2000;
+/// The least height, in points, a quad needs to be marked (the text layer leaves out smaller
+/// glyphs); and it has to have some length.
+const MIN_HEIGHT: f64 = 0.5;
+
+/// The height of quad `q` (top-left, top-right, bottom-left, bottom-right) at its start, if it's
+/// one to mark: every corner a number, at least [`MIN_HEIGHT`] tall, of some length.
+fn height([tl, _, bl, br]: [Point; 4]) -> Option<f64> {
+    let (h, length) = ((tl - bl).hypot(), (br - bl).hypot());
+    (h.is_finite() && length.is_finite() && h >= MIN_HEIGHT && length > 0.0).then_some(h)
+}
 
 /// The content stream drawing a mark of `kind` in colour `rgb` over `quads` (each top-left,
 /// top-right, bottom-left, bottom-right), in the page's space.
@@ -191,9 +218,11 @@ fn appearance(kind: TextMarkKind, [r, g, b]: [f64; 3], quads: &[[Point; 4]]) -> 
     let colour = format!("{} {} {}", fmt(r), fmt(g), fmt(b));
     match kind {
         TextMarkKind::Highlight => fill(&colour, quads),
-        TextMarkKind::Underline => stroke(&colour, quads, LINE_WIDTH, |a, b, _| vec![a(UNDERLINE_AT), b(UNDERLINE_AT)]),
-        TextMarkKind::StrikeOut => stroke(&colour, quads, LINE_WIDTH, |a, b, _| vec![a(0.5), b(0.5)]),
-        TextMarkKind::Squiggly => stroke(&colour, quads, SQUIGGLE_WIDTH, |a, b, steps| {
+        TextMarkKind::Underline => {
+            stroke(&colour, quads, kind.line_width(), |a, b, _| vec![a(UNDERLINE_AT), b(UNDERLINE_AT)])
+        }
+        TextMarkKind::StrikeOut => stroke(&colour, quads, kind.line_width(), |a, b, _| vec![a(0.5), b(0.5)]),
+        TextMarkKind::Squiggly => stroke(&colour, quads, kind.line_width(), |a, b, steps| {
             (0..=steps)
                 .map(|i| {
                     let swing = if i % 2 == 0 { -SQUIGGLE_SWING } else { SQUIGGLE_SWING };
@@ -224,8 +253,9 @@ fn fill(colour: &str, quads: &[[Point; 4]]) -> String {
 }
 
 /// A line mark's content: in each of `quads`, a line `width` of its height thick in `colour`
-/// through the points `path` gives. `path` gets the points a share of the quad's height up its
-/// start edge and up its end edge, and how many swings of a squiggle fit along it.
+/// through the points `path` gives. `path` gets the points a share of the way up the quad's
+/// start edge and up its end edge (each edge its own height: a line ending in a superscript is
+/// shorter there), and how many swings of a squiggle fit along it.
 fn stroke(
     colour: &str,
     quads: &[[Point; 4]],
@@ -233,16 +263,11 @@ fn stroke(
     path: impl Fn(&dyn Fn(f64) -> Point, &dyn Fn(f64) -> Point, usize) -> Vec<Point>,
 ) -> String {
     let mut s = format!("{colour} RG 1 j\n");
-    for &[tl, _, bl, br] in quads {
-        let up = tl - bl;
-        let (h, length) = (up.hypot(), (br - bl).hypot());
-        if h <= 0.0 || length <= 0.0 {
-            continue;
-        }
-        let u = up / h;
-        let start = |t: f64| bl + u * (t * h);
-        let end = |t: f64| br + u * (t * h);
-        let steps = (length / (SQUIGGLE_STEP * h)).ceil().max(1.0) as usize;
+    for &[tl, tr, bl, br] in quads {
+        let Some(h) = height([tl, tr, bl, br]) else { continue };
+        let start = |t: f64| bl.lerp(tl, t);
+        let end = |t: f64| br.lerp(tr, t);
+        let steps = ((br - bl).hypot() / (SQUIGGLE_STEP * h)).ceil().clamp(1.0, MAX_SQUIGGLE_STEPS as f64) as usize;
         write!(s, "{} w ", fmt(width * h)).unwrap();
         for (i, p) in path(&start, &end, steps).into_iter().enumerate() {
             point(&mut s, if i == 0 { "m" } else { "l" }, p);
@@ -452,6 +477,84 @@ mod tests {
             assert!((0.4..1.0).contains(&width), "kind {kind}: {width}");
         }
         assert!(contents[2].matches(" l ").count() > 10, "a zigzag of many segments: {}", contents[2]);
+    }
+
+    /// The one mark of `kind` over `quads` (corners as Acrobat writes them) on page 3 of the
+    /// comments fixture, written and read back.
+    fn written(kind: TextMarkKind, quads: Vec<[Point; 4]>) -> (Vec<f64>, String) {
+        let base = fixture(COMMENTS);
+        let edit = Edit::AddTextMark(TextMark {
+            kind,
+            colour: YELLOW,
+            author: None,
+            time: LocalTime { time: UNIX_EPOCH, utc_offset_minutes: 0 },
+            pages: vec![(2, quads)],
+        });
+        let doc = Document::open(apply_edits(&base, &[edit]).unwrap()).unwrap();
+        let mark = annots(&doc, 2).pop().unwrap();
+        (numbers(&mark, b"Rect"), appearance_of(&mark))
+    }
+
+    /// Every point a content stream moves or draws to.
+    fn path_points(content: &str) -> Vec<Point> {
+        let words: Vec<&str> = content.split_whitespace().collect();
+        (2..words.len())
+            .filter(|&i| words[i] == "m" || words[i] == "l")
+            .map(|i| Point::new(words[i - 2].parse().unwrap(), words[i - 1].parse().unwrap()))
+            .collect()
+    }
+
+    #[test]
+    fn a_line_through_a_quad_whose_end_is_shorter_stays_inside_it() {
+        // A 16 point word and a superscript after it: the line's quad is taller at its start.
+        let quad =
+            [Point::new(100.0, 692.8), Point::new(200.0, 692.1), Point::new(100.0, 676.8), Point::new(200.0, 685.1)];
+        for kind in [TextMarkKind::StrikeOut, TextMarkKind::Underline, TextMarkKind::Squiggly] {
+            let (_, content) = written(kind, vec![quad]);
+            let end = *path_points(&content).last().unwrap();
+            assert!(end.y < 692.1 && end.y > 685.1, "{kind:?} ends inside the quad's end edge: {end:?}");
+        }
+    }
+
+    #[test]
+    fn a_line_marks_rect_holds_its_stroke() {
+        let quad =
+            [Point::new(100.0, 711.0), Point::new(300.0, 711.0), Point::new(100.0, 700.0), Point::new(300.0, 700.0)];
+        for kind in [TextMarkKind::Underline, TextMarkKind::Squiggly, TextMarkKind::StrikeOut] {
+            let (rect, content) = written(kind, vec![quad]);
+            let half = line_width(&content) / 2.0;
+            for p in path_points(&content) {
+                assert!(rect[0] <= p.x - half && p.x + half <= rect[2], "{kind:?}: {p:?} in {rect:?}");
+                assert!(rect[1] <= p.y - half && p.y + half <= rect[3], "{kind:?}: {p:?} in {rect:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_flat_or_broken_quad_draws_nothing_and_takes_no_room() {
+        let flat = [
+            Point::new(100.0, 700.001),
+            Point::new(600.0, 700.001),
+            Point::new(100.0, 700.0),
+            Point::new(600.0, 700.0),
+        ];
+        let base = fixture(COMMENTS);
+        let edit = Edit::AddTextMark(TextMark {
+            kind: TextMarkKind::Squiggly,
+            colour: YELLOW,
+            author: None,
+            time: LocalTime { time: UNIX_EPOCH, utc_offset_minutes: 0 },
+            pages: vec![(2, vec![flat])],
+        });
+        let doc = Document::open(apply_edits(&base, &[edit]).unwrap()).unwrap();
+        assert!(annots(&doc, 2).is_empty(), "a flat quad alone makes no mark");
+        let nan =
+            [Point::new(f64::NAN, 711.0), Point::new(300.0, 711.0), Point::new(100.0, 700.0), Point::new(300.0, 700.0)];
+        let ok =
+            [Point::new(100.0, 611.0), Point::new(300.0, 611.0), Point::new(100.0, 600.0), Point::new(300.0, 600.0)];
+        let (rect, content) = written(TextMarkKind::Underline, vec![nan, ok]);
+        assert!(!content.contains("NaN") && rect.iter().all(|v| v.is_finite()), "{rect:?} {content}");
+        assert!(rect[3] < 620.0, "only the good quad: {rect:?}");
     }
 
     #[test]
