@@ -25,7 +25,8 @@ cargo run --release -p pdf-viewer               # then Open… or drop a file on
   width and keeps any other zoom. Switching keeps the page, the spot at the top of the window and
   the selection.
 - **Zoom**: Ctrl+wheel or trackpad pinch (about the pointer), Ctrl+= / Ctrl+-, toolbar − / +,
-  "Fit width" / Ctrl+0 and "Fit height" (both follow the window; drawn pressed while on). Pages
+  the Fit width (Ctrl+0) and Fit height icon buttons (both follow the window; drawn pressed while
+  on). Pages
   stretch during the gesture and re-render sharp once it stops.
 - **Navigate**: scroll, PageUp/PageDown, ↑/↓, ←/→ and ‹ › for previous/next page, Home/End.
 - **Back and Forward**: after a jump (a link, an outline entry, Home, End), Alt+Left, the mouse's back button or
@@ -101,7 +102,7 @@ cargo run --release -p pdf-viewer               # then Open… or drop a file on
 | `src/position.rs` | Positions as page points: reading the one under a point, scrolling to one |
 | `src/schedule.rs` | Which pages to render and extract; releasing far pages |
 | `src/worker.rs` | Render/text threads; the UI replaces the queue as the view moves |
-| `src/view/` | Toolbar, document (pages, highlights, scrolling viewport, cursor), the Mark buttons and menu (`marks.rs`), empty state, the sidebar with its grip (`sidebar.rs`) and the outline's tree (`outline.rs`), the "Open link?" dialog and the toast about a link that didn't open (rune-kit, themed in `kit.rs`); sidebar, tool, view mode, Back and Forward icons |
+| `src/view/` | Toolbar, document (pages, highlights, scrolling viewport, cursor), the Mark buttons and menu (`marks.rs`), empty state, the sidebar with its grip (`sidebar.rs`) and the outline's tree (`outline.rs`), the "Open link?" dialog and the toast about a link that didn't open (rune-kit, themed in `kit.rs`); the toolbar's icons (Phosphor); the file's name is in the window's title, not the toolbar |
 | `src/tests.rs` | App tests driving the whole viewer headlessly |
 | `../pdfcore` | The only crate that knows about hayro: open, page sizes, render, text layer, links, outline |
 

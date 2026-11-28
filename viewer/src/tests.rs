@@ -1679,9 +1679,6 @@ fn fit_width_and_fit_height_follow_the_window_in_single_page_too() {
     click_on(&mut rt, "fitwidth");
     resize(&mut rt, 800.0, WINDOW.1);
     assert!((rt.state.zoom - 0.960).abs() < 0.001, "{}", rt.state.zoom);
-    // At 800 points the toolbar is wider than the window, Fit height past its edge: chosen at
-    // the window's first width.
-    resize(&mut rt, WINDOW.0, WINDOW.1);
     click_on(&mut rt, "fitheight");
     resize(&mut rt, 800.0, 620.0);
     assert!((rt.state.zoom - 0.677).abs() < 0.001, "{}", rt.state.zoom);
@@ -3141,8 +3138,9 @@ fn the_mouse_back_and_forward_buttons_work_anywhere_in_the_window() {
     let after = rt.state.scroll.get();
     let v = rect(&rt, "viewport");
     let on_page = (v[0] + v[2] / 2.0, v[1] + v[3] / 2.0);
-    let n = rect(&rt, "name");
-    let on_toolbar = (n[0] + 4.0, n[1] + n[3] / 2.0);
+    // The toolbar's empty stretch, which takes no press.
+    let n = rect(&rt, "spacer");
+    let on_toolbar = (n[0] + n[2] / 2.0, n[1] + n[3] / 2.0);
     mouse_button(&mut rt, on_page, PointerButton::Back);
     assert_eq!(rt.state.scroll.get(), before, "back, over the page");
     mouse_button(&mut rt, on_toolbar, PointerButton::Forward);

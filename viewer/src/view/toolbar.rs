@@ -1,12 +1,15 @@
-//! The toolbar: the sidebar, open, save and save as, print, undo and redo, file name, copy and
-//! mark progress, tools, the Mark controls (see `marks`), view modes, Back and Forward, page navigation, zoom.
+//! The toolbar: the sidebar, open, save and save as, print, undo and redo, copy and mark
+//! progress, tools, the Mark controls (see `marks`), view modes, Back and Forward, page
+//! navigation, zoom and the fits. Buttons show icons, their names in tooltips; the file's name
+//! is in the window's title (see `edit`), not here, so the toolbar fits narrow windows.
 
 use rune::tok::{self, radius, space, type_};
 use rune::{El, Icon, Tx, el, icon, row, text};
 use rune_kit::Kit;
 
 use super::icons::{
-    ARROW_LEFT, ARROW_RIGHT, CURSOR_TEXT, FILE, FILE_ARROW_DOWN, FLOPPY_DISK, HAND, PRINTER, REDO, ROWS, SIDEBAR, UNDO,
+    ARROW_LEFT, ARROW_RIGHT, CURSOR_TEXT, FILE, FILE_ARROW_DOWN, FIT_HEIGHT, FIT_WIDTH, FLOPPY_DISK, FOLDER_OPEN, HAND,
+    PRINTER, REDO, ROWS, SIDEBAR, UNDO,
 };
 use super::marks::mark_buttons;
 use crate::TOOLBAR_H;
@@ -26,10 +29,6 @@ pub(super) fn button_shape(key: &str) -> El {
 /// A toolbar button that can be used: lit on hover and press.
 pub(super) fn button_base(key: &str, t: &tok::Theme) -> El {
     button_shape(key).hover(t.hover).press(t.press)
-}
-
-fn button(label: &str, key: &str, t: &tok::Theme) -> El {
-    button_base(key, t).px(space::S2).child(text(label).font(type_::LABEL).color(t.text))
 }
 
 /// A button that draws `glyph`. `name` is its tooltip and accessible name, so a screen reader
@@ -113,10 +112,9 @@ fn view_mode_button(
         .on_press_tx(move |s: &mut State, tx| s.set_view_mode(view_mode, tx))
 }
 
-/// A text button that turns on the automatic zoom `fit`, drawn pressed while it's on.
-fn fit_button(s: &State, fit: Fit, label: &'static str, key: &str, t: &tok::Theme) -> El {
-    toggle(button(label, key, t).label_static(label), s.fit == Some(fit), t)
-        .on_press(move |s: &mut State| s.set_fit(fit))
+/// An icon button that turns on the automatic zoom `fit`, drawn pressed while it's on.
+fn fit_button(s: &State, fit: Fit, icon_: &'static Icon, name: &'static str, key: &str, t: &tok::Theme) -> El {
+    icon_button(icon_, name, key, s.fit == Some(fit), t).on_press(move |s: &mut State| s.set_fit(fit))
 }
 
 /// The toolbar; the Mark menu, while open under its button, goes into `layer`.
@@ -135,7 +133,10 @@ pub(super) fn toolbar(s: &State, t: &tok::Theme, k: &Kit, layer: &mut Vec<El>) -
             .on_press(|s: &mut State| s.toggle_sidebar());
         bar = bar.child(sidebar).child(el().w(space::S1));
     }
-    bar = bar.child(button("Open…", "open", t).on_press_tx(|s: &mut State, tx| s.request_open_dialog(tx)));
+    bar = bar.child(
+        with_icon(button_base("open", t), &FOLDER_OPEN, "Open… (Ctrl+O)", t)
+            .on_press_tx(|s: &mut State, tx| s.request_open_dialog(tx)),
+    );
     let Some(doc) = &s.doc else { return bar.child(print_button(s, t)) };
     bar = bar
         .child(action_icon_button(&FLOPPY_DISK, "Save (Ctrl+S)", "save", s.dirty(), t, |s, _| s.request_save()))
@@ -146,16 +147,8 @@ pub(super) fn toolbar(s: &State, t: &tok::Theme, k: &Kit, layer: &mut Vec<El>) -
         .child(el().w(space::S1))
         .child(action_icon_button(&UNDO, "Undo (Ctrl+Z)", "undo", s.can_undo(), t, |s, tx| s.undo(tx)))
         .child(action_icon_button(&REDO, "Redo (Ctrl+Shift+Z)", "redo", s.can_redo(), t, |s, tx| s.redo(tx)))
-        .child(
-            text(doc.name.clone())
-                .key("name")
-                .font(type_::TITLE)
-                .color(t.text)
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0)
-                .ml(space::S1),
-        );
+        // What follows sits at the right.
+        .child(el().key("spacer").grow(1.0).min_w(0.0));
     if s.copy_pending || s.mark_pending.is_some() {
         let left = s.missing_text().len();
         let doing = if s.copy_pending { "Copying" } else { "Marking" };
@@ -210,8 +203,8 @@ pub(super) fn toolbar(s: &State, t: &tok::Theme, k: &Kit, layer: &mut Vec<El>) -
                 .align(rune::Align::Center),
         )
         .child(glyph_button("+", "Zoom in", "zoomin", t).on_press_tx(|s: &mut State, tx| s.zoom_step(true, tx)))
-        .child(fit_button(s, Fit::Width, "Fit width", "fitwidth", t))
-        .child(fit_button(s, Fit::Height, "Fit height", "fitheight", t));
+        .child(fit_button(s, Fit::Width, &FIT_WIDTH, "Fit width", "fitwidth", t))
+        .child(fit_button(s, Fit::Height, &FIT_HEIGHT, "Fit height", "fitheight", t));
     bar
 }
 

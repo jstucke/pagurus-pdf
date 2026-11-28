@@ -81,6 +81,12 @@ fn save_toast_texts(rt: &Runtime<State>) -> Vec<String> {
     overlay_texts(rt, "savefailed")
 }
 
+/// The name of the open file, as the window's title shows it (without the unsaved-changes mark).
+fn open_name(rt: &Runtime<State>) -> String {
+    let title = rt.state.window_title().expect("a document is open");
+    title.trim_start_matches("• ").trim_end_matches(" – Pagurus PDF").to_string()
+}
+
 fn app_on_path(path: &Path) -> Runtime<State> {
     app_on(path.to_str().unwrap())
 }
@@ -255,7 +261,7 @@ fn overwrite_warning_save_as_escape_hatch_switches_file_and_suppresses_warning_o
         answer_file_dialog(&mut rt, ScriptedFileDialog { kind: FileDialogKind::Save, path: Some(saved_copy.clone()) });
     assert_eq!(opts.file_name.as_deref(), Some("orig.pdf"));
     assert!(!rt.state.dirty());
-    assert_eq!(shown_text(&rt, "name"), "new-copy.pdf");
+    assert_eq!(open_name(&rt), "new-copy.pdf");
     assert_eq!(rt.state.window_title().as_deref(), Some("new-copy.pdf – Pagurus PDF"));
     assert_eq!(fs::read(&orig).unwrap(), orig_bytes, "original untouched");
     qpdf_check(&saved_copy);
@@ -402,7 +408,7 @@ fn undo_and_redo_work_across_save_and_save_as_tracking_the_clean_index() {
     settle(&mut rt);
     answer_file_dialog(&mut rt, ScriptedFileDialog { kind: FileDialogKind::Save, path: Some(stale_out.clone()) });
     assert!(!stale_out.exists(), "stale Save As did not write the newly opened document");
-    assert_eq!(shown_text(&rt, "name"), "other.pdf");
+    assert_eq!(open_name(&rt), "other.pdf");
 }
 
 #[test]
@@ -442,7 +448,7 @@ fn save_failure_keeps_document_open_and_dirty_and_shows_an_error_toast() {
     );
     assert!(save_toast_open(&rt));
     assert!(rt.state.dirty());
-    assert_eq!(shown_text(&rt, "name"), "doc.pdf");
+    assert_eq!(open_name(&rt), "doc.pdf");
 }
 
 #[test]
@@ -475,7 +481,7 @@ fn unsaved_changes_dialog_on_open_and_file_drop_supports_cancel_discard_and_save
     press(&mut rt, "saveprompt-discard");
     assert!(!save_prompt_open(&rt));
     answer_file_dialog(&mut rt, ScriptedFileDialog { kind: FileDialogKind::Open, path: Some(second.clone()) });
-    assert_eq!(shown_text(&rt, "name"), "second.pdf");
+    assert_eq!(open_name(&rt), "second.pdf");
     assert_eq!(fs::read(&first).unwrap(), first_orig, "discard did not save first.pdf");
 
     // File drop while dirty -> Discard opens dropped file without saving.
@@ -485,7 +491,7 @@ fn unsaved_changes_dialog_on_open_and_file_drop_supports_cancel_discard_and_save
     settle(&mut rt_drop_discard);
     assert!(save_prompt_open(&rt_drop_discard));
     press(&mut rt_drop_discard, "saveprompt-discard");
-    assert_eq!(shown_text(&rt_drop_discard, "name"), "second.pdf");
+    assert_eq!(open_name(&rt_drop_discard), "second.pdf");
     assert_eq!(fs::read(&first).unwrap(), first_orig, "discard on drop did not save first.pdf");
 
     // File drop while dirty -> Save saves directly (no second modal!) and opens dropped file.
@@ -497,7 +503,7 @@ fn unsaved_changes_dialog_on_open_and_file_drop_supports_cancel_discard_and_save
     assert!(save_prompt_open(&rt2));
     press(&mut rt2, "saveprompt-save");
     assert!(!save_prompt_open(&rt2), "no stacked overwrite modal");
-    assert_eq!(shown_text(&rt2, "name"), "second.pdf");
+    assert_eq!(open_name(&rt2), "second.pdf");
     let reopened = pdfcore::Document::open(Arc::new(fs::read(&first).unwrap())).unwrap();
     assert_eq!(reopened.page_sizes()[0], [before[0][1], before[0][0]], "first.pdf was saved");
     qpdf_check(&first);
@@ -506,7 +512,7 @@ fn unsaved_changes_dialog_on_open_and_file_drop_supports_cancel_discard_and_save
     rt2.drop_files(vec![first.clone()], Some((500.0, 400.0)));
     settle(&mut rt2);
     assert!(!save_prompt_open(&rt2));
-    assert_eq!(shown_text(&rt2, "name"), "first.pdf");
+    assert_eq!(open_name(&rt2), "first.pdf");
 
     // Ctrl+O while dirty -> Save saves and opens the native Open dialog; failure aborts it.
     let third = dir.copy_fixture(SAMPLE, "third.pdf");
@@ -519,7 +525,7 @@ fn unsaved_changes_dialog_on_open_and_file_drop_supports_cancel_discard_and_save
     press(&mut rt3, "saveprompt-save");
     assert!(!save_prompt_open(&rt3));
     answer_file_dialog(&mut rt3, ScriptedFileDialog { kind: FileDialogKind::Open, path: Some(second.clone()) });
-    assert_eq!(shown_text(&rt3, "name"), "second.pdf");
+    assert_eq!(open_name(&rt3), "second.pdf");
     let reopened3 = pdfcore::Document::open(Arc::new(fs::read(&third).unwrap())).unwrap();
     assert_eq!(reopened3.page_sizes()[0], [before3[0][1], before3[0][0]]);
     qpdf_check(&third);
@@ -546,7 +552,7 @@ fn unsaved_changes_dialog_on_open_and_file_drop_supports_cancel_discard_and_save
     rotate_page_1(&mut rt5);
     answer_file_dialog(&mut rt5, ScriptedFileDialog { kind: FileDialogKind::Open, path: Some(second.clone()) });
     assert!(save_prompt_open(&rt5), "prompts instead of discarding edits made during async Open");
-    assert_eq!(shown_text(&rt5, "name"), "first.pdf");
+    assert_eq!(open_name(&rt5), "first.pdf");
 }
 
 #[test]
