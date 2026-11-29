@@ -72,6 +72,19 @@ fn delete_takes_the_comment_and_its_replies_away_closes_the_card_and_undoes() {
 }
 
 #[test]
+fn a_card_opened_on_the_comment_an_undo_brought_back_closes_as_the_redo_takes_it_away() {
+    let mut rt = app_on(COMMENTS);
+    click_comment(&mut rt, 0, ANNAS_NOTE);
+    press(&mut rt, "card-delete");
+    undo_key(&mut rt);
+    click_comment(&mut rt, 0, ANNAS_NOTE);
+    assert!(rt.presented("card").is_some(), "its card again");
+    super::comments::leave_card_text(&mut rt);
+    redo_key(&mut rt);
+    assert_eq!((rt.state.card, rt.presented("card")), (None, None));
+}
+
+#[test]
 fn deleting_a_group_head_takes_the_group() {
     let mut rt = app_on(COMMENTS);
     let n = texts(&rt).len();

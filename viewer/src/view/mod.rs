@@ -3,6 +3,7 @@
 //! link?", save confirmation / unsaved changes).
 
 mod comment_card;
+mod comment_menu;
 mod dialog;
 mod document;
 mod failure_toast;

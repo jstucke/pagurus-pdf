@@ -1,7 +1,7 @@
 //! Changes to the comments already on a page, for [`Edit::SetText`], [`Edit::SetColour`] and
-//! [`Edit::DeleteComment`]: a
-//! comment is named by its place in the page's `/Annots` as the edits before it left them, and
-//! its annotation is written anew in the update (or in the `/Annots` array, where it's written
+//! [`Edit::DeleteComment`]: a comment is named by its place in the page's `/Annots` as the edits
+//! before it left them, and its annotation is written anew in the update (or in the `/Annots`
+//! array, where it's written
 //! there).
 //!
 //! Setting a comment's text writes its `/Contents` (removed for a text of only spaces), its
@@ -133,9 +133,7 @@ pub(crate) fn deleted_with(annots: &[Value], order: usize, update: &Update, xref
         Some(&Value::Ref(id)) => Some(id),
         _ => None,
     };
-    // Each annotation: its own reference (none for one written in the array), and those it
-    // names by `/IRT`, `/Popup` and (a popup) `/Parent`.
-    let entries: Vec<[Option<ObjectIdentifier>; 4]> = annots
+    let entries: Vec<Named> = annots
         .iter()
         .map(|v| {
             let (id, dict) = match v {
@@ -143,21 +141,25 @@ pub(crate) fn deleted_with(annots: &[Value], order: usize, update: &Update, xref
                 Value::Dict(d) => (None, Some(d.clone())),
                 _ => (None, None),
             };
-            let Some(dict) = dict else { return [id, None, None, None] };
+            let Some(dict) = dict else { return Named { id, ..Named::default() } };
             let popup = matches!(dict.get(b"Subtype"), Some(Value::Name(n)) if n == b"Popup");
-            let parent = if popup { reference(&dict, b"Parent") } else { None };
-            [id, reference(&dict, b"IRT"), reference(&dict, b"Popup"), parent]
+            Named {
+                id,
+                irt: reference(&dict, b"IRT"),
+                popup: reference(&dict, b"Popup"),
+                parent: if popup { reference(&dict, b"Parent") } else { None },
+            }
         })
         .collect();
     let mut gone = BTreeSet::from([order]);
     // Each round takes in what names one taken in, or what one taken in names as its popup.
     loop {
-        let ids: BTreeSet<ObjectIdentifier> = gone.iter().filter_map(|&i| entries[i][0]).collect();
-        let popups: BTreeSet<ObjectIdentifier> = gone.iter().filter_map(|&i| entries[i][2]).collect();
+        let ids: BTreeSet<ObjectIdentifier> = gone.iter().filter_map(|&i| entries[i].id).collect();
+        let popups: BTreeSet<ObjectIdentifier> = gone.iter().filter_map(|&i| entries[i].popup).collect();
         let found: Vec<usize> = (0..entries.len())
             .filter(|i| !gone.contains(i))
             .filter(|&i| {
-                let [id, irt, _, parent] = entries[i];
+                let Named { id, irt, parent, .. } = entries[i];
                 id.is_some_and(|id| popups.contains(&id))
                     || [irt, parent].into_iter().flatten().any(|r| ids.contains(&r))
             })
@@ -167,6 +169,16 @@ pub(crate) fn deleted_with(annots: &[Value], order: usize, update: &Update, xref
         }
         gone.extend(found);
     }
+}
+
+/// An annotation of a page, as a delete sees it: its own reference (none for one written in the
+/// `/Annots` array), and those it names by `/IRT`, `/Popup` and (a popup) `/Parent`.
+#[derive(Clone, Copy, Default)]
+struct Named {
+    id: Option<ObjectIdentifier>,
+    irt: Option<ObjectIdentifier>,
+    popup: Option<ObjectIdentifier>,
+    parent: Option<ObjectIdentifier>,
 }
 
 /// Deletes the annotation at place `order` of `annots` and what goes with it (see
@@ -436,6 +448,7 @@ mod tests {
         let content = String::from_utf8(ap.decoded().unwrap().to_vec()).unwrap();
         assert!(content.starts_with("0.922 0.196 0.196 RG") && content.contains("100 402 m 300 402 l S"), "{content}");
     }
+
     #[test]
     fn a_deleted_note_takes_its_popup_its_replies_their_popups_and_replies_to_them() {
         // Objects 7 to 12: the note, a reply, the note's popup, a reply to the reply, a note that

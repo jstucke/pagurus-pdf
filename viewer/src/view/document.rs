@@ -8,7 +8,7 @@ use rune::MagnifyEvent;
 use rune::{Color, Cursor, Drag, El, PointerButton, ScrollPos, Shape, Tx, WheelEvent, canvas, el};
 use rune_kit::Kit;
 
-use super::comment_card::comment_context_menu;
+use super::comment_menu::comment_context_menu;
 use super::marks::mark_context_menu;
 use crate::annotations::AnnotationId;
 use crate::comments::{self, CommentId};
