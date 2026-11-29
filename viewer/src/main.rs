@@ -55,6 +55,9 @@ use worker::Workers;
 /// The application id: Wayland `app_id`, X11 `WM_CLASS`, and the name of the desktop entry, the
 /// icons and the AppStream metainfo, so desktops match the window to them.
 const APP_ID: &str = "io.github.jstucke.PagurusPDF";
+/// The window's icon (title bars, task bar, Alt+Tab where no desktop entry matches [`APP_ID`]),
+/// rendered from `assets/pagurus-pdf-icon.svg` by `cargo xtask icons`.
+const APP_ICON: &[u8] = include_bytes!("../../assets/icons/pagurus-pdf-icon-256.png");
 /// The window's size when it opens, in points.
 const WINDOW: (f32, f32) = (1000.0, 820.0);
 const TOOLBAR_H: f32 = 44.0;
@@ -242,6 +245,9 @@ fn main() {
     // reads the variable) and every thread inside `App::run`.
     unsafe { std::env::set_var("DISABLE_MANGOHUD", "1") };
     rune::set_app_id(APP_ID);
+    if let Err(e) = rune::set_app_icon(APP_ICON) {
+        eprintln!("pagurus-pdf: no window icon: {e}");
+    }
     rune::App::new(AppSpec {
         setup: Some(setup),
         poll: Some(poll),
