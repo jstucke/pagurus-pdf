@@ -1,4 +1,7 @@
-# Pagurus PDF (Rune + hayro)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/pagurus-pdf-logo-dark.svg">
+  <img src="assets/pagurus-pdf-logo.svg" alt="Pagurus PDF" width="420">
+</picture>
 
 A native PDF viewer in Rust: [Rune](https://github.com/anomalyco/rune) for the UI,
 [hayro](https://github.com/LaurenzV/hayro) for rendering, and our own text layer for selection.
