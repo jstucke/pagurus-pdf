@@ -23,9 +23,14 @@ static LOGOS: LazyLock<Logos> = LazyLock::new(|| Logos { light: decode(LIGHT), d
 
 /// The logo for the light (`dark` false) or dark theme, at its PNG's size over [`SCALE`].
 pub(super) fn logo(dark: bool) -> El {
-    let pixels = if dark { &LOGOS.dark } else { &LOGOS.light };
+    let pixels = pixels(dark);
     let (w, h) = pixels.size();
     el().key("logo").role("img").label("Pagurus PDF").size(w as f32 / SCALE, h as f32 / SCALE).pixels(pixels)
+}
+
+/// The logo's pixels for the light (`dark` false) or dark theme.
+pub(crate) fn pixels(dark: bool) -> &'static Pixels {
+    if dark { &LOGOS.dark } else { &LOGOS.light }
 }
 
 /// An embedded PNG as straight-alpha RGBA. It's one of ours, rendered by `cargo xtask icons` as
@@ -51,6 +56,6 @@ mod tests {
         for p in [&LOGOS.light, &LOGOS.dark] {
             assert_eq!(p.size(), (610, 180));
         }
-        assert_ne!(LOGOS.light.rgba(), LOGOS.dark.rgba());
+        assert_ne!(LOGOS.light.to_rgba(), LOGOS.dark.to_rgba());
     }
 }
