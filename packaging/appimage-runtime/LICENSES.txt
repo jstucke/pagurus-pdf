@@ -9,7 +9,10 @@ into it are in LICENSE.md and THIRD-PARTY-LICENSES.html next to this file.
 The runtime is type2-runtime 20251108 (commit dd6cebe, https://github.com/AppImage/type2-runtime)
 as the AppImage project built it, on Alpine Linux 3.21, with these libraries linked in statically:
 
-  type2-runtime 20251108    MIT           Copyright (c) 2004-23 probonopd
+  type2-runtime 20251108    MIT           Copyright (c) 2004-23 probonopd; runtime.c:
+                                          Copyright (c) 2004-24 Simon Peter,
+                                          Portions Copyright (c) 2007 Alexander Larsson,
+                                          MD5 from WjCryptLib_Md5 (public domain)
   libfuse 3.15.0, patched   LGPL-2.1      Copyright (C) 2001-2007 Miklos Szeredi and others
   squashfuse 0.5.2          BSD-2-Clause  Copyright (c) 2012 Dave Vasilevsky, Phillip Lougher
   zstd 1.5.6                BSD-3-Clause  Copyright (c) Meta Platforms, Inc. and affiliates
@@ -19,13 +22,16 @@ as the AppImage project built it, on Alpine Linux 3.21, with these libraries lin
 
 Source code: the release this AppImage comes from also has the download
 appimage-runtime-20251108-source.tar. It holds the source of type2-runtime 20251108 (with its
-patch to libfuse) and of libfuse 3.15.0, which the runtime was built from, and says how to
-rebuild the runtime, with a changed libfuse if you like, and put it in front of this
-AppImage's image (LGPL-2.1, section 6). The same source is at
-https://github.com/AppImage/type2-runtime/tree/20251108 and
-https://github.com/libfuse/libfuse/releases/tag/fuse-3.15.0.
+patch to libfuse), libfuse 3.15.0 and squashfuse 0.5.2, which the runtime was built from, and
+says how to rebuild the runtime, with a changed libfuse if you like, and put it in front of
+this AppImage's image (LGPL-2.1, section 6). The same source is at
+https://github.com/AppImage/type2-runtime/tree/20251108,
+https://github.com/libfuse/libfuse/releases/tag/fuse-3.15.0 and
+https://github.com/vasi/squashfuse/tree/0.5.2; the Alpine packages' at
+https://gitlab.alpinelinux.org/alpine/aports (branch 3.21-stable).
 
-The license texts follow, as each project ships them.
+The license texts follow, as each project ships them. runtime.c carries the same MIT terms
+as type2-runtime's LICENSE, under the notices above.
 
 
 type2-runtime 20251108: LICENSE

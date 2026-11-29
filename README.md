@@ -61,7 +61,7 @@ cargo install cargo-about --locked --features cli
 cargo xtask notices   # the notices alone; fails on a license packaging/about.toml doesn't accept
 ```
 
-`appimagetool`, the AppImage runtime and their source archives are pinned releases, downloaded to
+`appimagetool`, the AppImage runtime and the runtime's source archives are pinned, downloaded to
 `target/appimage-tools/` and checked against their SHA-256 (`xtask/src/release.rs`). The
 runtime's notices and the source download's README are in `packaging/appimage-runtime/`.
 

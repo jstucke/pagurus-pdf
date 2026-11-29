@@ -88,8 +88,8 @@ sudo apt install desktop-file-utils appstream   # (dnf: desktop-file-utils appst
 ```
 
 **Usually there already:** `curl`, `sha256sum` and GNU `tar` (coreutils), `readelf`
-(binutils). The release downloads the pinned `appimagetool` and AppImage runtime to
-`target/appimage-tools/` on first use and checks their SHA-256. appimagetool is itself an
+(binutils). The release downloads the pinned `appimagetool`, the AppImage runtime and the
+runtime's source archives to `target/appimage-tools/` on first use and checks their SHA-256. appimagetool is itself an
 AppImage, but the release runs it without FUSE, so FUSE isn't needed.
 
 Check the setup:
@@ -97,5 +97,5 @@ Check the setup:
 ```sh
 cargo about --version && podman --version
 cargo xtask notices      # the license check alone
-cargo xtask release      # both downloads, in target/release-dist/
+cargo xtask release      # the downloads, in target/release-dist/
 ```
