@@ -1,4 +1,5 @@
-//! `cargo xtask release`: builds the AppImage and the tarball in `target/release-dist/`, and
+//! `cargo xtask release`: builds the AppImage, the tarball and the AppImage runtime's source
+//! download (ADR 0006) in `target/release-dist/`, and
 //! `cargo xtask notices`: the third-party license notices on their own (the license check).
 //!
 //! The binary is built in an Ubuntu 22.04 container (podman), so it runs with glibc 2.35 and
@@ -42,6 +43,12 @@ fn runtime_sha256(arch: &str) -> Option<&'static str> {
     }
 }
 
+/// The source the runtime was built from (ADR 0006): the tag's archive GitHub makes, and the
+/// libfuse release it links in statically (LGPL-2.1).
+const RUNTIME_SOURCE_SHA256: &str = "4c4f6df4647c9f01f871d7edd3716d8aeeffda9d22ffbebe3fccd95a6ab52c95";
+const LIBFUSE_VERSION: &str = "3.15.0";
+const LIBFUSE_SHA256: &str = "70589cfd5e1cff7ccd6ac91c86c01be340b227285c5e200baa284e401eea2ca0";
+
 /// `cargo xtask release [--native] [--target T]`.
 pub fn run(root: &Path, args: &[&str]) -> Result<(), String> {
     let mut native = false;
@@ -61,11 +68,14 @@ pub fn run(root: &Path, args: &[&str]) -> Result<(), String> {
     let name = format!("pagurus-pdf-{version}-{arch}");
     let appimage_name = format!("Pagurus_PDF-{version}-{arch}.AppImage");
     let tarball_name = format!("{name}.tar.gz");
-    // Both files are made in `work/` and moved into `dist` once every check passed, so a failed
+    let source_name = format!("appimage-runtime-{RUNTIME_VERSION}-source");
+    let source_tar_name = format!("{source_name}.tar");
+    // The files are made in `work/` and moved into `dist` once every check passed, so a failed
     // run leaves neither an unchecked file nor one from an earlier run.
     remove_if_present(&work)?;
-    remove_if_present(&dist.join(&appimage_name))?;
-    remove_if_present(&dist.join(&tarball_name))?;
+    for file in [&appimage_name, &tarball_name, &source_tar_name] {
+        remove_if_present(&dist.join(file))?;
+    }
     std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
 
     // What's quick and can fail comes before the long build.
@@ -74,6 +84,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<(), String> {
     write_notices(root, &target, &notices)?;
     step("appimagetool");
     let (appimagetool, runtime) = appimage_tools(root, &arch)?;
+    let (runtime_source, libfuse_source) = runtime_sources(root)?;
 
     let binary = if native {
         step(&format!("building on the host for {target}"));
@@ -88,26 +99,25 @@ pub fn run(root: &Path, args: &[&str]) -> Result<(), String> {
 
     step("AppImage");
     let appdir = work.join("AppDir");
-    stage(root, &inputs, &appdir.join("usr"))?;
+    stage_appdir(root, &inputs, &appdir)?;
     validate_metadata(&appdir.join("usr"))?;
     let appimage = work.join(&appimage_name);
-    build_appimage(&appdir, &appimagetool, &runtime, &arch, &appimage)?;
+    pack_appimage(&appdir, &appimagetool, &runtime, &arch, &appimage)?;
     smoke_test(root, &appimage, &arch, &work)?;
 
     step("tarball");
     tarball_tree(root, &inputs, &work.join(&name))?;
     let tarball = work.join(&tarball_name);
-    exec(
-        Command::new("tar")
-            .args(["--sort=name", "--owner=0", "--group=0", "--numeric-owner", "--mode=go-w", "-czf"])
-            .arg(&tarball)
-            .arg("-C")
-            .arg(&work)
-            .arg(&name),
-    )?;
+    tar(&work, &name, "-czf", &tarball)?;
+
+    step("AppImage runtime source");
+    let sources = RuntimeSources { runtime: &runtime_source, libfuse: &libfuse_source };
+    runtime_source_tree(root, &sources, &work.join(&source_name))?;
+    let source_tar = work.join(&source_tar_name);
+    tar(&work, &source_name, "-cf", &source_tar)?;
 
     println!();
-    for (file, name) in [(&appimage, &appimage_name), (&tarball, &tarball_name)] {
+    for (file, name) in [(&appimage, &appimage_name), (&tarball, &tarball_name), (&source_tar, &source_tar_name)] {
         let to = dist.join(name);
         std::fs::rename(file, &to).map_err(|e| format!("{}: {e}", to.display()))?;
         println!("{}", to.display());
@@ -318,6 +328,38 @@ fn appimage_tools(root: &Path, arch: &str) -> Result<(PathBuf, PathBuf), String>
     Ok((tool, runtime))
 }
 
+/// The source archives of the runtime and of libfuse (ADR 0006), under `target/appimage-tools/`
+/// like the tools.
+fn runtime_sources(root: &Path) -> Result<(PathBuf, PathBuf), String> {
+    let dir = root.join("target/appimage-tools");
+    let runtime = fetch(
+        &format!("https://github.com/AppImage/type2-runtime/archive/refs/tags/{RUNTIME_VERSION}.tar.gz"),
+        &dir.join(format!("type2-runtime-{RUNTIME_VERSION}.tar.gz")),
+        RUNTIME_SOURCE_SHA256,
+    )?;
+    let libfuse = fetch(
+        &format!(
+            "https://github.com/libfuse/libfuse/releases/download/fuse-{LIBFUSE_VERSION}/fuse-{LIBFUSE_VERSION}.tar.xz"
+        ),
+        &dir.join(format!("fuse-{LIBFUSE_VERSION}.tar.xz")),
+        LIBFUSE_SHA256,
+    )?;
+    Ok((runtime, libfuse))
+}
+
+/// Packs `dir/name` into `out` with `mode` (`-czf`, `-cf`): sorted, owned by root, no group or
+/// world write, so the archive depends only on the files.
+fn tar(dir: &Path, name: &str, mode: &str, out: &Path) -> Result<(), String> {
+    exec(
+        Command::new("tar")
+            .args(["--sort=name", "--owner=0", "--group=0", "--numeric-owner", "--mode=go-w", mode])
+            .arg(out)
+            .arg("-C")
+            .arg(dir)
+            .arg(name),
+    )
+}
+
 /// `path`, downloaded from `url` unless it's there, once its SHA-256 is `sha256`; executable.
 fn fetch(url: &str, path: &Path, sha256: &str) -> Result<PathBuf, String> {
     use std::os::unix::fs::PermissionsExt;
@@ -342,25 +384,8 @@ fn fetch(url: &str, path: &Path, sha256: &str) -> Result<PathBuf, String> {
     Ok(path.to_path_buf())
 }
 
-/// Turns the staged `appdir` (its `usr/`) into an AppDir — `AppRun`, the desktop entry and the
-/// 256 px icon at the top, `.DirIcon` — and packs it into `out` (zstd, no update information).
-fn build_appimage(appdir: &Path, appimagetool: &Path, runtime: &Path, arch: &str, out: &Path) -> Result<(), String> {
-    use std::os::unix::fs::symlink;
-    let link = |target: &str, name: &str| {
-        symlink(target, appdir.join(name)).map_err(|e| format!("{}: {e}", appdir.join(name).display()))
-    };
-    copy(
-        &appdir.join(format!("usr/share/applications/{APP_ID}.desktop")),
-        &appdir.join(format!("{APP_ID}.desktop")),
-        0o644,
-    )?;
-    copy(
-        &appdir.join(format!("usr/share/icons/hicolor/256x256/apps/{APP_ID}.png")),
-        &appdir.join(format!("{APP_ID}.png")),
-        0o644,
-    )?;
-    link(&format!("{APP_ID}.png"), ".DirIcon")?;
-    link("usr/bin/pagurus-pdf", "AppRun")?;
+/// Packs `appdir` into `out` with `runtime` in front (zstd, no update information).
+fn pack_appimage(appdir: &Path, appimagetool: &Path, runtime: &Path, arch: &str, out: &Path) -> Result<(), String> {
     remove_if_present(out)?;
     // APPIMAGE_EXTRACT_AND_RUN: appimagetool is an AppImage itself, and this runs it without FUSE.
     exec(
@@ -430,6 +455,47 @@ pub fn stage(root: &Path, inputs: &Inputs, dest: &Path) -> Result<(), String> {
     }
     for (from, to, mode) in copies {
         copy(&from, &dest.join(to), mode)?;
+    }
+    Ok(())
+}
+
+/// Writes the AppDir into `dest`: the staged tree as `usr/`, with the notices for the AppImage
+/// runtime (ADR 0006) beside the others, and at the top `AppRun`, the desktop entry, the 256 px
+/// icon and `.DirIcon`.
+pub fn stage_appdir(root: &Path, inputs: &Inputs, dest: &Path) -> Result<(), String> {
+    use std::os::unix::fs::symlink;
+    stage(root, inputs, &dest.join("usr"))?;
+    copy(
+        &root.join("packaging/appimage-runtime/LICENSES.txt"),
+        &dest.join("usr/share/doc/pagurus-pdf/APPIMAGE-RUNTIME-LICENSES.txt"),
+        0o644,
+    )?;
+    copy(&root.join(format!("packaging/linux/{APP_ID}.desktop")), &dest.join(format!("{APP_ID}.desktop")), 0o644)?;
+    copy(&root.join("assets/icons/pagurus-pdf-icon-256.png"), &dest.join(format!("{APP_ID}.png")), 0o644)?;
+    let link = |target: &str, name: &str| {
+        symlink(target, dest.join(name)).map_err(|e| format!("{}: {e}", dest.join(name).display()))
+    };
+    link(&format!("{APP_ID}.png"), ".DirIcon")?;
+    link("usr/bin/pagurus-pdf", "AppRun")
+}
+
+/// The source archives [`runtime_source_tree`] packs.
+pub struct RuntimeSources<'a> {
+    pub runtime: &'a Path,
+    pub libfuse: &'a Path,
+}
+
+/// Writes the AppImage runtime's source download into `dest` (ADR 0006): the source archives of
+/// the runtime and of libfuse, the runtime's notices, and a README on rebuilding it.
+pub fn runtime_source_tree(root: &Path, sources: &RuntimeSources, dest: &Path) -> Result<(), String> {
+    let dir = root.join("packaging/appimage-runtime");
+    for (from, to) in [
+        (sources.runtime.to_path_buf(), format!("type2-runtime-{RUNTIME_VERSION}.tar.gz")),
+        (sources.libfuse.to_path_buf(), format!("fuse-{LIBFUSE_VERSION}.tar.xz")),
+        (dir.join("LICENSES.txt"), "APPIMAGE-RUNTIME-LICENSES.txt".into()),
+        (dir.join("README.txt"), "README.txt".into()),
+    ] {
+        copy(&from, &dest.join(to), 0o644)?;
     }
     Ok(())
 }
@@ -637,6 +703,65 @@ mod tests {
         assert_eq!(above_floor(&glibc_needs(needs), [2, 34]), ["GLIBC_2.35"]);
         let newer = format!("{needs}  0x01d0:   Name: GLIBC_ABI_DT_RELR  Flags: none  Version: 28\n");
         assert_eq!(above_floor(&glibc_needs(&newer), [2, 35]), ["GLIBC_ABI_DT_RELR"]);
+    }
+
+    /// The AppDir is the staged tree under `usr/`, plus what the AppImage format needs at the top
+    /// and the notices for the runtime in front of the image (which the tarball doesn't have).
+    #[test]
+    fn the_appdir_has_the_staged_tree_the_top_level_files_and_the_runtime_notices() {
+        let dir = temp_dir("appdir");
+        let binary = dir.join("pagurus-pdf.in");
+        let notices = dir.join("notices.in");
+        std::fs::write(&binary, "binary").unwrap();
+        std::fs::write(&notices, "notices").unwrap();
+        let appdir = dir.join("AppDir");
+        stage_appdir(&crate::workspace_root(), &Inputs { binary: &binary, notices: &notices }, &appdir).unwrap();
+
+        let all = files(&appdir);
+        let top: Vec<&String> = all.iter().filter(|f| !f.starts_with("usr/")).collect();
+        assert_eq!(
+            top,
+            [".DirIcon", "AppRun", "io.github.jstucke.PagurusPDF.desktop", "io.github.jstucke.PagurusPDF.png"]
+        );
+        let usr: Vec<String> = all.iter().filter_map(|f| f.strip_prefix("usr/")).map(String::from).collect();
+        let mut expected = files(&staged("appdir-stage"));
+        expected.push("share/doc/pagurus-pdf/APPIMAGE-RUNTIME-LICENSES.txt".into());
+        expected.sort();
+        assert_eq!(usr, expected);
+        assert_eq!(std::fs::read_link(appdir.join("AppRun")).unwrap(), Path::new("usr/bin/pagurus-pdf"));
+        assert_eq!(std::fs::read_link(appdir.join(".DirIcon")).unwrap(), Path::new("io.github.jstucke.PagurusPDF.png"));
+        let runtime_notices =
+            std::fs::read_to_string(appdir.join("usr/share/doc/pagurus-pdf/APPIMAGE-RUNTIME-LICENSES.txt")).unwrap();
+        assert!(runtime_notices.contains(&format!("type2-runtime {RUNTIME_VERSION}")));
+        assert!(runtime_notices.contains(&format!("libfuse {LIBFUSE_VERSION}")));
+        assert!(runtime_notices.contains("GNU LESSER GENERAL PUBLIC LICENSE\n                       Version 2.1"));
+    }
+
+    /// The runtime's source download: the runtime's and libfuse's source archives as fetched, the
+    /// notices, and a README on rebuilding the runtime and repacking the AppImage with it.
+    #[test]
+    fn the_runtime_source_tree_has_both_source_archives_the_notices_and_a_readme() {
+        let dir = temp_dir("runtime-source");
+        let runtime = dir.join("runtime.in");
+        let libfuse = dir.join("libfuse.in");
+        std::fs::write(&runtime, "runtime source").unwrap();
+        std::fs::write(&libfuse, "libfuse source").unwrap();
+        let tree = dir.join("tree");
+        runtime_source_tree(&crate::workspace_root(), &RuntimeSources { runtime: &runtime, libfuse: &libfuse }, &tree)
+            .unwrap();
+        assert_eq!(
+            files(&tree),
+            [
+                "APPIMAGE-RUNTIME-LICENSES.txt".to_string(),
+                "README.txt".into(),
+                format!("fuse-{LIBFUSE_VERSION}.tar.xz"),
+                format!("type2-runtime-{RUNTIME_VERSION}.tar.gz"),
+            ]
+        );
+        let read = |name: &str| std::fs::read_to_string(tree.join(name)).unwrap();
+        assert_eq!(read(&format!("type2-runtime-{RUNTIME_VERSION}.tar.gz")), "runtime source");
+        assert_eq!(read(&format!("fuse-{LIBFUSE_VERSION}.tar.xz")), "libfuse source");
+        assert!(read("README.txt").contains("--appimage-extract"));
     }
 
     #[test]
