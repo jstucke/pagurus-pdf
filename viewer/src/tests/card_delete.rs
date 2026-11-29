@@ -172,3 +172,35 @@ fn inside_the_selection_a_right_click_on_a_comment_opens_the_mark_menu() {
     );
     assert!(!labels.contains(&"Edit comment".to_string()), "{labels:?}");
 }
+
+#[test]
+fn a_comments_menu_whose_comment_an_edit_moved_closes_and_the_keys_work_again() {
+    let mut rt = app_on(COMMENTS);
+    right_click_comment(&mut rt, UNDERLINE);
+    assert!(!labels(&rt).is_empty(), "open");
+    // As a mark that waited for text lands, or a drop inserts pages, while the menu is open.
+    rt.update(|s, tx| s.rotate_pages(vec![0], crate::edit::Rotation::Right, tx));
+    settle(&mut rt);
+    assert!(labels(&rt).is_empty(), "closed");
+    assert_eq!(rt.state.comment_menu, None);
+    undo_key(&mut rt);
+    assert!(!rt.state.can_undo(), "Ctrl+Z reached the document");
+    right_click_comment(&mut rt, UNDERLINE);
+    rt.update(|s, tx| {
+        s.edit(pdfcore::Edit::DeleteComment { page: 0, order: 0 }, tx);
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.comment_menu, None, "a delete moves the places after it");
+}
+
+#[test]
+fn a_right_click_on_another_comment_commits_the_cards_typing_and_opens_its_menu() {
+    let mut rt = app_on(COMMENTS);
+    click_comment(&mut rt, 0, ANNAS_NOTE);
+    command(&mut rt, 'a');
+    type_key(&mut rt, "Typed, then right-clicked away.", Mods::default());
+    // Zoë's note, at the left margin, out from under the card.
+    right_click_comment(&mut rt, 5);
+    assert_eq!(labels(&rt), ["Edit comment", "Delete"]);
+    assert_eq!(reopened(&rt).comments(0)[0].text.as_deref(), Some("Typed, then right-clicked away."));
+}

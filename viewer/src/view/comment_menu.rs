@@ -14,7 +14,8 @@ use crate::state::State;
 /// menu, open where the right-click on the comment landed: Edit comment, a text mark's colours
 /// (its own checked), and Delete as in the card; on a read-only document Open comment alone.
 pub(super) fn comment_context_menu(s: &State, area: El, k: &Kit, layer: &mut Vec<El>) -> El {
-    let menu = s.comment_menu;
+    // Open only on a comment there is.
+    let menu = s.comment_menu.filter(|m| s.comment(m.id).is_some());
     let mut m = context_menu("commentmenu", area, menu.map(|m| m.at))
         .label("Comment")
         .on_close(|s: &mut State| s.comment_menu = None);

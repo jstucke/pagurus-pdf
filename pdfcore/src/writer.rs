@@ -131,13 +131,6 @@ impl Update {
         self.objects.insert(id, obj);
     }
 
-    /// Drops any new version of object `id`: a changed one stays as the document has it, a new
-    /// one isn't written.
-    pub(crate) fn forget(&mut self, id: ObjectIdentifier) {
-        self.objects.remove(&id);
-        self.mark_appearances.remove(&id);
-    }
-
     /// Drops the new objects (numbered from `first`) that nothing written names, through other
     /// new ones, and numbers those left from `first` on without gaps: what an edit made and a
     /// later one took away again (a mark added then deleted, with its appearance) isn't written.

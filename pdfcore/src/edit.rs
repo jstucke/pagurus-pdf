@@ -444,7 +444,7 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
                 .map_err(|m| missing(m, page_number, order))?
             }
             Change::Delete { page_number, order } => {
-                comment_edits::delete(&mut annots, order, &mut update, pdf.xref())
+                comment_edits::delete(&mut annots, order, &update, pdf.xref())
                     .map_err(|m| missing(m, page_number, order))?;
                 true
             }

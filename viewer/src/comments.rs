@@ -305,10 +305,14 @@ impl State {
     }
 
     /// A right-click at doc point (`x`, `y`), window point `at`, outside the selection: opens
-    /// the menu of the comment there, if there's one.
-    pub(crate) fn open_comment_menu_at(&mut self, x: f32, y: f32, at: PointerPress) {
+    /// the menu of the comment there, if there's one, the card's typing committed first (the
+    /// menu takes focus from its field, and the edit would close it).
+    pub(crate) fn open_comment_menu_at(&mut self, x: f32, y: f32, at: PointerPress, tx: &mut Tx) {
         if let Some(AnnotationId::Comment(id)) = self.annotation_at(x, y) {
-            self.comment_menu = Some(CommentMenu { id, at });
+            self.commit_card_text(tx);
+            if self.comment(id).is_some() {
+                self.comment_menu = Some(CommentMenu { id, at });
+            }
         }
     }
 

@@ -126,9 +126,6 @@ fn group_members(annots: &[Value], head: usize, update: &Update, xref: &XRef) ->
 /// (`/IRT`) or with one of those, and the popups of them all (named by `/Popup`, or naming one by
 /// `/Parent`). Empty if there's no annotation at `order`.
 pub(crate) fn deleted_with(annots: &[Value], order: usize, update: &Update, xref: &XRef) -> Vec<usize> {
-    if order >= annots.len() {
-        return Vec::new();
-    }
     let reference = |dict: &Dict, key: &[u8]| match dict.get(key) {
         Some(&Value::Ref(id)) => Some(id),
         _ => None,
@@ -142,15 +139,20 @@ pub(crate) fn deleted_with(annots: &[Value], order: usize, update: &Update, xref
                 _ => (None, None),
             };
             let Some(dict) = dict else { return Named { id, ..Named::default() } };
-            let popup = matches!(dict.get(b"Subtype"), Some(Value::Name(n)) if n == b"Popup");
+            let is_popup = matches!(dict.get(b"Subtype"), Some(Value::Name(n)) if n == b"Popup");
             Named {
                 id,
+                annotation: true,
+                is_popup,
                 irt: reference(&dict, b"IRT"),
                 popup: reference(&dict, b"Popup"),
-                parent: if popup { reference(&dict, b"Parent") } else { None },
+                parent: if is_popup { reference(&dict, b"Parent") } else { None },
             }
         })
         .collect();
+    if !entries.get(order).is_some_and(|e| e.annotation) {
+        return Vec::new();
+    }
     let mut gone = BTreeSet::from([order]);
     // Each round takes in what names one taken in, or what one taken in names as its popup.
     loop {
@@ -159,8 +161,8 @@ pub(crate) fn deleted_with(annots: &[Value], order: usize, update: &Update, xref
         let found: Vec<usize> = (0..entries.len())
             .filter(|i| !gone.contains(i))
             .filter(|&i| {
-                let Named { id, irt, parent, .. } = entries[i];
-                id.is_some_and(|id| popups.contains(&id))
+                let Named { id, is_popup, irt, parent, .. } = entries[i];
+                (is_popup && id.is_some_and(|id| popups.contains(&id)))
                     || [irt, parent].into_iter().flatten().any(|r| ids.contains(&r))
             })
             .collect();
@@ -171,28 +173,26 @@ pub(crate) fn deleted_with(annots: &[Value], order: usize, update: &Update, xref
     }
 }
 
-/// An annotation of a page, as a delete sees it: its own reference (none for one written in the
-/// `/Annots` array), and those it names by `/IRT`, `/Popup` and (a popup) `/Parent`.
+/// An entry of a page's `/Annots`, as a delete sees it: its own reference (none for an
+/// annotation written in the array), whether it's an annotation (a dictionary) and a popup, and
+/// those it names by `/IRT`, `/Popup` and (a popup) `/Parent`.
 #[derive(Clone, Copy, Default)]
 struct Named {
     id: Option<ObjectIdentifier>,
+    annotation: bool,
+    is_popup: bool,
     irt: Option<ObjectIdentifier>,
     popup: Option<ObjectIdentifier>,
     parent: Option<ObjectIdentifier>,
 }
 
 /// Deletes the annotation at place `order` of `annots` and what goes with it (see
-/// [`deleted_with`]) from `annots`. Their objects stay as the document has them: any new version
-/// the update holds goes, and a new one nothing else names isn't written (see `writer`).
-pub(crate) fn delete(annots: &mut Vec<Value>, order: usize, update: &mut Update, xref: &XRef) -> Result<(), Missing> {
+/// [`deleted_with`]) from `annots`. Their objects stay, unreferenced from the page; a new one
+/// that nothing else names isn't written (see `writer`).
+pub(crate) fn delete(annots: &mut Vec<Value>, order: usize, update: &Update, xref: &XRef) -> Result<(), Missing> {
     let gone = deleted_with(annots, order, update, xref);
     if gone.is_empty() {
         return Err(Missing::Comment);
-    }
-    for &i in &gone {
-        if let Value::Ref(id) = annots[i] {
-            update.forget(id);
-        }
     }
     let mut i = 0;
     annots.retain(|_| {
@@ -468,5 +468,39 @@ mod tests {
         assert_eq!(left.len(), 1, "{left:?}");
         assert_eq!(doc.comments(0).len(), 1);
         assert_eq!(doc.comments(0)[0].area.part_bounds()[0].x0, 60.0, "the note that stays");
+    }
+}
+
+#[cfg(test)]
+mod delete_tests {
+    use hayro::hayro_syntax::object::Array;
+
+    use crate::links::tests::pdf_bytes_with;
+    use crate::{Document, Edit, EditError, apply_edits};
+
+    /// Page 1's annotations `annots` (7 0 R on), the one at place 0 deleted: how many are left.
+    fn left_after_deleting_the_first(annots: &[&str]) -> Result<usize, EditError> {
+        let base = pdf_bytes_with("", &[], annots, 0);
+        let out = apply_edits(&base, &[Edit::DeleteComment { page: 0, order: 0 }])?;
+        let doc = Document::open(out).unwrap();
+        Ok(doc.pdf.pages()[0].raw().get::<Array<'_>>(b"Annots").map_or(0, |a| a.raw_iter().count()))
+    }
+
+    #[test]
+    fn a_popup_that_isnt_one_stays() {
+        // The first note names the second as its popup, as a damaged file might.
+        let left = left_after_deleting_the_first(&[
+            "/Subtype /Text /Rect [20 20 40 40] /Popup 8 0 R",
+            "/Subtype /Text /Rect [60 20 80 40]",
+        ]);
+        assert_eq!(left, Ok(1));
+    }
+
+    #[test]
+    fn a_place_that_holds_no_annotation_is_no_comment_to_delete() {
+        for entry in ["null", "missing"] {
+            let left = left_after_deleting_the_first(&[entry, "/Subtype /Text /Rect [60 20 80 40]"]);
+            assert_eq!(left, Err(EditError::NoSuchComment { page: 0, order: 0 }), "{entry}");
+        }
     }
 }

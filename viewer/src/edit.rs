@@ -493,10 +493,15 @@ impl State {
                 self.sel = None;
             }
         }
-        if let Some((page, gone, forward)) = comments_moved {
-            self.card_moves(page, &gone, forward);
+        if let Some((page, gone, forward)) = &comments_moved {
+            self.card_moves(*page, gone, *forward);
         }
         self.card_follows(&document, &changed_ids);
+        // A comment's menu names its comment by place, which a page move or a delete may give
+        // another; and its page's comments may be read again.
+        if structural || comments_moved.is_some() || self.comment_menu.is_some_and(|m| self.comment(m.id).is_none()) {
+            self.comment_menu = None;
+        }
         self.submitted.clear();
         self.attached_files.refresh(document.attached_files());
         self.title = self.window_title();

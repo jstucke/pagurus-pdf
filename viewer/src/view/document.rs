@@ -47,8 +47,8 @@ pub(super) fn document(s: &State, doc: &Doc, k: &Kit, layer: &mut Vec<El>) -> El
         .on_drag(|s: &mut State, d: &mut Drag, tx: &mut Tx| s.on_doc_drag(d, tx))
         // A right-click inside the selection opens the Mark menu, also over a comment; on a
         // comment elsewhere, the comment's menu.
-        .on_secondary_press_local(|s: &mut State, p, _| {
-            s.open_menu_at(p.x, p.y, p.window());
+        .on_secondary_press_local(|s: &mut State, p, tx| {
+            s.open_menu_at(p.x, p.y, p.window(), tx);
         });
     let pressed = s.annotation_gesture.and_then(|g| g.element());
     for i in lay.shown.clone() {
