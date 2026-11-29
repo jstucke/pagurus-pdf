@@ -5,6 +5,8 @@
 - `pdfcore` is the only crate that depends on hayro; others use only `pdfcore`'s own types.
 - Text-layer changes: compare before/after with the `inspect` example (`pdfcore/README.md`).
 - Cargo isn't on PATH in non-interactive shells: `export PATH="$HOME/.cargo/bin:$PATH"`.
+- American English in UI text, docs and code ("color", "behavior"); older British spellings
+  go in a separate sweep, not alongside other changes.
 - Formatting: `cargo fmt` (`rustfmt.toml`, width 120). The `.githooks/pre-commit` hook refuses
   a commit if the code isn't formatted, clippy warns, or a staged `make_fixture.rs` writes
   fixtures that aren't staged. Per clone: `git config core.hooksPath .githooks` and
@@ -12,7 +14,7 @@
 - Rune docs: `crates/rune/README.md` and `examples/` at the rev pinned in Cargo.toml; clone the
   repo it names (our fork github.com/jstucke/rune while it pins one, for printing: ADR 0005).
 - Verify UI changes headlessly: `Runtime` tests in `viewer/src/main.rs` (read drawn positions
-  with `rt.presented`, not `rect`), and `target/debug/pdf-viewer FILE --snap out.png --at 1`.
+  with `rt.presented`, not `rect`), and `target/debug/pagurus-pdf FILE --snap out.png --at 1`.
 - Tests use `fixtures/viewer-test.pdf`; extend `pdfcore/examples/make_fixture.rs` for new cases.
   It also writes `viewer-test-comments.pdf` (comments), `viewer-test-outline-open.pdf` and
   `viewer-test-xref-stream.pdf` (xref stream, object stream: edits on the other xref kind): new

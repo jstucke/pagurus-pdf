@@ -3998,3 +3998,17 @@ fn enter_or_space_on_a_web_address_entry_with_entries_under_it_asks_too() {
         assert!(opened.borrow().is_empty());
     }
 }
+
+/// The app id the window reports (Wayland `app_id`, X11 `WM_CLASS`) is the one the desktop entry,
+/// icons and metainfo are named after, and a valid D-Bus-style id as the desktop entry spec asks:
+/// two or more dot-separated elements of `[A-Za-z0-9_-]`, none empty or starting with a digit.
+#[test]
+fn app_id_is_the_desktop_entry_id() {
+    assert_eq!(APP_ID, "io.github.jstucke.PagurusPDF");
+    let elements: Vec<&str> = APP_ID.split('.').collect();
+    assert!(elements.len() >= 2 && APP_ID.len() <= 255);
+    for e in elements {
+        assert!(!e.is_empty() && !e.starts_with(|c: char| c.is_ascii_digit()), "{e:?}");
+        assert!(e.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'), "{e:?}");
+    }
+}

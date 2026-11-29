@@ -5,8 +5,8 @@ A native PDF viewer built with [Rune](https://github.com/anomalyco/rune) (UI) an
 (`../pdfcore`).
 
 ```sh
-cargo run --release -p pdf-viewer -- path/to/file.pdf
-cargo run --release -p pdf-viewer               # then Open… or drop a file on the window
+cargo run --release -p pagurus-pdf -- path/to/file.pdf
+cargo run --release -p pagurus-pdf              # then Open… or drop a file on the window
 ```
 
 ## What it does
@@ -114,9 +114,9 @@ cargo run --release -p pdf-viewer               # then Open… or drop a file on
 ## Checking it without a window
 
 ```sh
-cargo test -p pdf-viewer       # selection, copy, zoom, fit, view modes, on fixtures/viewer-test.pdf
-target/debug/pdf-viewer file.pdf --snap out.png --at 1          # screenshot after 1 s
-target/debug/pdf-viewer file.pdf --script s.json --snap out.png --at 2
+cargo test -p pagurus-pdf      # selection, copy, zoom, fit, view modes, on fixtures/viewer-test.pdf
+target/debug/pagurus-pdf file.pdf --snap out.png --at 1          # screenshot after 1 s
+target/debug/pagurus-pdf file.pdf --script s.json --snap out.png --at 2
 ```
 
 Headless runs render synchronously, so snapshots are deterministic.

@@ -2365,6 +2365,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "pagurus-pdf"
+version = "0.1.0"
+dependencies = [
+ "jiff",
+ "pdfcore",
+ "rune",
+ "rune-kit",
+ "whoami",
+]
+
+[[package]]
 name = "parking"
 version = "2.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2446,17 +2457,6 @@ dependencies = [
  "parley_data",
  "parley_emoji",
  "skrifa 0.44.0",
-]
-
-[[package]]
-name = "pdf-viewer"
-version = "0.1.0"
-dependencies = [
- "jiff",
- "pdfcore",
- "rune",
- "rune-kit",
- "whoami",
 ]
 
 [[package]]

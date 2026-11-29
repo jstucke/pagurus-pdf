@@ -1,7 +1,7 @@
 //! Pagurus PDF, a PDF viewer, first version: open (dialog, drag and drop, command line),
 //! scroll, zoom, and select and copy text.
 //!
-//! `cargo run -p pdf-viewer -- file.pdf`. Headless: `pdf-viewer file.pdf --snap out.png`.
+//! `cargo run -p pagurus-pdf -- file.pdf`. Headless: `pagurus-pdf file.pdf --snap out.png`.
 //!
 //! Layout: every page sits at a known position in one scrolling "doc" element, so a point in
 //! the document maps to a page and a page point without asking the layout engine (see
@@ -53,6 +53,9 @@ use view_mode::ViewMode;
 use worker::Workers;
 
 /// The window's size when it opens, in points.
+/// The application id: Wayland `app_id`, X11 `WM_CLASS`, and the name of the desktop entry, the
+/// icons and the AppStream metainfo, so desktops match the window to them.
+const APP_ID: &str = "io.github.jstucke.PagurusPDF";
 const WINDOW: (f32, f32) = (1000.0, 820.0);
 const TOOLBAR_H: f32 = 44.0;
 
@@ -238,6 +241,7 @@ fn main() {
     // SAFETY: no other thread exists yet; Rune creates the Vulkan instance (where the loader
     // reads the variable) and every thread inside `App::run`.
     unsafe { std::env::set_var("DISABLE_MANGOHUD", "1") };
+    rune::set_app_id(APP_ID);
     rune::App::new(AppSpec {
         setup: Some(setup),
         poll: Some(poll),
