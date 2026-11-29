@@ -324,6 +324,7 @@ impl State {
         if self.comment(card).is_none() {
             self.close_card();
         }
+        self.card_text_follows();
     }
 
     fn step_edit(&mut self, forward: bool, tx: &mut Tx) {

@@ -129,7 +129,7 @@ pub(crate) fn os_author() -> Option<String> {
 }
 
 /// Now, in the local time zone (UTC if it can't be found).
-fn now() -> LocalTime {
+pub(crate) fn now() -> LocalTime {
     let time = SystemTime::now();
     let offset = jiff::Timestamp::try_from(time).map_or(0, |t| jiff::tz::TimeZone::system().to_offset(t).seconds());
     LocalTime { time, utc_offset_minutes: offset / 60 }

@@ -204,10 +204,11 @@ fn deleting_the_page_in_view_goes_to_the_one_now_in_its_place_and_another_leaves
 
 #[test]
 fn the_comment_card_stays_with_its_comment_unless_its_page_goes_and_the_selection_clears() {
-    use super::comments::{card, click_comment};
+    use super::comments::{card, click_comment, leave_card_text};
     let mut rt = app_on(SIX_PAGES);
     click_comment(&mut rt, 0, 0);
     let open = card(&rt).expect("the card shows");
+    leave_card_text(&mut rt);
     command(&mut rt, 'a');
     settle(&mut rt);
     assert!(rt.state.sel.is_some());

@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use pdfcore::{Bytes, Comment, Document, EditRestrictions, Link, TextMarkKind, TextPage, WebAddress};
-use rune::{FileDialogOptions, Pixels, Tx};
+use rune::{FileDialogOptions, Pixels, TextEdit, Tx};
 use rune_kit::TreeModel;
 
 use crate::annotations::AnnotationGesture;
@@ -197,6 +197,12 @@ pub(crate) struct State {
     pub(crate) card: Option<CommentId>,
     /// Whether the open card showed as of the last frame (see [`State::card_shows`]).
     pub(crate) card_showed: bool,
+    /// The open card's text field, where the document takes comment edits: its comment's text
+    /// and the reader's typing (see `comments`).
+    pub(crate) card_text: TextEdit,
+    /// The comment's text as the field last took it from the document; the field's text differs
+    /// from it while there's typing to commit.
+    pub(crate) card_text_from: String,
     /// The web address the "Open link?" dialog asks about; None while it's closed.
     pub(crate) asking_to_open: Option<WebAddress>,
     /// True once the reader confirmed an in-place overwrite warning in this session.
@@ -270,6 +276,8 @@ pub(crate) fn new_state(headless: bool) -> State {
         pan_from: None,
         card: None,
         card_showed: false,
+        card_text: TextEdit::default(),
+        card_text_from: String::new(),
         annotation_gesture: None,
         history: History::default(),
         sidebar_open: false,

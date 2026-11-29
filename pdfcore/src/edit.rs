@@ -11,9 +11,10 @@ use hayro::hayro_syntax::object::{Dict as HayroDict, Name, ObjectIdentifier};
 use hayro::hayro_syntax::page::Rotation;
 
 use crate::attach::{FileTree, NewFile};
+use crate::comment_edits;
 use crate::insert::{self, OutlineAppend};
 use crate::links::{Action, Resolver};
-use crate::mark::{self, TextMark};
+use crate::mark::{self, LocalTime, TextMark};
 use crate::writer::{self, Dict, Obj, Update, Value, WriteError};
 use crate::{Bytes, EditRestrictions, OpenError, Point};
 use crate::{outline, page_tree};
@@ -46,6 +47,11 @@ pub enum Edit {
     /// Mark words with a text mark (see `mark`): one comment on each page they're on, appended
     /// to its comments. A mark on a page an edit after it deletes goes with it.
     AddTextMark(TextMark),
+    /// Set the text of the comment at place `order` in page `page`'s annotations (see
+    /// [`crate::Comment::order`]; a group's is its head's) to `text`, its lines a `\n` apart, as
+    /// changed at `time`: its author stays, its rich text goes (see `comment_edits`). Changes no
+    /// other page.
+    SetText { page: usize, order: usize, text: String, time: LocalTime },
 }
 
 /// What each kind of edit is, for the code that keeps the edit list: everything that differs
@@ -60,6 +66,7 @@ impl Edit {
             Edit::AttachFiles { files } => files.is_empty(),
             Edit::RemoveAttachedFile { .. } => false,
             Edit::AddTextMark(mark) => mark.marked_pages().next().is_none(),
+            Edit::SetText { .. } => false,
         }
     }
 
@@ -71,7 +78,7 @@ impl Edit {
             | Edit::ReorderPages { .. }
             | Edit::InsertPages { .. } => restrictions.can_edit_pages(),
             Edit::AttachFiles { .. } | Edit::RemoveAttachedFile { .. } => restrictions.can_edit_attached_files(),
-            Edit::AddTextMark(_) => restrictions.can_edit_comments(),
+            Edit::AddTextMark(_) | Edit::SetText { .. } => restrictions.can_edit_comments(),
         }
     }
 
@@ -82,6 +89,7 @@ impl Edit {
         match self {
             Edit::RotatePages { pages, .. } => pages.clone(),
             Edit::AddTextMark(mark) => mark.marked_pages().map(|(p, _)| p).collect(),
+            Edit::SetText { page, .. } => vec![*page],
             Edit::DeletePages { .. }
             | Edit::ReorderPages { .. }
             | Edit::InsertPages { .. }
@@ -114,7 +122,8 @@ impl Edit {
             Edit::RotatePages { .. }
             | Edit::AttachFiles { .. }
             | Edit::RemoveAttachedFile { .. }
-            | Edit::AddTextMark(_) => {}
+            | Edit::AddTextMark(_)
+            | Edit::SetText { .. } => {}
         }
     }
 }
@@ -142,6 +151,9 @@ pub enum EditError {
     SourceInvalid,
     /// An edit names an attached file the document doesn't have (by its place in the list).
     NoSuchFile(usize),
+    /// An edit names a comment page `page` doesn't have: nothing at place `order` of its
+    /// annotations.
+    NoSuchComment { page: usize, order: usize },
 }
 
 impl fmt::Display for EditError {
@@ -159,6 +171,9 @@ impl fmt::Display for EditError {
             }
             EditError::SourceInvalid => f.write_str("It isn't a PDF, or it is too damaged to insert pages from."),
             EditError::NoSuchFile(i) => write!(f, "The document has no attached file {}.", i + 1),
+            EditError::NoSuchComment { page, order } => {
+                write!(f, "Page {} has no comment at place {} of its annotations.", page + 1, order + 1)
+            }
         }
     }
 }
@@ -188,14 +203,21 @@ enum PageKey {
     Inserted { source: usize, page: usize },
 }
 
-/// A text mark's annotation on one page, to write (see `mark`).
-struct PageMark<'e> {
-    /// The page it's on.
+/// A change to one page's comments, to write once the pages are in place.
+struct CommentChange<'e> {
+    /// The page.
     page: PageKey,
-    /// The mark it belongs to.
-    mark: &'e TextMark,
-    /// Its quads on that page.
-    quads: &'e [[Point; 4]],
+    /// What changes there.
+    change: Change<'e>,
+}
+
+/// What a [`CommentChange`] does.
+enum Change<'e> {
+    /// Adds a text mark's annotation over `quads` (see `mark`).
+    Mark { mark: &'e TextMark, quads: &'e [[Point; 4]] },
+    /// Sets the text of the comment at `order` (see `comment_edits`); `page` is the page's
+    /// number as the edit names it.
+    Text { page: usize, order: usize, text: &'e str, time: LocalTime },
 }
 
 /// `base` with `edits` applied, as `base` plus one incremental update holding them all; `base`
@@ -219,8 +241,9 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
     let mut files: Option<FileTree> = None;
     // The pages, in the order the edits leave them.
     let mut order: Vec<PageKey> = (0..pages.len()).map(PageKey::Base).collect();
-    // The text marks to write, a page at a time, in edit order.
-    let mut marks: Vec<PageMark<'_>> = Vec::new();
+    // The changes to the pages' comments, a page at a time, in edit order: a comment's place in
+    // its page's annotations counts the marks the edits before it added.
+    let mut comments: Vec<CommentChange<'_>> = Vec::new();
     for edit in edits {
         match edit {
             Edit::RotatePages { pages: which, delta_deg } => {
@@ -279,8 +302,13 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
             }
             Edit::AddTextMark(mark) => {
                 for (p, quads) in mark.marked_pages() {
-                    marks.push(PageMark { page: *order.get(p).ok_or(EditError::NoSuchPage(p))?, mark, quads });
+                    let page = *order.get(p).ok_or(EditError::NoSuchPage(p))?;
+                    comments.push(CommentChange { page, change: Change::Mark { mark, quads } });
                 }
+            }
+            &Edit::SetText { page: p, order: place, ref text, time } => {
+                let page = *order.get(p).ok_or(EditError::NoSuchPage(p))?;
+                comments.push(CommentChange { page, change: Change::Text { page: p, order: place, text, time } });
             }
         }
     }
@@ -330,7 +358,9 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
         // On the page itself, which overrides one it inherits.
         dict.set(b"Rotate", Value::Int(i64::from(rotation[key])));
     }
-    for (nth, PageMark { page: key, mark, quads }) in marks.into_iter().filter(|m| kept.contains(&m.page)).enumerate() {
+    // Each mark's place among those the update writes, for its name.
+    let mut nth = 0;
+    for CommentChange { page: key, change } in comments.into_iter().filter(|c| kept.contains(&c.page)) {
         let (id, mut dict) = match key {
             PageKey::Base(p) => {
                 let id = pages[p].raw().obj_id().ok_or(EditError::Damaged)?;
@@ -342,7 +372,16 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
             }
         };
         let mut annots = mark::annots(&dict, &update, pdf.xref());
-        mark::write(mark, quads, nth, id, &mut annots, &mut next, &mut update);
+        match change {
+            Change::Mark { mark, quads } => {
+                mark::write(mark, quads, nth, id, &mut annots, &mut next, &mut update);
+                nth += 1;
+            }
+            Change::Text { page, order, text, time } => {
+                comment_edits::set_text(&mut annots, order, text, time, &mut update, pdf.xref())
+                    .ok_or(EditError::NoSuchComment { page, order })?;
+            }
+        }
         dict.set(b"Annots", Value::Array(annots));
         match key {
             PageKey::Base(p) => {

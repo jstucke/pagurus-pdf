@@ -287,7 +287,7 @@ fn the_frame_a_waiting_highlight_lands_in_renders_its_page_again() {
 }
 
 /// The comments document on page 2 (turned sideways, with a highlight and plain words to mark).
-fn comments_doc() -> Runtime<State> {
+pub(super) fn comments_doc() -> Runtime<State> {
     let mut rt = app_on(concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-comments.pdf"));
     key(&mut rt, Key::Right);
     settle(&mut rt);
@@ -296,11 +296,12 @@ fn comments_doc() -> Runtime<State> {
 
 #[test]
 fn the_card_stays_on_its_comment_after_a_mark_on_its_page_and_a_page_reorder() {
-    use super::comments::{card, click_comment};
+    use super::comments::{card, click_comment, leave_card_text};
     let mut rt = comments_doc();
-    // Page 2's highlight.
+    // Page 2's highlight; keys go to the document, not to the card's field.
     click_comment(&mut rt, 1, 0);
     let open = card(&rt).expect("the highlight's card");
+    leave_card_text(&mut rt);
     let id = rt.state.card;
     select_on(&mut rt, 1, "Plain words");
     ctrl_h(&mut rt);
@@ -329,7 +330,7 @@ fn the_card_stays_on_its_comment_after_a_mark_on_its_page_and_a_page_reorder() {
 
 #[test]
 fn the_card_on_a_new_mark_closes_when_an_undo_takes_the_mark_away() {
-    use super::comments::click_comment;
+    use super::comments::{click_comment, leave_card_text};
     let mut rt = comments_doc();
     rt.state.author = Some("Test Reader".into());
     select_on(&mut rt, 1, "Plain words");
@@ -339,6 +340,7 @@ fn the_card_on_a_new_mark_closes_when_an_undo_takes_the_mark_away() {
     assert!(rt.presented("card").is_some(), "the new mark's card");
     let byline = shown_text(&rt, "card-byline");
     assert!(byline.starts_with("Test Reader · "), "author and date: {byline}");
+    leave_card_text(&mut rt);
     undo_key(&mut rt);
     assert_eq!((rt.state.card, rt.presented("card")), (None, None), "the mark is gone, and so is its card");
     // Redone, the mark is back, its card still closed.

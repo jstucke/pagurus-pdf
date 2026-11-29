@@ -204,13 +204,14 @@ fn a_read_only_document_takes_no_insert_and_a_drop_on_its_thumbnails_says_why() 
 
 #[test]
 fn inserting_clears_the_text_selection_and_the_history_and_comment_card_follow_their_pages() {
-    use super::comments::click_comment;
+    use super::comments::{click_comment, leave_card_text};
     let mut rt = app_on(SIX_PAGES);
     open_pages(&mut rt);
     // Jump from page 1 to page 2, so Back has page 1; open a card on page 2; select all text.
     click_thumb(&mut rt, 1, Mods::default());
     click_comment(&mut rt, 1, 0);
     assert_eq!(rt.state.card.map(|c| c.page), Some(1));
+    leave_card_text(&mut rt);
     command(&mut rt, 'a');
     settle(&mut rt);
     assert!(rt.state.sel.is_some());

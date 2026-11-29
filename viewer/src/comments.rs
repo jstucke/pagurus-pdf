@@ -2,9 +2,20 @@
 //! reader is told about them (their name, tooltip, bylines and review states), and the comment
 //! card that a click on one opens. A click or drag on one goes through `annotations`, as a link's
 //! does.
+//!
+//! Where the document takes comment edits, the card's text is a field, focused as the card opens.
+//! Typing in it changes nothing until it's committed, as one edit setting the comment's text
+//! ([`Edit::SetText`]): by Ctrl+Enter, by focus leaving the field (a press outside it), and before
+//! anything that saves, prints, closes or replaces the document. Text that is the comment's
+//! already, but for spaces around it, is no edit. Esc throws the typing away; with none, it
+//! closes the card. Inside the field Ctrl+Z and Ctrl+Shift+Z undo and redo the typing, never the
+//! document's edits. After any edit the field takes its comment's text again if the edit changed
+//! that (an undo of its commit), and keeps the typing otherwise.
 
-use pdfcore::{Attachment, Comment, CommentKind, Date, Point, Rect, ReviewState, Verdict};
+use pdfcore::{Attachment, Comment, CommentKind, Date, Edit, Point, Rect, ReviewState, Verdict};
+use rune::Tx;
 
+use crate::marks::now;
 use crate::position::Position;
 use crate::state::State;
 
@@ -165,9 +176,58 @@ impl State {
         comment.area.boxes(self.stroke_tolerance(), STRETCH)
     }
 
-    /// Opens comment `id`'s card (closing any other).
-    pub(crate) fn open_card(&mut self, id: CommentId) {
+    /// Opens comment `id`'s card, closing any other (its typing committed first), its field
+    /// focused where the document takes comment edits.
+    pub(crate) fn open_card(&mut self, id: CommentId, tx: &mut Tx) {
+        self.commit_card_text(tx);
         self.card = Some(id);
+        self.take_card_text();
+        self.card_text.focused = self.comment_edits_blocked().is_none();
+    }
+
+    /// The card's field takes its comment's text as the document has it, dropping any typing.
+    fn take_card_text(&mut self) {
+        let text = self.card.and_then(|id| self.comment(id)).and_then(|c| c.text.clone()).unwrap_or_default();
+        self.card_text.replace_text(text.clone());
+        self.card_text_from = text;
+    }
+
+    /// The open card's typing to commit: its field's text, without spaces around it, where that
+    /// isn't its comment's text.
+    fn card_typing(&self) -> Option<&str> {
+        self.card?;
+        let typed = self.card_text.text.trim();
+        (typed != self.card_text_from).then_some(typed)
+    }
+
+    /// Commits the open card's typing, if there is any, as one edit setting its comment's text;
+    /// the card stays open on it.
+    pub(crate) fn commit_card_text(&mut self, tx: &mut Tx) {
+        let (Some(id), Some(text)) = (self.card, self.card_typing().map(str::to_string)) else { return };
+        // Taken already, so that the rebuild leaves the field, its caret and its undo as they are.
+        let from = std::mem::replace(&mut self.card_text_from, text.clone());
+        if !self.edit(Edit::SetText { page: id.page, order: id.order, text, time: now() }, tx) {
+            self.card_text_from = from;
+        }
+    }
+
+    /// Esc in the card's field: throws its typing away. False if there was none (Esc closes the
+    /// card then).
+    pub(crate) fn revert_card_text(&mut self) -> bool {
+        if self.card_typing().is_none() {
+            return false;
+        }
+        self.card_text.replace_text(self.card_text_from.clone());
+        true
+    }
+
+    /// After an edit, undo or redo: the open card's field takes its comment's text again if that
+    /// changed, and keeps any typing otherwise.
+    pub(crate) fn card_text_follows(&mut self) {
+        let text = self.card.and_then(|id| self.comment(id)).map(|c| c.text.clone().unwrap_or_default());
+        if text.is_some_and(|t| t != self.card_text_from) {
+            self.take_card_text();
+        }
     }
 
     /// Closes the comment card, if one is open.

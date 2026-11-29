@@ -140,7 +140,27 @@ pub(super) fn click_comment(rt: &mut Runtime<State>, page: usize, k: usize) {
 /// The comment card's byline and text, if it shows.
 pub(super) fn card(rt: &Runtime<State>) -> Option<(String, String)> {
     rt.presented("card")?;
-    Some((shown_text(rt, "card-byline"), shown_text(rt, "card-text")))
+    Some((shown_text(rt, "card-byline"), card_text(rt).expect("the card's text")))
+}
+
+/// A click on the open card's header, which takes focus from its text field: keys go to the
+/// document again.
+pub(super) fn leave_card_text(rt: &mut Runtime<State>) {
+    click_on(rt, "card-header");
+    settle(rt);
+    assert!(!rt.state.card_text.focused, "the field gave up focus");
+}
+
+/// The text in the open card: in its field (its editor, keyed `input` by rune-kit, inside
+/// `card-text`), or as text to select on a read-only document; None if it has neither.
+pub(super) fn card_text(rt: &Runtime<State>) -> Option<String> {
+    let elements = rt.elements();
+    let at = elements.iter().position(|e| e.key.as_deref() == Some("card-text"))?;
+    let e = &elements[at];
+    if e.role != "textbox" {
+        return e.text.clone();
+    }
+    elements[at..].iter().find(|e| e.key.as_deref() == Some("input")).map(|e| e.text.clone().unwrap_or_default())
 }
 
 #[test]
@@ -190,7 +210,8 @@ fn the_card_closes_with_its_close_button_esc_or_a_press_on_a_page() {
         settle(&mut rt);
         assert!(card(&rt).is_some(), "a press on the card ({part}) keeps it");
     }
-    let page = over_page(&rt, 0, 450.0, 300.0);
+    let page = over_page(&rt, 0, 450.0, 400.0);
+    assert!(!on_card(&rt, page), "below the card");
     click(&mut rt, page, 1);
     settle(&mut rt);
     assert_eq!(card(&rt), None, "a press on the page");
@@ -301,6 +322,16 @@ fn a_card_taller_than_the_window_stays_inside_it_and_scrolls() {
     click_comment(&mut rt, 0, ZOES_NOTE);
     let card = rt.presented("card-surface").expect("the card drawn").0;
     assert!(card[1] >= 0.0 && card[1] + card[3] <= WINDOW.1, "inside the window: {card:?}");
+    // Its field shows a dozen lines, and scrolls through the rest.
+    let field = rt.presented("card-text").expect("its field laid out").0;
+    let elements = rt.elements();
+    let field_at = elements.iter().position(|e| e.key.as_deref() == Some("card-text")).unwrap();
+    let text = elements[field_at..].iter().find(|e| e.key.as_deref() == Some("input")).expect("its text laid out").rect;
+    assert!(field[3] < card[3] && text[3] > 10.0 * field[3], "the text runs on, to scroll to: {text:?} in {field:?}");
+    // Where comments can't change, its text is in the card, which scrolls.
+    rt.state.doc.as_mut().unwrap().restrictions = pdfcore::EditRestrictions::Encrypted;
+    leave_card_text(&mut rt);
+    let card = rt.presented("card-surface").expect("the card drawn").0;
     let text = rt.presented("card-text").expect("its text laid out").0;
     assert!(text[3] > card[3], "the text runs on, to scroll to: {text:?} in {card:?}");
 }
@@ -313,7 +344,7 @@ fn a_card_without_an_author_or_a_date_has_just_its_close_button_on_top() {
     click_comment(&mut rt, 0, NOTE_WITHOUT_AUTHOR);
     assert!(rt.presented("card-close").is_some());
     assert!(rt.presented("card-byline").is_none(), "no empty byline");
-    assert_eq!(shown_text(&rt, "card-text"), "Nobody signed this one.");
+    assert_eq!(card_text(&rt).as_deref(), Some("Nobody signed this one."));
 }
 
 #[test]
@@ -396,6 +427,7 @@ fn the_card_hides_while_its_comment_is_out_of_view_and_shows_again_beside_it() {
     let mut rt = comments_app();
     click_comment(&mut rt, 0, ZOES_NOTE);
     card_beside(&rt, ZOES_NOTE, "opened");
+    leave_card_text(&mut rt);
     // Scrolled until the note's top is just above the view, where the card would cover the
     // toolbar: the last of it a glide after Down's handler has run.
     let v = rect(&rt, "viewport");
@@ -519,6 +551,7 @@ fn a_pan_with_the_hand_tool_or_the_middle_button_closes_the_card() {
 
     let mut rt = comments_app();
     click_comment(&mut rt, 0, ZOES_NOTE);
+    leave_card_text(&mut rt);
     type_key(&mut rt, "h", Mods::default());
     assert!(card(&rt).is_some(), "switching to the Hand tool keeps the card");
     pan_closes_card(&mut rt, drag, "a Hand-tool pan");
@@ -635,7 +668,11 @@ fn card_lines(rt: &Runtime<State>) -> Vec<String> {
         .elements()
         .into_iter()
         .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("card-")))
-        .filter_map(|e| Some((rt.presented(e.key.as_deref()?)?.0[1], e.text?)))
+        .filter_map(|e| {
+            let key = e.key.as_deref()?;
+            let text = if key == "card-text" { card_text(rt) } else { e.text };
+            Some((rt.presented(key)?.0[1], text.filter(|t| !t.is_empty())?))
+        })
         .collect();
     lines.sort_by(|a, b| a.0.total_cmp(&b.0));
     lines.into_iter().map(|(_, text)| text).collect()
@@ -656,8 +693,11 @@ fn the_card_shows_the_text_then_the_review_states_then_the_replies_in_date_order
         "Thank you, then it stays.",
     ];
     assert_eq!(card_lines(&rt), want);
-    // A reply's text can be selected, as the comment's can; a drag from one into the next
-    // selects across them.
+    // A reply's text can be selected, and on a read-only document the comment's can; a drag
+    // from one into the next selects across them.
+    rt.state.doc.as_mut().unwrap().restrictions = pdfcore::EditRestrictions::Encrypted;
+    leave_card_text(&mut rt);
+    assert_eq!(card_lines(&rt), want);
     let middle = |rt: &Runtime<State>, key: &str, x: f32| {
         let r = rt.presented(key).expect("a text in the card").0;
         (r[0] + x * r[2], r[1] + r[3] / 2.0)

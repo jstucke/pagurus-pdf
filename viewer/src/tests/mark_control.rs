@@ -281,8 +281,8 @@ fn closing_the_window_with_unsaved_changes_closes_the_mark_menu_under_the_prompt
     ctrl_h(&mut rt);
     select_on(&mut rt, 2, SECOND);
     open_menu(&mut rt);
-    rt.update(|s, _| {
-        s.on_close_request();
+    rt.update(|s, tx| {
+        s.on_close_request(tx);
     });
     settle(&mut rt);
     assert!(rt.state.mark_menu.is_none(), "only the prompt shows");

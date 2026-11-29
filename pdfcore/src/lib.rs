@@ -34,6 +34,7 @@
 mod area;
 mod attach;
 pub mod attached_files;
+mod comment_edits;
 pub mod comments;
 mod edit;
 mod insert;

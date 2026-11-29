@@ -131,7 +131,7 @@ impl State {
     fn activate(&mut self, id: AnnotationId, ask: bool, tx: &mut Tx) {
         match id {
             AnnotationId::Link(link) => self.follow_link(link, ask, tx),
-            AnnotationId::Comment(comment) => self.open_card(comment),
+            AnnotationId::Comment(comment) => self.open_card(comment, tx),
         }
     }
 }

@@ -757,8 +757,8 @@ struct FixtureAnnotation {
 /// and a reply to it as Acrobat writes one (its own
 /// appearance, no hidden flag, `/F 28`: Print, NoZoom and NoRotate), placed apart from the note
 /// so it would show if it were drawn; a highlight with a long text over the end of one line
-/// and the start of the next; an underline and a strike-out with text; a highlight without
-/// any; a note by Zoë (her name in UTF-16) in five lines, with only a creation date; a note
+/// and the start of the next; an underline with text (rich text too: `/RC`) and a strike-out
+/// with text; a highlight without any; a note by Zoë (her name in UTF-16) in five lines, with only a creation date; a note
 /// without an author; and a hidden note. Then a link with a highlight with text drawn over its
 /// middle, and a highlight with text with a link drawn over its middle. On page 2, turned
 /// sideways: a highlight with text. Back on page 1: Anna's answer to Ben's reply, and three
@@ -799,7 +799,7 @@ const ANNOTATIONS: [FixtureAnnotation; 33] = [
         subtype: "Underline",
         rect: [88.0, 607.0, 167.0, 619.0],
         quads: &[[88.0, 607.0, 167.0, 619.0]],
-        entries: "/T (Anna) /M (D:20261116141000+01'00') /Contents (Is this the right word?) /C [0 0.5 0] /F 4",
+        entries: "/T (Anna) /M (D:20261116141000+01'00') /Contents (Is this the right word?) /RC (<body><p>Is this the <b>right</b> word?</p></body>) /C [0 0.5 0] /F 4",
         appearance: "",
     },
     FixtureAnnotation {

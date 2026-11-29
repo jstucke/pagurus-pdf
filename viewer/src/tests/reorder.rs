@@ -192,7 +192,7 @@ fn reordering_keeps_cached_images_text_and_comments_and_updates_links_and_outlin
 
 #[test]
 fn reordering_clears_text_selection_and_remaps_history_and_open_comment_card() {
-    use super::comments::{card, click_comment};
+    use super::comments::{card, click_comment, leave_card_text};
     let mut rt = app_on(SIX_PAGES);
     open_pages(&mut rt);
 
@@ -201,6 +201,7 @@ fn reordering_clears_text_selection_and_remaps_history_and_open_comment_card() {
     click_thumb(&mut rt, 1, Mods::default());
     click_comment(&mut rt, 1, 0);
     let open = card(&rt).expect("comment card open on page 2");
+    leave_card_text(&mut rt);
     command(&mut rt, 'a');
     settle(&mut rt);
     assert!(rt.state.sel.is_some());

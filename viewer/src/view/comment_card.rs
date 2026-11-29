@@ -5,9 +5,13 @@
 //! when; the texts the reader can select and copy. Taller than the window allows, it scrolls.
 //! It moves with its comment, and doesn't show while that's out of view (it stays open). It
 //! isn't modal: the document keeps its keys, and a press on a page closes it.
+//!
+//! Where the document takes comment edits, the comment's text is a field to edit instead, named
+//! "Comment text" and saying "Add a comment…" while empty (see `comments` for when the typing
+//! is committed); the replies stay text to select.
 
-use rune::{El, col, row, text};
-use rune_kit::{IconButton, IconButtonVariant, Kit, Placement, popover};
+use rune::{El, Key, KeyEvent, Mods, Tx, col, row, text};
+use rune_kit::{IconButton, IconButtonVariant, Kit, Placement, TextArea, popover};
 
 use crate::TOOLBAR_H;
 use crate::comments;
@@ -40,12 +44,11 @@ pub(super) fn comment_card(s: &State, k: &Kit, layer: &mut Vec<El>) {
     // hairline; one selection, so a drag runs from the text on through the replies, with who
     // wrote each.
     let attachment = comment.attachment.as_ref().map(|a| line_el(k, comments::attachment_line(a), "card-attachment"));
-    let mut body = col()
-        .w_full()
-        .gap(8.0)
-        .selection_group(true)
-        .children(attachment)
-        .children(comment.text.clone().map(|t| text_el(k, t, "card-text")));
+    let text = match s.comment_edits_blocked() {
+        None => Some(text_field(s, k)),
+        Some(_) => comment.text.clone().map(|t| text_el(k, t, "card-text")),
+    };
+    let mut body = col().w_full().gap(8.0).selection_group(true).children(attachment).children(text);
     for (n, state) in comment.review_states.iter().enumerate() {
         body = body.child(line_el(k, comments::review_line(state), format!("card-state-{n}")));
     }
@@ -79,6 +82,41 @@ pub(super) fn comment_card(s: &State, k: &Kit, layer: &mut Vec<El>) {
         col().key("card-surface").min_h(0.0).max_h(window_h - 2.0 * MARGIN).on_press(|_: &mut State| {}).child(card);
     let anchor = comments::card_anchor_key(id);
     layer.push(popover::anchored(k, popover::raised(k, surface, k.radius.md), &anchor, Placement::RightStart, GAP));
+}
+
+/// How many lines the card's text field shows at least, and at most before it scrolls.
+const FIELD_ROWS: (usize, usize) = (2, 12);
+
+/// The card's text field (see `comments`).
+fn text_field(s: &State, k: &Kit) -> El {
+    TextArea::new(&s.card_text)
+        .label("Comment text")
+        .placeholder("Add a comment…")
+        .width(None)
+        .auto_grow(FIELD_ROWS.0, FIELD_ROWS.1)
+        .on_edit(|s: &mut State| &mut s.card_text)
+        .on_key(|s: &mut State, e: &KeyEvent, tx: &mut Tx| match e.key {
+            Key::Enter if e.mods.cmd => {
+                s.commit_card_text(tx);
+                true
+            }
+            // A line break, as Shift+Enter types one: a field's plain Enter would submit.
+            Key::Enter => {
+                s.card_text.key(&KeyEvent { key: Key::Enter, mods: Mods { shift: true, ..Mods::default() } }, None);
+                true
+            }
+            // Before the field, which would only give up focus.
+            Key::Escape => {
+                if !s.revert_card_text() {
+                    s.close_card();
+                }
+                true
+            }
+            _ => false,
+        })
+        .on_blur(|s: &mut State, tx: &mut Tx| s.commit_card_text(tx))
+        .build(k)
+        .key("card-text")
 }
 
 /// Who wrote something in the card and when (see [`comments::byline`]).

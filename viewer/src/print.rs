@@ -41,6 +41,8 @@ impl State {
         if self.doc.is_none() {
             return;
         }
+        // What prints is what the card shows.
+        self.commit_card_text(tx);
         if let Some(why) = self.print_blocked() {
             return self.show_print_error(COULDNT_PRINT, why.to_string());
         }

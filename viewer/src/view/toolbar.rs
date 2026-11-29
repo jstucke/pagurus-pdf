@@ -255,7 +255,8 @@ pub(super) fn toolbar(s: &State, width: f32, t: &tok::Theme, k: &Kit, layer: &mu
     let moved = moved(s, pages, width);
     s.more_shown.set(!moved.is_empty());
     let shows = |g: Group| !moved.contains(&g);
-    bar = bar.child(action_icon_button(&FLOPPY_DISK, "Save (Ctrl+S)", "save", s.dirty(), t, |s, _| s.request_save()));
+    bar =
+        bar.child(action_icon_button(&FLOPPY_DISK, "Save (Ctrl+S)", "save", s.dirty(), t, |s, tx| s.request_save(tx)));
     if shows(Group::SaveAsPrint) {
         bar = bar
             .child(action_icon_button(&FILE_ARROW_DOWN, "Save As… (Ctrl+Shift+S)", "save-as", true, t, |s, tx| {

@@ -161,7 +161,7 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         if e.mods.shift {
             s.ask_save_as(tx);
         } else {
-            s.request_save();
+            s.request_save(tx);
         }
     } else if e.is_command('p') && !e.mods.alt && !e.mods.shift {
         s.request_print(tx);
@@ -221,8 +221,8 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// The window's close button: closes when clean, or opens the Save / Discard / Cancel prompt and
 /// defers the close when dirty.
-fn close_request(s: &mut State, _: &mut Tx) -> CloseResponse {
-    if s.on_close_request() { CloseResponse::Close } else { CloseResponse::Defer }
+fn close_request(s: &mut State, tx: &mut Tx) -> CloseResponse {
+    if s.on_close_request(tx) { CloseResponse::Close } else { CloseResponse::Defer }
 }
 
 fn main() {

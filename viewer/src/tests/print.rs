@@ -20,7 +20,7 @@ fn dialog_shown(rt: &Runtime<State>) -> (String, PrintSettings) {
 }
 
 /// The title and bytes of the print job being sent.
-fn job_sent(rt: &Runtime<State>) -> (String, Vec<u8>) {
+pub(super) fn job_sent(rt: &Runtime<State>) -> (String, Vec<u8>) {
     match rt.print_request() {
         Some(PrintRequest::Send(job)) => (job.title.clone(), job.bytes.clone()),
         other => panic!("expected a print job, got {other:?}"),
@@ -28,7 +28,7 @@ fn job_sent(rt: &Runtime<State>) -> (String, Vec<u8>) {
 }
 
 /// Answers the print dialog with `settings`, as a reader pressing Print would.
-fn choose(rt: &mut Runtime<State>, settings: &[(&str, &str)]) {
+pub(super) fn choose(rt: &mut Runtime<State>, settings: &[(&str, &str)]) {
     let settings = PrintSettings(settings.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect());
     rt.resolve_print_dialog(PrintPrepared::Ready(PrintSetup::new(settings, Default::default()))).unwrap();
     settle(rt);
