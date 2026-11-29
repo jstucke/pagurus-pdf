@@ -34,8 +34,6 @@ pub struct Render {
 /// light themes, and with a light one for dark themes), from the SVGs under `root`.
 pub fn render_all(root: &Path) -> Result<Vec<Render>, String> {
     let icon = load(&root.join("assets/pagurus-pdf-icon.svg"))?;
-    let logo = load(&root.join("assets/pagurus-pdf-logo.svg"))?;
-    let logo_dark = load(&root.join("assets/pagurus-pdf-logo-dark.svg"))?;
     let size = icon.size();
     if size.width() != size.height() {
         return Err(format!("the app icon isn't square: {} × {}", size.width(), size.height()));
@@ -44,11 +42,10 @@ pub fn render_all(root: &Path) -> Result<Vec<Render>, String> {
     for size in ICON_SIZES {
         renders.push(Render { path: format!("assets/icons/pagurus-pdf-icon-{size}.png"), png: render(&icon, size)? });
     }
-    renders.push(Render { path: "assets/icons/pagurus-pdf-logo@2x.png".into(), png: render(&logo, LOGO_WIDTH)? });
-    renders.push(Render {
-        path: "assets/icons/pagurus-pdf-logo-dark@2x.png".into(),
-        png: render(&logo_dark, LOGO_WIDTH)?,
-    });
+    for name in ["pagurus-pdf-logo", "pagurus-pdf-logo-dark"] {
+        let logo = load(&root.join(format!("assets/{name}.svg")))?;
+        renders.push(Render { path: format!("assets/icons/{name}@2x.png"), png: render(&logo, LOGO_WIDTH)? });
+    }
     Ok(renders)
 }
 

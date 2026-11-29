@@ -6,23 +6,30 @@ use std::sync::LazyLock;
 
 use rune::{El, Pixels, el};
 
-/// The logo's size in points: half its PNGs' 610 × 180 px.
-const SIZE: [f32; 2] = [305.0, 90.0];
+/// The PNGs' pixels per point.
+const SCALE: f32 = 2.0;
 /// With a dark wordmark, for the light theme.
 const LIGHT: &[u8] = include_bytes!("../../../assets/icons/pagurus-pdf-logo@2x.png");
 /// With a light wordmark, for the dark theme.
 const DARK: &[u8] = include_bytes!("../../../assets/icons/pagurus-pdf-logo-dark@2x.png");
 
-/// Both logos, decoded the first time the empty window shows: light theme's, then dark theme's.
-static LOGOS: LazyLock<[Pixels; 2]> = LazyLock::new(|| [decode(LIGHT), decode(DARK)]);
+/// Both logos, decoded the first time the empty window shows.
+struct Logos {
+    light: Pixels,
+    dark: Pixels,
+}
 
-/// The logo for the light (`dark` false) or dark theme.
+static LOGOS: LazyLock<Logos> = LazyLock::new(|| Logos { light: decode(LIGHT), dark: decode(DARK) });
+
+/// The logo for the light (`dark` false) or dark theme, at its PNG's size over [`SCALE`].
 pub(super) fn logo(dark: bool) -> El {
-    el().key("logo").role("img").label("Pagurus PDF").size(SIZE[0], SIZE[1]).pixels(&LOGOS[usize::from(dark)])
+    let pixels = if dark { &LOGOS.dark } else { &LOGOS.light };
+    let (w, h) = pixels.size();
+    el().key("logo").role("img").label("Pagurus PDF").size(w as f32 / SCALE, h as f32 / SCALE).pixels(pixels)
 }
 
 /// An embedded PNG as straight-alpha RGBA. It's one of ours, rendered by `cargo xtask icons` as
-/// 8-bit RGBA, so anything else is a bug the tests catch.
+/// 8-bit RGBA; anything else panics, and `both_logos_decode_and_differ` decodes both.
 fn decode(png: &[u8]) -> Pixels {
     let mut reader = png::Decoder::new(std::io::Cursor::new(png)).read_info().expect("the logo is a PNG");
     let mut rgba = vec![0; reader.output_buffer_size().expect("the logo fits in memory")];
@@ -38,12 +45,12 @@ fn decode(png: &[u8]) -> Pixels {
 mod tests {
     use super::*;
 
-    /// Both PNGs decode at twice the logo's size in points, and differ (the wordmark's color).
+    /// Both PNGs decode at 610 × 180 px, and differ (the wordmark's color).
     #[test]
-    fn both_logos_are_twice_their_size_in_points() {
-        for p in LOGOS.iter() {
+    fn both_logos_decode_and_differ() {
+        for p in [&LOGOS.light, &LOGOS.dark] {
             assert_eq!(p.size(), (610, 180));
         }
-        assert_ne!(LOGOS[0].rgba(), LOGOS[1].rgba());
+        assert_ne!(LOGOS.light.rgba(), LOGOS.dark.rgba());
     }
 }
