@@ -52,10 +52,10 @@ use view::view;
 use view_mode::ViewMode;
 use worker::Workers;
 
-/// The window's size when it opens, in points.
 /// The application id: Wayland `app_id`, X11 `WM_CLASS`, and the name of the desktop entry, the
 /// icons and the AppStream metainfo, so desktops match the window to them.
 const APP_ID: &str = "io.github.jstucke.PagurusPDF";
+/// The window's size when it opens, in points.
 const WINDOW: (f32, f32) = (1000.0, 820.0);
 const TOOLBAR_H: f32 = 44.0;
 
