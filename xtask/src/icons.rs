@@ -34,6 +34,10 @@ pub struct Render {
 pub fn render_all(root: &Path) -> Result<Vec<Render>, String> {
     let icon = load(&root.join("assets/pagurus-pdf-icon.svg"))?;
     let logo = load(&root.join("assets/pagurus-pdf-logo.svg"))?;
+    let size = icon.size();
+    if size.width() != size.height() {
+        return Err(format!("the app icon isn't square: {} × {}", size.width(), size.height()));
+    }
     let mut renders = Vec::new();
     for size in ICON_SIZES {
         renders.push(Render { path: format!("assets/icons/pagurus-pdf-icon-{size}.png"), png: render(&icon, size)? });
@@ -60,6 +64,21 @@ fn render(tree: &usvg::Tree, width: u32) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `assets/icons/` holds only what `cargo xtask icons` renders: no PNG left over from a
+    /// size or name that's gone.
+    #[test]
+    fn no_leftover_files_in_assets_icons() {
+        let root = crate::workspace_root();
+        let mut rendered: Vec<String> = render_all(&root).unwrap().into_iter().map(|r| r.path).collect();
+        rendered.sort();
+        let mut present: Vec<String> = std::fs::read_dir(root.join("assets/icons"))
+            .unwrap()
+            .map(|e| format!("assets/icons/{}", e.unwrap().file_name().to_string_lossy()))
+            .collect();
+        present.sort();
+        assert_eq!(present, rendered);
+    }
 
     /// The committed PNGs are what `cargo xtask icons` renders from the SVGs today, so a changed
     /// SVG (or a changed size) fails until the PNGs are rendered and committed again. Compared as

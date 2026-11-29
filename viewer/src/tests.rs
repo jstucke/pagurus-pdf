@@ -4002,6 +4002,13 @@ fn enter_or_space_on_a_web_address_entry_with_entries_under_it_asks_too() {
 /// The app id the window reports (Wayland `app_id`, X11 `WM_CLASS`) is the one the desktop entry,
 /// icons and metainfo are named after, and a valid D-Bus-style id as the desktop entry spec asks:
 /// two or more dot-separated elements of `[A-Za-z0-9_-]`, none empty or starting with a digit.
+/// Rune decodes the window icon's bytes when it's set, so a broken or missing render fails here
+/// rather than leaving the window without an icon.
+#[test]
+fn app_icon_is_an_image_rune_reads() {
+    rune::set_app_icon(APP_ICON).unwrap();
+}
+
 #[test]
 fn app_id_is_the_desktop_entry_id() {
     assert_eq!(APP_ID, "io.github.jstucke.PagurusPDF");

@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["pdfcore", "viewer", "xtask"]
+# Plain `cargo run` / `cargo build` mean the app; `cargo xtask` and `--workspace` reach xtask.
+default-members = ["pdfcore", "viewer"]
 
 [workspace.package]
 edition = "2024"

@@ -8,7 +8,7 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: cargo xtask <task>
 
 tasks:
-  icons    render assets/*.svg to the PNGs under assets/icons/";
+  icons    render the app icon and the logo (assets/*.svg) to the PNGs under assets/icons/";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
