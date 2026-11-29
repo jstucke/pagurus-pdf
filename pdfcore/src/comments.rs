@@ -27,7 +27,7 @@ pub enum CommentKind {
     /// A note (`/Text`): an icon that holds text.
     Note,
     /// A text box (`/FreeText`): text written onto the page. Its text is already there to read,
-    /// so it reacts only with replies or review states.
+    /// so its tooltip leaves it out.
     TextBox,
     /// A text mark that colours words, as a highlighter pen does.
     Highlight,
@@ -86,8 +86,8 @@ impl CommentKind {
     }
 }
 
-/// A comment that reacts to the reader: it isn't hidden, and has text (unless it's a text box),
-/// replies or review states, or (an attachment) a file name.
+/// A comment that reacts to the reader: one that isn't hidden, a reply, or a member of a group
+/// (which acts as its head), whatever it says. Drawings react only with what they draw.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Comment {
     /// What kind of comment it is.
@@ -306,11 +306,7 @@ pub(crate) fn read<'a>(page: &Page<'a>, xref: &'a XRef) -> Vec<Comment> {
             let (review_states, replies) = review_states_and_replies(&annots, &group);
             let text = contents(&a.dict);
             let attachment = if kind == CommentKind::Attachment { attachment(&a.dict) } else { None };
-            let reacts = (text.is_some() && kind != CommentKind::TextBox)
-                || attachment.is_some()
-                || !replies.is_empty()
-                || !review_states.is_empty();
-            reacts.then(|| Comment {
+            Some(Comment {
                 kind,
                 author: text_entry(&a.dict, b"T"),
                 date: a.date,
@@ -659,19 +655,20 @@ mod tests {
     }
 
     #[test]
-    fn stamps_and_inserted_texts_with_text_are_comments_on_their_rect() {
+    fn stamps_and_inserted_texts_are_comments_on_their_rect() {
         let got = comments_of(
             &[
                 "/Subtype /Stamp /Name /Approved /Contents (Signed off) /Rect [72 600 222 650]",
                 "/Subtype /Caret /Contents (a missing word) /Rect [300 700 310 712]",
-                // Without text, a stamp or an inserted text is just page.
+                // Without text too.
                 "/Subtype /Stamp /Name /Draft /Rect [72 500 222 550]",
                 "/Subtype /Caret /Rect [300 600 310 612]",
             ],
             0,
         );
         let kinds: Vec<CommentKind> = got.iter().map(|c| c.kind).collect();
-        assert_eq!(kinds, [CommentKind::Stamp, CommentKind::InsertedText]);
+        use CommentKind::*;
+        assert_eq!(kinds, [Stamp, InsertedText, Stamp, InsertedText]);
         assert_eq!(bounds(&got[0]), [crate::Rect::new(72.0, 142.0, 222.0, 192.0)]);
         assert_eq!(bounds(&got[1]), [crate::Rect::new(300.0, 80.0, 310.0, 92.0)]);
     }
@@ -726,17 +723,32 @@ mod tests {
     }
 
     #[test]
-    fn comments_without_text_hidden_ones_and_replies_dont_react() {
+    fn comments_without_text_react_but_hidden_ones_and_replies_dont() {
         let annots = [
             "/Subtype /Highlight",
             "/Subtype /Text /Contents ()",
             "/Subtype /Text /Contents ( \r\n\t )",
+            "/Subtype /FreeText /Contents (Words on the page)",
+            "/Subtype /Stamp /Name /Draft",
             "/Subtype /Text /Contents (Hidden) /F 2",
             "/Subtype /Text /Contents (Not for the screen) /F 32",
             "/Subtype /Text /Contents (Hidden and printed) /F 6",
             "/Subtype /Text /Contents (A reply) /IRT 7 0 R",
         ];
-        assert_eq!(comments_of(&annots, 0), []);
+        let comments = comments_of(&annots, 0);
+        let got: Vec<(CommentKind, Option<&str>, usize)> =
+            comments.iter().map(|c| (c.kind, c.text.as_deref(), c.order)).collect();
+        use CommentKind::*;
+        assert_eq!(
+            got,
+            [
+                (Highlight, None, 0),
+                (Note, None, 1),
+                (Note, None, 2),
+                (TextBox, Some("Words on the page"), 3),
+                (Stamp, None, 4)
+            ]
+        );
         // Printed, NoZoom and NoRotate (as Acrobat writes notes) change nothing; nor does an
         // answer to nothing.
         let annots = [
@@ -1119,7 +1131,7 @@ mod tests {
     }
 
     #[test]
-    fn drawings_without_what_they_draw_or_without_text_dont_react() {
+    fn drawings_without_what_they_draw_dont_react_those_without_text_do() {
         let annots = [
             "/Subtype /Line /Contents (No ends)",
             "/Subtype /Line /L [100 700 200] /Contents (Three numbers)",
@@ -1127,15 +1139,17 @@ mod tests {
             "/Subtype /PolyLine /Vertices [] /Contents (None)",
             "/Subtype /Ink /Contents (No strokes)",
             "/Subtype /Ink /InkList [[1 2 3]] /Contents (Not a point)",
+            // Without text, but drawing something.
             "/Subtype /Ink /InkList [[100 700 200 700]]",
             "/Subtype /Circle /Rect [100 600 200 700]",
         ];
-        assert_eq!(comments_of(&annots, 0), []);
+        let kinds: Vec<(CommentKind, usize)> = comments_of(&annots, 0).iter().map(|c| (c.kind, c.order)).collect();
+        assert_eq!(kinds, [(CommentKind::Ink, 6), (CommentKind::Circle, 7)]);
     }
 
     #[test]
     fn comments_know_their_place_among_all_the_pages_annotations() {
-        // A link, a highlight without text (inert), a note, a popup, a highlight.
+        // A link, a highlight without text, a note, a popup, a highlight.
         let annots = [
             "/Dest [{p2} /Fit]",
             "/Subtype /Highlight",
@@ -1144,7 +1158,7 @@ mod tests {
             "/Subtype /Highlight /Contents (Marked)",
         ];
         let order: Vec<usize> = comments_of(&annots, 0).iter().map(|c| c.order).collect();
-        assert_eq!(order, [2, 4]);
+        assert_eq!(order, [1, 2, 4]);
     }
 
     /// Each of `comment`'s replies as "author: text".
@@ -1243,7 +1257,7 @@ mod tests {
     }
 
     #[test]
-    fn a_comment_with_replies_or_a_review_state_reacts_without_text_and_a_text_box_only_so() {
+    fn comments_with_replies_or_review_states_and_text_boxes_react_with_or_without_them() {
         let got = comments_of(
             &[
                 "/Subtype /Highlight",
@@ -1259,7 +1273,15 @@ mod tests {
         let summary: Vec<(CommentKind, Option<&str>, usize)> =
             got.iter().map(|c| (c.kind, c.text.as_deref(), c.replies.len() + c.review_states.len())).collect();
         use CommentKind::*;
-        assert_eq!(summary, [(Highlight, None, 1), (TextBox, Some("Words on the page too"), 1), (Underline, None, 1)]);
+        assert_eq!(
+            summary,
+            [
+                (Highlight, None, 1),
+                (TextBox, Some("Words on the page"), 0),
+                (TextBox, Some("Words on the page too"), 1),
+                (Underline, None, 1)
+            ]
+        );
     }
 
     #[test]
@@ -1356,20 +1378,25 @@ mod tests {
     }
 
     #[test]
-    fn an_attachment_reacts_with_text_or_a_file_name() {
+    fn an_attachment_reacts_with_or_without_text_or_a_file_name() {
         let named = attachments("/FS << /F (budget.xlsx) >>", "");
         assert_eq!(named.len(), 1, "a file name is enough");
         assert_eq!(named[0].text, None);
         let unnamed = attachments("/Contents (A file without a name.) /FS << /F () /UF ( ) >>", "");
         assert_eq!((unnamed.len(), unnamed[0].attachment.as_ref()), (1, None), "its text is enough");
-        assert_eq!(attachments("/FS << /F () >>", ""), [], "neither");
-        assert_eq!(attachments("", ""), [], "no file specification at all");
+        let neither = attachments("/FS << /F () >>", "");
+        assert_eq!(
+            (neither.len(), neither[0].attachment.as_ref(), neither[0].text.as_ref()),
+            (1, None, None),
+            "neither"
+        );
+        assert_eq!(attachments("", "").len(), 1, "no file specification at all");
         // Other comments have no attachment line.
         assert_eq!(note("/FS << /F (budget.xlsx) >>").attachment, None);
     }
 
     #[test]
-    fn the_fixtures_comments_that_react_are_its_shown_ones_with_something_to_say() {
+    fn the_fixtures_comments_that_react_are_its_shown_ones_that_arent_replies() {
         let doc = open("viewer-test-comments.pdf");
         let summary = |page: usize| -> Vec<(CommentKind, Option<String>, Option<String>, usize)> {
             doc.comments(page)
@@ -1379,9 +1406,9 @@ mod tests {
         };
         use CommentKind::*;
         let s = |x: &str| Some(x.to_string());
-        // Not the replies, the review states, the plain highlight, the hidden note, the text box
-        // without replies or the grouped note; the two highlights after the notes overlap links,
-        // and the last one takes in its group's note. Then the drawings, the attachments, a
+        // Not the replies, the review states, the hidden note or the grouped note; the plain
+        // highlight and the text box without replies too. The two highlights after the notes
+        // overlap links, and the last one takes in its group's note. Then the drawings, the attachments, a
         // stamp, an inserted text, a replaced text (a struck-out word) and a dimension line.
         assert_eq!(
             summary(0),
@@ -1390,10 +1417,12 @@ mod tests {
                 (Highlight, s("Ben"), s("2026-11-16 14:30"), 2),
                 (Underline, s("Anna"), s("2026-11-16 14:10"), 1),
                 (StrikeOut, s("Ben"), s("2026-11-16 15:15"), 1),
+                (Highlight, s("Anna"), s("2026-11-16 14:15"), 1),
                 (Note, s("Zoë"), s("2026-11-15 09:30"), 1),
                 (Note, None, s("2026-11-14"), 1),
                 (Highlight, s("Ben"), s("2026-11-16 15:20"), 1),
                 (Highlight, s("Anna"), s("2026-11-16 15:25"), 1),
+                (TextBox, s("Anna"), s("2026-11-16 16:05"), 1),
                 (TextBox, s("Ben"), s("2026-11-16 16:10"), 1),
                 (Highlight, s("Anna"), s("2026-11-16 16:20"), 2),
                 (Circle, s("Ben"), s("2026-11-16 16:30"), 1),
@@ -1408,13 +1437,13 @@ mod tests {
             ]
         );
         // The dimension line is drawn at PDF y = 70 (page y = 722), not at `/L` (y = 40 / page 752).
-        let dim = &doc.comments(0)[18];
+        let dim = &doc.comments(0)[20];
         assert_ne!(colour_at(132, 70), [255, 255, 255], "the offset line's stroke is drawn");
         assert_ne!(colour_at(72, 60), [255, 255, 255], "the leader line's stroke is drawn");
         assert_eq!(colour_at(132, 40), [255, 255, 255], "nothing drawn at /L");
         assert!(dim.contains(Point::new(132.0, 722.0), 0.0) && !dim.contains(Point::new(132.0, 752.0), 4.0));
         // The replaced text's text is the new word; it takes in the word it strikes out.
-        let replaced = &doc.comments(0)[17];
+        let replaced = &doc.comments(0)[19];
         assert_eq!(replaced.text.as_deref(), Some("fourteen"));
         let words = doc.text(0);
         let struck: String = words
@@ -1427,10 +1456,10 @@ mod tests {
         // The attachments: one with a size and a text, one with just its name.
         let attached = |k: usize| doc.comments(0)[k].attachment.as_ref().map(|a| a.to_string());
         assert_eq!(
-            (attached(13), doc.comments(0)[13].text.as_deref()),
+            (attached(15), doc.comments(0)[15].text.as_deref()),
             (s("budget.xlsx (12 KB)"), Some("Next year's budget, for the meeting."))
         );
-        assert_eq!((attached(14), doc.comments(0)[14].text.as_deref()), (s("notes.txt"), None));
+        assert_eq!((attached(16), doc.comments(0)[16].text.as_deref()), (s("notes.txt"), None));
         // The circle's paragraph is inside it, not on it; the square's middle is on it, filled.
         let words = doc.text(0);
         let inside: String = words
@@ -1441,16 +1470,16 @@ mod tests {
             .collect();
         assert_eq!(inside, "Aredcirclegoesaroundthesetwolines,withacommentonthecircleonly.");
         assert!(
-            words.glyphs.iter().all(|g| !doc.comments(0)[10].contains(g.bbox().center(), 4.0)),
+            words.glyphs.iter().all(|g| !doc.comments(0)[12].contains(g.bbox().center(), 4.0)),
             "no word of it is on the circle"
         );
-        assert!(doc.comments(0)[12].contains(Point::new(102.0, 567.0), 0.0), "the square's middle");
+        assert!(doc.comments(0)[14].contains(Point::new(102.0, 567.0), 0.0), "the square's middle");
         let note = &doc.comments(0)[0];
         assert_eq!(replies(note), ["Ben: Checked, it reads well.", "Anna: Thank you, then it stays."]);
         assert_eq!(states(note), ["Accepted by Ben"], "Zoë took hers back");
-        assert_eq!(replies(&doc.comments(0)[8]), ["Anna: A reply to the text box."]);
+        assert_eq!(replies(&doc.comments(0)[10]), ["Anna: A reply to the text box."]);
         assert_eq!(
-            doc.comments(0)[4].text.as_deref(),
+            doc.comments(0)[5].text.as_deref(),
             Some(
                 "First, the numbers on page 2.\nSecond, the chart.\nThird, the summary.\nFourth, the appendix.\nFifth, the references."
             )

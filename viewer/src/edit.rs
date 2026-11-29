@@ -17,7 +17,8 @@
 //! again, as the pages they lead to have other numbers now (a link to a deleted page leads
 //! nowhere, as does an outline entry, which stays as a heading). The text selection clears, the
 //! history forgets only places on deleted pages and remaps moved ones, and the comment card
-//! closes only if its page went (otherwise moving with it). After a delete, the page now where
+//! closes only if its page went (otherwise moving with it). After any edit the card stays on its
+//! comment, and closes once that is gone. After a delete, the page now where
 //! the first deleted one was is selected, and the view goes there if its page went; undoing a
 //! delete selects the pages it brings back. After a reorder, the moved pages stay selected and
 //! the view follows the current page.
@@ -310,6 +311,23 @@ impl State {
         }
     }
 
+    /// After a rebuild to `document`, which changed pages `changed`: the card stays on its
+    /// comment by id (see [`crate::comments::CommentId`]; its page moved with it already). If its
+    /// page changed, that page's comments are read again at once, not with its text, so the card
+    /// shows where it was; it closes if its comment is gone (an undo took its mark away).
+    fn card_follows(&mut self, document: &Document, changed: &[PageId]) {
+        let Some(card) = self.card else { return };
+        let Some(page) = self.doc.as_mut().and_then(|d| d.pages.get_mut(card.page)) else {
+            return self.close_card();
+        };
+        if changed.contains(&page.id) {
+            page.comments = document.comments(card.page);
+        }
+        if !page.comments.iter().any(|c| c.order == card.order) {
+            self.close_card();
+        }
+    }
+
     fn step_edit(&mut self, forward: bool, tx: &mut Tx) {
         let Some((target, changed)) = self.doc.as_ref().and_then(|d| {
             let (target, edit) = d.edits.step(forward)?;
@@ -422,10 +440,8 @@ impl State {
             }) {
                 self.sel = None;
             }
-            if self.card.is_some_and(|c| changed.contains(&c.page)) {
-                self.close_card();
-            }
         }
+        self.card_follows(&document, &changed_ids);
         self.submitted.clear();
         self.attached_files.refresh(document.attached_files());
         self.title = self.window_title();

@@ -285,3 +285,58 @@ fn the_frame_a_waiting_highlight_lands_in_renders_its_page_again() {
     let page = &rt.state.doc.as_ref().unwrap().pages[0];
     assert!(page.rendered_scale() > 0.0, "page 1 asked for and rendered again in the same frame");
 }
+
+/// The comments document on page 2 (turned sideways, with a highlight and plain words to mark).
+fn comments_doc() -> Runtime<State> {
+    let mut rt = app_on(concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-comments.pdf"));
+    key(&mut rt, Key::Right);
+    settle(&mut rt);
+    rt
+}
+
+#[test]
+fn the_card_stays_on_its_comment_after_a_mark_on_its_page_and_a_page_reorder() {
+    use super::comments::{card, click_comment};
+    let mut rt = comments_doc();
+    // Page 2's highlight.
+    click_comment(&mut rt, 1, 0);
+    let open = card(&rt).expect("the highlight's card");
+    let id = rt.state.card;
+    select_on(&mut rt, 1, "Plain words");
+    ctrl_h(&mut rt);
+    assert_eq!(rt.state.doc.as_ref().unwrap().pages[1].comments.len(), 2, "the mark is a comment too");
+    assert_eq!((rt.state.card, card(&rt)), (id, Some(open.clone())), "the card stayed on the highlight");
+    // Page 2 first: the card goes with it.
+    let n = rt.state.page_count();
+    let mut order: Vec<usize> = (0..n).collect();
+    order.swap(0, 1);
+    rt.update(|s, tx| {
+        s.reorder_pages(order, tx);
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.card.map(|c| c.page), Some(0));
+    assert_eq!(card(&rt), Some(open.clone()), "on its page, moved");
+    // Undoing the reorder and the mark keeps it: the highlight was there before both.
+    undo_key(&mut rt);
+    undo_key(&mut rt);
+    assert_eq!((rt.state.card, card(&rt)), (id, Some(open)));
+}
+
+#[test]
+fn the_card_on_a_new_mark_closes_when_an_undo_takes_the_mark_away() {
+    use super::comments::click_comment;
+    let mut rt = comments_doc();
+    select_on(&mut rt, 1, "Plain words");
+    ctrl_h(&mut rt);
+    // The new mark reacts: its card opens, saying who made it and when.
+    click_comment(&mut rt, 1, 1);
+    assert!(rt.presented("card").is_some(), "the new mark's card");
+    let byline = shown_text(&rt, "card-byline");
+    assert!(byline.contains(" · "), "author and date: {byline}");
+    undo_key(&mut rt);
+    assert_eq!((rt.state.card, rt.presented("card")), (None, None), "the mark is gone, and so is its card");
+    // Redone, the mark is back, its card still closed.
+    redo_key(&mut rt);
+    assert_eq!(rt.state.doc.as_ref().unwrap().pages[1].comments.len(), 2);
+    assert_eq!(rt.presented("card"), None);
+}

@@ -1,6 +1,5 @@
-//! The annotations that react to the pointer (see the glossary): links, and comments with text.
-//! Which one is
-//! under a document point, and the gesture a press on one starts, with either tool.
+//! The annotations that react to the pointer (see the glossary): links and comments. Which one
+//! is under a document point, and the gesture a press on one starts, with either tool.
 //!
 //! Each such annotation has elements over its page (for presses, its tooltip and assistive tech),
 //! whose drags come here in doc points. Which annotation a press is on is the hit test's call,
@@ -72,8 +71,8 @@ impl State {
         let links = slot.links.iter().enumerate().filter(|(_, l)| l.contains(p));
         let links = links.map(|(index, l)| (l.order, AnnotationId::Link(LinkId { page, index })));
         let tolerance = self.stroke_tolerance();
-        let comments = slot.comments.iter().enumerate().filter(|(_, c)| c.contains(p, tolerance));
-        let comments = comments.map(|(index, c)| (c.order, AnnotationId::Comment(CommentId { page, index })));
+        let comments = slot.comments.iter().filter(|c| c.contains(p, tolerance));
+        let comments = comments.map(|c| (c.order, AnnotationId::Comment(CommentId { page, order: c.order })));
         links.chain(comments).max_by_key(|(order, _)| *order).map(|(_, id)| id)
     }
 

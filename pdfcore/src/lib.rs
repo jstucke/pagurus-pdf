@@ -164,8 +164,8 @@ impl Document {
         self.resolver().links(index)
     }
 
-    /// The comments of page `index` that react (not hidden, with text, replies or review states;
-    /// grouped ones as one), with their replies, in its annotation order, in the page's own points.
+    /// The comments of page `index` that react (every one not hidden and not a reply; grouped
+    /// ones as one), with their replies, in its annotation order, in the page's own points.
     pub fn comments(&self, index: usize) -> Vec<Comment> {
         comments::read(&self.pdf.pages()[index], self.pdf.xref())
     }

@@ -259,3 +259,65 @@ fn a_highlight_has_nothing_but_its_fill() {
     // Blue multiplied with white is blue: the whole box.
     assert!(heights.iter().any(|&h| h > 0.8) && heights.iter().any(|&h| h < 0.2));
 }
+
+/// Each of page `page`'s comments that react, as (its place in `/Annots`, kind, author).
+fn places(doc: &Document, page: usize) -> Vec<(usize, pdfcore::CommentKind, Option<String>)> {
+    doc.comments(page).into_iter().map(|c| (c.order, c.kind, c.author)).collect()
+}
+
+/// `doc`'s bytes after `edits`, reopened.
+fn after(doc: &Bytes, edits: &[Edit]) -> Document {
+    Document::open(apply_edits(doc, edits).expect("the edits apply")).expect("the result opens")
+}
+
+#[test]
+fn a_new_mark_reacts_at_the_end_of_its_pages_annotations_and_the_others_keep_their_places() {
+    let bytes = fixture(COMMENTS);
+    let doc = Document::open(bytes.clone()).unwrap();
+    let before = places(&doc, 1);
+    assert!(!before.is_empty(), "page 2 has a comment already");
+    let mark = highlight(&doc, &[(1, "turned page")]);
+    let marked = after(&bytes, std::slice::from_ref(&mark));
+    let got = places(&marked, 1);
+    assert_eq!(got[..before.len()], before[..], "the comments already there keep their places");
+    let annots = got.len();
+    assert_eq!(annots, before.len() + 1, "the new mark reacts, though it has no text");
+    let (order, kind, author) = &got[annots - 1];
+    assert_eq!((kind, author.as_deref()), (&pdfcore::CommentKind::Highlight, Some("Anna")));
+    assert!(*order > before.last().unwrap().0, "last in the page's annotation order: {order}");
+    // Two marks on the page: each keeps the place it got.
+    let second = highlight(&doc, &[(1, "Plain words")]);
+    let twice = places(&after(&bytes, &[mark.clone(), second]), 1);
+    assert_eq!(twice[..annots], got[..], "the first mark stays where it was");
+    assert_eq!(twice.len(), annots + 1);
+}
+
+#[test]
+fn comments_keep_their_places_on_their_pages_as_pages_move_go_and_come_in() {
+    let bytes = fixture(COMMENTS);
+    let doc = Document::open(bytes.clone()).unwrap();
+    let (first, second) = (places(&doc, 0), places(&doc, 1));
+    let mark = highlight(&doc, &[(1, "turned page")]);
+    let marked = places(&after(&bytes, std::slice::from_ref(&mark)), 1);
+    // Page 2 (marked) first, then page 1.
+    let n = doc.page_count();
+    let mut new_order: Vec<usize> = (0..n).collect();
+    new_order.swap(0, 1);
+    let reordered = after(&bytes, &[mark.clone(), Edit::ReorderPages { new_order }]);
+    assert_eq!((places(&reordered, 0), places(&reordered, 1)), (marked.clone(), first.clone()));
+    // Page 1 deleted: page 2 is the first.
+    let deleted = after(&bytes, &[mark.clone(), Edit::DeletePages { pages: vec![0] }]);
+    assert_eq!(places(&deleted, 0), marked);
+    // The comments document inserted before itself: its pages' comments come in with theirs.
+    let inserted = after(&bytes, &[Edit::InsertPages { at: 0, sources: vec![bytes.clone()] }, mark_on(&doc, n + 1)]);
+    assert_eq!((places(&inserted, 0), places(&inserted, 1)), (first.clone(), second.clone()));
+    assert_eq!(places(&inserted, n), first, "the document's own first page, after the inserted ones");
+    assert_eq!(places(&inserted, n + 1), marked, "a mark on a page after inserted ones");
+}
+
+/// A highlight over "turned page" on what is page 2 of `doc`, now page `page` of the edited document.
+fn mark_on(doc: &Document, page: usize) -> Edit {
+    let Edit::AddTextMark(mut mark) = highlight(doc, &[(1, "turned page")]) else { unreachable!() };
+    mark.pages[0].0 = page;
+    Edit::AddTextMark(mark)
+}

@@ -85,8 +85,8 @@ pub(super) fn document(s: &State, doc: &Doc, k: &Kit, layer: &mut Vec<El>) -> El
                 annots.push((link.order, (0..link.quads.len()).map(|q| link_el(s, id, link, q)).collect()));
             }
         }
-        for (index, comment) in slot.comments.iter().enumerate() {
-            let id = CommentId { page: i, index };
+        for comment in &slot.comments {
+            let id = CommentId { page: i, order: comment.order };
             if near || pressed == Some(AnnotationId::Comment(id)) {
                 let mut els: Vec<El> = s
                     .comment_boxes(comment)

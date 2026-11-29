@@ -1,4 +1,4 @@
-//! Comments (see the glossary): the ones that react, what the reader is told about them (their
+//! Comments (see the glossary): the ones that react (all but replies and hidden ones), what the reader is told about them (their
 //! name, tooltip, bylines and review states), and the comment card that a click on one opens. A click or
 //! drag on one goes through `annotations`, as a link's does.
 
@@ -7,13 +7,16 @@ use pdfcore::{Attachment, Comment, CommentKind, Date, Point, Rect, ReviewState, 
 use crate::position::Position;
 use crate::state::State;
 
-/// A comment of the open document that reacts.
+/// A comment of the open document that reacts: its page and its place in the page's
+/// annotations ([`Comment::order`]). Edits keep it: page edits move its page (see `edit`), and
+/// a text mark is appended to its page's annotations, after the comments there. So the open card
+/// stays on its comment across rebuilds, and closes when an undo takes it away.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CommentId {
     /// Its page.
     pub(crate) page: usize,
-    /// Its index among that page's comments that react.
-    pub(crate) index: usize,
+    /// Its place in that page's annotation order.
+    pub(crate) order: usize,
 }
 
 /// How many lines of a comment's text its tooltip shows at most.
@@ -28,7 +31,16 @@ const STRETCH: f64 = 24.0;
 /// What `comment` is called, for assistive tech and the card: its kind and author ("Highlight
 /// by Anna"), or its kind alone.
 pub(crate) fn name(comment: &Comment) -> String {
-    let kind = match comment.kind {
+    let kind = kind_name(comment.kind);
+    match &comment.author {
+        Some(author) => format!("{kind} by {author}"),
+        None => kind.to_string(),
+    }
+}
+
+/// What a comment of `kind` is called ("Highlight").
+fn kind_name(kind: CommentKind) -> &'static str {
+    match kind {
         CommentKind::Note => "Note",
         CommentKind::TextBox => "Text box",
         CommentKind::Highlight => "Highlight",
@@ -45,10 +57,6 @@ pub(crate) fn name(comment: &Comment) -> String {
         CommentKind::InsertedText => "Inserted text",
         CommentKind::ReplacedText => "Replaced text",
         CommentKind::Attachment => "Attachment",
-    };
-    match &comment.author {
-        Some(author) => format!("{kind} by {author}"),
-        None => kind.to_string(),
     }
 }
 
@@ -84,7 +92,7 @@ pub(crate) fn review_line(state: &ReviewState) -> String {
 /// The rows of `comment`'s tooltip, those there are: its byline, the file it carries (see
 /// [`attachment_line`]), the start of its text (see [`tooltip_text`]; not a text box's, which is
 /// on the page already), and how many replies it has ("2 replies", "1 reply"). The file comes
-/// before the text, as in the card.
+/// before the text, as in the card. A comment with none of these says its kind.
 pub(crate) fn tooltip_rows(comment: &Comment) -> Vec<String> {
     let replies = match comment.replies.len() {
         0 => None,
@@ -94,7 +102,8 @@ pub(crate) fn tooltip_rows(comment: &Comment) -> Vec<String> {
     let byline = byline(comment.author.as_deref(), comment.date);
     let attachment = comment.attachment.as_ref().map(attachment_line);
     let text = comment.text.as_deref().filter(|_| comment.kind != CommentKind::TextBox).map(tooltip_text);
-    [byline, attachment, text, replies].into_iter().flatten().collect()
+    let rows: Vec<String> = [byline, attachment, text, replies].into_iter().flatten().collect();
+    if rows.is_empty() { vec![kind_name(comment.kind).to_string()] } else { rows }
 }
 
 /// An attachment's line in the card, naming the file it carries: "File: budget.xlsx (12 KB)", or without
@@ -122,12 +131,12 @@ fn tooltip_text(text: &str) -> String {
 
 /// The key of comment `id`'s element `k` (see [`State::comment_boxes`]).
 pub(crate) fn element_key(id: CommentId, k: usize) -> String {
-    format!("comment{}-{}-{k}", id.page, id.index)
+    format!("comment{}-{}-{k}", id.page, id.order)
 }
 
 /// The key of the element that comment `id`'s card opens beside (see [`card_anchor`]).
 pub(crate) fn card_anchor_key(id: CommentId) -> String {
-    format!("comment{}-{}-card", id.page, id.index)
+    format!("comment{}-{}-card", id.page, id.order)
 }
 
 /// What `comment`'s card opens beside, in page points: its first part (the first line of a
@@ -140,7 +149,7 @@ pub(crate) fn card_anchor(comment: &Comment) -> Option<Rect> {
 impl State {
     /// Comment `id`, if the open document has it (and its page's comments are read).
     pub(crate) fn comment(&self, id: CommentId) -> Option<&Comment> {
-        self.doc.as_ref()?.pages.get(id.page)?.comments.get(id.index)
+        self.doc.as_ref()?.pages.get(id.page)?.comments.iter().find(|c| c.order == id.order)
     }
 
     /// How near a drawing's stroke a page point is on it at the current zoom, in page points.
@@ -203,5 +212,30 @@ mod tests {
         // A text without spaces is cut at 300 characters.
         let cut = tooltip_text(&"é".repeat(400));
         assert_eq!(cut, format!("{}…", "é".repeat(300)));
+    }
+
+    /// A comment of `kind` with `text`, saying nothing else.
+    fn bare(kind: CommentKind, text: Option<&str>) -> Comment {
+        Comment {
+            kind,
+            author: None,
+            date: None,
+            text: text.map(str::to_string),
+            attachment: None,
+            review_states: Vec::new(),
+            replies: Vec::new(),
+            area: Default::default(),
+            order: 0,
+        }
+    }
+
+    #[test]
+    fn a_comment_saying_nothing_else_has_its_kind_as_its_tooltip() {
+        assert_eq!(tooltip_rows(&bare(CommentKind::Highlight, None)), ["Highlight"]);
+        assert_eq!(tooltip_rows(&bare(CommentKind::Note, Some("Hi"))), ["Hi"], "a text is something to say");
+        // A text box's text is on the page already, so it says its kind.
+        assert_eq!(tooltip_rows(&bare(CommentKind::TextBox, Some("On the page"))), ["Text box"]);
+        let by_anna = Comment { author: Some("Anna".into()), ..bare(CommentKind::Highlight, None) };
+        assert_eq!(tooltip_rows(&by_anna), ["Anna"], "an author is");
     }
 }

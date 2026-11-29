@@ -21,24 +21,35 @@ const ANNAS_NOTE: usize = 0;
 const TWO_LINE_HIGHLIGHT: usize = 1;
 const UNDERLINE: usize = 2;
 const STRIKE_OUT: usize = 3;
-const ZOES_NOTE: usize = 4;
-const NOTE_WITHOUT_AUTHOR: usize = 5;
-const HIGHLIGHT_OVER_A_LINK: usize = 6;
-const HIGHLIGHT_UNDER_A_LINK: usize = 7;
-const TEXT_BOX_WITH_A_REPLY: usize = 8;
+/// Anna's highlight without text.
+const PLAIN_HIGHLIGHT: usize = 4;
+const ZOES_NOTE: usize = 5;
+const NOTE_WITHOUT_AUTHOR: usize = 6;
+const HIGHLIGHT_OVER_A_LINK: usize = 7;
+const HIGHLIGHT_UNDER_A_LINK: usize = 8;
+/// Anna's text box, without replies.
+const TEXT_BOX: usize = 9;
+const TEXT_BOX_WITH_A_REPLY: usize = 10;
 /// The highlight heading a group with a note: its area's second quad is the note's.
-const GROUPED_HIGHLIGHT: usize = 9;
+const GROUPED_HIGHLIGHT: usize = 11;
 /// Anna's attachment carrying a budget, with its size and a text.
-const ATTACHMENT_BUDGET: usize = 13;
+const ATTACHMENT_BUDGET: usize = 15;
 /// Ben's attachment carrying notes, with just their name.
-const ATTACHMENT_NOTES: usize = 14;
+const ATTACHMENT_NOTES: usize = 16;
 /// Ben's "Approved" stamp.
-const STAMP: usize = 15;
+const STAMP: usize = 17;
 /// Anna's inserted text, where something goes in.
-const INSERTED_TEXT: usize = 16;
+const INSERTED_TEXT: usize = 18;
 /// Anna's replaced text, "fourteen" for "twelve": its area's first quad is its caret, the second
 /// the struck-out word.
-const REPLACED_TEXT: usize = 17;
+const REPLACED_TEXT: usize = 19;
+
+/// The key of element `e` of page `page`'s comment `k` (by its index among the comments that
+/// react).
+pub(super) fn comment_key(rt: &Runtime<State>, page: usize, k: usize, e: usize) -> String {
+    let order = rt.state.doc.as_ref().unwrap().pages[page].comments[k].order;
+    crate::comments::element_key(crate::comments::CommentId { page, order }, e)
+}
 
 /// The viewer on the comments document.
 fn comments_app() -> Runtime<State> {
@@ -57,17 +68,18 @@ fn over_comment(rt: &Runtime<State>, page: usize, k: usize, e: usize) -> (f32, f
     over_page(rt, page, ((r.x0 + r.x1) / 2.0) as f32, ((r.y0 + r.y1) / 2.0) as f32)
 }
 
-/// Points on page 1's comments that don't react, in page points (y down): the reply's icon, the
-/// plain highlight's words and the hidden note.
-const INERT: [(&str, f32, f32); 3] =
-    [("the reply", 550.0, 108.0), ("the plain highlight", 115.0, 199.0), ("the hidden note", 160.0, 234.0)];
+/// Points on page 1's comments that don't react, in page points (y down): the reply's icon and
+/// the hidden note.
+const INERT: [(&str, f32, f32); 2] = [("the reply", 550.0, 108.0), ("the hidden note", 160.0, 234.0)];
 
 #[test]
 fn the_pointing_hand_shows_over_comments_that_react_with_either_tool() {
     let mut rt = comments_app();
     for tool in ["v", "h"] {
         type_key(&mut rt, tool, Mods::default());
-        for k in [ANNAS_NOTE, TWO_LINE_HIGHLIGHT, UNDERLINE, STRIKE_OUT, ZOES_NOTE, NOTE_WITHOUT_AUTHOR] {
+        for k in
+            [ANNAS_NOTE, TWO_LINE_HIGHLIGHT, UNDERLINE, STRIKE_OUT, PLAIN_HIGHLIGHT, ZOES_NOTE, NOTE_WITHOUT_AUTHOR]
+        {
             for e in 0..rt.state.comment_boxes(&rt.state.doc.as_ref().unwrap().pages[0].comments[k]).len() {
                 let at = over_comment(&rt, 0, k, e);
                 assert_eq!(cursor_at(&mut rt, at), Cursor::Pointer, "comment {k}, element {e}, tool {tool}");
@@ -77,7 +89,7 @@ fn the_pointing_hand_shows_over_comments_that_react_with_either_tool() {
 }
 
 #[test]
-fn comments_without_text_hidden_ones_and_replies_are_just_page() {
+fn hidden_comments_and_replies_are_just_page() {
     let mut rt = comments_app();
     for (what, x, y) in INERT {
         let at = over_page(&rt, 0, x, y);
@@ -147,7 +159,7 @@ fn a_click_on_a_comment_opens_its_card_with_its_whole_text() {
 #[test]
 fn the_card_opens_on_its_comments_right_or_its_left_when_there_is_no_room() {
     let mut rt = comments_app();
-    let note = |rt: &Runtime<State>, k: usize| rt.presented(&format!("comment0-{k}-0")).expect("the note drawn").0;
+    let note = |rt: &Runtime<State>, k: usize| rt.presented(&comment_key(rt, 0, k, 0)).expect("the note drawn").0;
     // Zoë's note is at the page's left margin.
     click_comment(&mut rt, 0, ZOES_NOTE);
     let (n, c) = (note(&rt, ZOES_NOTE), rt.presented("card").expect("the card drawn").0);
@@ -243,16 +255,19 @@ fn assistive_tech_finds_comments_by_kind_and_author_and_opens_their_cards() {
         .map(|(_, n)| (n.label().unwrap_or_default().to_string(), n.description().unwrap_or_default().to_string()))
         .collect();
     let names: Vec<&str> = buttons.iter().map(|(name, _)| name.as_str()).collect();
-    // The highlight across two lines once; page 2's highlight too, as it's near the view.
+    // The highlight across two lines once; page 2's highlight too, as it's near the view. Those
+    // without text (the plain highlight) read their tooltip after their names.
     let want = [
         "Note by Anna",
         "Highlight by Ben",
         "Underline by Anna",
         "Strike-out by Ben",
+        "Highlight by Anna",
         "Note by Zoë",
         "Note",
         "Highlight by Ben",
         "Highlight by Anna",
+        "Text box by Anna",
         "Text box by Ben",
         "Highlight by Anna",
         "Oval by Ben",
@@ -269,7 +284,7 @@ fn assistive_tech_finds_comments_by_kind_and_author_and_opens_their_cards() {
     assert_eq!(names, want);
     assert_eq!(buttons[0].1, "Please check this sentence.");
 
-    assert!(rt.accessibility_action("comment0-0-0", rune::accesskit::Action::Click, None));
+    assert!(rt.accessibility_action(&comment_key(&rt, 0, ANNAS_NOTE, 0), rune::accesskit::Action::Click, None));
     settle(&mut rt);
     assert_eq!(card(&rt), Some(("Anna · 2026-11-16 14:03".into(), "Please check this sentence.".into())));
     let tree = rt.accessibility_tree();
@@ -322,7 +337,7 @@ fn a_middle_drag_on_a_comment_pans_and_a_right_click_does_nothing() {
 /// Page 1's comment `k`'s first element and the card, where they're drawn, asserting the card
 /// is on the comment's right and level with its top.
 fn card_beside(rt: &Runtime<State>, k: usize, when: &str) -> ([f32; 4], [f32; 4]) {
-    let comment = rt.presented(&format!("comment0-{k}-0")).unwrap_or_else(|| panic!("{when}: comment {k} drawn")).0;
+    let comment = rt.presented(&comment_key(rt, 0, k, 0)).unwrap_or_else(|| panic!("{when}: comment {k} drawn")).0;
     let card = rt.presented("card").unwrap_or_else(|| panic!("{when}: the card drawn")).0;
     let right = comment[0] + comment[2];
     assert!(card[0] >= right && card[0] - right < 20.0, "{when}: right of the comment: {card:?} {comment:?}");
@@ -384,19 +399,19 @@ fn the_card_hides_while_its_comment_is_out_of_view_and_shows_again_beside_it() {
     // Scrolled until the note's top is just above the view, where the card would cover the
     // toolbar: the last of it a glide after Down's handler has run.
     let v = rect(&rt, "viewport");
-    let note = rt.presented(&format!("comment0-{ZOES_NOTE}-0")).unwrap().0;
+    let note = rt.presented(&comment_key(&rt, 0, ZOES_NOTE, 0)).unwrap().0;
     rt.wheel_event(WheelEvent::new(0.0, -(note[1] - v[1] - 40.0)).at(v[0] + 600.0, v[1] + 600.0));
     settle(&mut rt);
     card_beside(&rt, ZOES_NOTE, "near the view's top");
     key(&mut rt, Key::Down);
     settle(&mut rt);
-    let note = rt.presented(&format!("comment0-{ZOES_NOTE}-0")).unwrap().0;
+    let note = rt.presented(&comment_key(&rt, 0, ZOES_NOTE, 0)).unwrap().0;
     assert!(note[1] < v[1] && note[1] + note[3] > v[1], "the note's top just out of view: {note:?}");
     assert!(rt.presented("card").is_none(), "hidden");
     // Far away on the last page, where page 1's comments are no longer built.
     key(&mut rt, Key::End);
     settle(&mut rt);
-    assert!(rt.presented(&format!("comment0-{ZOES_NOTE}-0")).is_none(), "page 1 is far");
+    assert!(rt.presented(&comment_key(&rt, 0, ZOES_NOTE, 0)).is_none(), "page 1 is far");
     assert!(rt.presented("card").is_none(), "hidden, not at the window's corner");
     key(&mut rt, Key::Home);
     settle(&mut rt);
@@ -672,11 +687,32 @@ fn the_tooltip_says_how_many_replies_a_comment_has() {
 }
 
 #[test]
-fn a_text_box_reacts_only_with_replies() {
+fn a_comment_without_text_reacts_its_tooltip_saying_who_made_it_and_when() {
+    let mut rt = comments_app();
+    // The plain highlight's words.
+    let at = over_page(&rt, 0, 115.0, 199.0);
+    assert_eq!(cursor_at(&mut rt, at), Cursor::Pointer);
+    assert_eq!(tooltip_at(&mut rt, at).as_deref(), Some("Anna · 2026-11-16 14:15"));
+    // Assistive tech finds it by its kind and author, as the others.
+    let tree = rt.accessibility_tree();
+    let key = comment_key(&rt, 0, PLAIN_HIGHLIGHT, 0);
+    let (_, node) = tree.nodes.iter().find(|(_, n)| n.author_id() == Some(key.as_str())).expect("in the tree");
+    assert_eq!((node.role(), node.label()), (rune::accesskit::Role::Button, Some("Highlight by Anna")));
+    click_comment(&mut rt, 0, PLAIN_HIGHLIGHT);
+    assert_eq!(card_lines(&rt), ["Anna · 2026-11-16 14:15"], "a card with just its byline");
+}
+
+#[test]
+fn a_text_box_reacts_with_or_without_replies_its_tooltip_leaving_its_text_out() {
     let mut rt = comments_app();
     // The text box without replies, at 72..192 x 352..377 (y down).
     let at = over_page(&rt, 0, 132.0, 364.0);
-    assert_ne!(cursor_at(&mut rt, at), Cursor::Pointer, "its words are on the page already");
+    assert_eq!(cursor_at(&mut rt, at), Cursor::Pointer);
+    assert_eq!(tooltip_at(&mut rt, at).as_deref(), Some("Anna · 2026-11-16 16:05"), "its words are on the page");
+    click_comment(&mut rt, 0, TEXT_BOX);
+    assert_eq!(card_lines(&rt), ["Anna · 2026-11-16 16:05", "Words written onto the page."]);
+    key(&mut rt, Key::Escape);
+    settle(&mut rt);
     let at = over_comment(&rt, 0, TEXT_BOX_WITH_A_REPLY, 0);
     assert_eq!(cursor_at(&mut rt, at), Cursor::Pointer);
     click_comment(&mut rt, 0, TEXT_BOX_WITH_A_REPLY);
@@ -711,7 +747,7 @@ fn grouped_comments_act_as_the_groups_first() {
 #[test]
 fn assistive_tech_reads_the_review_states_and_replies_in_the_card() {
     let mut rt = comments_app();
-    assert!(rt.accessibility_action("comment0-0-0", rune::accesskit::Action::Click, None));
+    assert!(rt.accessibility_action(&comment_key(&rt, 0, ANNAS_NOTE, 0), rune::accesskit::Action::Click, None));
     settle(&mut rt);
     let tree = rt.accessibility_tree();
     let (group, _) = card_group(&tree, "Note by Anna").expect("the card");
