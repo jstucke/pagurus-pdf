@@ -54,7 +54,13 @@ and the libfuse in it, which a release must offer next to the AppImage (LGPL-2.1
 `--target <triple>` picks another target (default `x86_64-unknown-linux-gnu`).
 The command checks the binary with `readelf` (it links only libc, libm and libgcc_s; a container
 build needs no glibc newer than 2.35), validates the desktop entry and metainfo (when
-`desktop-file-validate` and `appstreamcli` are installed), and runs the AppImage headlessly. It needs `cargo-about` for `THIRD-PARTY-LICENSES.html`:
+`desktop-file-validate` and `appstreamcli` are installed), and runs the AppImage headlessly.
+The shipped binary is stripped; its symbols go to `pagurus-pdf-<version>-x86_64.debug`, which
+isn't shipped but kept per release: `coredumpctl gdb` or `gdb` take it for a user's core dump,
+and next to the tarball's binary it gives panic backtraces their function names (the binary
+names it in `.gnu_debuglink`).
+
+It needs `cargo-about` for `THIRD-PARTY-LICENSES.html`:
 
 ```sh
 cargo install cargo-about --locked --features cli

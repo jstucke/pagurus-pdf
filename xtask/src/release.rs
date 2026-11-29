@@ -4,7 +4,8 @@
 //!
 //! The binary is built in an Ubuntu 22.04 container (podman), so it runs with glibc 2.35 and
 //! newer, or on the host with `--native`. Both downloads are made from the same staged tree
-//! ([`stage`]); the packaging files it takes are in `packaging/`.
+//! ([`stage`]) with the binary stripped ([`strip`]: its symbols stay in `target/release-dist/`);
+//! the packaging files it takes are in `packaging/`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -94,10 +95,12 @@ pub fn run(root: &Path, args: &[&str]) -> Result<(), String> {
     let tarball_name = format!("{name}.tar.gz");
     let source_name = format!("appimage-runtime-{RUNTIME_VERSION}-source");
     let source_tar_name = format!("{source_name}.tar");
+    // The binary's symbols, for turning a user's backtrace into function names; not shipped.
+    let symbols_name = format!("{name}.debug");
     // The files are made in `work/` and moved into `dist` once every check passed, so a failed
     // run leaves neither an unchecked file nor one from an earlier run.
     remove_if_present(&work)?;
-    for file in [&appimage_name, &tarball_name, &source_tar_name] {
+    for file in [&appimage_name, &tarball_name, &source_tar_name, &symbols_name] {
         remove_if_present(&dist.join(file))?;
     }
     std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
@@ -122,7 +125,10 @@ pub fn run(root: &Path, args: &[&str]) -> Result<(), String> {
     };
     step("checking the binary");
     check_binary(&binary, if native { None } else { Some(GLIBC_FLOOR) })?;
-    let inputs = Inputs { binary: &binary, notices: &notices };
+    let stripped = work.join("pagurus-pdf");
+    let symbols = work.join(&symbols_name);
+    strip(&binary, &stripped, &symbols)?;
+    let inputs = Inputs { binary: &stripped, notices: &notices };
 
     step("AppImage");
     let appdir = work.join("AppDir");
@@ -143,7 +149,12 @@ pub fn run(root: &Path, args: &[&str]) -> Result<(), String> {
     tar(&work, &source_name, "-cf", &source_tar)?;
 
     println!();
-    for (file, name) in [(&appimage, &appimage_name), (&tarball, &tarball_name), (&source_tar, &source_tar_name)] {
+    for (file, name) in [
+        (&appimage, &appimage_name),
+        (&tarball, &tarball_name),
+        (&source_tar, &source_tar_name),
+        (&symbols, &symbols_name),
+    ] {
         let to = dist.join(name);
         std::fs::rename(file, &to).map_err(|e| format!("{}: {e}", to.display()))?;
         println!("{}", to.display());
@@ -287,6 +298,20 @@ fi
             .args(["bash", "-euc", &script]),
     )?;
     Ok(root.join("target/container").join(target).join("release/pagurus-pdf"))
+}
+
+/// Writes `binary` without its symbols and debug info to `out`, and those to `symbols`; `out`
+/// names `symbols` (`.gnu_debuglink`), so a debugger or `addr2line -e symbols` finds them.
+fn strip(binary: &Path, out: &Path, symbols: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    exec(Command::new("objcopy").arg("--only-keep-debug").arg(binary).arg(symbols))?;
+    let link = format!("--add-gnu-debuglink={}", symbols.display());
+    exec(Command::new("objcopy").arg("--strip-all").arg(link).arg(binary).arg(out))?;
+    for (path, mode) in [(out, 0o755), (symbols, 0o644)] {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    Ok(())
 }
 
 /// Fails when the binary links more than libc, libm and libgcc_s, or needs a newer glibc than
@@ -766,6 +791,28 @@ mod tests {
         for source in RUNTIME_SOURCES {
             assert!(readme.contains(source.file), "README.txt doesn't name {}", source.file);
         }
+    }
+
+    /// Stripping leaves a binary without symbols or debug info that names the symbols file (by
+    /// its file name) for debuggers, and a symbols file that has them. Tried on this test binary.
+    #[test]
+    fn stripping_moves_the_symbols_into_a_file_the_binary_names() {
+        let dir = temp_dir("strip");
+        let stripped = dir.join("pagurus-pdf");
+        let symbols = dir.join("pagurus-pdf-0.1.0-x86_64.debug");
+        strip(&std::env::current_exe().unwrap(), &stripped, &symbols).unwrap();
+        let sections = |p: &Path| output(Command::new("readelf").args(["-S", "-W"]).arg(p).env("LC_ALL", "C")).unwrap();
+        let (binary, debug) = (sections(&stripped), sections(&symbols));
+        // `.debug_gdb_scripts` stays: it's loaded with the program (gdb's Rust pretty-printers).
+        for section in [".symtab", ".debug_info", ".debug_line"] {
+            assert!(!binary.contains(section), "{section} is left: {binary}");
+        }
+        assert!(binary.contains(".gnu_debuglink"));
+        assert!(debug.contains(".symtab"), "{debug}");
+        let link = output(Command::new("readelf").args(["-p", ".gnu_debuglink"]).arg(&stripped)).unwrap();
+        assert!(link.contains("pagurus-pdf-0.1.0-x86_64.debug"), "{link}");
+        let mode = std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&stripped).unwrap().permissions());
+        assert_eq!(mode & 0o777, 0o755);
     }
 
     #[test]
