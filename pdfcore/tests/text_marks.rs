@@ -8,6 +8,9 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
+mod common;
+
+use common::qpdf_check;
 use pdfcore::{
     Bytes, Colour, Document, Edit, LocalTime, Rendered, TextMark, TextMarkKind, TextPage, apply_edits, pages_to_print,
 };
@@ -174,26 +177,6 @@ fn a_printed_page_holds_its_new_highlight() {
     let page = printed.render(0, 1.0);
     let area = pdfcore::Rect::from_points(first[3], first[1]);
     assert!(pixels_in(&page, area).iter().filter(|&&c| is_yellow(c)).count() > 50, "the highlight prints");
-}
-
-/// Runs `qpdf --check` on `pdf`: it must find no errors and no warnings. Skipped (with a note)
-/// where qpdf isn't installed.
-fn qpdf_check(pdf: &[u8], name: &str) {
-    let dir = std::env::temp_dir().join(format!("pdfcore-text-marks-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join(name);
-    std::fs::write(&path, pdf).unwrap();
-    let out = match std::process::Command::new("qpdf").arg("--check").arg(&path).output() {
-        Ok(out) => out,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            eprintln!("qpdf isn't installed: skipping its check of {name}");
-            return;
-        }
-        Err(e) => panic!("running qpdf: {e}"),
-    };
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(out.status.success() && !text.to_lowercase().contains("warning"), "qpdf --check {name}:\n{text}");
-    std::fs::remove_file(path).ok();
 }
 
 const BLUE: Colour = Colour { r: 0, g: 0, b: 255 };

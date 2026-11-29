@@ -10,14 +10,24 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use rune::accesskit::{Action, Role};
 use rune::{FileDialogKind, ScriptedFileDialog, Shell};
 
+use super::comments::click_comment;
 use super::edits::{press, redo_key, sizes, toolbar_button, undo_key};
+use super::marks::{ctrl_h, select, select_on};
 use super::*;
 use crate::failure_toast::TOAST_SECS;
+use crate::marks::Swatch;
 use crate::save::SIGNED_SAVE_NOTE;
 
+const COMMENTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-comments.pdf");
 const XREF_STREAM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-xref-stream.pdf");
 const ENCRYPTED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-encrypted.pdf");
 const SIGNED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed.pdf");
+
+/// Page 1's comments in `COMMENTS`, by their index among those that react.
+const ANNAS_NOTE: usize = 0;
+const UNDERLINE: usize = 2;
+const STRIKE_OUT: usize = 3;
+const GROUPED_HIGHLIGHT: usize = 11;
 
 static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
 
@@ -49,17 +59,20 @@ impl Drop for TempDir {
     }
 }
 
-/// Runs `qpdf --check` on `path`: must find no errors and no warnings. Skipped if `qpdf` isn't
-/// installed.
+/// Runs `qpdf --check` on `path`: must find no errors and no warnings. Skipped (with a note) if
+/// `qpdf` isn't installed.
 fn qpdf_check(path: &Path) {
-    let out = match std::process::Command::new("qpdf").arg("--check").arg(path).output() {
+    let out = match std::process::Command::new("qpdf").arg("--check").arg("--").arg(path).output() {
         Ok(out) => out,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("qpdf isn't installed: skipping its check of {}", path.display());
+            return;
+        }
         Err(e) => panic!("running qpdf: {e}"),
     };
     let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(
-        out.status.success() && !text.to_lowercase().contains("warning"),
+        out.status.success() && !text.lines().any(|l| l.starts_with("WARNING:")),
         "qpdf --check {}:\n{text}",
         path.display()
     );
@@ -629,4 +642,121 @@ fn close_and_quit_paths_prompt_when_dirty_fold_signed_note_and_abort_on_save_err
     assert!(rt3.state.doc.is_some());
     assert!(rt3.state.dirty());
     assert!(save_toast_open(&rt3));
+}
+
+#[test]
+fn comment_edits_saved_by_the_viewer_pass_qpdf_check() {
+    let dir = TempDir::new("comments-qpdf");
+
+    // Comments fixture: mark (Highlight), edit text + recolour an existing /RC mark, clear text on
+    // a strike-out, delete a group head and a note with replies.
+    let comments = dir.copy_fixture(COMMENTS, "comments.pdf");
+    let mut rt = app_on_path(&comments);
+    rt.state.author = Some("Zoë".into());
+    select_on(&mut rt, 0, "A note with a reply");
+    ctrl_h(&mut rt);
+    click_comment(&mut rt, 0, UNDERLINE);
+    type_key(&mut rt, " Checked.", Mods::default());
+    press(&mut rt, "card-swatch-blue");
+    key(&mut rt, Key::Escape);
+    settle(&mut rt);
+    click_comment(&mut rt, 0, STRIKE_OUT);
+    command(&mut rt, 'a');
+    key(&mut rt, Key::Backspace);
+    rt.key(KeyEvent { key: Key::Enter, mods: Mods { cmd: true, ctrl: true, ..Mods::default() } });
+    settle(&mut rt);
+    key(&mut rt, Key::Escape);
+    settle(&mut rt);
+    // Delete higher-index comments first so earlier indices stay put.
+    click_comment(&mut rt, 0, GROUPED_HIGHLIGHT);
+    press(&mut rt, "card-delete");
+    click_comment(&mut rt, 0, ANNAS_NOTE);
+    press(&mut rt, "card-delete");
+    ctrl_s(&mut rt);
+    press(&mut rt, "saveprompt-save");
+    qpdf_check(&comments);
+    let reopened = pdfcore::Document::open(Arc::new(fs::read(&comments).unwrap())).unwrap();
+    let p0 = reopened.comments(0);
+    assert!(p0.iter().all(|c| c.text.as_deref() != Some("Please check this sentence.")), "deleted note gone");
+    assert!(
+        p0.iter().all(|c| c.text.as_deref() != Some("The highlight and the note are one comment.")),
+        "deleted group gone"
+    );
+    assert!(
+        p0.iter().any(|c| c.kind == pdfcore::CommentKind::StrikeOut
+            && c.author.as_deref() == Some("Ben")
+            && c.text.is_none()),
+        "cleared strike-out kept without text"
+    );
+    assert!(
+        p0.iter().any(|c| c.text.as_deref() == Some("Is this the right word? Checked.")
+            && c.colour == Some(Swatch::Blue.colour())),
+        "edited and recoloured underline kept"
+    );
+    assert!(
+        p0.iter().any(|c| c.kind == pdfcore::CommentKind::Highlight
+            && c.author.as_deref() == Some("Zoë")
+            && c.colour == Some(Swatch::Yellow.colour())),
+        "new highlight kept"
+    );
+
+    // Main fixture: highlight on page 1, add text and recolour, plus a cross-page underline across
+    // pages 1 and 2 via the Mark menu, then save.
+    let main = dir.copy_fixture(SAMPLE, "main.pdf");
+    let mut rt = app_on_path(&main);
+    rt.state.author = Some("Zoë".into());
+    select_on(&mut rt, 0, "Viewer Test Document");
+    ctrl_h(&mut rt);
+    click_comment(&mut rt, 0, 0);
+    type_key(&mut rt, "Title note.", Mods::default());
+    press(&mut rt, "card-swatch-green");
+    key(&mut rt, Key::Escape);
+    settle(&mut rt);
+    select(&mut rt, (0, "The left column ends with this line."), (1, "2 Second Page"));
+    rt.update(|s, tx| s.choose_mark_kind(pdfcore::TextMarkKind::Underline, tx));
+    settle(&mut rt);
+    ctrl_s(&mut rt);
+    press(&mut rt, "saveprompt-save");
+    qpdf_check(&main);
+    let reopened = pdfcore::Document::open(Arc::new(fs::read(&main).unwrap())).unwrap();
+    let mark = &reopened.comments(0)[0];
+    assert_eq!(
+        (mark.author.as_deref(), mark.text.as_deref(), mark.colour),
+        (Some("Zoë"), Some("Title note."), Some(Swatch::Green.colour()))
+    );
+    assert_eq!(reopened.comments(0)[1].kind, pdfcore::CommentKind::Underline);
+    assert_eq!(reopened.comments(1)[0].kind, pdfcore::CommentKind::Underline);
+
+    // Xref-stream fixture: add squiggly mark, delete existing compressed-object note, save.
+    let stream = dir.copy_fixture(XREF_STREAM, "stream.pdf");
+    let mut rt = app_on_path(&stream);
+    rt.state.author = Some("Zoë".into());
+    select_on(&mut rt, 0, "Compressed objects");
+    rt.update(|s, tx| s.choose_mark_kind(pdfcore::TextMarkKind::Squiggly, tx));
+    settle(&mut rt);
+    click_comment(&mut rt, 0, 0);
+    press(&mut rt, "card-delete");
+    ctrl_s(&mut rt);
+    press(&mut rt, "saveprompt-save");
+    qpdf_check(&stream);
+    let reopened = pdfcore::Document::open(Arc::new(fs::read(&stream).unwrap())).unwrap();
+    let p0 = reopened.comments(0);
+    assert_eq!(p0.len(), 1);
+    assert_eq!((p0[0].kind, p0[0].author.as_deref()), (pdfcore::CommentKind::Squiggly, Some("Zoë")));
+
+    // Signed fixture: strike-out and save keeps the signed bytes intact as an exact prefix.
+    let signed = dir.copy_fixture(SIGNED, "signed.pdf");
+    let signed_orig = fs::read(&signed).unwrap();
+    let mut rt = app_on_path(&signed);
+    rt.state.author = Some("Zoë".into());
+    select_on(&mut rt, 0, "Signed for approval");
+    rt.update(|s, tx| s.choose_mark_kind(pdfcore::TextMarkKind::StrikeOut, tx));
+    settle(&mut rt);
+    ctrl_s(&mut rt);
+    press(&mut rt, "saveprompt-save");
+    let saved = fs::read(&signed).unwrap();
+    assert!(saved.starts_with(&signed_orig), "signed bytes untouched before the incremental update");
+    qpdf_check(&signed);
+    let reopened = pdfcore::Document::open(Arc::new(saved)).unwrap();
+    assert_eq!(reopened.comments(0)[0].kind, pdfcore::CommentKind::StrikeOut);
 }

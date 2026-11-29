@@ -7,6 +7,9 @@
 
 use std::sync::Arc;
 
+mod common;
+
+use common::{qpdf_check, qpdf_check_but};
 use pdfcore::{Bytes, Document, Edit, PrintError, apply_edits, pages_to_print};
 
 fn fixture(name: &str) -> Bytes {
@@ -37,38 +40,6 @@ fn the_chosen_pages_print_in_document_order_each_once() {
 /// The xref-stream fixture: compressed objects, and a second page that inherits `/Rotate 90`
 /// from its own page tree node and `/MediaBox` and `/Resources` from the root.
 const STREAM: &str = "viewer-test-xref-stream.pdf";
-
-/// Runs `qpdf --check` on `pdf`: it must find no errors and no warnings. Skipped (with a note)
-/// where qpdf isn't installed.
-fn qpdf_check(pdf: &[u8], name: &str) {
-    qpdf_check_but(pdf, name, None);
-}
-
-/// [`qpdf_check`], but warnings that contain `expected` (ones qpdf gives the base too) pass.
-fn qpdf_check_but(pdf: &[u8], name: &str, expected: Option<&str>) {
-    let dir = std::env::temp_dir().join(format!("pdfcore-print-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join(name);
-    std::fs::write(&path, pdf).unwrap();
-    let out = match std::process::Command::new("qpdf").arg("--check").arg(&path).output() {
-        Ok(out) => out,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            eprintln!("qpdf isn't installed: skipping its check of {name}");
-            return;
-        }
-        Err(e) => panic!("running qpdf: {e}"),
-    };
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    // With a warning expected, only qpdf's own warnings count, not its "succeeded with warnings".
-    let unexpected = text.lines().any(|l| match expected {
-        None => l.to_lowercase().contains("warning"),
-        Some(e) => l.starts_with("WARNING:") && !l.contains(e),
-    });
-    // qpdf exits with 3 for warnings only.
-    let ok = out.status.success() || (expected.is_some() && out.status.code() == Some(3));
-    assert!(ok && !unexpected, "qpdf --check {name}:\n{text}");
-    std::fs::remove_file(path).ok();
-}
 
 #[test]
 fn a_subset_of_either_xref_kind_passes_qpdf_check() {

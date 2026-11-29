@@ -4,6 +4,8 @@
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
+mod common;
+
 use pdfcore::{
     Bytes, Colour, Document, Edit, EditError, EditRestrictions, LocalTime, Point, TextMark, TextMarkKind, apply_edits,
 };
@@ -149,5 +151,40 @@ fn deleting_changes_only_its_page_and_follows_the_comments_restriction() {
         EditRestrictions::HasApprovalSignature,
     ] {
         assert_eq!(edit.allowed_by(r), r.can_edit_comments(), "{r:?}");
+    }
+}
+
+#[test]
+fn comment_deletions_and_signed_comment_updates_pass_qpdf_check() {
+    let base = fixture(COMMENTS);
+    let doc = Document::open(base.clone()).unwrap();
+    let note = order_of(&doc, "Please check this sentence.");
+    let out = apply_edits(&base, &[delete(0, note)]).unwrap();
+    common::qpdf_check(&out, "comment-delete-table.pdf");
+
+    let stream = fixture(STREAM);
+    let stream_doc = Document::open(stream.clone()).unwrap();
+    let first = order_of(&stream_doc, "A note on page one");
+    let out = apply_edits(&stream, &[delete(0, first)]).unwrap();
+    common::qpdf_check(&out, "comment-delete-stream.pdf");
+
+    // Signed and P=3 certified documents keep every original byte untouched as an exact prefix.
+    for name in ["viewer-test-signed.pdf", "viewer-test-certified-comments.pdf"] {
+        let signed = fixture(name);
+        let first_order = after(&signed, &[mark_on(0)]).comments(0).last().unwrap().order;
+        let second_order = after(&signed, &[mark_on(0), mark_on(0)]).comments(0).last().unwrap().order;
+        let out = apply_edits(
+            &signed,
+            &[
+                mark_on(0),
+                mark_on(0),
+                Edit::SetText { page: 0, order: first_order, text: "Checked.".into(), time: now() },
+                Edit::SetColour { page: 0, order: first_order, colour: Colour { r: 235, g: 50, b: 50 }, time: now() },
+                delete(0, second_order),
+            ],
+        )
+        .unwrap();
+        assert!(out.starts_with(&signed), "{name}: incremental update keeps every signed byte intact");
+        common::qpdf_check(&out, name);
     }
 }

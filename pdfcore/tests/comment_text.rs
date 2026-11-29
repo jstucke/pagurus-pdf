@@ -4,6 +4,8 @@
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
+mod common;
+
 use pdfcore::{
     Bytes, Colour, Comment, CommentKind, Document, Edit, EditError, EditRestrictions, LocalTime, Point, TextMark,
     TextMarkKind, apply_edits,
@@ -199,4 +201,29 @@ fn a_comment_on_an_inserted_page_takes_its_text_and_one_on_a_deleted_page_goes_w
     let gone = after(&base, &[set_text(0, note.order, "Then deleted."), Edit::DeletePages { pages: vec![0] }]);
     assert_eq!(gone.page_count(), n - 1);
     assert!((0..n - 1).all(|p| gone.comments(p).iter().all(|c| c.text.as_deref() != Some("Then deleted."))));
+}
+
+#[test]
+fn comment_text_edits_pass_qpdf_check_on_both_xref_kinds() {
+    let base = fixture(COMMENTS);
+    let doc = Document::open(base.clone()).unwrap();
+    let note = by_text(&doc, 0, "Please check this sentence.");
+    let underline = by_text(&doc, 0, "Is this the right word?");
+    let head = by_text(&doc, 0, "The highlight and the note are one comment.");
+    let out = apply_edits(
+        &base,
+        &[
+            set_text(0, note.order, "Zoë\nGrüße\nდიახ"),
+            set_text(0, underline.order, "Plain text now."),
+            set_text(0, head.order, ""),
+        ],
+    )
+    .unwrap();
+    common::qpdf_check(&out, "comment-text-table.pdf");
+
+    let stream = fixture(STREAM);
+    let stream_doc = Document::open(stream.clone()).unwrap();
+    let stream_note = by_text(&stream_doc, 0, "A note on page one").order;
+    let out = apply_edits(&stream, &[set_text(0, stream_note, "Updated:\ncompressed note.")]).unwrap();
+    common::qpdf_check(&out, "comment-text-stream.pdf");
 }

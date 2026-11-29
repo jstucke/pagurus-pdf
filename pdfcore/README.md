@@ -30,12 +30,17 @@ page points, origin top-left).
 
 ```sh
 cargo run -p pdfcore --example check_edits
+cargo run -p pdfcore --example check_edits -- path/to/saved.pdf ...
 ```
 
-Applies edits to `fixtures/viewer-test.pdf` (xref table) and `fixtures/viewer-test-xref-stream.pdf`
-(xref stream, compressed objects), writes the results to `target/edits/` and runs
-`qpdf --check` on each: it must report no errors and no warnings. The round-trip tests in
-`tests/edits.rs` run the same check when qpdf is installed.
+Without arguments, applies page edits and comment edits (text marks of every kind, set text,
+set colour, delete, and a combined session) to `fixtures/viewer-test.pdf`,
+`fixtures/viewer-test-comments.pdf`, `fixtures/viewer-test-xref-stream.pdf`,
+`fixtures/viewer-test-signed.pdf` and `fixtures/viewer-test-certified-comments.pdf`, writes the
+results to `target/edits/` (ready to open in other viewers), and runs `qpdf --check` on each: it
+must report no errors and no warnings (requires `qpdf` on `PATH`). With file paths, runs
+`qpdf --check` on those files (for example, files saved by the viewer). The round-trip tests in
+`tests/` run the same check when qpdf is installed.
 
 ## Results (2026-11-14, local sample PDFs)
 

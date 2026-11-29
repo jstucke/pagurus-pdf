@@ -4,6 +4,9 @@
 
 use std::sync::Arc;
 
+mod common;
+
+use common::qpdf_check;
 use pdfcore::{Bytes, Document, Edit, EditError, NewFile, apply_edits};
 
 fn fixture(name: &str) -> Bytes {
@@ -30,26 +33,6 @@ fn rotating_a_page_a_quarter_turn_swaps_its_size_and_leaves_the_others() {
     let after = Document::open(out).unwrap().page_sizes();
     assert_eq!(after[0], [before[0][1], before[0][0]]);
     assert_eq!(after[1..], before[1..]);
-}
-
-/// Runs `qpdf --check` on `pdf`: it must find no errors and no warnings. Skipped (with a note)
-/// where qpdf isn't installed.
-fn qpdf_check(pdf: &[u8], name: &str) {
-    let dir = std::env::temp_dir().join(format!("pdfcore-edits-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join(name);
-    std::fs::write(&path, pdf).unwrap();
-    let out = match std::process::Command::new("qpdf").arg("--check").arg(&path).output() {
-        Ok(out) => out,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            eprintln!("qpdf isn't installed: skipping its check of {name}");
-            return;
-        }
-        Err(e) => panic!("running qpdf: {e}"),
-    };
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(out.status.success() && !text.to_lowercase().contains("warning"), "qpdf --check {name}:\n{text}");
-    std::fs::remove_file(path).ok();
 }
 
 #[test]

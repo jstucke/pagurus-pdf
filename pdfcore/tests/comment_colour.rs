@@ -4,6 +4,8 @@
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
+mod common;
+
 use pdfcore::{
     Bytes, Colour, Comment, CommentKind, Document, Edit, EditError, EditRestrictions, LocalTime, Point, TextMark,
     TextMarkKind, apply_edits,
@@ -161,4 +163,27 @@ fn setting_a_colour_changes_only_its_page_and_follows_the_comments_restriction()
     ] {
         assert_eq!(edit.allowed_by(r), r.can_edit_comments(), "{r:?}");
     }
+}
+
+#[test]
+fn colour_edits_pass_qpdf_check_on_both_xref_kinds() {
+    let base = fixture(COMMENTS);
+    let doc = Document::open(base.clone()).unwrap();
+    let underline = by_text(&doc, 0, "Is this the right word?");
+    let head = by_text(&doc, 0, "The highlight and the note are one comment.");
+    let out = apply_edits(&base, &[set_colour(0, underline.order, BLUE), set_colour(0, head.order, RED)]).unwrap();
+    common::qpdf_check(&out, "comment-colour-table.pdf");
+
+    let stream = fixture(STREAM);
+    let quad = [Point::new(72.0, 720.0), Point::new(200.0, 720.0), Point::new(72.0, 708.0), Point::new(200.0, 708.0)];
+    let mark = Edit::AddTextMark(TextMark {
+        kind: TextMarkKind::Squiggly,
+        colour: BLUE,
+        author: Some("Anna".into()),
+        time: now(),
+        pages: vec![(0, vec![quad])],
+    });
+    let order = after(&stream, std::slice::from_ref(&mark)).comments(0).last().unwrap().order;
+    let out = apply_edits(&stream, &[mark, set_colour(0, order, RED)]).unwrap();
+    common::qpdf_check(&out, "comment-colour-stream.pdf");
 }
