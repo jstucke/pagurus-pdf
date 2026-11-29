@@ -43,11 +43,35 @@ fn runtime_sha256(arch: &str) -> Option<&'static str> {
     }
 }
 
-/// The source the runtime was built from (ADR 0006): the tag's archive GitHub makes, and the
-/// libfuse release it links in statically (LGPL-2.1).
-const RUNTIME_SOURCE_SHA256: &str = "4c4f6df4647c9f01f871d7edd3716d8aeeffda9d22ffbebe3fccd95a6ab52c95";
-const LIBFUSE_VERSION: &str = "3.15.0";
-const LIBFUSE_SHA256: &str = "70589cfd5e1cff7ccd6ac91c86c01be340b227285c5e200baa284e401eea2ca0";
+/// A pinned source archive: its file name (downloaded and shipped as), where it's from, and its
+/// SHA-256.
+struct SourceArchive {
+    file: &'static str,
+    url: &'static str,
+    sha256: &'static str,
+}
+
+/// What the runtime [`RUNTIME_VERSION`] was built from, for its source download (ADR 0006): the
+/// runtime (GitHub's archive of the tag), libfuse (LGPL-2.1, linked in statically) and
+/// squashfuse, which calls it, at the versions and SHA-256 the runtime's
+/// `scripts/common/install-dependencies.sh` pins. With the runtime, these change together.
+const RUNTIME_SOURCES: [SourceArchive; 3] = [
+    SourceArchive {
+        file: "type2-runtime-20251108.tar.gz",
+        url: "https://github.com/AppImage/type2-runtime/archive/refs/tags/20251108.tar.gz",
+        sha256: "4c4f6df4647c9f01f871d7edd3716d8aeeffda9d22ffbebe3fccd95a6ab52c95",
+    },
+    SourceArchive {
+        file: "fuse-3.15.0.tar.xz",
+        url: "https://github.com/libfuse/libfuse/releases/download/fuse-3.15.0/fuse-3.15.0.tar.xz",
+        sha256: "70589cfd5e1cff7ccd6ac91c86c01be340b227285c5e200baa284e401eea2ca0",
+    },
+    SourceArchive {
+        file: "squashfuse-0.5.2.tar.gz",
+        url: "https://github.com/vasi/squashfuse/archive/0.5.2.tar.gz",
+        sha256: "db0238c5981dabbd80ee09ae15387f390091668ca060a7bc38047912491443d3",
+    },
+];
 
 /// `cargo xtask release [--native] [--target T]`.
 pub fn run(root: &Path, args: &[&str]) -> Result<(), String> {
@@ -84,7 +108,10 @@ pub fn run(root: &Path, args: &[&str]) -> Result<(), String> {
     write_notices(root, &target, &notices)?;
     step("appimagetool");
     let (appimagetool, runtime) = appimage_tools(root, &arch)?;
-    let (runtime_source, libfuse_source) = runtime_sources(root)?;
+    let sources = RUNTIME_SOURCES
+        .iter()
+        .map(|s| fetch(s.url, &root.join("target/appimage-tools").join(s.file), s.sha256, 0o644))
+        .collect::<Result<Vec<_>, _>>()?;
 
     let binary = if native {
         step(&format!("building on the host for {target}"));
@@ -111,7 +138,6 @@ pub fn run(root: &Path, args: &[&str]) -> Result<(), String> {
     tar(&work, &name, "-czf", &tarball)?;
 
     step("AppImage runtime source");
-    let sources = RuntimeSources { runtime: &runtime_source, libfuse: &libfuse_source };
     runtime_source_tree(root, &sources, &work.join(&source_name))?;
     let source_tar = work.join(&source_tar_name);
     tar(&work, &source_name, "-cf", &source_tar)?;
@@ -312,43 +338,25 @@ fn validate_metadata(usr: &Path) -> Result<(), String> {
 fn appimage_tools(root: &Path, arch: &str) -> Result<(PathBuf, PathBuf), String> {
     let host = std::env::consts::ARCH;
     let dir = root.join("target/appimage-tools");
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let tool = fetch(
         &format!(
             "https://github.com/AppImage/appimagetool/releases/download/{APPIMAGETOOL_VERSION}/appimagetool-{host}.AppImage"
         ),
         &dir.join(format!("appimagetool-{APPIMAGETOOL_VERSION}-{host}.AppImage")),
         appimagetool_sha256(host).ok_or_else(|| format!("no appimagetool for a {host} host"))?,
+        0o755,
     )?;
     let runtime = fetch(
         &format!("https://github.com/AppImage/type2-runtime/releases/download/{RUNTIME_VERSION}/runtime-{arch}"),
         &dir.join(format!("runtime-{RUNTIME_VERSION}-{arch}")),
         runtime_sha256(arch).ok_or_else(|| format!("no AppImage runtime for {arch}"))?,
+        0o755,
     )?;
     Ok((tool, runtime))
 }
 
-/// The source archives of the runtime and of libfuse (ADR 0006), under `target/appimage-tools/`
-/// like the tools.
-fn runtime_sources(root: &Path) -> Result<(PathBuf, PathBuf), String> {
-    let dir = root.join("target/appimage-tools");
-    let runtime = fetch(
-        &format!("https://github.com/AppImage/type2-runtime/archive/refs/tags/{RUNTIME_VERSION}.tar.gz"),
-        &dir.join(format!("type2-runtime-{RUNTIME_VERSION}.tar.gz")),
-        RUNTIME_SOURCE_SHA256,
-    )?;
-    let libfuse = fetch(
-        &format!(
-            "https://github.com/libfuse/libfuse/releases/download/fuse-{LIBFUSE_VERSION}/fuse-{LIBFUSE_VERSION}.tar.xz"
-        ),
-        &dir.join(format!("fuse-{LIBFUSE_VERSION}.tar.xz")),
-        LIBFUSE_SHA256,
-    )?;
-    Ok((runtime, libfuse))
-}
-
 /// Packs `dir/name` into `out` with `mode` (`-czf`, `-cf`): sorted, owned by root, no group or
-/// world write, so the archive depends only on the files.
+/// world write (file times are kept, so it isn't byte-for-byte reproducible).
 fn tar(dir: &Path, name: &str, mode: &str, out: &Path) -> Result<(), String> {
     exec(
         Command::new("tar")
@@ -360,9 +368,12 @@ fn tar(dir: &Path, name: &str, mode: &str, out: &Path) -> Result<(), String> {
     )
 }
 
-/// `path`, downloaded from `url` unless it's there, once its SHA-256 is `sha256`; executable.
-fn fetch(url: &str, path: &Path, sha256: &str) -> Result<PathBuf, String> {
+/// `path`, downloaded from `url` unless it's there, once its SHA-256 is `sha256`, with `mode`.
+fn fetch(url: &str, path: &Path, sha256: &str, mode: u32) -> Result<PathBuf, String> {
     use std::os::unix::fs::PermissionsExt;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
     let sum = |p: &Path| -> Result<String, String> {
         Ok(output(Command::new("sha256sum").arg(p))?.split_whitespace().next().unwrap_or_default().to_string())
     };
@@ -379,7 +390,7 @@ fn fetch(url: &str, path: &Path, sha256: &str) -> Result<PathBuf, String> {
         }
         std::fs::rename(&part, path).map_err(|e| format!("{}: {e}", path.display()))?;
     }
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
         .map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(path.to_path_buf())
 }
@@ -470,8 +481,13 @@ pub fn stage_appdir(root: &Path, inputs: &Inputs, dest: &Path) -> Result<(), Str
         &dest.join("usr/share/doc/pagurus-pdf/APPIMAGE-RUNTIME-LICENSES.txt"),
         0o644,
     )?;
-    copy(&root.join(format!("packaging/linux/{APP_ID}.desktop")), &dest.join(format!("{APP_ID}.desktop")), 0o644)?;
-    copy(&root.join("assets/icons/pagurus-pdf-icon-256.png"), &dest.join(format!("{APP_ID}.png")), 0o644)?;
+    // From the staged tree, so `stage` stays the one place that knows where they come from.
+    for (staged, top) in [
+        (format!("share/applications/{APP_ID}.desktop"), format!("{APP_ID}.desktop")),
+        (format!("share/icons/hicolor/256x256/apps/{APP_ID}.png"), format!("{APP_ID}.png")),
+    ] {
+        copy(&dest.join("usr").join(staged), &dest.join(top), 0o644)?;
+    }
     let link = |target: &str, name: &str| {
         symlink(target, dest.join(name)).map_err(|e| format!("{}: {e}", dest.join(name).display()))
     };
@@ -479,25 +495,17 @@ pub fn stage_appdir(root: &Path, inputs: &Inputs, dest: &Path) -> Result<(), Str
     link("usr/bin/pagurus-pdf", "AppRun")
 }
 
-/// The source archives [`runtime_source_tree`] packs.
-pub struct RuntimeSources<'a> {
-    pub runtime: &'a Path,
-    pub libfuse: &'a Path,
-}
-
-/// Writes the AppImage runtime's source download into `dest` (ADR 0006): the source archives of
-/// the runtime and of libfuse, the runtime's notices, and a README on rebuilding it.
-pub fn runtime_source_tree(root: &Path, sources: &RuntimeSources, dest: &Path) -> Result<(), String> {
-    let dir = root.join("packaging/appimage-runtime");
-    for (from, to) in [
-        (sources.runtime.to_path_buf(), format!("type2-runtime-{RUNTIME_VERSION}.tar.gz")),
-        (sources.libfuse.to_path_buf(), format!("fuse-{LIBFUSE_VERSION}.tar.xz")),
-        (dir.join("LICENSES.txt"), "APPIMAGE-RUNTIME-LICENSES.txt".into()),
-        (dir.join("README.txt"), "README.txt".into()),
-    ] {
-        copy(&from, &dest.join(to), 0o644)?;
+/// Writes the AppImage runtime's source download into `dest` (ADR 0006): the `archives` (the
+/// fetched [`RUNTIME_SOURCES`]) under their own names, the runtime's notices, and a README on
+/// rebuilding it.
+pub fn runtime_source_tree(root: &Path, archives: &[PathBuf], dest: &Path) -> Result<(), String> {
+    for archive in archives {
+        let name = archive.file_name().ok_or_else(|| format!("{}: no file name", archive.display()))?;
+        copy(archive, &dest.join(name), 0o644)?;
     }
-    Ok(())
+    let dir = root.join("packaging/appimage-runtime");
+    copy(&dir.join("LICENSES.txt"), &dest.join("APPIMAGE-RUNTIME-LICENSES.txt"), 0o644)?;
+    copy(&dir.join("README.txt"), &dest.join("README.txt"), 0o644)
 }
 
 /// Writes the tarball's top directory into `dest`: the staged tree plus `install.sh` and
@@ -733,35 +741,31 @@ mod tests {
         let runtime_notices =
             std::fs::read_to_string(appdir.join("usr/share/doc/pagurus-pdf/APPIMAGE-RUNTIME-LICENSES.txt")).unwrap();
         assert!(runtime_notices.contains(&format!("type2-runtime {RUNTIME_VERSION}")));
-        assert!(runtime_notices.contains(&format!("libfuse {LIBFUSE_VERSION}")));
+        assert!(runtime_notices.contains("libfuse 3.15.0"));
         assert!(runtime_notices.contains("GNU LESSER GENERAL PUBLIC LICENSE\n                       Version 2.1"));
     }
 
-    /// The runtime's source download: the runtime's and libfuse's source archives as fetched, the
-    /// notices, and a README on rebuilding the runtime and repacking the AppImage with it.
+    /// The runtime's source download: the source archives as fetched, under their own names, the
+    /// notices, and a README on rebuilding the runtime and repacking the AppImage with it. Every
+    /// pinned archive is one the README names.
     #[test]
-    fn the_runtime_source_tree_has_both_source_archives_the_notices_and_a_readme() {
+    fn the_runtime_source_tree_has_the_source_archives_the_notices_and_a_readme() {
         let dir = temp_dir("runtime-source");
-        let runtime = dir.join("runtime.in");
-        let libfuse = dir.join("libfuse.in");
-        std::fs::write(&runtime, "runtime source").unwrap();
-        std::fs::write(&libfuse, "libfuse source").unwrap();
+        let archives: Vec<PathBuf> = ["runtime.tar.gz", "libfuse.tar.xz"].iter().map(|name| dir.join(name)).collect();
+        for archive in &archives {
+            std::fs::write(archive, archive.file_name().unwrap().as_encoded_bytes()).unwrap();
+        }
         let tree = dir.join("tree");
-        runtime_source_tree(&crate::workspace_root(), &RuntimeSources { runtime: &runtime, libfuse: &libfuse }, &tree)
-            .unwrap();
-        assert_eq!(
-            files(&tree),
-            [
-                "APPIMAGE-RUNTIME-LICENSES.txt".to_string(),
-                "README.txt".into(),
-                format!("fuse-{LIBFUSE_VERSION}.tar.xz"),
-                format!("type2-runtime-{RUNTIME_VERSION}.tar.gz"),
-            ]
-        );
+        runtime_source_tree(&crate::workspace_root(), &archives, &tree).unwrap();
+        assert_eq!(files(&tree), ["APPIMAGE-RUNTIME-LICENSES.txt", "README.txt", "libfuse.tar.xz", "runtime.tar.gz"]);
         let read = |name: &str| std::fs::read_to_string(tree.join(name)).unwrap();
-        assert_eq!(read(&format!("type2-runtime-{RUNTIME_VERSION}.tar.gz")), "runtime source");
-        assert_eq!(read(&format!("fuse-{LIBFUSE_VERSION}.tar.xz")), "libfuse source");
-        assert!(read("README.txt").contains("--appimage-extract"));
+        assert_eq!(read("runtime.tar.gz"), "runtime.tar.gz");
+        let readme = read("README.txt");
+        assert!(readme.contains("--appimage-extract"));
+        assert!(RUNTIME_SOURCES[0].file.contains(RUNTIME_VERSION), "the runtime source isn't the runtime's version");
+        for source in RUNTIME_SOURCES {
+            assert!(readme.contains(source.file), "README.txt doesn't name {}", source.file);
+        }
     }
 
     #[test]
