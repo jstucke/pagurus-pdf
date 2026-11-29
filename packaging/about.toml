@@ -1,8 +1,8 @@
 # cargo-about's settings for THIRD-PARTY-LICENSES.html (`cargo xtask notices`, and
 # `cargo xtask release`). Only GPL-3.0-compatible licenses are accepted, so a dependency under
 # any other license fails the build; for "A OR B" the first accepted one in this order is used.
-# Parts that cargo-about can't see (hayro's Foxit fonts, Rune's Chromium cursors, the Rust
-# standard library) are added by hand in about.hbs.
+# Parts that cargo-about can't see (hayro's Foxit fonts and Adobe CMaps, Rune's Chromium cursors,
+# the Phosphor icons, the Rust standard library) are added by hand in about.hbs.
 accepted = [
     "MIT",
     "Apache-2.0",
@@ -18,5 +18,12 @@ accepted = [
     "0BSD",
     "Unlicense",
 ]
-# Our own crates (pdfcore, publish = false) are the app itself, under GPL-3.0-or-later.
-private = { ignore = true }
+
+# Our own crates are the app itself (GPL-3.0-or-later): accepted for them only, and left out of
+# the notices by about.hbs. (`private.ignore` would also drop Rune's unpublished crates, such as
+# rune-motion, that ship in the binary.)
+[pagurus-pdf]
+accepted = ["GPL-3.0-or-later"]
+
+[pdfcore]
+accepted = ["GPL-3.0-or-later"]

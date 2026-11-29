@@ -6,7 +6,16 @@ set -eu
 prefix=${PREFIX:-$HOME/.local}
 here=$(cd "$(dirname "$0")" && pwd)
 
+case $prefix in
+/*) ;;
+*) echo "uninstall.sh: PREFIX must be an absolute path: $prefix" >&2; exit 1 ;;
+esac
+
 cd "$here"
+if [ ! -f bin/pagurus-pdf ] || [ ! -d share ]; then
+    echo "uninstall.sh: run it from the unpacked tarball (no bin/pagurus-pdf or share/ in $here)" >&2
+    exit 1
+fi
 find bin share -type f | while IFS= read -r file; do
     rm -f "$prefix/$file"
 done
