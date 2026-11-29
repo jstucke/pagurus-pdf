@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.jstucke.PagurusPDF</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Pagurus PDF</name>
+  <summary>View, comment on, and organize PDFs</summary>
+  <description>
+    <p>
+      Pagurus PDF is a fast PDF viewer written entirely in Rust. Select and copy text, follow
+      links and the outline, add and edit comments, reorder, rotate, insert and delete pages,
+      attach files, and print, all saved as incremental updates that keep the original intact.
+    </p>
+  </description>
+  <developer id="io.github.jstucke">
+    <name>Jörg Stucke</name>
+  </developer>
+  <url type="homepage">https://github.com/jstucke/pagurus-pdf</url>
+  <url type="bugtracker">https://github.com/jstucke/pagurus-pdf/issues</url>
+  <launchable type="desktop-id">io.github.jstucke.PagurusPDF.desktop</launchable>
+  <provides>
+    <binary>pagurus-pdf</binary>
+    <mediatype>application/pdf</mediatype>
+  </provides>
+  <content_rating type="oars-1.1"/>
+</component>

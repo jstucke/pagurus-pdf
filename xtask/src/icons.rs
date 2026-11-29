@@ -7,7 +7,7 @@ use resvg::{tiny_skia, usvg};
 
 /// The app icon's square sizes in px: the hicolor theme's usual ones, 256 px for the window icon
 /// (`rune::set_app_icon`) and the AppImage's top-level icon.
-const ICON_SIZES: [u32; 8] = [16, 24, 32, 48, 64, 128, 256, 512];
+pub const ICON_SIZES: [u32; 8] = [16, 24, 32, 48, 64, 128, 256, 512];
 /// The logo's width in px: twice the 305 pt it's shown at in the empty window, so it's crisp at a
 /// scale of 2. Its height follows the SVG's aspect ratio (1220 × 360: 180 px).
 const LOGO_WIDTH: u32 = 610;
