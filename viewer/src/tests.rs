@@ -457,6 +457,29 @@ fn empty_app() -> Runtime<State> {
     rt
 }
 
+/// The empty window shows the logo at 305 × 90 pt (its PNG is 610 × 180 px, crisp at 2×), centered
+/// above "No document open" and the hint, with an error line below them; in both themes.
+#[test]
+fn the_empty_window_shows_the_logo_above_the_two_lines() {
+    for system_dark in [false, true] {
+        let mut s = new_state(true);
+        s.error = Some("Couldn't open x.pdf".into());
+        let mut rt = Runtime::new(s, view, WINDOW, Env { system_dark, scale: 2.0 });
+        rt.poll = Some(poll);
+        setup(&mut rt.state, Arc::new(|| {}));
+        settle(&mut rt);
+        let drawn = |key: &str| rt.presented(key).unwrap_or_else(|| panic!("{key} drawn")).0;
+        let [x, y, w, h] = drawn("logo");
+        assert_eq!([w, h], [305.0, 90.0], "dark {system_dark}");
+        assert!((x + w / 2.0 - WINDOW.0 / 2.0).abs() < 0.5, "centered: {x}");
+        let logo = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("logo")).unwrap();
+        assert_eq!((logo.role, logo.label.as_deref()), ("img", Some("Pagurus PDF")));
+        let below = |a: [f32; 4], b: [f32; 4]| a[1] + a[3] <= b[1];
+        let (title, hint, error) = (drawn("empty-title"), drawn("empty-hint"), drawn("error"));
+        assert!(below([x, y, w, h], title) && below(title, hint) && below(hint, error));
+    }
+}
+
 /// Drops the test document onto the window, as from a file manager.
 fn drop_sample(rt: &mut Runtime<State>) {
     rt.drop_files(vec![SAMPLE.into()], Some((WINDOW.0 / 2.0, WINDOW.1 / 2.0)));
