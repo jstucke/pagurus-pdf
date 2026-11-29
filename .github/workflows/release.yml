@@ -1,0 +1,92 @@
+# A GitHub Release for a `v<version>` tag (README, "Releases"): the AppImage and the tarball for
+# each target, and the AppImage runtime's source once (ADR 0006: LGPL-2.1). A tag with a suffix
+# (`v0.2.0-rc1`) makes a prerelease.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          # ubuntu-22.04 has glibc 2.35, the release's floor, so --native needs no container.
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-22.04
+          # 7c (planned.md): aarch64, once xtask has its pins.
+          # - target: aarch64-unknown-linux-gnu
+          #   runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      # mesa-vulkan-drivers: lavapipe, a Vulkan driver on the CPU, for the smoke test's --snap
+      # (the runner has no GPU).
+      - name: Build dependencies (INSTALL.md)
+        run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          libxkbcommon-dev desktop-file-utils appstream mesa-vulkan-drivers
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9.3
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - name: The tag names the package version
+        run: |
+          version=$(cargo metadata --format-version 1 --no-deps --locked \
+            | python3 -c 'import json, sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "pagurus-pdf"))')
+          case "${GITHUB_REF_NAME#v}" in
+            "$version" | "$version"-*) ;;
+            *) echo "::error::tag $GITHUB_REF_NAME doesn't match the package version $version"; exit 1 ;;
+          esac
+      # Builds, checks and smoke-tests the AppImage (--appimage-extract-and-run --snap).
+      - name: cargo xtask release
+        run: cargo xtask release --native --target ${{ matrix.target }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.target }}
+          path: |
+            target/release-dist/*.AppImage
+            target/release-dist/*.tar.gz
+            target/release-dist/appimage-runtime-*-source.tar
+          if-no-files-found: error
+      # The binary's symbols, for reading a user's core dump of this version; not in the Release.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: symbols-${{ github.ref_name }}-${{ matrix.target }}
+          path: target/release-dist/*.debug
+          if-no-files-found: error
+          retention-days: 90
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      # Every target writes the same runtime source; merged, it's there once.
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - name: GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ls -l dist
+          prerelease=()
+          case "$GITHUB_REF_NAME" in *-*) prerelease=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+            "${prerelease[@]}" dist/*

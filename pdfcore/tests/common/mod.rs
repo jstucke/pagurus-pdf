@@ -13,10 +13,11 @@ pub fn qpdf_check(pdf: &[u8], name: &str) {
 /// [`qpdf_check`], but warnings that contain `expected` (ones `qpdf` gives the base too) pass.
 #[allow(dead_code)]
 pub fn qpdf_check_but(pdf: &[u8], name: &str, expected: Option<&str>) {
-    let dir = std::env::temp_dir().join(format!("pdfcore-qpdf-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    // A directory per call: tests run in parallel, and each removes its directory again.
     let n = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
-    let path = dir.join(format!("{n}-{name}"));
+    let dir = std::env::temp_dir().join(format!("pdfcore-qpdf-{}-{n}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(name);
     std::fs::write(&path, pdf).unwrap();
     let out = match std::process::Command::new("qpdf").arg("--check").arg("--").arg(&path).output() {
         Ok(out) => out,
