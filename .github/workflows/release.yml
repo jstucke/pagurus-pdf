@@ -102,15 +102,26 @@ jobs:
             echo "::error::expected an AppImage, a tarball and symbols per target, and one runtime source"
             exit 1
           fi
+      # A release made on GitHub's site for this tag (README, "Making a release") gets the files
+      # attached; otherwise the release is made here.
       - name: GitHub Release
         run: |
-          prerelease=()
-          if [[ "$GITHUB_REF_NAME" == *-* ]]; then prerelease=(--prerelease); fi
-          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --verify-tag --generate-notes \
-            "${prerelease[@]}" artifacts/release-*/* artifacts/runtime-source/*
+          files=(artifacts/release-*/* artifacts/runtime-source/*)
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" --clobber "${files[@]}"
+          else
+            prerelease=()
+            if [[ "$GITHUB_REF_NAME" == *-* ]]; then prerelease=(--prerelease); fi
+            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+              "${prerelease[@]}" "${files[@]}"
+          fi
       # Kept for good, for reading a user's core dump of this version; drafts aren't public.
       - name: Symbols (draft release)
         run: |
-          gh release create "symbols-$GITHUB_REF_NAME" --draft --title "Symbols for $GITHUB_REF_NAME" \
-            --notes "The stripped binaries' symbols (README, \"Releases\"). Not to be published." \
-            artifacts/symbols-*/*
+          if gh release view "symbols-$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "symbols-$GITHUB_REF_NAME" --clobber artifacts/symbols-*/*
+          else
+            gh release create "symbols-$GITHUB_REF_NAME" --draft --title "Symbols for $GITHUB_REF_NAME" \
+              --notes "The stripped binaries' symbols (README, \"Releases\"). Not to be published." \
+              artifacts/symbols-*/*
+          fi
