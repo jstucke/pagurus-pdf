@@ -139,7 +139,7 @@ impl State {
         let left_in_view = self.viewport_point(pos).is_some_and(|[x, _]| (0.0..=self.viewport[0]).contains(&x));
         let x = if dest.left.is_some() && !left_in_view { to_left } else { self.scroll.get()[0] };
         if self.view_mode == ViewMode::SinglePage {
-            self.show_page(pos.page);
+            self.show_page(pos.page, tx);
         }
         self.jump_to(x.min(self.max_scroll()[0]), y, tx);
     }
@@ -167,7 +167,7 @@ impl State {
         if n == 0 {
             return;
         }
-        self.show_page(page);
+        self.show_page(page, tx);
         let max = self.max_scroll();
         let y = match landing {
             Landing::Top => 0.0,
@@ -177,11 +177,11 @@ impl State {
     }
 
     /// Single page: shows `page` (the last one if past it). Another page than the one shown
-    /// closes the comment card, whose comment it hides.
-    pub(crate) fn show_page(&mut self, page: usize) {
+    /// closes the comment card, whose comment it hides, its typing committed.
+    pub(crate) fn show_page(&mut self, page: usize, tx: &mut Tx) {
         let page = page.min(self.page_count().saturating_sub(1));
         if page != self.page {
-            self.close_card();
+            self.commit_and_close_card(tx);
         }
         self.page = page;
     }

@@ -19,7 +19,8 @@ use crate::writer::{self, Dict, Obj, Update, Value};
 
 /// Sets the text of the annotation at place `order` of `annots` (a page's `/Annots` as the
 /// update so far leaves them) to `text` at `time`, writing it into `update` or into `annots`
-/// itself; None if there's no annotation there.
+/// itself: whether `annots` changed, so that the page is to be written anew; None if there's
+/// no annotation there.
 pub(crate) fn set_text(
     annots: &mut [Value],
     order: usize,
@@ -27,17 +28,20 @@ pub(crate) fn set_text(
     time: LocalTime,
     update: &mut Update,
     xref: &XRef,
-) -> Option<()> {
+) -> Option<bool> {
     match annots.get_mut(order)? {
         &mut Value::Ref(id) => {
             let mut dict = writer::current_dict(update, xref, id)?;
             write_text(&mut dict, text, time);
             update.set(id, Obj::Value(Value::Dict(dict)));
+            Some(false)
         }
-        Value::Dict(dict) => write_text(dict, text, time),
-        _ => return None,
+        Value::Dict(dict) => {
+            write_text(dict, text, time);
+            Some(true)
+        }
+        _ => None,
     }
-    Some(())
 }
 
 /// Writes `text` at `time` into annotation `dict` (see the module's doc).

@@ -38,6 +38,11 @@ fn by_text(doc: &Document, page: usize, start: &str) -> Comment {
         .unwrap_or_else(|| panic!("no comment saying {start:?} on page {page}"))
 }
 
+/// The comment at place `order` on page `page` of `doc`.
+fn at(doc: &Document, page: usize, order: usize) -> Comment {
+    doc.comments(page).into_iter().find(|c| c.order == order).unwrap_or_else(|| panic!("no comment {order}"))
+}
+
 /// Setting the text of the comment on page `page` at place `order` to `text`, now.
 fn set_text(page: usize, order: usize, text: &str) -> Edit {
     Edit::SetText { page, order, text: text.into(), time: now() }
@@ -54,16 +59,11 @@ fn a_comments_new_text_reads_back_its_author_kept_and_its_date_now() {
     let doc = Document::open(base.clone()).unwrap();
     let note = by_text(&doc, 0, "Please check this sentence.");
     let edited = after(&base, &[set_text(0, note.order, "Checked:\nit reads well.")]);
-    let now = edited.comments(0).into_iter().find(|c| c.order == note.order).unwrap();
+    let now = at(&edited, 0, note.order);
     assert_eq!(now.text.as_deref(), Some("Checked:\nit reads well."), "its line break kept");
     assert_eq!(now.author.as_deref(), Some("Anna"));
     assert_eq!(now.date.map(|d| d.to_string()).as_deref(), Some("2026-11-29 10:00"));
     assert_eq!(now.replies, note.replies, "its replies untouched");
-}
-
-/// The comment at place `order` on page `page` of `doc`.
-fn at(doc: &Document, page: usize, order: usize) -> Comment {
-    doc.comments(page).into_iter().find(|c| c.order == order).unwrap_or_else(|| panic!("no comment {order}"))
 }
 
 #[test]
@@ -76,6 +76,7 @@ fn new_text_drops_the_rich_text_that_other_viewers_would_show_instead() {
     let update = String::from_utf8_lossy(&out[base.len()..]);
     assert!(update.contains("(The right word.)"), "the new text is in the update");
     assert!(!update.contains("/RC"), "its rich text isn't: {update}");
+    assert!(!update.contains("/Annots"), "nor its page, whose annotations stay as they were: {update}");
     assert_eq!(at(&Document::open(out).unwrap(), 0, underline.order).text.as_deref(), Some("The right word."));
 }
 
@@ -166,4 +167,36 @@ fn setting_text_changes_only_its_page_and_follows_the_comments_restriction() {
     ] {
         assert_eq!(edit.allowed_by(r), r.can_edit_comments(), "{r:?}");
     }
+}
+
+#[test]
+fn text_in_any_script_keeps_its_lines_written_as_acrobat_writes_them() {
+    let base = fixture(COMMENTS);
+    let doc = Document::open(base.clone()).unwrap();
+    let note = by_text(&doc, 0, "Please check this sentence.");
+    let out = apply_edits(&base, &[set_text(0, note.order, "Zoë\nGrüße\r\nდიახ")]).unwrap();
+    // UTF-16 with its byte order mark, which the writer escapes: a line break is `\000\r`.
+    let update = String::from_utf8_lossy(&out[base.len()..]);
+    assert!(update.contains("(\\376\\377\\000Z"), "UTF-16: {update}");
+    assert_eq!(update.matches("\\000\\r").count(), 2, "lines a \\r apart: {update}");
+    assert!(!update.contains("\\000\\n"), "no \\n: {update}");
+    let edited = Document::open(out).unwrap();
+    assert_eq!(at(&edited, 0, note.order).text.as_deref(), Some("Zoë\nGrüße\nდიახ"));
+}
+
+#[test]
+fn a_comment_on_an_inserted_page_takes_its_text_and_one_on_a_deleted_page_goes_with_it() {
+    let base = fixture(COMMENTS);
+    let doc = Document::open(base.clone()).unwrap();
+    let n = doc.page_count();
+    let note = by_text(&doc, 0, "Please check this sentence.");
+    // The document's own pages again, after it: its first page is page `n` now.
+    let insert = Edit::InsertPages { at: n, sources: vec![base.clone()] };
+    let edited = after(&base, &[insert.clone(), set_text(n, note.order, "On the copy.")]);
+    assert_eq!(at(&edited, n, note.order).text.as_deref(), Some("On the copy."));
+    assert_eq!(at(&edited, 0, note.order).text.as_deref(), Some("Please check this sentence."), "not on page 1");
+    // Its text set, then its page deleted: nothing of it is left to show.
+    let gone = after(&base, &[set_text(0, note.order, "Then deleted."), Edit::DeletePages { pages: vec![0] }]);
+    assert_eq!(gone.page_count(), n - 1);
+    assert!((0..n - 1).all(|p| gone.comments(p).iter().all(|c| c.text.as_deref() != Some("Then deleted."))));
 }

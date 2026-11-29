@@ -215,9 +215,9 @@ struct CommentChange<'e> {
 enum Change<'e> {
     /// Adds a text mark's annotation over `quads` (see `mark`).
     Mark { mark: &'e TextMark, quads: &'e [[Point; 4]] },
-    /// Sets the text of the comment at `order` (see `comment_edits`); `page` is the page's
-    /// number as the edit names it.
-    Text { page: usize, order: usize, text: &'e str, time: LocalTime },
+    /// Sets the text of the comment at `order` (see `comment_edits`); `page_number` is its
+    /// page's number as the edit names it, for an error.
+    Text { page_number: usize, order: usize, text: &'e str, time: LocalTime },
 }
 
 /// `base` with `edits` applied, as `base` plus one incremental update holding them all; `base`
@@ -308,7 +308,8 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
             }
             &Edit::SetText { page: p, order: place, ref text, time } => {
                 let page = *order.get(p).ok_or(EditError::NoSuchPage(p))?;
-                comments.push(CommentChange { page, change: Change::Text { page: p, order: place, text, time } });
+                comments
+                    .push(CommentChange { page, change: Change::Text { page_number: p, order: place, text, time } });
             }
         }
     }
@@ -364,7 +365,7 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
         let (id, mut dict) = match key {
             PageKey::Base(p) => {
                 let id = pages[p].raw().obj_id().ok_or(EditError::Damaged)?;
-                (id, changed.remove(&p).unwrap_or_else(|| Dict::from_hayro(pages[p].raw())))
+                (id, changed.get(&p).cloned().unwrap_or_else(|| Dict::from_hayro(pages[p].raw())))
             }
             PageKey::Inserted { .. } => {
                 let id = copies[&key];
@@ -372,15 +373,20 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
             }
         };
         let mut annots = mark::annots(&dict, &update, pdf.xref());
-        match change {
+        // Whether the page's `/Annots` changed, so that the page is written anew.
+        let annots_changed = match change {
             Change::Mark { mark, quads } => {
                 mark::write(mark, quads, nth, id, &mut annots, &mut next, &mut update);
                 nth += 1;
+                true
             }
-            Change::Text { page, order, text, time } => {
+            Change::Text { page_number, order, text, time } => {
                 comment_edits::set_text(&mut annots, order, text, time, &mut update, pdf.xref())
-                    .ok_or(EditError::NoSuchComment { page, order })?;
+                    .ok_or(EditError::NoSuchComment { page: page_number, order })?
             }
+        };
+        if !annots_changed {
+            continue;
         }
         dict.set(b"Annots", Value::Array(annots));
         match key {

@@ -33,7 +33,7 @@ pub(super) fn comment_card(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let close = IconButton::new(k.glyph.close)
         .variant(IconButtonVariant::Ghost)
         .label("Close")
-        .on_press(State::close_card)
+        .on_press_tx(State::commit_and_close_card)
         .build(k)
         .key("card-close");
     // Who wrote it and when, where the document says; the close button stays on the right.
@@ -84,8 +84,10 @@ pub(super) fn comment_card(s: &State, k: &Kit, layer: &mut Vec<El>) {
     layer.push(popover::anchored(k, popover::raised(k, surface, k.radius.md), &anchor, Placement::RightStart, GAP));
 }
 
-/// How many lines the card's text field shows at least, and at most before it scrolls.
-const FIELD_ROWS: (usize, usize) = (2, 12);
+/// How many lines the card's text field shows at least.
+const FIELD_MIN_ROWS: usize = 2;
+/// How many it shows at most, scrolling through the rest.
+const FIELD_MAX_ROWS: usize = 12;
 
 /// The card's text field (see `comments`).
 fn text_field(s: &State, k: &Kit) -> El {
@@ -93,7 +95,7 @@ fn text_field(s: &State, k: &Kit) -> El {
         .label("Comment text")
         .placeholder("Add a comment…")
         .width(None)
-        .auto_grow(FIELD_ROWS.0, FIELD_ROWS.1)
+        .auto_grow(FIELD_MIN_ROWS, FIELD_MAX_ROWS)
         .on_edit(|s: &mut State| &mut s.card_text)
         .on_key(|s: &mut State, e: &KeyEvent, tx: &mut Tx| match e.key {
             Key::Enter if e.mods.cmd => {
@@ -105,10 +107,11 @@ fn text_field(s: &State, k: &Kit) -> El {
                 s.card_text.key(&KeyEvent { key: Key::Enter, mods: Mods { shift: true, ..Mods::default() } }, None);
                 true
             }
-            // Before the field, which would only give up focus.
+            // Before the field, which would only give up focus; a held Esc's repeats do nothing,
+            // so that it doesn't close the card it reverted.
             Key::Escape => {
-                if !s.revert_card_text() {
-                    s.close_card();
+                if !tx.key_repeat() {
+                    s.escape_card();
                 }
                 true
             }

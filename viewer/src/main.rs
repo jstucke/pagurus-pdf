@@ -144,9 +144,10 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     if s.dialog_open() || menu_open {
         return (e.is_command('w') || e.is_command('q')) && !e.mods.alt && !e.mods.shift;
     }
-    // Esc closes the comment card before it does anything else.
+    // Esc closes the comment card before it does anything else (its typing first, there while
+    // its comment is out of view).
     if e.key == Key::Escape && s.card.is_some() {
-        s.close_card();
+        s.escape_card();
         return true;
     }
     if e.is_command('q') && !e.mods.alt && !e.mods.shift {

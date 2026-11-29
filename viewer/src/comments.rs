@@ -5,8 +5,9 @@
 //!
 //! Where the document takes comment edits, the card's text is a field, focused as the card opens.
 //! Typing in it changes nothing until it's committed, as one edit setting the comment's text
-//! ([`Edit::SetText`]): by Ctrl+Enter, by focus leaving the field (a press outside it), and before
-//! anything that saves, prints, closes or replaces the document. Text that is the comment's
+//! ([`Edit::SetText`]): by Ctrl+Enter, by focus leaving the field (a press outside it), as the
+//! close button, a page turn, jump, pan or view mode change closes the card, and before anything
+//! that saves, prints, closes or replaces the document. Text that is the comment's
 //! already, but for spaces around it, is no edit. Esc throws the typing away; with none, it
 //! closes the card. Inside the field Ctrl+Z and Ctrl+Shift+Z undo and redo the typing, never the
 //! document's edits. After any edit the field takes its comment's text again if the edit changed
@@ -211,14 +212,21 @@ impl State {
         }
     }
 
-    /// Esc in the card's field: throws its typing away. False if there was none (Esc closes the
-    /// card then).
-    pub(crate) fn revert_card_text(&mut self) -> bool {
-        if self.card_typing().is_none() {
-            return false;
+    /// Closes the comment card, if one is open, committing its typing first: for what closes it
+    /// on the reader's behalf (a page turn, a jump, a pan), which may come without the press
+    /// that would have taken focus from its field.
+    pub(crate) fn commit_and_close_card(&mut self, tx: &mut Tx) {
+        self.commit_card_text(tx);
+        self.close_card();
+    }
+
+    /// Esc with the card open: throws its typing away, or with none closes the card.
+    pub(crate) fn escape_card(&mut self) {
+        if self.card_typing().is_some() {
+            self.card_text.replace_text(self.card_text_from.clone());
+        } else {
+            self.close_card();
         }
-        self.card_text.replace_text(self.card_text_from.clone());
-        true
     }
 
     /// After an edit, undo or redo: the open card's field takes its comment's text again if that
@@ -230,9 +238,10 @@ impl State {
         }
     }
 
-    /// Closes the comment card, if one is open.
+    /// Closes the comment card, if one is open, dropping any typing in it.
     pub(crate) fn close_card(&mut self) {
         self.card = None;
+        self.card_text.focused = false;
     }
 
     /// The open card shows: its comment's top (that of its [`card_anchor`]) is in the viewport. Out

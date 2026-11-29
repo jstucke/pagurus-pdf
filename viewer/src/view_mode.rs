@@ -43,7 +43,7 @@ impl State {
         top.point.y = top.point.y.max(0.0);
 
         if view_mode != self.view_mode {
-            self.close_card();
+            self.commit_and_close_card(tx);
         }
         self.view_mode = view_mode;
         self.page = page;

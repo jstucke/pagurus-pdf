@@ -27,7 +27,7 @@ impl State {
     /// `ask` is false (a Ctrl+click).
     pub(crate) fn follow_link(&mut self, id: LinkId, ask: bool, tx: &mut Tx) {
         let Some(action) = self.link(id).map(|link| link.action.clone()) else { return };
-        self.close_card();
+        self.commit_and_close_card(tx);
         match action {
             Action::Jump(dest) => self.jump(dest, tx),
             Action::Open(address) => self.ask_or_open(address, ask),

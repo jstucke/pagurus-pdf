@@ -5,25 +5,31 @@
 use rune::{FileDialogKind, ScriptedFileDialog};
 
 use super::comments::{card, card_text, click_comment, leave_card_text};
-use super::edits::undo_key;
+use super::edits::{redo_key, undo_key};
 use super::marks::{comments_doc, ctrl_h, reopened, select_on};
 use super::print::{choose, job_sent};
 use super::save::{TempDir, answer_file_dialog, ctrl_s, ctrl_shift_s, simulate_close_request};
 use super::*;
+use crate::comments::CommentId;
 
 /// Made by `cargo run -p pdfcore --example make_fixture`.
 const COMMENTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-comments.pdf");
 
 /// Anna's note on page 1, the first comment there that reacts: two replies and a review state.
 const ANNAS_NOTE: usize = 0;
+/// Her note's text.
 const ITS_TEXT: &str = "Please check this sentence.";
 /// Zoë's note, at the page's left margin, out from under Anna's note's card.
 const ZOES_NOTE: usize = 5;
 
 /// The comment the open card is on, as the document's bytes now have it.
 fn carded(rt: &Runtime<State>) -> pdfcore::Comment {
-    let id = rt.state.card.expect("a card open");
-    reopened(rt).comments(id.page).into_iter().find(|c| c.order == id.order).expect("its comment")
+    comment(rt, rt.state.card.expect("a card open"))
+}
+
+/// Comment `id`, as the document's bytes now have it.
+fn comment(rt: &Runtime<State>, id: CommentId) -> pdfcore::Comment {
+    reopened(rt).comments(id.page).into_iter().find(|c| c.order == id.order).expect("the comment")
 }
 
 /// Types `text` into what has focus.
@@ -84,7 +90,7 @@ fn a_press_outside_the_field_commits_on_the_card_or_on_the_page() {
     click(&mut rt, page, 1);
     settle(&mut rt);
     assert_eq!(card(&rt), None, "the press closes the card");
-    let note = reopened(&rt).comments(0).into_iter().find(|c| c.order == id.order).unwrap();
+    let note = comment(&rt, id);
     assert_eq!(note.text.as_deref(), Some("Pressed on the page."));
 
     // On another comment: its card opens, the first comment's text kept.
@@ -95,7 +101,7 @@ fn a_press_outside_the_field_commits_on_the_card_or_on_the_page() {
     let zoes = &rt.state.doc.as_ref().unwrap().pages[0].comments[ZOES_NOTE];
     assert_eq!(rt.state.card.map(|c| c.order), Some(zoes.order));
     assert_eq!(Some(rt.state.card_text.text.clone()), zoes.text, "the field has her note's text");
-    let note = reopened(&rt).comments(0).into_iter().find(|c| c.order == id.order).unwrap();
+    let note = comment(&rt, id);
     assert_eq!(note.text.as_deref(), Some("Then on another comment."));
 }
 
@@ -146,6 +152,9 @@ fn ctrl_z_in_the_field_undoes_the_typing_and_outside_it_the_documents_edit() {
     undo_key(&mut rt);
     assert_eq!(card(&rt).map(|c| c.1).as_deref(), Some(ITS_TEXT), "the typing undone in the field");
     assert!(!rt.state.can_undo(), "no document edit to undo, nor undone");
+    redo_key(&mut rt);
+    assert_eq!(card(&rt).map(|c| c.1).as_deref(), Some("First try."), "and redone there");
+    undo_key(&mut rt);
     // Ctrl+Z with nothing left to undo in the field leaves the document alone too.
     rt.update(|s, tx| s.rotate_pages(vec![1], crate::edit::Rotation::Right, tx));
     settle(&mut rt);
@@ -249,4 +258,49 @@ fn on_a_read_only_document_the_card_is_as_before() {
     rt.state.doc.as_mut().unwrap().restrictions = pdfcore::EditRestrictions::CertifiedDocMdp { p: 3 };
     click_comment(&mut rt, 0, ANNAS_NOTE);
     assert!(rt.state.card_text.focused);
+}
+
+#[test]
+fn a_page_turn_without_a_press_commits_the_typing_as_it_closes_the_card() {
+    let mut rt = app_on(COMMENTS);
+    click_on(&mut rt, "singlepage");
+    settle(&mut rt);
+    click_comment(&mut rt, 0, ANNAS_NOTE);
+    command(&mut rt, 'a');
+    type_text(&mut rt, "Kept on the turn.");
+    let id = rt.state.card.unwrap();
+    // As the wheel turns it: the field keeps its focus until the card goes.
+    rt.update(|s, tx| s.turn_page(1, crate::navigation::Landing::Top, tx));
+    settle(&mut rt);
+    assert_eq!(card(&rt), None, "the turn closes the card");
+    let note = comment(&rt, id);
+    assert_eq!(note.text.as_deref(), Some("Kept on the turn."));
+}
+
+#[test]
+fn esc_throws_the_typing_away_first_while_the_card_is_out_of_view_too() {
+    let mut rt = editing_annas_note();
+    type_text(&mut rt, "Scrolled away.");
+    rt.update(|s, tx| s.go_to_page(3, tx));
+    settle(&mut rt);
+    assert!(rt.presented("card").is_none(), "out of view, still open");
+    key(&mut rt, Key::Escape);
+    settle(&mut rt);
+    assert_eq!((rt.state.card.is_some(), rt.state.card_text.text.as_str()), (true, ITS_TEXT), "reverted");
+    key(&mut rt, Key::Escape);
+    settle(&mut rt);
+    assert_eq!(rt.state.card, None, "then closed");
+    assert!(!rt.state.can_undo());
+}
+
+#[test]
+fn the_close_button_keeps_the_typing() {
+    let mut rt = editing_annas_note();
+    type_text(&mut rt, "Closed by its button.");
+    let id = rt.state.card.unwrap();
+    // As assistive tech presses it, without the pointer that would take focus from the field.
+    assert!(rt.accessibility_action("card-close", rune::accesskit::Action::Click, None));
+    settle(&mut rt);
+    assert_eq!(rt.state.card, None);
+    assert_eq!(comment(&rt, id).text.as_deref(), Some("Closed by its button."));
 }
