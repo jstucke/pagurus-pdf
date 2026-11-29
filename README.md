@@ -29,4 +29,17 @@ A native PDF viewer in Rust: [Rune](https://github.com/anomalyco/rune) for the U
 cargo test --workspace
 ```
 
-Licensed under the GNU General Public License v3.0 or later (`LICENSE.md`).
+## License
+
+Copyright © 2026 Jörg Stucke.
+
+Pagurus PDF, its code and its artwork (`assets/`: icon, logo, banner), is free software: you can
+redistribute it and/or modify it under the terms of the GNU General Public License as published
+by the Free Software Foundation, either version 3 of the License, or (at your option) any later
+version (`LICENSE.md`). It comes without any warranty.
+
+Third-party parts:
+- The toolbar and sidebar icons in `viewer/src/view/icons.rs` are
+  [Phosphor Icons](https://phosphoricons.com), MIT License, © Phosphor Icons.
+- Release builds list every library compiled into the app, with its license text, in
+  `THIRD-PARTY-LICENSES.html`, shipped next to `LICENSE.md`.
