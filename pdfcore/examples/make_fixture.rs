@@ -769,14 +769,14 @@ struct FixtureAnnotation {
 /// two file attachments: one with a name, a size and a text, one with just a name; a
 /// stamp, a caret and a "Replace text" mark (a caret heading a group with a strike-out over a
 /// word, as Acrobat writes one), each with text; and a dimension line with leader lines (`/LL`,
-/// `/LLE` and `/LLO`).
-const ANNOTATIONS: [FixtureAnnotation; 33] = [
+/// `/LLE` and `/LLO`). Last, the popup of Anna's note.
+const ANNOTATIONS: [FixtureAnnotation; 34] = [
     FixtureAnnotation {
         page: 0,
         subtype: "Text",
         rect: [500.0, 674.0, 520.0, 694.0],
         quads: &[],
-        entries: "/T (Anna) /M (D:20261116140300+01'00') /Contents (Please check this sentence.) /Name /Comment /C [1 0.8 0] /F 28",
+        entries: "/T (Anna) /M (D:20261116140300+01'00') /Contents (Please check this sentence.) /Name /Comment /C [1 0.8 0] /F 28 /Popup {a33}",
         appearance: "1 0.8 0 rg 0 0 20 20 re f",
     },
     FixtureAnnotation {
@@ -1039,6 +1039,15 @@ const ANNOTATIONS: [FixtureAnnotation; 33] = [
         quads: &[],
         entries: "/T (Ben) /M (D:20261116171000+01'00') /Contents (120 pt wide.) /L [72 40 192 40] /LL 24 /LLE 6 /LLO 6 /IT /LineDimension /C [0 0.4 0.4] /BS << /W 1.5 >> /F 4",
         appearance: DIMENSION_LINE,
+    },
+    // Anna's note's popup, last so that no other annotation's place moves; it draws nothing.
+    FixtureAnnotation {
+        page: 0,
+        subtype: "Popup",
+        rect: [380.0, 600.0, 560.0, 670.0],
+        quads: &[],
+        entries: "/Parent {a0} /Open false /F 28",
+        appearance: " ",
     },
 ];
 

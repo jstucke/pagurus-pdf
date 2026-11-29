@@ -9,7 +9,8 @@
 //! from the base bytes) with a fresh deterministic second element hashed from the update's
 //! objects. A changed object that lived in a compressed object
 //! stream (`/ObjStm`) is written as a plain object, whose entry shadows the old one; the object
-//! stream itself stays as it was. Everything not in the update stays byte for byte.
+//! stream itself stays as it was. Everything not in the update stays byte for byte. New objects
+//! that nothing written names aren't written ([`Update::drop_unreferenced`]).
 //!
 //! An encrypted base takes no update from [`append`] (writing encrypted objects isn't
 //! supported), only one from [`append_plain`], whose objects hold no strings or streams and so
@@ -17,7 +18,7 @@
 //! file key comes from) exactly as it was, or none if it had none.
 
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::hash::Hasher as _;
 
@@ -130,9 +131,73 @@ impl Update {
         self.objects.insert(id, obj);
     }
 
+    /// Drops any new version of object `id`: a changed one stays as the document has it, a new
+    /// one isn't written.
+    pub(crate) fn forget(&mut self, id: ObjectIdentifier) {
+        self.objects.remove(&id);
+        self.mark_appearances.remove(&id);
+    }
+
+    /// Drops the new objects (numbered from `first`) that nothing written names, through other
+    /// new ones, and numbers those left from `first` on without gaps: what an edit made and a
+    /// later one took away again (a mark added then deleted, with its appearance) isn't written.
+    pub(crate) fn drop_unreferenced(&mut self, first: u32) {
+        let mut kept: BTreeSet<ObjectIdentifier> = BTreeSet::new();
+        let mut todo: Vec<ObjectIdentifier> = self.objects.keys().copied().filter(|id| id.obj_number < first).collect();
+        while let Some(id) = todo.pop() {
+            let Some(obj) = self.objects.get(&id) else { continue };
+            let mut named = Vec::new();
+            match obj {
+                Obj::Value(v) => refs(v, &mut named),
+                Obj::Stream { dict, .. } => dict.0.iter().for_each(|(_, v)| refs(v, &mut named)),
+            }
+            for r in named {
+                if r.obj_number >= first && self.objects.contains_key(&r) && kept.insert(r) {
+                    todo.push(r);
+                }
+            }
+        }
+        self.objects.retain(|id, _| id.obj_number < first || kept.contains(id));
+        self.mark_appearances.retain(|id| kept.contains(id));
+        let new: HashMap<ObjectIdentifier, ObjectIdentifier> =
+            kept.iter().enumerate().map(|(i, &id)| (id, ObjectIdentifier::new(first + i as u32, 0))).collect();
+        if new.iter().all(|(a, b)| a == b) {
+            return;
+        }
+        let objects = std::mem::take(&mut self.objects);
+        for (id, mut obj) in objects {
+            match &mut obj {
+                Obj::Value(v) => renumber(v, &new),
+                Obj::Stream { dict, .. } => dict.0.iter_mut().for_each(|(_, v)| renumber(v, &new)),
+            }
+            self.objects.insert(new.get(&id).copied().unwrap_or(id), obj);
+        }
+        self.mark_appearances = self.mark_appearances.iter().map(|id| new[id]).collect();
+    }
+
     /// The new version of object `id` the update holds so far, if any.
     pub(crate) fn get(&self, id: ObjectIdentifier) -> Option<&Obj> {
         self.objects.get(&id)
+    }
+}
+
+/// Adds the objects `v` names, at any depth, to `out`.
+fn refs(v: &Value, out: &mut Vec<ObjectIdentifier>) {
+    match v {
+        &Value::Ref(id) => out.push(id),
+        Value::Array(items) => items.iter().for_each(|v| refs(v, out)),
+        Value::Dict(d) => d.0.iter().for_each(|(_, v)| refs(v, out)),
+        _ => {}
+    }
+}
+
+/// Renames the objects `v` names, at any depth, as `new` says.
+fn renumber(v: &mut Value, new: &HashMap<ObjectIdentifier, ObjectIdentifier>) {
+    match v {
+        Value::Ref(id) => *id = new.get(id).copied().unwrap_or(*id),
+        Value::Array(items) => items.iter_mut().for_each(|v| renumber(v, new)),
+        Value::Dict(d) => d.0.iter_mut().for_each(|(_, v)| renumber(v, new)),
+        _ => {}
     }
 }
 

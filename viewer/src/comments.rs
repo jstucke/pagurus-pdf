@@ -16,10 +16,20 @@
 //! A text mark's card has the five colours of the palette, its own one chosen (none if it's in
 //! another colour, as marks from other apps may be). A press on another recolours it, as one
 //! edit ([`Edit::SetColour`]) after any typing's.
+//!
+//! The card's Delete button, at its bottom, deletes its comment without asking ([`Edit::DeleteComment`]:
+//! its replies, popup and group go with it; undo brings them back) and closes the card. It says
+//! how many replies go too ("Delete (and 2 replies)"), and its name says what it deletes.
+//!
+//! A right-click on a comment, away from the selection (whose Mark menu wins inside it), opens
+//! the comment's menu: Edit comment (its card), a text mark's five colours, and Delete as in the
+//! card. On a read-only document it only offers Open comment. Neither card nor menu offers to
+//! change anything there.
 
 use pdfcore::{Attachment, Comment, CommentKind, Date, Edit, Point, Rect, ReviewState, Verdict};
-use rune::Tx;
+use rune::{PointerPress, Tx};
 
+use crate::annotations::AnnotationId;
 use crate::marks::{Swatch, now};
 use crate::position::Position;
 use crate::state::State;
@@ -34,6 +44,13 @@ pub(crate) struct CommentId {
     pub(crate) page: usize,
     /// Its place in that page's annotation order.
     pub(crate) order: usize,
+}
+
+/// Where a comment's menu is open: on comment `id`, where the right-click landed (window points).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct CommentMenu {
+    pub(crate) id: CommentId,
+    pub(crate) at: PointerPress,
 }
 
 /// How many lines of a comment's text its tooltip shows at most.
@@ -146,6 +163,27 @@ fn tooltip_text(text: &str) -> String {
     text
 }
 
+/// What deleting `comment` says, in the card and its menu: "Delete", or with the replies that go
+/// with it ("Delete (and 2 replies)").
+pub(crate) fn delete_label(comment: &Comment) -> String {
+    match comment.replies.len() {
+        0 => "Delete".to_string(),
+        1 => "Delete (and 1 reply)".to_string(),
+        n => format!("Delete (and {n} replies)"),
+    }
+}
+
+/// What assistive tech reads for deleting `comment`: what goes ("Delete Note by Anna and its 2
+/// replies").
+pub(crate) fn delete_name(comment: &Comment) -> String {
+    let name = name(comment);
+    match comment.replies.len() {
+        0 => format!("Delete {name}"),
+        1 => format!("Delete {name} and its reply"),
+        n => format!("Delete {name} and its {n} replies"),
+    }
+}
+
 /// The key of comment `id`'s element `k` (see [`State::comment_boxes`]).
 pub(crate) fn element_key(id: CommentId, k: usize) -> String {
     format!("comment{}-{}-{k}", id.page, id.order)
@@ -219,19 +257,79 @@ impl State {
     /// The swatches the open card shows: for a text mark, where the document takes comment
     /// edits, the one its colour is (None if no swatch is); None if it shows none.
     pub(crate) fn card_swatches(&self) -> Option<Option<Swatch>> {
-        let comment = self.comment(self.card?).filter(|c| c.kind.is_text_mark())?;
+        self.mark_swatch_of(self.card?)
+    }
+
+    /// The swatch text mark `id` is in, where the document takes comment edits: `Some(None)` for
+    /// one in a colour off the palette; None for a comment that isn't a text mark, or one that
+    /// can't change.
+    pub(crate) fn mark_swatch_of(&self, id: CommentId) -> Option<Option<Swatch>> {
+        let comment = self.comment(id).filter(|c| c.kind.is_text_mark())?;
         self.comment_edits_blocked()
             .is_none()
             .then(|| Swatch::ALL.into_iter().find(|s| comment.colour == Some(s.colour())))
     }
 
-    /// A swatch pressed in the open card: commits any typing, then recolours its text mark
-    /// `swatch`, unless it's that colour already.
+    /// A swatch pressed in the open card: recolours its text mark (see [`State::set_colour`]).
     pub(crate) fn set_card_colour(&mut self, swatch: Swatch, tx: &mut Tx) {
+        if let Some(id) = self.card {
+            self.set_colour(id, swatch, tx);
+        }
+    }
+
+    /// Commits any typing in the card, then recolours text mark `id` `swatch`, unless it's that
+    /// colour already.
+    pub(crate) fn set_colour(&mut self, id: CommentId, swatch: Swatch, tx: &mut Tx) {
         self.commit_card_text(tx);
-        let (Some(id), Some(current)) = (self.card, self.card_swatches()) else { return };
+        let Some(current) = self.mark_swatch_of(id) else { return };
         if current != Some(swatch) {
             self.edit(Edit::SetColour { page: id.page, order: id.order, colour: swatch.colour(), time: now() }, tx);
+        }
+    }
+
+    /// Commits any typing in the card, then deletes comment `id` with its replies, popup and
+    /// group, as one edit; the card closes if it's on it, and moves with it if it's on a later
+    /// comment of its page (see `edit`).
+    pub(crate) fn delete_comment(&mut self, id: CommentId, tx: &mut Tx) {
+        self.commit_card_text(tx);
+        if self.comment(id).is_some() && self.comment_edits_blocked().is_none() {
+            self.edit(Edit::DeleteComment { page: id.page, order: id.order }, tx);
+        }
+    }
+
+    /// The card's Delete button: deletes its comment.
+    pub(crate) fn delete_card_comment(&mut self, tx: &mut Tx) {
+        if let Some(id) = self.card {
+            self.delete_comment(id, tx);
+        }
+    }
+
+    /// A right-click at doc point (`x`, `y`), window point `at`, outside the selection: opens
+    /// the menu of the comment there, if there's one.
+    pub(crate) fn open_comment_menu_at(&mut self, x: f32, y: f32, at: PointerPress) {
+        if let Some(AnnotationId::Comment(id)) = self.annotation_at(x, y) {
+            self.comment_menu = Some(CommentMenu { id, at });
+        }
+    }
+
+    /// Edit comment (Open comment) in a comment's menu: closes it and opens the card.
+    pub(crate) fn open_menu_comment(&mut self, tx: &mut Tx) {
+        if let Some(menu) = self.comment_menu.take() {
+            self.open_card(menu.id, tx);
+        }
+    }
+
+    /// A colour in a text mark's menu: closes it and recolours the mark.
+    pub(crate) fn set_menu_comment_colour(&mut self, swatch: Swatch, tx: &mut Tx) {
+        if let Some(menu) = self.comment_menu.take() {
+            self.set_colour(menu.id, swatch, tx);
+        }
+    }
+
+    /// Delete in a comment's menu: closes it and deletes the comment.
+    pub(crate) fn delete_menu_comment(&mut self, tx: &mut Tx) {
+        if let Some(menu) = self.comment_menu.take() {
+            self.delete_comment(menu.id, tx);
         }
     }
 

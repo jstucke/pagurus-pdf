@@ -63,7 +63,7 @@ fn element_bounds(rt: &Runtime<State>, page: usize, k: usize, e: usize) -> pdfco
 }
 
 /// Window point in the middle of element `e` of page `page`'s comment `k`.
-fn over_comment(rt: &Runtime<State>, page: usize, k: usize, e: usize) -> (f32, f32) {
+pub(super) fn over_comment(rt: &Runtime<State>, page: usize, k: usize, e: usize) -> (f32, f32) {
     let r = element_bounds(rt, page, k, e);
     over_page(rt, page, ((r.x0 + r.x1) / 2.0) as f32, ((r.y0 + r.y1) / 2.0) as f32)
 }

@@ -13,7 +13,7 @@ use rune_kit::TreeModel;
 use crate::annotations::AnnotationGesture;
 use crate::attach::AttachPrompt;
 use crate::attached_files::AttachedFiles;
-use crate::comments::CommentId;
+use crate::comments::{CommentId, CommentMenu};
 use crate::edit::{EditList, PageId};
 use crate::failure_toast::FailureToast;
 use crate::history::History;
@@ -235,6 +235,8 @@ pub(crate) struct State {
     pub(crate) mark_swatch: Swatch,
     /// Where the Mark menu is open; None while it's closed.
     pub(crate) mark_menu: Option<MarkMenu>,
+    /// Where a comment's menu is open (see `comments`); None while it's closed.
+    pub(crate) comment_menu: Option<CommentMenu>,
     /// Is the toolbar's More menu open (see `view::toolbar`)?
     pub(crate) more_menu: bool,
     /// Did the last view show the More button: were some toolbar buttons moved into its menu?
@@ -311,6 +313,7 @@ pub(crate) fn new_state(headless: bool) -> State {
         mark_kind: TextMarkKind::Highlight,
         mark_swatch: Swatch::Yellow,
         mark_menu: None,
+        comment_menu: None,
         more_menu: false,
         more_shown: Cell::new(false),
         author: crate::marks::os_author(),
@@ -390,6 +393,7 @@ impl State {
         self.copy_pending = false;
         self.mark_pending = None;
         self.mark_menu = None;
+        self.comment_menu = None;
         self.more_menu = false;
         self.page = 0;
         self.selected_pages = SelectedPages::only(0);

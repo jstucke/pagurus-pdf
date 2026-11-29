@@ -171,6 +171,17 @@ impl Document {
         comments::read(&self.pdf.pages()[index], self.pdf.xref())
     }
 
+    /// The places in page `index`'s annotations that [`Edit::DeleteComment`] of the one at
+    /// `order` takes out, in order: it, its popup, its replies and theirs (review states and
+    /// replies without text too), and for a group's head its members, with their popups. Empty
+    /// if there's no annotation at `order`. The viewer's own places for comments move by them.
+    pub fn deleted_with(&self, index: usize, order: usize) -> Vec<usize> {
+        let Some(page) = self.pdf.pages().get(index) else { return Vec::new() };
+        let update = writer::Update::default();
+        let annots = mark::annots(&writer::Dict::from_hayro(page.raw()), &update, self.pdf.xref());
+        comment_edits::deleted_with(&annots, order, &update, self.pdf.xref())
+    }
+
     /// The outline's top-level entries, in order (empty if the document has none).
     pub fn outline(&self) -> Vec<OutlineEntry> {
         outline::read(&self.resolver())

@@ -8,6 +8,7 @@ use rune::MagnifyEvent;
 use rune::{Color, Cursor, Drag, El, PointerButton, ScrollPos, Shape, Tx, WheelEvent, canvas, el};
 use rune_kit::Kit;
 
+use super::comment_card::comment_context_menu;
 use super::marks::mark_context_menu;
 use crate::annotations::AnnotationId;
 use crate::comments::{self, CommentId};
@@ -19,8 +20,8 @@ use crate::tool::Tool;
 
 const HIGHLIGHT: Color = Color { r: 0.22, g: 0.47, b: 1.0, a: 0.32 };
 
-/// The document's viewport and pages; the Mark menu, while open on the selection, goes into
-/// `layer`.
+/// The document's viewport and pages; the Mark menu, while open on the selection, and a
+/// comment's menu go into `layer`.
 pub(super) fn document(s: &State, doc: &Doc, k: &Kit, layer: &mut Vec<El>) -> El {
     let lay = s.layout().expect("a document has a layout");
     let visible = s.visible().unwrap_or((0, 0));
@@ -44,9 +45,10 @@ pub(super) fn document(s: &State, doc: &Doc, k: &Kit, layer: &mut Vec<El>) -> El
         // Middle drags pan here instead of starting Rune's middle-click autoscroll.
         .pointer_buttons([PointerButton::Middle])
         .on_drag(|s: &mut State, d: &mut Drag, tx: &mut Tx| s.on_doc_drag(d, tx))
-        // A right-click inside the selection opens the Mark menu, also over a comment.
+        // A right-click inside the selection opens the Mark menu, also over a comment; on a
+        // comment elsewhere, the comment's menu.
         .on_secondary_press_local(|s: &mut State, p, _| {
-            s.open_mark_menu_at(p.x, p.y, p.window());
+            s.open_menu_at(p.x, p.y, p.window());
         });
     let pressed = s.annotation_gesture.and_then(|g| g.element());
     for i in lay.shown.clone() {
@@ -131,7 +133,8 @@ pub(super) fn document(s: &State, doc: &Doc, k: &Kit, layer: &mut Vec<El>) -> El
         s.set_zoom(s.zoom * (1.0 + e.delta), Some([e.x, e.y]), tx);
         true
     });
-    mark_context_menu(s, viewport.child(content), k, layer)
+    let area = mark_context_menu(s, viewport.child(content), k, layer);
+    comment_context_menu(s, area, k, layer)
 }
 
 /// Link `id`'s quad `quad` (`link`) over its page (see [`annotation_el`]), with the link's

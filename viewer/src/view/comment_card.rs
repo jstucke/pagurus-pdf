@@ -9,11 +9,17 @@
 //! Where the document takes comment edits, the comment's text is a field to edit instead, named
 //! "Comment text" and saying "Add a comment…" while empty (see `comments` for when the typing
 //! is committed); the replies stay text to select. A text mark's card has the palette's swatches
-//! under its byline, a radio group named "Colour", its colour chosen.
+//! under its byline, a radio group named "Colour", its colour chosen. At its bottom, Delete
+//! (see `comments`).
+//!
+//! A comment's right-click menu is here too ([`comment_context_menu`]).
 
 use rune::{El, Key, KeyEvent, Mods, Tx, col, el, row, text};
-use rune_kit::{IconButton, IconButtonVariant, Kit, Placement, TextArea, popover};
+use rune_kit::{
+    Button, ButtonVariant, IconButton, IconButtonVariant, Kit, MenuItem, Placement, TextArea, context_menu, popover,
+};
 
+use super::icons::TRASH;
 use super::marks::swatch_color;
 use crate::TOOLBAR_H;
 use crate::comments;
@@ -74,6 +80,17 @@ pub(super) fn comment_card(s: &State, k: &Kit, layer: &mut Vec<El>) {
             .child(text_el(k, reply.text.clone(), format!("card-reply-{n}-text")));
         body = body.child(reply);
     }
+    // Under the replies, outside the part that scrolls, so that it's always at hand.
+    let delete = s.comment_edits_blocked().is_none().then(|| {
+        let button = Button::new(comments::delete_label(comment))
+            .variant(ButtonVariant::Ghost)
+            .icon(&TRASH)
+            .on_press_tx(State::delete_card_comment)
+            .build(k)
+            .key("card-delete")
+            .label(comments::delete_name(comment));
+        row().w_full().child(button)
+    });
     let card = col()
         .key("card")
         .role("group")
@@ -83,7 +100,8 @@ pub(super) fn comment_card(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .padding(12.0)
         .gap(8.0)
         .child(header)
-        .child(popover::fit_scroll(body));
+        .child(popover::fit_scroll(body))
+        .children(delete);
     // At most as tall as the window, inside which Rune keeps it; its text scrolls beyond that.
     let window_h = TOOLBAR_H + s.viewport[1];
     // Presses on the card stay on it, rather than reaching the page under it (which would close it).
@@ -176,4 +194,40 @@ fn line_el(k: &Kit, line: String, key: impl Into<String>) -> El {
 /// A comment's or a reply's text in the card: wrapped, and selectable to copy.
 fn text_el(k: &Kit, content: String, key: impl Into<String>) -> El {
     text(content).key(key).font(k.ty.body).color(k.c.text_base).wrap().w_full().selectable(true)
+}
+
+/// `area` (the document's viewport, with the Mark menu) with a comment's menu as its context
+/// menu, open where the right-click on the comment landed: Edit comment, a text mark's colours
+/// (its own checked), and Delete as in the card; on a read-only document Open comment alone.
+pub(super) fn comment_context_menu(s: &State, area: El, k: &Kit, layer: &mut Vec<El>) -> El {
+    let menu = s.comment_menu;
+    let mut m = context_menu("commentmenu", area, menu.map(|m| m.at))
+        .label("Comment")
+        .on_close(|s: &mut State| s.comment_menu = None);
+    if let Some(comment) = menu.and_then(|m| s.comment(m.id)) {
+        let editable = s.comment_edits_blocked().is_none();
+        let open = if editable { "Edit comment" } else { "Open comment" };
+        m = m.item(MenuItem::new(open).key("commentmenu-edit").on_select_tx(State::open_menu_comment));
+        if let Some(chosen) = menu.and_then(|m| s.mark_swatch_of(m.id)) {
+            m = m.separator().group_label("Colour");
+            for swatch in Swatch::ALL {
+                let dot = el().size(12.0, 12.0).radius(6.0).fill(swatch_color(swatch)).a11y_hidden();
+                let item = MenuItem::new(swatch.name())
+                    .key(format!("commentmenu-swatch-{}", swatch.name().to_lowercase()))
+                    .lead(dot)
+                    .checked(chosen == Some(swatch))
+                    .on_select_tx(move |s: &mut State, tx| s.set_menu_comment_colour(swatch, tx));
+                m = m.item(item);
+            }
+        }
+        if editable {
+            let delete = MenuItem::new(comments::delete_label(comment))
+                .key("commentmenu-delete")
+                .icon(&TRASH)
+                .on_select_tx(State::delete_menu_comment);
+            m = m.separator().item(delete);
+        }
+    }
+    // Sized as the viewport it wraps: the rest of the column.
+    m.build(k, layer).w_full().grow(1.0).min_h(0.0)
 }

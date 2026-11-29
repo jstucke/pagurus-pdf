@@ -23,7 +23,9 @@
 //! the view follows the current page.
 //!
 //! Attaching and removing files (see `attached_files`) are edits too, changing no page; so are
-//! text marks (see `marks`), changing the pages they're on. After every
+//! text marks (see `marks`) and the changes to comments (see `comments`), changing the pages
+//! they're on. A comment delete takes places out of its page's annotations, so the open card on
+//! a later comment there moves up as it's made or redone, and back as it's undone. After every
 //! rebuild the Files tab lists the files the document now has.
 //!
 //! A read-only document (see the glossary) takes no edit its restrictions forbid: the page
@@ -66,18 +68,21 @@ impl Rotation {
 /// `edits[applied..]` is the redo stack), and the applied count that matches what was last saved
 /// on disk (`saved_at`; `None` if a new edit discarded the saved redo branch). Each edit has the
 /// ids of the pages it brings in (`new_ids`, one list per edit: an insert's pages, in order), so
-/// they keep their ids however often it's undone and redone.
+/// they keep their ids however often it's undone and redone; and the places in its page's
+/// annotations that it takes out (`gone`, one list per edit: a comment delete's, see
+/// [`Document::deleted_with`]), so the open card moves with the comments after them.
 #[derive(Debug)]
 pub(crate) struct EditList {
     edits: Vec<Edit>,
     new_ids: Vec<Vec<PageId>>,
+    gone: Vec<Vec<usize>>,
     applied: usize,
     saved_at: Option<usize>,
 }
 
 impl Default for EditList {
     fn default() -> Self {
-        Self { edits: Vec::new(), new_ids: Vec::new(), applied: 0, saved_at: Some(0) }
+        Self { edits: Vec::new(), new_ids: Vec::new(), gone: Vec::new(), applied: 0, saved_at: Some(0) }
     }
 }
 
@@ -120,9 +125,24 @@ impl EditList {
         &self.new_ids[..applied]
     }
 
-    /// Drops any undone edits, appends `edit` (bringing in pages `new_ids`), and returns what
-    /// a failed rebuild needs to restore the list as it was.
-    fn push(&mut self, edit: Edit, new_ids: Vec<PageId>) -> (usize, Undone) {
+    /// Going from `from` applied edits to `to`, one step: the page of the comment delete stepped
+    /// over, the places in its annotations that it takes out, and whether it's redone (or
+    /// made) rather than undone. None for any other step.
+    fn comments_moved(&self, from: usize, to: usize) -> Option<(usize, &[usize], bool)> {
+        let (at, forward) = if to == from + 1 { (from, true) } else { (to, false) };
+        if to.abs_diff(from) != 1 {
+            return None;
+        }
+        match self.edits.get(at)? {
+            &Edit::DeleteComment { page, .. } => Some((page, &self.gone[at], forward)),
+            _ => None,
+        }
+    }
+
+    /// Drops any undone edits, appends `edit` (bringing in pages `new_ids`, taking out places
+    /// `gone` of its page's annotations), and returns what a failed rebuild needs to restore
+    /// the list as it was.
+    fn push(&mut self, edit: Edit, new_ids: Vec<PageId>, gone: Vec<usize>) -> (usize, Undone) {
         let prev_saved = self.saved_at;
         if self.saved_at.is_some_and(|s| s > self.applied) {
             self.saved_at = None;
@@ -130,10 +150,12 @@ impl EditList {
         let undone = Undone {
             edits: self.edits.split_off(self.applied),
             new_ids: self.new_ids.split_off(self.applied),
+            gone: self.gone.split_off(self.applied),
             prev_saved,
         };
         self.edits.push(edit);
         self.new_ids.push(new_ids);
+        self.gone.push(gone);
         (self.edits.len(), undone)
     }
 
@@ -141,8 +163,10 @@ impl EditList {
     fn rollback(&mut self, undone: Undone) {
         self.edits.pop();
         self.new_ids.pop();
+        self.gone.pop();
         self.edits.extend(undone.edits);
         self.new_ids.extend(undone.new_ids);
+        self.gone.extend(undone.gone);
         self.saved_at = undone.prev_saved;
     }
 
@@ -157,6 +181,7 @@ impl EditList {
 struct Undone {
     edits: Vec<Edit>,
     new_ids: Vec<Vec<PageId>>,
+    gone: Vec<Vec<usize>>,
     prev_saved: Option<usize>,
 }
 
@@ -310,6 +335,27 @@ impl State {
         }
     }
 
+    /// After a step over a comment delete on page `page` that takes out places `gone` of its
+    /// annotations (made or redone if `forward`, else undone): the open card on a later comment
+    /// there moves with it, and the card on one it takes out closes.
+    fn card_moves(&mut self, page: usize, gone: &[usize], forward: bool) {
+        let Some(mut card) = self.card.filter(|c| c.page == page) else { return };
+        if forward {
+            if gone.contains(&card.order) {
+                return self.close_card();
+            }
+            card.order -= gone.iter().filter(|&&p| p < card.order).count();
+        } else {
+            // In order, each place that comes back at or before it moves it on one.
+            for &p in gone {
+                if p <= card.order {
+                    card.order += 1;
+                }
+            }
+        }
+        self.card = Some(card);
+    }
+
     /// After a rebuild to `document`, which changed pages `changed`: the card stays on its
     /// comment by id (see [`crate::comments::CommentId`]; its page moved with it already). If its
     /// page changed, that page's comments are read again at once, not with its text, so the card
@@ -351,7 +397,13 @@ impl State {
             return false;
         }
         let changed = edit.changed_pages();
-        let (target, undone) = doc.edits.push(edit, new_ids);
+        let gone = match edit {
+            Edit::DeleteComment { page, order } => {
+                Document::open(doc.bytes.clone()).map(|d| d.deleted_with(page, order)).unwrap_or_default()
+            }
+            _ => Vec::new(),
+        };
+        let (target, undone) = doc.edits.push(edit, new_ids, gone);
         if !self.rebuild(target, &changed, tx) {
             if let Some(doc) = self.doc.as_mut() {
                 doc.edits.rollback(undone);
@@ -388,6 +440,7 @@ impl State {
         let old_sizes: Vec<[f32; 2]> = doc.pages.iter().map(|p| p.size).collect();
         // The pages it changed, by id: the edits to come may move pages.
         let changed_ids: Vec<PageId> = changed.iter().filter_map(|&i| old_ids.get(i)).copied().collect();
+        let comments_moved = doc.edits.comments_moved(doc.edits.applied, applied).map(|(p, g, f)| (p, g.to_vec(), f));
         // A new id: work the old bytes still have under way is dropped as it lands.
         let id = self.next_id;
         self.next_id += 1;
@@ -440,6 +493,9 @@ impl State {
                 self.sel = None;
             }
         }
+        if let Some((page, gone, forward)) = comments_moved {
+            self.card_moves(page, &gone, forward);
+        }
         self.card_follows(&document, &changed_ids);
         self.submitted.clear();
         self.attached_files.refresh(document.attached_files());
@@ -488,7 +544,7 @@ mod tests {
         let mut list = EditList::default();
         assert!(!list.dirty(), "fresh list is clean");
 
-        let (t, _) = list.push(rot(0), Vec::new());
+        let (t, _) = list.push(rot(0), Vec::new(), Vec::new());
         list.set_applied(t);
         assert!(list.dirty());
 
@@ -507,7 +563,7 @@ mod tests {
         // Undoing past saved_at and pushing a new edit invalidates saved_at (never falsely clean).
         let (back, _) = list.step(false).unwrap();
         list.set_applied(back);
-        let (t2, _) = list.push(rot(1), Vec::new());
+        let (t2, _) = list.push(rot(1), Vec::new(), Vec::new());
         list.set_applied(t2);
         assert!(list.dirty(), "new branch at same index as discarded save is dirty");
 

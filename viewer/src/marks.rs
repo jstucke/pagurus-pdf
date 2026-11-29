@@ -190,10 +190,12 @@ impl State {
     }
 
     /// A right-click at doc point (`x`, `y`), window point `at`: opens the Mark menu there if
-    /// it's inside the selection.
-    pub(crate) fn open_mark_menu_at(&mut self, x: f32, y: f32, at: PointerPress) {
+    /// it's inside the selection, else the menu of a comment there (see `comments`).
+    pub(crate) fn open_menu_at(&mut self, x: f32, y: f32, at: PointerPress) {
         if self.hit(x, y).is_some_and(|(page, p)| self.selection_contains(page, p)) {
             self.mark_menu = Some(MarkMenu::At(at));
+        } else {
+            self.open_comment_menu_at(x, y, at);
         }
     }
 

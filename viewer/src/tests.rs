@@ -18,6 +18,7 @@ const SAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-te
 
 mod attached_files;
 mod card_colour;
+mod card_delete;
 mod card_text;
 mod comments;
 mod delete;

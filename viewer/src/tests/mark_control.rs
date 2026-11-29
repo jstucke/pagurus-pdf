@@ -73,7 +73,7 @@ fn open_menu(rt: &mut Runtime<State>) {
 }
 
 /// Right-clicks at window point (x, y).
-fn right_click(rt: &mut Runtime<State>, (x, y): (f32, f32)) {
+pub(super) fn right_click(rt: &mut Runtime<State>, (x, y): (f32, f32)) {
     rt.secondary_down(x, y);
     rt.secondary_up(x, y);
     settle(rt);

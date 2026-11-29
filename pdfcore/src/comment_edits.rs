@@ -1,4 +1,5 @@
-//! Changes to the comments already on a page, for [`Edit::SetText`] and [`Edit::SetColour`]: a
+//! Changes to the comments already on a page, for [`Edit::SetText`], [`Edit::SetColour`] and
+//! [`Edit::DeleteComment`]: a
 //! comment is named by its place in the page's `/Annots` as the edits before it left them, and
 //! its annotation is written anew in the update (or in the `/Annots` array, where it's written
 //! there).
@@ -13,6 +14,10 @@
 //! `mark`), whichever app made it; the text marks grouped with it take the colour too, so the
 //! group shows as one.
 //!
+//! Deleting a comment takes it out of the page's `/Annots` with its replies (and theirs), its
+//! group's members and their popups; their objects stay in the earlier revision, unreferenced.
+//!
+//! [`Edit::DeleteComment`]: crate::Edit::DeleteComment
 //! [`Edit::SetText`]: crate::Edit::SetText
 //! [`Edit::SetColour`]: crate::Edit::SetColour
 
@@ -114,6 +119,75 @@ fn group_members(annots: &[Value], head: usize, update: &Update, xref: &XRef) ->
             in_group.insert(id);
         }
     }
+}
+
+/// The places in `annots` (a page's `/Annots` as `update`, else `xref`, has them) that deleting
+/// the annotation at `order` takes out, in order: it, whatever answers or is grouped with it
+/// (`/IRT`) or with one of those, and the popups of them all (named by `/Popup`, or naming one by
+/// `/Parent`). Empty if there's no annotation at `order`.
+pub(crate) fn deleted_with(annots: &[Value], order: usize, update: &Update, xref: &XRef) -> Vec<usize> {
+    if order >= annots.len() {
+        return Vec::new();
+    }
+    let reference = |dict: &Dict, key: &[u8]| match dict.get(key) {
+        Some(&Value::Ref(id)) => Some(id),
+        _ => None,
+    };
+    // Each annotation: its own reference (none for one written in the array), and those it
+    // names by `/IRT`, `/Popup` and (a popup) `/Parent`.
+    let entries: Vec<[Option<ObjectIdentifier>; 4]> = annots
+        .iter()
+        .map(|v| {
+            let (id, dict) = match v {
+                &Value::Ref(id) => (Some(id), writer::current_dict(update, xref, id)),
+                Value::Dict(d) => (None, Some(d.clone())),
+                _ => (None, None),
+            };
+            let Some(dict) = dict else { return [id, None, None, None] };
+            let popup = matches!(dict.get(b"Subtype"), Some(Value::Name(n)) if n == b"Popup");
+            let parent = if popup { reference(&dict, b"Parent") } else { None };
+            [id, reference(&dict, b"IRT"), reference(&dict, b"Popup"), parent]
+        })
+        .collect();
+    let mut gone = BTreeSet::from([order]);
+    // Each round takes in what names one taken in, or what one taken in names as its popup.
+    loop {
+        let ids: BTreeSet<ObjectIdentifier> = gone.iter().filter_map(|&i| entries[i][0]).collect();
+        let popups: BTreeSet<ObjectIdentifier> = gone.iter().filter_map(|&i| entries[i][2]).collect();
+        let found: Vec<usize> = (0..entries.len())
+            .filter(|i| !gone.contains(i))
+            .filter(|&i| {
+                let [id, irt, _, parent] = entries[i];
+                id.is_some_and(|id| popups.contains(&id))
+                    || [irt, parent].into_iter().flatten().any(|r| ids.contains(&r))
+            })
+            .collect();
+        if found.is_empty() {
+            return gone.into_iter().collect();
+        }
+        gone.extend(found);
+    }
+}
+
+/// Deletes the annotation at place `order` of `annots` and what goes with it (see
+/// [`deleted_with`]) from `annots`. Their objects stay as the document has them: any new version
+/// the update holds goes, and a new one nothing else names isn't written (see `writer`).
+pub(crate) fn delete(annots: &mut Vec<Value>, order: usize, update: &mut Update, xref: &XRef) -> Result<(), Missing> {
+    let gone = deleted_with(annots, order, update, xref);
+    if gone.is_empty() {
+        return Err(Missing::Comment);
+    }
+    for &i in &gone {
+        if let Value::Ref(id) = annots[i] {
+            update.forget(id);
+        }
+    }
+    let mut i = 0;
+    annots.retain(|_| {
+        i += 1;
+        !gone.contains(&(i - 1))
+    });
+    Ok(())
 }
 
 /// What a change to a comment didn't find.
@@ -361,5 +435,25 @@ mod tests {
         let ap = member.unwrap().get::<HayroDict<'_>>(b"AP").unwrap().get::<Stream<'_>>(b"N").unwrap();
         let content = String::from_utf8(ap.decoded().unwrap().to_vec()).unwrap();
         assert!(content.starts_with("0.922 0.196 0.196 RG") && content.contains("100 402 m 300 402 l S"), "{content}");
+    }
+    #[test]
+    fn a_deleted_note_takes_its_popup_its_replies_their_popups_and_replies_to_them() {
+        // Objects 7 to 12: the note, a reply, the note's popup, a reply to the reply, a note that
+        // stays, and the reply's popup.
+        let annots = [
+            "/Subtype /Text /Rect [20 20 40 40] /Popup 9 0 R",
+            "/Subtype /Text /Rect [20 20 40 40] /IRT 7 0 R /Popup 12 0 R",
+            "/Subtype /Popup /Rect [40 40 200 100] /Parent 7 0 R",
+            "/Subtype /Text /Rect [20 20 40 40] /IRT 8 0 R",
+            "/Subtype /Text /Rect [60 20 80 40]",
+            "/Subtype /Popup /Rect [40 40 200 100] /Parent 8 0 R",
+        ];
+        let base = pdf_bytes_with("", &[], &annots, 0);
+        let doc = Document::open(apply_edits(&base, &[Edit::DeleteComment { page: 0, order: 0 }]).unwrap()).unwrap();
+        let left = doc.pdf.pages()[0].raw().get::<Array<'_>>(b"Annots").unwrap();
+        let left: Vec<_> = left.raw_iter().collect();
+        assert_eq!(left.len(), 1, "{left:?}");
+        assert_eq!(doc.comments(0).len(), 1);
+        assert_eq!(doc.comments(0)[0].area.part_bounds()[0].x0, 60.0, "the note that stays");
     }
 }

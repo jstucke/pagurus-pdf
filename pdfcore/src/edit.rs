@@ -58,6 +58,12 @@ pub enum Edit {
     /// words, whichever app made it, and so are the text marks grouped with it (see
     /// `comment_edits`). Changes no other page.
     SetColour { page: usize, order: usize, colour: Colour, time: LocalTime },
+    /// Delete the comment at place `order` in page `page`'s annotations (as for
+    /// [`Edit::SetText`]) with its popup, its replies and theirs, and a group's members (see
+    /// [`crate::Document::deleted_with`]): the later annotations move up by the places they
+    /// took. Their objects stay in the earlier revision, unreferenced; one an edit before it
+    /// made isn't written at all. Changes no other page.
+    DeleteComment { page: usize, order: usize },
 }
 
 /// What each kind of edit is, for the code that keeps the edit list: everything that differs
@@ -72,7 +78,7 @@ impl Edit {
             Edit::AttachFiles { files } => files.is_empty(),
             Edit::RemoveAttachedFile { .. } => false,
             Edit::AddTextMark(mark) => mark.marked_pages().next().is_none(),
-            Edit::SetText { .. } | Edit::SetColour { .. } => false,
+            Edit::SetText { .. } | Edit::SetColour { .. } | Edit::DeleteComment { .. } => false,
         }
     }
 
@@ -84,7 +90,9 @@ impl Edit {
             | Edit::ReorderPages { .. }
             | Edit::InsertPages { .. } => restrictions.can_edit_pages(),
             Edit::AttachFiles { .. } | Edit::RemoveAttachedFile { .. } => restrictions.can_edit_attached_files(),
-            Edit::AddTextMark(_) | Edit::SetText { .. } | Edit::SetColour { .. } => restrictions.can_edit_comments(),
+            Edit::AddTextMark(_) | Edit::SetText { .. } | Edit::SetColour { .. } | Edit::DeleteComment { .. } => {
+                restrictions.can_edit_comments()
+            }
         }
     }
 
@@ -95,7 +103,9 @@ impl Edit {
         match self {
             Edit::RotatePages { pages, .. } => pages.clone(),
             Edit::AddTextMark(mark) => mark.marked_pages().map(|(p, _)| p).collect(),
-            Edit::SetText { page, .. } | Edit::SetColour { page, .. } => vec![*page],
+            Edit::SetText { page, .. } | Edit::SetColour { page, .. } | Edit::DeleteComment { page, .. } => {
+                vec![*page]
+            }
             Edit::DeletePages { .. }
             | Edit::ReorderPages { .. }
             | Edit::InsertPages { .. }
@@ -130,7 +140,8 @@ impl Edit {
             | Edit::RemoveAttachedFile { .. }
             | Edit::AddTextMark(_)
             | Edit::SetText { .. }
-            | Edit::SetColour { .. } => {}
+            | Edit::SetColour { .. }
+            | Edit::DeleteComment { .. } => {}
         }
     }
 }
@@ -234,6 +245,9 @@ enum Change<'e> {
     /// Sets the colour of the text mark at `order` (see `comment_edits`); `page_number` as for
     /// [`Change::Text`].
     Colour { page_number: usize, order: usize, colour: Colour, time: LocalTime },
+    /// Deletes the comment at `order` and what goes with it (see `comment_edits`);
+    /// `page_number` as for [`Change::Text`].
+    Delete { page_number: usize, order: usize },
 }
 
 /// `base` with `edits` applied, as `base` plus one incremental update holding them all; `base`
@@ -334,6 +348,10 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
                     change: Change::Colour { page_number: p, order: place, colour, time },
                 });
             }
+            &Edit::DeleteComment { page: p, order: place } => {
+                let page = *order.get(p).ok_or(EditError::NoSuchPage(p))?;
+                comments.push(CommentChange { page, change: Change::Delete { page_number: p, order: place } });
+            }
         }
     }
     let structural = !order.iter().copied().eq((0..pages.len()).map(PageKey::Base));
@@ -341,7 +359,8 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
     let mut update = Update::default();
     // The base page dictionaries to write, by base page number.
     let mut changed: BTreeMap<usize, Dict> = BTreeMap::new();
-    let mut next = writer::next_object_number(base)?;
+    let first = writer::next_object_number(base)?;
+    let mut next = first;
     // The inserted pages' copies.
     let mut copies: HashMap<PageKey, ObjectIdentifier> = HashMap::new();
     if structural {
@@ -424,6 +443,11 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
                 )
                 .map_err(|m| missing(m, page_number, order))?
             }
+            Change::Delete { page_number, order } => {
+                comment_edits::delete(&mut annots, order, &mut update, pdf.xref())
+                    .map_err(|m| missing(m, page_number, order))?;
+                true
+            }
         };
         if !annots_changed {
             continue;
@@ -444,6 +468,7 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
     if let Some(files) = files {
         files.write(pdf.xref(), &mut next, &mut update)?;
     }
+    update.drop_unreferenced(first);
     Ok(Arc::new(writer::append(base, &update)?))
 }
 
