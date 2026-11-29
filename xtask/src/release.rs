@@ -11,10 +11,12 @@ use std::process::Command;
 /// The app id: the desktop entry's and metainfo's file names, and the icon name.
 pub const APP_ID: &str = "io.github.jstucke.PagurusPDF";
 
+/// The target `--target` defaults to.
 pub const DEFAULT_TARGET: &str = "x86_64-unknown-linux-gnu";
 /// The container the release is built in: its glibc ([`GLIBC_FLOOR`]) is the oldest the release
 /// runs on.
 const CONTAINER_IMAGE: &str = "docker.io/library/ubuntu:22.04";
+/// Ubuntu 22.04's glibc, the newest a container build may need.
 const GLIBC_FLOOR: [u32; 2] = [2, 35];
 
 /// appimagetool (runs on the host) and the AppImage runtime it puts in front of the image (one
@@ -22,6 +24,7 @@ const GLIBC_FLOOR: [u32; 2] = [2, 35];
 const APPIMAGETOOL_VERSION: &str = "1.9.1";
 const RUNTIME_VERSION: &str = "20251108";
 
+/// The SHA-256 of appimagetool [`APPIMAGETOOL_VERSION`] for a host of `arch`.
 fn appimagetool_sha256(arch: &str) -> Option<&'static str> {
     match arch {
         "x86_64" => Some("ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"),
@@ -30,6 +33,7 @@ fn appimagetool_sha256(arch: &str) -> Option<&'static str> {
     }
 }
 
+/// The SHA-256 of the AppImage runtime [`RUNTIME_VERSION`] for `arch`.
 fn runtime_sha256(arch: &str) -> Option<&'static str> {
     match arch {
         "x86_64" => Some("2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"),
@@ -54,10 +58,14 @@ pub fn run(root: &Path, args: &[&str]) -> Result<(), String> {
     let version = package_version(root)?;
     let dist = root.join("target/release-dist");
     let work = dist.join("work");
-    match std::fs::remove_dir_all(&work) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("{}: {e}", work.display())),
-        _ => {}
-    }
+    let name = format!("pagurus-pdf-{version}-{arch}");
+    let appimage_name = format!("Pagurus_PDF-{version}-{arch}.AppImage");
+    let tarball_name = format!("{name}.tar.gz");
+    // Both files are made in `work/` and moved into `dist` once every check passed, so a failed
+    // run leaves neither an unchecked file nor one from an earlier run.
+    remove_if_present(&work)?;
+    remove_if_present(&dist.join(&appimage_name))?;
+    remove_if_present(&dist.join(&tarball_name))?;
     std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
 
     // What's quick and can fail comes before the long build.
@@ -75,21 +83,20 @@ pub fn run(root: &Path, args: &[&str]) -> Result<(), String> {
         build_in_container(root, &target)?
     };
     step("checking the binary");
-    check_binary(&binary, !native)?;
+    check_binary(&binary, if native { None } else { Some(GLIBC_FLOOR) })?;
     let inputs = Inputs { binary: &binary, notices: &notices };
 
     step("AppImage");
     let appdir = work.join("AppDir");
     stage(root, &inputs, &appdir.join("usr"))?;
     validate_metadata(&appdir.join("usr"))?;
-    let appimage = dist.join(format!("Pagurus_PDF-{version}-{arch}.AppImage"));
+    let appimage = work.join(&appimage_name);
     build_appimage(&appdir, &appimagetool, &runtime, &arch, &appimage)?;
     smoke_test(root, &appimage, &arch, &work)?;
 
     step("tarball");
-    let name = format!("pagurus-pdf-{version}-{arch}");
     tarball_tree(root, &inputs, &work.join(&name))?;
-    let tarball = dist.join(format!("{name}.tar.gz"));
+    let tarball = work.join(&tarball_name);
     exec(
         Command::new("tar")
             .args(["--sort=name", "--owner=0", "--group=0", "--numeric-owner", "--mode=go-w", "-czf"])
@@ -99,7 +106,12 @@ pub fn run(root: &Path, args: &[&str]) -> Result<(), String> {
             .arg(&name),
     )?;
 
-    println!("\n{}\n{}", appimage.display(), tarball.display());
+    println!();
+    for (file, name) in [(&appimage, &appimage_name), (&tarball, &tarball_name)] {
+        let to = dist.join(name);
+        std::fs::rename(file, &to).map_err(|e| format!("{}: {e}", to.display()))?;
+        println!("{}", to.display());
+    }
     Ok(())
 }
 
@@ -108,7 +120,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<(), String> {
 pub fn notices(root: &Path, args: &[&str]) -> Result<(), String> {
     let out = match args {
         [] => root.join("target/THIRD-PARTY-LICENSES.html"),
-        [file] => PathBuf::from(file),
+        [file] => std::env::current_dir().map_err(|e| e.to_string())?.join(file),
         _ => return Err("usage: cargo xtask notices [FILE]".into()),
     };
     write_notices(root, DEFAULT_TARGET, &out)?;
@@ -116,6 +128,7 @@ pub fn notices(root: &Path, args: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
+/// Prints the step the release is at.
 fn step(what: &str) {
     println!("==> {what}");
 }
@@ -129,6 +142,15 @@ fn package_version(root: &Path) -> Result<String, String> {
         .find_map(|l| l.strip_prefix("version = \"")?.strip_suffix('"'))
         .map(String::from)
         .ok_or_else(|| format!("{}: no version", path.display()))
+}
+
+/// Removes the file or directory at `path`, if there's one.
+fn remove_if_present(path: &Path) -> Result<(), String> {
+    let removed = if path.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) };
+    match removed {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{}: {e}", path.display())),
+        _ => Ok(()),
+    }
 }
 
 /// Runs `cmd`, failing unless it exits successfully.
@@ -156,6 +178,7 @@ fn installed(program: &str) -> bool {
     Command::new(program).arg("--help").output().is_ok()
 }
 
+/// The cargo that runs xtask, for the builds and cargo-about.
 fn cargo() -> String {
     std::env::var("CARGO").unwrap_or_else(|_| "cargo".into())
 }
@@ -198,8 +221,14 @@ fn build_in_container(root: &Path, target: &str) -> Result<PathBuf, String> {
     if !installed("podman") {
         return Err("podman isn't installed: install it, or build on the host with --native".into());
     }
-    let rustc = output(Command::new("rustc").arg("--version"))?;
-    let toolchain = rustc.split_whitespace().nth(1).ok_or("rustc --version: no version")?.to_string();
+    // The rustc next to the cargo running xtask: the toolchain the host would build with.
+    let rustc = Path::new(&cargo()).with_file_name("rustc");
+    let rustc = if rustc.exists() { rustc } else { PathBuf::from("rustc") };
+    let version = output(Command::new(&rustc).arg("--version"))?;
+    let toolchain = version.split_whitespace().nth(1).ok_or("rustc --version: no version")?.to_string();
+    if toolchain.contains('-') {
+        return Err(format!("the container builds with the host's stable Rust, but it's {toolchain}"));
+    }
     let script = format!(
         "export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
@@ -211,7 +240,8 @@ fi
 /root/.cargo/bin/cargo +{toolchain} build --release --locked -p pagurus-pdf --target {target}"
     );
     let mut src = root.as_os_str().to_owned();
-    src.push(":/src:Z");
+    // `:z`: on SELinux hosts, a label the container may read and write (and the host still can).
+    src.push(":/src:z");
     exec(
         Command::new("podman")
             .args(["run", "--rm", "--volume"])
@@ -223,21 +253,29 @@ fi
     Ok(root.join("target/container").join(target).join("release/pagurus-pdf"))
 }
 
-/// Fails when the binary links more than libc, libm and libgcc_s, or (`floor`) needs a newer
-/// glibc than [`GLIBC_FLOOR`].
-fn check_binary(binary: &Path, floor: bool) -> Result<(), String> {
-    let ldd = output(Command::new("ldd").arg(binary))?;
-    let extra = unexpected_libraries(&ldd);
+/// Fails when the binary links more than libc, libm and libgcc_s, or needs a newer glibc than
+/// `glibc_floor`. Reads the ELF headers with `readelf`, so it works for any target's binary.
+fn check_binary(binary: &Path, glibc_floor: Option<[u32; 2]>) -> Result<(), String> {
+    let readelf = |flag: &str| output(Command::new("readelf").env("LC_ALL", "C").arg(flag).arg(binary));
+    let dynamic = readelf("-d")?;
+    let extra = unexpected_libraries(&dynamic);
     if !extra.is_empty() {
-        return Err(format!("the binary links {}: load it at run time instead\n{ldd}", extra.join(", ")));
+        return Err(format!("{} links {}: load it at run time instead", binary.display(), extra.join(", ")));
     }
-    let bytes = std::fs::read(binary).map_err(|e| format!("{}: {e}", binary.display()))?;
-    let glibc = highest_glibc(&bytes).ok_or("the binary names no GLIBC_ version")?;
-    let shown = glibc.iter().map(u32::to_string).collect::<Vec<_>>().join(".");
-    if floor && glibc > GLIBC_FLOOR.to_vec() {
-        return Err(format!("the binary needs glibc {shown}, newer than {GLIBC_FLOOR:?}"));
+    let needs = glibc_needs(&readelf("-V")?);
+    if let Some(floor) = glibc_floor {
+        let newer = above_floor(&needs, floor);
+        if !newer.is_empty() {
+            return Err(format!(
+                "{} needs {}, not in glibc {}.{}",
+                binary.display(),
+                newer.join(", "),
+                floor[0],
+                floor[1]
+            ));
+        }
     }
-    println!("links only libc, libm and libgcc_s; needs glibc {shown}");
+    println!("links only libc, libm and libgcc_s; needs up to {}", needs.last().map_or("no glibc version", |v| v));
     Ok(())
 }
 
@@ -287,8 +325,11 @@ fn fetch(url: &str, path: &Path, sha256: &str) -> Result<PathBuf, String> {
         Ok(output(Command::new("sha256sum").arg(p))?.split_whitespace().next().unwrap_or_default().to_string())
     };
     if !path.exists() || sum(path)? != sha256 {
-        let part = path.with_extension("part");
-        exec(Command::new("curl").args(["--proto", "=https", "-sSfL", "-o"]).arg(&part).arg(url))?;
+        let part = path.with_extension(format!("part{}", std::process::id()));
+        if let Err(e) = exec(Command::new("curl").args(["--proto", "=https", "-sSfL", "-o"]).arg(&part).arg(url)) {
+            let _ = std::fs::remove_file(&part);
+            return Err(e);
+        }
         let got = sum(&part)?;
         if got != sha256 {
             let _ = std::fs::remove_file(&part);
@@ -320,10 +361,7 @@ fn build_appimage(appdir: &Path, appimagetool: &Path, runtime: &Path, arch: &str
     )?;
     link(&format!("{APP_ID}.png"), ".DirIcon")?;
     link("usr/bin/pagurus-pdf", "AppRun")?;
-    match std::fs::remove_file(out) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("{}: {e}", out.display())),
-        _ => {}
-    }
+    remove_if_present(out)?;
     // APPIMAGE_EXTRACT_AND_RUN: appimagetool is an AppImage itself, and this runs it without FUSE.
     exec(
         Command::new(appimagetool)
@@ -406,36 +444,40 @@ pub fn tarball_tree(root: &Path, inputs: &Inputs, dest: &Path) -> Result<(), Str
     Ok(())
 }
 
-/// The libraries in `ldd`'s output other than libc, libm, libgcc_s, the dynamic loader and the
-/// vDSO: everything else (Wayland, X11, Vulkan, fontconfig) must be loaded at run time, not linked.
-pub fn unexpected_libraries(ldd: &str) -> Vec<String> {
-    ldd.lines()
-        .filter_map(|line| line.split_whitespace().next())
-        .map(|name| name.rsplit('/').next().unwrap_or(name))
-        .filter(|name| {
-            !(name.starts_with("linux-vdso.so")
-                || name.starts_with("ld-linux")
-                || ["libc.so.6", "libm.so.6", "libgcc_s.so.1"].contains(name))
-        })
+/// The libraries `readelf -d` lists as NEEDED other than libc, libm, libgcc_s and the dynamic
+/// loader: everything else (Wayland, X11, Vulkan, fontconfig) must be loaded at run time, not linked.
+pub fn unexpected_libraries(readelf_dynamic: &str) -> Vec<String> {
+    readelf_dynamic
+        .lines()
+        .filter(|line| line.contains("(NEEDED)"))
+        .filter_map(|line| line.split_once("Shared library: [")?.1.strip_suffix(']'))
+        .filter(|name| !(name.starts_with("ld-linux") || ["libc.so.6", "libm.so.6", "libgcc_s.so.1"].contains(name)))
         .map(String::from)
         .collect()
 }
 
-/// The highest glibc symbol version (`GLIBC_2.35` → `[2, 35]`) named in an ELF binary's bytes.
-pub fn highest_glibc(binary: &[u8]) -> Option<Vec<u32>> {
-    const TAG: &[u8] = b"GLIBC_";
-    let mut highest: Option<Vec<u32>> = None;
-    for start in binary.windows(TAG.len()).enumerate().filter(|(_, w)| *w == TAG).map(|(i, _)| i + TAG.len()) {
-        let len = binary[start..].iter().take_while(|b| b.is_ascii_digit() || **b == b'.').count();
-        let version: Option<Vec<u32>> =
-            std::str::from_utf8(&binary[start..start + len]).ok()?.split('.').map(|n| n.parse().ok()).collect();
-        if let Some(version) = version.filter(|v| v.len() >= 2)
-            && highest.as_ref().is_none_or(|h| version > *h)
-        {
-            highest = Some(version);
-        }
-    }
-    highest
+/// The glibc versions (`GLIBC_2.35`, …) `readelf -V` lists as needed, oldest first; the ones
+/// that aren't numbers last.
+pub fn glibc_needs(readelf_versions: &str) -> Vec<String> {
+    let mut needs: Vec<String> = readelf_versions
+        .lines()
+        .filter_map(|line| line.split_once("Name: GLIBC_")?.1.split_whitespace().next())
+        .map(|v| format!("GLIBC_{v}"))
+        .collect();
+    needs.sort_by_key(|v| glibc_number(v).map_or((1, vec![]), |n| (0, n)));
+    needs.dedup();
+    needs
+}
+
+/// `GLIBC_2.35` → `[2, 35]`; `None` for one that isn't a number (`GLIBC_ABI_DT_RELR`).
+fn glibc_number(version: &str) -> Option<Vec<u32>> {
+    version.strip_prefix("GLIBC_")?.split('.').map(|n| n.parse().ok()).collect()
+}
+
+/// The `needs` a glibc of version `floor` doesn't have: newer numbers, and every one that isn't
+/// a number (they name features of newer glibcs, or glibc's private ABI).
+pub fn above_floor(needs: &[String], floor: [u32; 2]) -> Vec<String> {
+    needs.iter().filter(|v| glibc_number(v).is_none_or(|n| n.as_slice() > floor.as_slice())).cloned().collect()
 }
 
 /// Copies `from` to `to`, creating `to`'s directory, and sets its permissions to `mode`.
@@ -490,15 +532,27 @@ mod tests {
         dest
     }
 
+    /// Runs `cmd`, and fails the test if it fails.
+    fn exec_ok(cmd: &mut Command) {
+        let out = cmd.output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
     /// Runs `script` from `tree` with `PREFIX=prefix`, and fails the test if it fails.
     fn run_script(tree: &Path, script: &str, prefix: &Path) {
         let out = std::process::Command::new(tree.join(script)).env("PREFIX", prefix).output().unwrap();
         assert!(out.status.success(), "{script}: {}", String::from_utf8_lossy(&out.stderr));
     }
 
-    /// The tarball's install.sh copies the tree into PREFIX with an absolute Exec= path (quoted
-    /// for a path with a space), and uninstall.sh removes exactly those files again: what was in
-    /// PREFIX before stays, and caches the desktop tools regenerate may be left.
+    /// The tarball's install.sh copies the tree into PREFIX with an absolute Exec= path (quoted,
+    /// `%` doubled), and uninstall.sh removes exactly those files again: what was in PREFIX
+    /// before stays, and caches the desktop tools regenerate may be left. A relative PREFIX is
+    /// refused (it would be taken from the script's directory).
     #[test]
     fn install_puts_the_tree_into_prefix_and_uninstall_removes_exactly_it() {
         let dir = temp_dir("install");
@@ -509,7 +563,7 @@ mod tests {
         let tree = dir.join("pagurus-pdf-0.1.0-x86_64");
         tarball_tree(&crate::workspace_root(), &Inputs { binary: &binary, notices: &notices }, &tree).unwrap();
 
-        let prefix = dir.join("my prefix");
+        let prefix = dir.join("my 100% (new) prefix");
         std::fs::create_dir_all(prefix.join("share/applications")).unwrap();
         std::fs::write(prefix.join("share/applications/other.desktop"), "[Desktop Entry]\n").unwrap();
         let before = files(&prefix);
@@ -521,13 +575,23 @@ mod tests {
         }
         let entry = std::fs::read_to_string(prefix.join(format!("share/applications/{APP_ID}.desktop"))).unwrap();
         let exec: Vec<&str> = entry.lines().filter(|l| l.starts_with("Exec=")).collect();
-        assert_eq!(exec, [format!("Exec=\"{}/bin/pagurus-pdf\" %F", prefix.display())]);
+        let escaped = prefix.display().to_string().replace('%', "%%");
+        assert_eq!(exec, [format!("Exec=\"{escaped}/bin/pagurus-pdf\" %F")]);
+        if super::installed("desktop-file-validate") {
+            exec_ok(
+                Command::new("desktop-file-validate").arg(prefix.join(format!("share/applications/{APP_ID}.desktop"))),
+            );
+        }
         assert!(entry.contains("Name=Pagurus PDF\n"));
         let mode = std::os::unix::fs::PermissionsExt::mode(
             &std::fs::metadata(prefix.join("bin/pagurus-pdf")).unwrap().permissions(),
         );
         assert_eq!(mode & 0o777, 0o755);
 
+        for script in ["install.sh", "uninstall.sh"] {
+            let out = Command::new(tree.join(script)).env("PREFIX", "relative").output().unwrap();
+            assert!(!out.status.success(), "{script} took a relative PREFIX");
+        }
         run_script(&tree, "uninstall.sh", &prefix);
         let after: Vec<String> = files(&prefix).into_iter().filter(|f| !f.ends_with("mimeinfo.cache")).collect();
         assert_eq!(after, before);
@@ -535,30 +599,44 @@ mod tests {
 
     #[test]
     fn only_libc_libm_and_libgcc_s_are_linked() {
-        let ldd = "\tlinux-vdso.so.1 (0x00007fe496931000)
-\tlibgcc_s.so.1 => /lib/x86_64-linux-gnu/libgcc_s.so.1 (0x00007fe4968da000)
-\tlibm.so.6 => /lib/x86_64-linux-gnu/libm.so.6 (0x00007fe4967f1000)
-\tlibc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x00007fe493800000)
-\t/lib64/ld-linux-x86-64.so.2 (0x00007fe496933000)
+        let dynamic = " 0x0000000000000001 (NEEDED)             Shared library: [libgcc_s.so.1]
+ 0x0000000000000001 (NEEDED)             Shared library: [libm.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [ld-linux-x86-64.so.2]
+ 0x000000000000000c (INIT)               0x5a000
 ";
-        assert_eq!(unexpected_libraries(ldd), Vec::<String>::new());
-        let aarch64 = "\tlinux-vdso.so.1 (0x0000ffff8a1b0000)
-\tlibc.so.6 => /lib/aarch64-linux-gnu/libc.so.6 (0x0000ffff89f90000)
-\t/lib/ld-linux-aarch64.so.1 (0x0000ffff8a170000)
+        assert_eq!(unexpected_libraries(dynamic), Vec::<String>::new());
+        let aarch64 = " 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [ld-linux-aarch64.so.1]
 ";
         assert_eq!(unexpected_libraries(aarch64), Vec::<String>::new());
         let more = format!(
-            "{ldd}\tlibfontconfig.so.1 => /lib/x86_64-linux-gnu/libfontconfig.so.1 (0x1)\n\tlibwayland-client.so.0 => not found\n"
+            "{dynamic} 0x0000000000000001 (NEEDED)             Shared library: [libfontconfig.so.1]\n 0x0000000000000001 (NEEDED)             Shared library: [libwayland-client.so.0]\n"
         );
         assert_eq!(unexpected_libraries(&more), ["libfontconfig.so.1", "libwayland-client.so.0"]);
     }
 
+    /// `readelf -V`'s version needs: the GCC_ ones don't count, versions compare as numbers, and
+    /// a glibc version that isn't a number (one only newer glibcs have) is never within a floor.
     #[test]
-    fn the_highest_glibc_version_compares_numerically() {
-        let dynstr = b"\0memcpy\0GLIBC_2.2.5\0GLIBC_2.9\0GLIBC_PRIVATE\0GLIBC_2.35\0GLIBC_2.4\0";
-        assert_eq!(highest_glibc(dynstr), Some(vec![2, 35]));
-        assert_eq!(highest_glibc(b"\0GLIBC_2.2.5\0GLIBCXX_3.4\0"), Some(vec![2, 2, 5]));
-        assert_eq!(highest_glibc(b"no versions here"), None);
+    fn glibc_versions_above_the_floor_fail() {
+        let needs = "Version needs section '.gnu.version_r' contains 3 entries:
+ Addr: 0x00000000000017f8  Offset: 0x000017f8  Link: 8 (.dynstr)
+  000000: Version: 1  File: libgcc_s.so.1  Cnt: 1
+  0x0040:   Name: GCC_4.2.0  Flags: none  Version: 27
+  0x0010: Version: 1  File: libm.so.6  Cnt: 2
+  0x0070:   Name: GLIBC_2.2.5  Flags: none  Version: 9
+  0x00a0:   Name: GLIBC_2.35  Flags: none  Version: 7
+  0x0020: Version: 1  File: libc.so.6  Cnt: 3
+  0x00e0:   Name: GLIBC_2.9  Flags: none  Version: 13
+  0x0140:   Name: GLIBC_2.18  Flags: WEAK  Version: 25
+  0x01c0:   Name: GLIBC_2.34  Flags: none  Version: 2
+";
+        assert_eq!(glibc_needs(needs), ["GLIBC_2.2.5", "GLIBC_2.9", "GLIBC_2.18", "GLIBC_2.34", "GLIBC_2.35"]);
+        assert_eq!(above_floor(&glibc_needs(needs), [2, 35]), Vec::<String>::new());
+        assert_eq!(above_floor(&glibc_needs(needs), [2, 34]), ["GLIBC_2.35"]);
+        let newer = format!("{needs}  0x01d0:   Name: GLIBC_ABI_DT_RELR  Flags: none  Version: 28\n");
+        assert_eq!(above_floor(&glibc_needs(&newer), [2, 35]), ["GLIBC_ABI_DT_RELR"]);
     }
 
     #[test]

@@ -44,9 +44,9 @@ cargo xtask release --native   # on the host: needs the host's glibc or newer
 Both build `target/release-dist/Pagurus_PDF-<version>-x86_64.AppImage` and
 `pagurus-pdf-<version>-x86_64.tar.gz` (`install.sh` / `uninstall.sh` for `~/.local`, or
 `PREFIX=…`). `--target <triple>` picks another target (default `x86_64-unknown-linux-gnu`).
-The command checks that the binary links only libc, libm and libgcc_s, validates the desktop
-entry and metainfo (when `desktop-file-validate` and `appstreamcli` are installed), and runs the
-AppImage headlessly. It needs `cargo-about` for `THIRD-PARTY-LICENSES.html`:
+The command checks the binary with `readelf` (it links only libc, libm and libgcc_s; a container
+build needs no glibc newer than 2.35), validates the desktop entry and metainfo (when
+`desktop-file-validate` and `appstreamcli` are installed), and runs the AppImage headlessly. It needs `cargo-about` for `THIRD-PARTY-LICENSES.html`:
 
 ```sh
 cargo install cargo-about --locked --features cli

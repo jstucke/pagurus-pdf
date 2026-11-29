@@ -12,13 +12,17 @@ case $prefix in
 /*) ;;
 *) echo "install.sh: PREFIX must be an absolute path: $prefix" >&2; exit 1 ;;
 esac
-# The desktop entry's Exec= takes the binary's path; these would need escaping there.
+# Exec= takes the binary's path in double quotes, where these would need escaping.
 case $prefix in
-*[\"\`\$\\\|\&]* | *"
-"*) echo "install.sh: PREFIX can't contain \", \`, \$, \\, |, & or a newline: $prefix" >&2; exit 1 ;;
+*[\"\`\$\\]* | *"
+"*) echo "install.sh: PREFIX can't contain \", \`, \$, \\ or a newline: $prefix" >&2; exit 1 ;;
 esac
 
 cd "$here"
+if [ ! -f bin/pagurus-pdf ] || [ ! -f "$desktop" ]; then
+    echo "install.sh: run it from the unpacked tarball (no bin/pagurus-pdf or $desktop in $here)" >&2
+    exit 1
+fi
 find bin share -type f | while IFS= read -r file; do
     case $file in
     bin/*) mode=755 ;;
@@ -27,13 +31,15 @@ find bin share -type f | while IFS= read -r file; do
     install -D -m "$mode" "$file" "$prefix/$file"
 done
 
-# An absolute Exec= path, so the app menu starts it even when $prefix/bin isn't on PATH; quoted
-# when the path has a space.
-exe="$prefix/bin/pagurus-pdf"
-case $exe in
-*" "*) exe="\"$exe\"" ;;
-esac
-sed "s|^Exec=pagurus-pdf |Exec=$exe |" "$desktop" >"$prefix/$desktop"
+# An absolute Exec= path, so the app menu starts it even when $prefix/bin isn't on PATH: quoted,
+# with % doubled (a desktop entry's field codes start with %).
+exe=$(printf '%s\n' "$prefix/bin/pagurus-pdf" | sed 's/%/%%/g')
+while IFS= read -r line || [ -n "$line" ]; do
+    case $line in
+    "Exec=pagurus-pdf "*) printf 'Exec="%s" %s\n' "$exe" "${line#Exec=pagurus-pdf }" ;;
+    *) printf '%s\n' "$line" ;;
+    esac
+done <"$desktop" >"$prefix/$desktop"
 
 if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database -q "$prefix/share/applications" || true

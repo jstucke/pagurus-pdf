@@ -20,9 +20,11 @@ LICENSE.md). It contains the third-party components below, each under its own li
 <h2>Overview</h2>
 <ul>
 {{#each overview}}
-  <li><a href="#{{id}}">{{name}}</a> ({{count}})</li>
+{{#unless (eq id "GPL-3.0-or-later")}}
+  <li>{{name}} ({{count}})</li>
+{{/unless}}
 {{/each}}
-  <li><a href="#others">Components outside Rust crates</a> (3)</li>
+  <li><a href="#others">Components outside Rust crates</a> (5)</li>
 </ul>
 
 <h2 id="others">Components outside Rust crates</h2>
@@ -51,6 +53,38 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
 LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
 A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
 OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.</pre>
+
+<h3>Adobe CMaps in hayro (BSD 3-Clause License)</h3>
+<p>The predefined CMaps embedded by hayro's <code>embed-cmaps</code> feature
+(<code>hayro-cmap/assets/</code>).</p>
+<pre>Copyright 1990-2023 Adobe. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+Redistributions of source code must retain the above copyright notice,
+this list of conditions and the following disclaimer.
+
+Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in the
+documentation and/or other materials provided with the distribution.
+
+Neither the name of Adobe nor the names of its contributors may be
+used to endorse or promote products derived from this software without
+specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
 SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
 LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
 DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
@@ -89,6 +123,31 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.</pre>
 
+<h3>Phosphor Icons (MIT License)</h3>
+<p>The toolbar and sidebar icons, from <code>@phosphor-icons/core</code> 2.1.1
+(https://phosphoricons.com).</p>
+<pre>MIT License
+
+Copyright (c) 2023 Phosphor Icons
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.</pre>
+
 <h3>The Rust standard library (MIT License)</h3>
 <p>Compiled into every Rust program; also available under the Apache License, Version 2.0.</p>
 <pre>Copyright (c) The Rust Project Developers
@@ -119,7 +178,8 @@ DEALINGS IN THE SOFTWARE.</pre>
 
 <h2>Rust crates</h2>
 {{#each licenses}}
-<h3 id="{{id}}">{{name}}</h3>
+{{#unless (eq id "GPL-3.0-or-later")}}
+<h3 id="license-{{@index}}">{{name}}</h3>
 <p>Used by:</p>
 <ul>
 {{#each used_by}}
@@ -127,6 +187,7 @@ DEALINGS IN THE SOFTWARE.</pre>
 {{/each}}
 </ul>
 <pre>{{text}}</pre>
+{{/unless}}
 {{/each}}
 </body>
 </html>
