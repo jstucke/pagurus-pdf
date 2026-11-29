@@ -10,11 +10,15 @@
 //! named, and its members keep theirs.
 //!
 //! Setting a text mark's colour writes its `/C`, sets `/M`, and draws it anew in that colour (see
-//! `mark`), whichever app made it.
+//! `mark`), whichever app made it; the text marks grouped with it take the colour too, so the
+//! group shows as one.
 //!
 //! [`Edit::SetText`]: crate::Edit::SetText
 //! [`Edit::SetColour`]: crate::Edit::SetColour
 
+use std::collections::BTreeSet;
+
+use hayro::hayro_syntax::object::ObjectIdentifier;
 use hayro::hayro_syntax::xref::XRef;
 
 use crate::mark::{self, Colour, LocalTime, OnPage, TextMarkKind};
@@ -39,7 +43,9 @@ pub(crate) fn set_text(
 }
 
 /// Sets the colour of the text mark at place `order` of `annots`, on `page`, to `colour` at
-/// `time`, its new appearance numbered from `next` (see [`change`] and `mark::recolour`).
+/// `time`, and that of the text marks grouped with it (see [`group_members`]), so the group
+/// shows as the one comment it acts as; its other members keep theirs. New appearances are
+/// numbered from `next` (see [`change`] and `mark::recolour`).
 pub(crate) fn set_colour(
     annots: &mut [Value],
     order: usize,
@@ -49,14 +55,65 @@ pub(crate) fn set_colour(
     next: &mut u32,
     update: &mut Update,
 ) -> Result<bool, Missing> {
-    change(annots, order, update, page.xref, |dict, update| {
-        let kind = match dict.get(b"Subtype") {
-            Some(Value::Name(n)) => TextMarkKind::of_subtype(n),
-            _ => None,
-        };
-        mark::recolour(dict, kind.ok_or(Missing::TextMark)?, colour, time, page, next, update);
+    let members = group_members(annots, order, update, page.xref);
+    let mut changed = change(annots, order, update, page.xref, |dict, update| {
+        mark::recolour(dict, text_mark_kind(dict).ok_or(Missing::TextMark)?, colour, time, page, next, update);
         Ok(())
-    })
+    })?;
+    for member in members {
+        changed |= change(annots, member, update, page.xref, |dict, update| {
+            if let Some(kind) = text_mark_kind(dict) {
+                mark::recolour(dict, kind, colour, time, page, next, update);
+            }
+            Ok(())
+        })?;
+    }
+    Ok(changed)
+}
+
+/// The kind of text mark annotation `dict` is, if it's one.
+fn text_mark_kind(dict: &Dict) -> Option<TextMarkKind> {
+    match dict.get(b"Subtype") {
+        Some(Value::Name(n)) => TextMarkKind::of_subtype(n),
+        _ => None,
+    }
+}
+
+/// The places in `annots` of the annotations grouped with the one at `head` (`/RT /Group`, its
+/// `/IRT` leading to it, through other members), as `update` or else `xref` has them. None
+/// for one written in the array, which nothing can name.
+fn group_members(annots: &[Value], head: usize, update: &Update, xref: &XRef) -> Vec<usize> {
+    let Some(&Value::Ref(head_id)) = annots.get(head) else { return Vec::new() };
+    // Each annotation written as an object: its place, and the one it's grouped with, if it is.
+    let grouped: Vec<(usize, ObjectIdentifier, ObjectIdentifier)> = annots
+        .iter()
+        .enumerate()
+        .filter_map(|(i, v)| {
+            let &Value::Ref(id) = v else { return None };
+            let dict = writer::current_dict(update, xref, id)?;
+            let group = matches!(dict.get(b"RT"), Some(Value::Name(n)) if n == b"Group");
+            match dict.get(b"IRT") {
+                Some(&Value::Ref(with)) if group => Some((i, id, with)),
+                _ => None,
+            }
+        })
+        .collect();
+    let mut in_group: BTreeSet<ObjectIdentifier> = BTreeSet::from([head_id]);
+    let mut members = BTreeSet::new();
+    // Each round takes in those grouped with one taken in; a loop ends when one takes in none.
+    loop {
+        let found: Vec<_> = grouped
+            .iter()
+            .filter(|(i, id, with)| !members.contains(i) && *id != head_id && in_group.contains(with))
+            .collect();
+        if found.is_empty() {
+            return members.into_iter().collect();
+        }
+        for &&(i, id, _) in &found {
+            members.insert(i);
+            in_group.insert(id);
+        }
+    }
 }
 
 /// What a change to a comment didn't find.
@@ -269,5 +326,40 @@ mod tests {
         let ap = annot.unwrap().get::<HayroDict<'_>>(b"AP").unwrap();
         assert_eq!(ap.get_ref(b"N").map(|r| r.obj_number), Some(7));
         assert_eq!(doc.comments(0)[0].colour, Some(RED), "though its colour is set");
+    }
+
+    /// The `/C` of each annotation of page 1 of `doc`, in order.
+    fn colours(doc: &Document) -> Vec<Vec<f64>> {
+        let annots = doc.pdf.pages()[0].raw().get::<Array<'_>>(b"Annots").unwrap();
+        annots
+            .iter::<HayroDict<'_>>()
+            .map(|a| a.get::<Array<'_>>(b"C").map_or_else(Vec::new, |c| c.iter::<f64>().collect()))
+            .collect()
+    }
+
+    #[test]
+    fn a_groups_text_marks_take_its_heads_colour_its_other_members_and_replies_keep_theirs() {
+        let yellow = "/C [1 0.9 0]";
+        let rect = |y: u32| {
+            format!("/Rect [100 {y} 300 {}] /QuadPoints [100 {} 300 {} 100 {y} 300 {y}]", y + 20, y + 20, y + 20)
+        };
+        // Objects 7 to 11: the head, a highlight grouped with it, one grouped with that, a note
+        // grouped with the head, and a highlight that only answers it.
+        let annots = [
+            format!("/Subtype /Highlight {} {yellow}", rect(600)),
+            format!("/Subtype /Highlight {} {yellow} /IRT 7 0 R /RT /Group", rect(500)),
+            format!("/Subtype /Underline {} {yellow} /IRT 8 0 R /RT /Group", rect(400)),
+            format!("/Subtype /Text /Rect [20 20 40 40] {yellow} /IRT 7 0 R /RT /Group"),
+            format!("/Subtype /Highlight {} {yellow} /IRT 7 0 R", rect(300)),
+        ];
+        let base = pdf_bytes_with("", &[], &annots, 0);
+        let doc = Document::open(apply_edits(&base, &[red()]).unwrap()).unwrap();
+        let (red, yellow) = (vec![0.922, 0.196, 0.196], vec![1.0, 0.9, 0.0]);
+        assert_eq!(colours(&doc), [red.clone(), red.clone(), red, yellow.clone(), yellow]);
+        // The members are drawn anew in it, each in its own kind.
+        let member = doc.pdf.pages()[0].raw().get::<Array<'_>>(b"Annots").unwrap().iter::<HayroDict<'_>>().nth(2);
+        let ap = member.unwrap().get::<HayroDict<'_>>(b"AP").unwrap().get::<Stream<'_>>(b"N").unwrap();
+        let content = String::from_utf8(ap.decoded().unwrap().to_vec()).unwrap();
+        assert!(content.starts_with("0.922 0.196 0.196 RG") && content.contains("100 402 m 300 402 l S"), "{content}");
     }
 }

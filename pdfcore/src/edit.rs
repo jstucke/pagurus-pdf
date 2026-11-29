@@ -55,7 +55,8 @@ pub enum Edit {
     SetText { page: usize, order: usize, text: String, time: LocalTime },
     /// Set the colour of the text mark at place `order` in page `page`'s annotations (as for
     /// [`Edit::SetText`]) to `colour`, as changed at `time`: it's drawn anew in it over its
-    /// words, whichever app made it (see `comment_edits`). Changes no other page.
+    /// words, whichever app made it, and so are the text marks grouped with it (see
+    /// `comment_edits`). Changes no other page.
     SetColour { page: usize, order: usize, colour: Colour, time: LocalTime },
 }
 
