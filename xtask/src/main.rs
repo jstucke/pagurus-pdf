@@ -11,9 +11,9 @@ const USAGE: &str = "usage: cargo xtask <task>
 tasks:
   icons    render the app icon and the logo (assets/*.svg) to the PNGs under assets/icons/
   release [--native] [--target T]
-           build the AppImage and the tarball in target/release-dist/ (default target
-           x86_64-unknown-linux-gnu): the binary in an Ubuntu 22.04 container (podman), or on
-           the host with --native
+           build the AppImage, the tarball and the AppImage runtime's source download in
+           target/release-dist/ (default target x86_64-unknown-linux-gnu): the binary in an
+           Ubuntu 22.04 container (podman), or on the host with --native
   notices [FILE]
            write the third-party license notices (default target/THIRD-PARTY-LICENSES.html);
            fails when a dependency's license isn't accepted in packaging/about.toml";
