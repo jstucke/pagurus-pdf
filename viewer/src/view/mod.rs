@@ -10,6 +10,7 @@ mod failure_toast;
 mod files;
 mod icons;
 mod kit;
+mod logo;
 mod marks;
 mod outline;
 mod pages;
@@ -32,6 +33,7 @@ use dialog::{attach_dialog, link_dialog, save_dialog};
 use document::document;
 use failure_toast::failure_toast;
 use kit::kit;
+use logo::logo;
 use sidebar::sidebar;
 use toolbar::toolbar;
 
@@ -59,7 +61,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
             let document = document(s, doc, &k, &mut mark_layer);
             main.child(col().key("docarea").grow(1.0).min_w(0.0).h_full().child(document))
         }
-        None => empty(s, &t),
+        None => empty(s, k.dark, &t),
     };
     // Overlays go in a layer over the content, which stays the same element whether one shows
     // or not, so its scroll position and focus stay too.
@@ -111,15 +113,22 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         .on_window_focus(|s: &mut State, focused, _| s.window_focus(focused))
 }
 
-fn empty(s: &State, t: &tok::Theme) -> El {
+/// No document open: the logo, what to do, and why the last open failed.
+fn empty(s: &State, dark: bool, t: &tok::Theme) -> El {
     let mut c = col()
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .center()
         .gap(space::S3)
-        .child(text("No document open").font(type_::TITLE).color(t.text))
-        .child(text("Click Open… (Ctrl+O), or drop a PDF onto this window.").font(type_::BODY).color(t.text_secondary));
+        .child(logo(dark).mb(space::S3))
+        .child(text("No document open").key("empty-title").font(type_::TITLE).color(t.text))
+        .child(
+            text("Click Open… (Ctrl+O), or drop a PDF onto this window.")
+                .key("empty-hint")
+                .font(type_::BODY)
+                .color(t.text_secondary),
+        );
     if let Some(err) = &s.error {
         c = c.child(
             text(err.clone())

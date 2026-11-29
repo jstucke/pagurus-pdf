@@ -2370,6 +2370,7 @@ version = "0.1.0"
 dependencies = [
  "jiff",
  "pdfcore",
+ "png 0.18.1",
  "rune",
  "rune-kit",
  "whoami",
