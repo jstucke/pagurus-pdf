@@ -12,9 +12,10 @@ use hayro::hayro_syntax::page::Rotation;
 
 use crate::attach::{FileTree, NewFile};
 use crate::comment_edits;
+use crate::comment_edits::Missing;
 use crate::insert::{self, OutlineAppend};
 use crate::links::{Action, Resolver};
-use crate::mark::{self, LocalTime, TextMark};
+use crate::mark::{self, Colour, LocalTime, TextMark};
 use crate::writer::{self, Dict, Obj, Update, Value, WriteError};
 use crate::{Bytes, EditRestrictions, OpenError, Point};
 use crate::{outline, page_tree};
@@ -52,6 +53,10 @@ pub enum Edit {
     /// changed at `time`: its author stays, its rich text goes (see `comment_edits`). Changes no
     /// other page.
     SetText { page: usize, order: usize, text: String, time: LocalTime },
+    /// Set the colour of the text mark at place `order` in page `page`'s annotations (as for
+    /// [`Edit::SetText`]) to `colour`, as changed at `time`: it's drawn anew in it over its
+    /// words, whichever app made it (see `comment_edits`). Changes no other page.
+    SetColour { page: usize, order: usize, colour: Colour, time: LocalTime },
 }
 
 /// What each kind of edit is, for the code that keeps the edit list: everything that differs
@@ -66,7 +71,7 @@ impl Edit {
             Edit::AttachFiles { files } => files.is_empty(),
             Edit::RemoveAttachedFile { .. } => false,
             Edit::AddTextMark(mark) => mark.marked_pages().next().is_none(),
-            Edit::SetText { .. } => false,
+            Edit::SetText { .. } | Edit::SetColour { .. } => false,
         }
     }
 
@@ -78,7 +83,7 @@ impl Edit {
             | Edit::ReorderPages { .. }
             | Edit::InsertPages { .. } => restrictions.can_edit_pages(),
             Edit::AttachFiles { .. } | Edit::RemoveAttachedFile { .. } => restrictions.can_edit_attached_files(),
-            Edit::AddTextMark(_) | Edit::SetText { .. } => restrictions.can_edit_comments(),
+            Edit::AddTextMark(_) | Edit::SetText { .. } | Edit::SetColour { .. } => restrictions.can_edit_comments(),
         }
     }
 
@@ -89,7 +94,7 @@ impl Edit {
         match self {
             Edit::RotatePages { pages, .. } => pages.clone(),
             Edit::AddTextMark(mark) => mark.marked_pages().map(|(p, _)| p).collect(),
-            Edit::SetText { page, .. } => vec![*page],
+            Edit::SetText { page, .. } | Edit::SetColour { page, .. } => vec![*page],
             Edit::DeletePages { .. }
             | Edit::ReorderPages { .. }
             | Edit::InsertPages { .. }
@@ -123,7 +128,8 @@ impl Edit {
             | Edit::AttachFiles { .. }
             | Edit::RemoveAttachedFile { .. }
             | Edit::AddTextMark(_)
-            | Edit::SetText { .. } => {}
+            | Edit::SetText { .. }
+            | Edit::SetColour { .. } => {}
         }
     }
 }
@@ -154,6 +160,9 @@ pub enum EditError {
     /// An edit names a comment page `page` doesn't have: nothing at place `order` of its
     /// annotations.
     NoSuchComment { page: usize, order: usize },
+    /// An edit that changes a text mark names a comment on page `page`, at place `order` of its
+    /// annotations, that isn't one.
+    NotATextMark { page: usize, order: usize },
 }
 
 impl fmt::Display for EditError {
@@ -173,6 +182,9 @@ impl fmt::Display for EditError {
             EditError::NoSuchFile(i) => write!(f, "The document has no attached file {}.", i + 1),
             EditError::NoSuchComment { page, order } => {
                 write!(f, "Page {} has no comment at place {} of its annotations.", page + 1, order + 1)
+            }
+            EditError::NotATextMark { page, order } => {
+                write!(f, "The comment at place {} of page {}'s annotations isn't a text mark.", order + 1, page + 1)
             }
         }
     }
@@ -218,6 +230,9 @@ enum Change<'e> {
     /// Sets the text of the comment at `order` (see `comment_edits`); `page_number` is its
     /// page's number as the edit names it, for an error.
     Text { page_number: usize, order: usize, text: &'e str, time: LocalTime },
+    /// Sets the colour of the text mark at `order` (see `comment_edits`); `page_number` as for
+    /// [`Change::Text`].
+    Colour { page_number: usize, order: usize, colour: Colour, time: LocalTime },
 }
 
 /// `base` with `edits` applied, as `base` plus one incremental update holding them all; `base`
@@ -311,6 +326,13 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
                 comments
                     .push(CommentChange { page, change: Change::Text { page_number: p, order: place, text, time } });
             }
+            &Edit::SetColour { page: p, order: place, colour, time } => {
+                let page = *order.get(p).ok_or(EditError::NoSuchPage(p))?;
+                comments.push(CommentChange {
+                    page,
+                    change: Change::Colour { page_number: p, order: place, colour, time },
+                });
+            }
         }
     }
     let structural = !order.iter().copied().eq((0..pages.len()).map(PageKey::Base));
@@ -382,7 +404,11 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
             }
             Change::Text { page_number, order, text, time } => {
                 comment_edits::set_text(&mut annots, order, text, time, &mut update, pdf.xref())
-                    .ok_or(EditError::NoSuchComment { page: page_number, order })?
+                    .map_err(|m| missing(m, page_number, order))?
+            }
+            Change::Colour { page_number, order, colour, time } => {
+                comment_edits::set_colour(&mut annots, order, colour, time, &mut next, &mut update, pdf.xref())
+                    .map_err(|m| missing(m, page_number, order))?
             }
         };
         if !annots_changed {
@@ -405,6 +431,15 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
         files.write(pdf.xref(), &mut next, &mut update)?;
     }
     Ok(Arc::new(writer::append(base, &update)?))
+}
+
+/// The error for a change to the comment at place `order` of page `page`'s annotations that
+/// didn't find what it changes.
+fn missing(m: Missing, page: usize, order: usize) -> EditError {
+    match m {
+        Missing::Comment => EditError::NoSuchComment { page, order },
+        Missing::TextMark => EditError::NotATextMark { page, order },
+    }
 }
 
 /// Writes into `update` every outline item of `pdf` that leads to one of base pages `deleted`

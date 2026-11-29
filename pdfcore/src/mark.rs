@@ -53,6 +53,11 @@ impl TextMarkKind {
         }
     }
 
+    /// The kind of text mark an annotation of subtype `subtype` is, if it's one.
+    pub(crate) fn of_subtype(subtype: &[u8]) -> Option<TextMarkKind> {
+        TextMarkKind::ALL.into_iter().find(|k| k.subtype() == subtype)
+    }
+
     fn subtype(self) -> &'static [u8] {
         match self {
             TextMarkKind::Highlight => b"Highlight",
@@ -132,8 +137,7 @@ pub(crate) fn write(
     next: &mut u32,
     update: &mut Update,
 ) {
-    let quads: Vec<[Point; 4]> =
-        quads.iter().map(|q| q.map(|p| Point::new(round(p.x), round(p.y)))).filter(|&q| height(q).is_some()).collect();
+    let quads = to_mark(quads);
     let Some(rect) = bounds(&quads) else { return };
     // A line's stroke reaches half its width past the quads' bounds; a squiggle's ends do.
     let tallest = quads.iter().filter_map(|&q| height(q)).fold(0.0, f64::max);
@@ -141,30 +145,11 @@ pub(crate) fn write(
         rect.inflate(round(mark.kind.line_width() * tallest / 2.0), round(mark.kind.line_width() * tallest / 2.0));
     let [r, g, b] = mark.colour.components();
     let num = Value::Real;
-    let rect_value = Value::Array([rect.x0, rect.y0, rect.x1, rect.y1].map(num).to_vec());
-
-    let content = appearance(mark.kind, [r, g, b], &quads);
-    let mut resources = Dict::default();
-    if mark.kind == TextMarkKind::Highlight {
-        let mut gs = Dict::default();
-        gs.set(b"Type", Value::Name(b"ExtGState".to_vec()));
-        gs.set(b"BM", Value::Name(b"Multiply".to_vec()));
-        let mut ext = Dict::default();
-        ext.set(b"GS0", Value::Dict(gs));
-        resources.set(b"ExtGState", Value::Dict(ext));
-    }
-    let mut form = Dict::default();
-    form.set(b"Type", Value::Name(b"XObject".to_vec()));
-    form.set(b"Subtype", Value::Name(b"Form".to_vec()));
-    form.set(b"BBox", rect_value.clone());
-    form.set(b"Resources", Value::Dict(resources));
-    let appearance = alloc(next);
-    update.set(appearance, Obj::Stream { dict: form, data: content.into_bytes() });
+    let rect_value = rect_value(rect);
+    let appearance = write_appearance(mark.kind, mark.colour, &quads, rect, next, update);
 
     let date = pdf_date(mark.time.time, mark.time.utc_offset_minutes).map(|d| Value::String(d.into_bytes()));
     let since = mark.time.time.duration_since(UNIX_EPOCH).unwrap_or_default();
-    let mut ap = Dict::default();
-    ap.set(b"N", Value::Ref(appearance));
     let mut dict = Dict::default();
     dict.set(b"Type", Value::Name(b"Annot".to_vec()));
     dict.set(b"Subtype", Value::Name(mark.kind.subtype().to_vec()));
@@ -182,10 +167,121 @@ pub(crate) fn write(
     dict.set(b"NM", Value::String(name.into_bytes()));
     dict.set(b"P", Value::Ref(page));
     dict.set(b"F", Value::Int(4));
-    dict.set(b"AP", Value::Dict(ap));
+    dict.set(b"AP", appearance_dict(appearance));
     let id = alloc(next);
     update.set(id, Obj::Value(Value::Dict(dict)));
     annots.push(Value::Ref(id));
+}
+
+/// Recolours text mark annotation `dict`, of `kind`, to `colour` at `time`: its `/C`, its `/M`,
+/// and a new appearance (numbered from `next`, written into `update`) drawing it over its quads
+/// (see [`quads_of`]), else over its `/Rect` as one quad; without a `/Rect` it keeps the one it has.
+pub(crate) fn recolour(
+    dict: &mut Dict,
+    kind: TextMarkKind,
+    colour: Colour,
+    time: LocalTime,
+    next: &mut u32,
+    update: &mut Update,
+) {
+    dict.set(b"C", Value::Array(colour.components().map(Value::Real).to_vec()));
+    if let Some(date) = pdf_date(time.time, time.utc_offset_minutes) {
+        dict.set(b"M", Value::String(date.into_bytes()));
+    }
+    let Some(rect) = rect_of(dict) else { return };
+    let quads = quads_of(dict, rect).unwrap_or_else(|| {
+        let [x0, y0, x1, y1] = [rect.x0, rect.y0, rect.x1, rect.y1];
+        vec![[Point::new(x0, y1), Point::new(x1, y1), Point::new(x0, y0), Point::new(x1, y0)]]
+    });
+    let appearance = write_appearance(kind, colour, &to_mark(&quads), rect, next, update);
+    dict.set(b"AP", appearance_dict(appearance));
+}
+
+/// The number `v` is, if it's one written in place.
+fn number(v: &Value) -> Option<f64> {
+    match *v {
+        Value::Int(i) => Some(i as f64),
+        Value::Real(r) => Some(r),
+        _ => None,
+    }
+}
+
+/// The numbers of `dict`'s array `key`, if it's an array of numbers only, written in place.
+fn numbers_of(dict: &Dict, key: &[u8]) -> Option<Vec<f64>> {
+    match dict.get(key)? {
+        Value::Array(a) => a.iter().map(number).collect(),
+        _ => None,
+    }
+}
+
+/// Annotation `dict`'s `/Rect`, whichever way round its corners come.
+fn rect_of(dict: &Dict) -> Option<Rect> {
+    let &[x0, y0, x1, y1] = numbers_of(dict, b"Rect")?.as_slice() else { return None };
+    let r = Rect::new(x0, y0, x1, y1).abs();
+    [r.x0, r.y0, r.x1, r.y1].iter().all(|v| v.is_finite()).then_some(r)
+}
+
+/// Annotation `dict`'s `/QuadPoints`, their corners as Acrobat writes them (top-left, top-right,
+/// bottom-left, bottom-right): None unless each quad has a height to mark (see [`height`]) and
+/// every corner is inside `rect` (give or take a point), as the comment's area takes them.
+fn quads_of(dict: &Dict, rect: Rect) -> Option<Vec<[Point; 4]>> {
+    let nums = numbers_of(dict, b"QuadPoints")?;
+    if nums.is_empty() || !nums.len().is_multiple_of(8) {
+        return None;
+    }
+    let slack = rect.inflate(1.0, 1.0);
+    let quads: Vec<[Point; 4]> =
+        nums.as_chunks::<8>().0.iter().map(|q| [0, 2, 4, 6].map(|i| Point::new(q[i], q[i + 1]))).collect();
+    quads.iter().all(|&q| height(q).is_some() && q.iter().all(|p| slack.contains(*p))).then_some(quads)
+}
+
+/// `quads` as a mark draws them: their numbers to three places, those without a height to mark
+/// left out.
+fn to_mark(quads: &[[Point; 4]]) -> Vec<[Point; 4]> {
+    quads.iter().map(|q| q.map(|p| Point::new(round(p.x), round(p.y)))).filter(|&q| height(q).is_some()).collect()
+}
+
+/// `rect` as an array of numbers.
+fn rect_value(rect: Rect) -> Value {
+    Value::Array([rect.x0, rect.y0, rect.x1, rect.y1].map(Value::Real).to_vec())
+}
+
+/// An annotation's `/AP` whose normal appearance is form `appearance`.
+fn appearance_dict(appearance: ObjectIdentifier) -> Value {
+    let mut ap = Dict::default();
+    ap.set(b"N", Value::Ref(appearance));
+    Value::Dict(ap)
+}
+
+/// Writes into `update`, as a new object numbered from `next`, the appearance of a mark of
+/// `kind` in `colour` over `quads`: a form over `rect` (with `/BBox` the same, so its space is
+/// the page's), a highlight's multiplied with what's under it. Its object.
+fn write_appearance(
+    kind: TextMarkKind,
+    colour: Colour,
+    quads: &[[Point; 4]],
+    rect: Rect,
+    next: &mut u32,
+    update: &mut Update,
+) -> ObjectIdentifier {
+    let content = appearance(kind, colour.components(), quads);
+    let mut resources = Dict::default();
+    if kind == TextMarkKind::Highlight {
+        let mut gs = Dict::default();
+        gs.set(b"Type", Value::Name(b"ExtGState".to_vec()));
+        gs.set(b"BM", Value::Name(b"Multiply".to_vec()));
+        let mut ext = Dict::default();
+        ext.set(b"GS0", Value::Dict(gs));
+        resources.set(b"ExtGState", Value::Dict(ext));
+    }
+    let mut form = Dict::default();
+    form.set(b"Type", Value::Name(b"XObject".to_vec()));
+    form.set(b"Subtype", Value::Name(b"Form".to_vec()));
+    form.set(b"BBox", rect_value(rect));
+    form.set(b"Resources", Value::Dict(resources));
+    let id = alloc(next);
+    update.set(id, Obj::Stream { dict: form, data: content.into_bytes() });
+    id
 }
 
 /// How far above a quad's bottom edge an underline runs, as a share of the quad's height. The

@@ -12,11 +12,15 @@
 //! closes the card. Inside the field Ctrl+Z and Ctrl+Shift+Z undo and redo the typing, never the
 //! document's edits. After any edit the field takes its comment's text again if the edit changed
 //! that (an undo of its commit), and keeps the typing otherwise.
+//!
+//! A text mark's card has the five colours of the palette, its own one chosen (none if it's in
+//! another colour, as marks from other apps may be). A press on another recolours it, as one
+//! edit ([`Edit::SetColour`]) after any typing's.
 
 use pdfcore::{Attachment, Comment, CommentKind, Date, Edit, Point, Rect, ReviewState, Verdict};
 use rune::Tx;
 
-use crate::marks::now;
+use crate::marks::{Swatch, now};
 use crate::position::Position;
 use crate::state::State;
 
@@ -49,6 +53,11 @@ pub(crate) fn name(comment: &Comment) -> String {
         Some(author) => format!("{kind} by {author}"),
         None => kind.to_string(),
     }
+}
+
+/// Is a comment of `kind` a text mark, whose colour its card changes?
+pub(crate) fn is_text_mark(kind: CommentKind) -> bool {
+    matches!(kind, CommentKind::Highlight | CommentKind::Underline | CommentKind::Squiggly | CommentKind::StrikeOut)
 }
 
 /// What a comment of `kind` is called ("Highlight").
@@ -212,6 +221,25 @@ impl State {
         }
     }
 
+    /// The swatches the open card shows: for a text mark, where the document takes comment
+    /// edits, the one its colour is (None if no swatch is); None if it shows none.
+    pub(crate) fn card_swatches(&self) -> Option<Option<Swatch>> {
+        let comment = self.comment(self.card?).filter(|c| is_text_mark(c.kind))?;
+        self.comment_edits_blocked()
+            .is_none()
+            .then(|| Swatch::ALL.into_iter().find(|s| comment.colour == Some(s.colour())))
+    }
+
+    /// A swatch pressed in the open card: commits any typing, then recolours its text mark
+    /// `swatch`, unless it's that colour already.
+    pub(crate) fn set_card_colour(&mut self, swatch: Swatch, tx: &mut Tx) {
+        self.commit_card_text(tx);
+        let (Some(id), Some(current)) = (self.card, self.card_swatches()) else { return };
+        if current != Some(swatch) {
+            self.edit(Edit::SetColour { page: id.page, order: id.order, colour: swatch.colour(), time: now() }, tx);
+        }
+    }
+
     /// Closes the comment card, if one is open, committing its typing first: for what closes it
     /// on the reader's behalf (a page turn, a jump, a pan), which may come without the press
     /// that would have taken focus from its field.
@@ -291,6 +319,7 @@ mod tests {
             author: None,
             date: None,
             text: text.map(str::to_string),
+            colour: None,
             attachment: None,
             review_states: Vec::new(),
             replies: Vec::new(),

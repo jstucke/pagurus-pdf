@@ -434,6 +434,16 @@ pub(crate) mod tests {
     /// object. In all three, `{p2}` stands for
     /// the second page's reference.
     pub(crate) fn pdf_with(catalog: &str, objects: &[&str], links: &[impl AsRef<str>], rotate: u32) -> Document {
+        Document::open(pdf_bytes_with(catalog, objects, links, rotate)).expect("a valid PDF")
+    }
+
+    /// The bytes of the PDF [`pdf_with`] opens.
+    pub(crate) fn pdf_bytes_with(
+        catalog: &str,
+        objects: &[&str],
+        links: &[impl AsRef<str>],
+        rotate: u32,
+    ) -> crate::Bytes {
         let first = 7 + objects.len();
         let annots: Vec<String> = links
             .iter()
@@ -473,7 +483,7 @@ pub(crate) mod tests {
             pdf.push_str(&format!("{off:010} 00000 n \n"));
         }
         pdf.push_str(&format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", all.len() + 1));
-        Document::open(std::sync::Arc::new(pdf.into_bytes())).expect("a valid PDF")
+        std::sync::Arc::new(pdf.into_bytes())
     }
 
     /// [`pdf_with`] page 1 linking to each of `dests` (`/Dest` values).

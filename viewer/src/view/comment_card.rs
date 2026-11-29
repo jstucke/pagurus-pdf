@@ -8,13 +8,16 @@
 //!
 //! Where the document takes comment edits, the comment's text is a field to edit instead, named
 //! "Comment text" and saying "Add a comment…" while empty (see `comments` for when the typing
-//! is committed); the replies stay text to select.
+//! is committed); the replies stay text to select. A text mark's card has the palette's swatches
+//! under its byline, a radio group named "Colour", its colour chosen.
 
-use rune::{El, Key, KeyEvent, Mods, Tx, col, row, text};
+use rune::{El, Key, KeyEvent, Mods, Tx, col, el, row, text};
 use rune_kit::{IconButton, IconButtonVariant, Kit, Placement, TextArea, popover};
 
+use super::marks::swatch_color;
 use crate::TOOLBAR_H;
 use crate::comments;
+use crate::marks::Swatch;
 use crate::state::State;
 
 /// The card's width, in points.
@@ -38,8 +41,14 @@ pub(super) fn comment_card(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .key("card-close");
     // Who wrote it and when, where the document says; the close button stays on the right.
     let byline = comments::byline(comment.author.as_deref(), comment.date).map(|b| byline_el(k, b, "card-byline"));
-    let header =
-        row().key("card-header").w_full().gap(8.0).center_y().child(col().grow(1.0).children(byline)).child(close);
+    let swatches = s.card_swatches().map(|chosen| swatches(chosen, k));
+    let header = row()
+        .key("card-header")
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(col().grow(1.0).gap(6.0).children(byline).children(swatches))
+        .child(close);
     // The file it carries, its text, the reviewers' verdicts, then the replies, each under a
     // hairline; one selection, so a drag runs from the text on through the replies, with who
     // wrote each.
@@ -82,6 +91,37 @@ pub(super) fn comment_card(s: &State, k: &Kit, layer: &mut Vec<El>) {
         col().key("card-surface").min_h(0.0).max_h(window_h - 2.0 * MARGIN).on_press(|_: &mut State| {}).child(card);
     let anchor = comments::card_anchor_key(id);
     layer.push(popover::anchored(k, popover::raised(k, surface, k.radius.md), &anchor, Placement::RightStart, GAP));
+}
+
+/// How wide a swatch is, in points.
+const SWATCH: f32 = 16.0;
+
+/// The palette's swatches, a radio group named "Colour", `chosen` drawn and read as chosen; a
+/// press on one recolours the card's mark.
+fn swatches(chosen: Option<Swatch>, k: &Kit) -> El {
+    let mut group = row().key("card-swatches").role("radiogroup").label("Colour").focus_group().gap(6.0);
+    for (i, swatch) in Swatch::ALL.into_iter().enumerate() {
+        let on = chosen == Some(swatch);
+        let mut e = el()
+            .key(format!("card-swatch-{}", swatch.name().to_lowercase()))
+            .role("radio")
+            .label_static(swatch.name())
+            .help(swatch.name())
+            .size(SWATCH, SWATCH)
+            .radius(SWATCH / 2.0)
+            .fill(swatch_color(swatch))
+            .border(1.0, k.c.border_weak)
+            .position_in_set(i + 1, Swatch::ALL.len())
+            .focusable(true)
+            .focus_selected(on)
+            .checked(on)
+            .on_press_tx(move |s: &mut State, tx| s.set_card_colour(swatch, tx));
+        if on {
+            e = e.outline(2.0, 2.0, k.c.border_strong);
+        }
+        group = group.child(e.focus_ring(2.0, 2.0, k.c.border_focus));
+    }
+    group
 }
 
 /// How many lines the card's text field shows at least.

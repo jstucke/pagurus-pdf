@@ -17,7 +17,7 @@ const BLOCKED_MENU_W: f32 = 330.0;
 
 /// Swatch `swatch`'s colour, to draw: the sRGB colour its marks are written in (Rune's colours
 /// are linear).
-fn swatch_color(swatch: Swatch) -> Color {
+pub(super) fn swatch_color(swatch: Swatch) -> Color {
     let c = swatch.colour();
     let linear = |v: u8| {
         let v = f32::from(v) / 255.0;

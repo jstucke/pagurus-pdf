@@ -19,6 +19,7 @@ use hayro::kurbo::{Affine, Point, Rect, Vec2};
 use crate::area::{Area, Stroke};
 use crate::attached_files::{FileSize, file_name, file_size};
 use crate::links::{annot_rect, annotations, page_transform, quad_area, rect_area};
+use crate::mark::Colour;
 use crate::text_string::text_entry;
 
 /// What kind of comment it is: its annotation's subtype.
@@ -99,6 +100,9 @@ pub struct Comment {
     /// What it says (`/Contents`), its lines a `\n` apart, without spaces around it; None if it
     /// says nothing.
     pub text: Option<String>,
+    /// Its colour (`/C`), if the document gives it in RGB, each component to the nearest of 0 to
+    /// 255.
+    pub colour: Option<Colour>,
     /// The file it carries, if it's an attachment that names one.
     pub attachment: Option<Attachment>,
     /// Each reviewer's latest verdict on it, in date order (see [`ReviewState`]).
@@ -311,6 +315,7 @@ pub(crate) fn read<'a>(page: &Page<'a>, xref: &'a XRef) -> Vec<Comment> {
                 author: text_entry(&a.dict, b"T"),
                 date: a.date,
                 text,
+                colour: colour(&a.dict),
                 attachment,
                 review_states,
                 replies,
@@ -451,6 +456,18 @@ fn ellipse(r: Rect) -> Vec<Point> {
             Point::new(c.x + rx * a.sin(), c.y + ry * a.cos())
         })
         .collect()
+}
+
+/// `annot`'s colour (see [`Comment::colour`]): its `/C`, if that's three numbers from 0 to 1.
+fn colour(annot: &Dict<'_>) -> Option<Colour> {
+    let c = annot.get::<Array<'_>>(b"C")?;
+    let nums: Vec<f64> = c.iter::<f64>().collect();
+    let &[r, g, b] = nums.as_slice() else { return None };
+    if c.raw_iter().count() != 3 || ![r, g, b].iter().all(|v| (0.0..=1.0).contains(v)) {
+        return None;
+    }
+    let byte = |v: f64| (v * 255.0).round() as u8;
+    Some(Colour { r: byte(r), g: byte(g), b: byte(b) })
 }
 
 /// When `annot` was last changed (`/M`), else made (`/CreationDate`), if it says.
