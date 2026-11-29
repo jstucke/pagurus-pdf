@@ -34,6 +34,8 @@ use document::document;
 use failure_toast::failure_toast;
 use kit::kit;
 use logo::logo;
+#[cfg(test)]
+pub(crate) use logo::pixels as logo_pixels;
 use sidebar::sidebar;
 use toolbar::toolbar;
 

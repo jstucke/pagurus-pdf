@@ -480,6 +480,21 @@ fn the_empty_window_shows_the_logo_above_the_two_lines() {
     }
 }
 
+/// The logo drawn is the theme's (dark wordmark on light, light on dark), and follows a switch
+/// of the system's theme while the window is open.
+#[test]
+fn the_empty_window_logo_follows_the_theme() {
+    let mut rt = Runtime::new(new_state(true), view, WINDOW, Env { system_dark: false, scale: 2.0 });
+    setup(&mut rt.state, Arc::new(|| {}));
+    settle(&mut rt);
+    // Rune's atlas holds a slot for each image a frame has drawn.
+    let (light, dark) = (crate::view::logo_pixels(false), crate::view::logo_pixels(true));
+    assert!(rt.images.has_slot(light, 0) && !rt.images.has_slot(dark, 0), "the light theme's logo drawn");
+    rt.set_system_dark(true);
+    settle(&mut rt);
+    assert!(rt.images.has_slot(dark, 0), "the dark theme's logo drawn");
+}
+
 /// Drops the test document onto the window, as from a file manager.
 fn drop_sample(rt: &mut Runtime<State>) {
     rt.drop_files(vec![SAMPLE.into()], Some((WINDOW.0 / 2.0, WINDOW.1 / 2.0)));
