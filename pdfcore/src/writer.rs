@@ -16,8 +16,8 @@
 //! need no encrypting; its trailer carries the base's `/Encrypt` over, and its `/ID` (which the
 //! file key comes from) exactly as it was, or none if it had none.
 
-use std::collections::BTreeMap;
 use std::collections::hash_map::DefaultHasher;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::hash::Hasher as _;
 
@@ -119,6 +119,9 @@ impl Value {
 #[derive(Debug, Default)]
 pub(crate) struct Update {
     objects: BTreeMap<ObjectIdentifier, Obj>,
+    /// The appearance forms written for text marks (see `mark`), each one's own, which a later
+    /// change of its mark's colour writes over rather than leaving it unreferenced.
+    pub(crate) mark_appearances: BTreeSet<ObjectIdentifier>,
 }
 
 impl Update {

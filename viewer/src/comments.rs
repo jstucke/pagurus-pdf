@@ -55,11 +55,6 @@ pub(crate) fn name(comment: &Comment) -> String {
     }
 }
 
-/// Is a comment of `kind` a text mark, whose colour its card changes?
-pub(crate) fn is_text_mark(kind: CommentKind) -> bool {
-    matches!(kind, CommentKind::Highlight | CommentKind::Underline | CommentKind::Squiggly | CommentKind::StrikeOut)
-}
-
 /// What a comment of `kind` is called ("Highlight").
 fn kind_name(kind: CommentKind) -> &'static str {
     match kind {
@@ -224,7 +219,7 @@ impl State {
     /// The swatches the open card shows: for a text mark, where the document takes comment
     /// edits, the one its colour is (None if no swatch is); None if it shows none.
     pub(crate) fn card_swatches(&self) -> Option<Option<Swatch>> {
-        let comment = self.comment(self.card?).filter(|c| is_text_mark(c.kind))?;
+        let comment = self.comment(self.card?).filter(|c| c.kind.is_text_mark())?;
         self.comment_edits_blocked()
             .is_none()
             .then(|| Swatch::ALL.into_iter().find(|s| comment.colour == Some(s.colour())))

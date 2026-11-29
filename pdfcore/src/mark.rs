@@ -137,23 +137,18 @@ pub(crate) fn write(
     next: &mut u32,
     update: &mut Update,
 ) {
-    let quads = to_mark(quads);
-    let Some(rect) = bounds(&quads) else { return };
-    // A line's stroke reaches half its width past the quads' bounds; a squiggle's ends do.
-    let tallest = quads.iter().filter_map(|&q| height(q)).fold(0.0, f64::max);
-    let rect =
-        rect.inflate(round(mark.kind.line_width() * tallest / 2.0), round(mark.kind.line_width() * tallest / 2.0));
+    let quads = marked_quads(quads);
+    let Some(rect) = drawn_rect(mark.kind, &quads) else { return };
     let [r, g, b] = mark.colour.components();
     let num = Value::Real;
-    let rect_value = rect_value(rect);
-    let appearance = write_appearance(mark.kind, mark.colour, &quads, rect, next, update);
+    let appearance = write_appearance(mark.kind, mark.colour, &quads, rect, alloc(next), update);
 
     let date = pdf_date(mark.time.time, mark.time.utc_offset_minutes).map(|d| Value::String(d.into_bytes()));
     let since = mark.time.time.duration_since(UNIX_EPOCH).unwrap_or_default();
     let mut dict = Dict::default();
     dict.set(b"Type", Value::Name(b"Annot".to_vec()));
     dict.set(b"Subtype", Value::Name(mark.kind.subtype().to_vec()));
-    dict.set(b"Rect", rect_value);
+    dict.set(b"Rect", rect_value(rect));
     dict.set(b"QuadPoints", Value::Array(quads.iter().flatten().flat_map(|p| [num(p.x), num(p.y)]).collect()));
     dict.set(b"C", Value::Array([r, g, b].map(num).to_vec()));
     if let Some(author) = &mark.author {
@@ -173,28 +168,105 @@ pub(crate) fn write(
     annots.push(Value::Ref(id));
 }
 
+/// The area a mark of `kind` over `quads` draws in: their bounds, and as far past them as half a
+/// line's stroke reaches (a squiggle's ends do); None without quads.
+fn drawn_rect(kind: TextMarkKind, quads: &[[Point; 4]]) -> Option<Rect> {
+    let tallest = quads.iter().filter_map(|&q| height(q)).fold(0.0, f64::max);
+    let half = round(kind.line_width() * tallest / 2.0);
+    Some(bounds(quads)?.inflate(half, half))
+}
+
+/// Where a mark is, on a page: the page turned by `rotation` degrees clockwise (its `/Rotate`
+/// as the file has it, which tells which way its words read), whose objects are `xref`'s.
+#[derive(Clone, Copy)]
+pub(crate) struct OnPage<'a> {
+    pub(crate) rotation: i32,
+    pub(crate) xref: &'a XRef,
+}
+
 /// Recolours text mark annotation `dict`, of `kind`, to `colour` at `time`: its `/C`, its `/M`,
-/// and a new appearance (numbered from `next`, written into `update`) drawing it over its quads
-/// (see [`quads_of`]), else over its `/Rect` as one quad; without a `/Rect` it keeps the one it has.
+/// and a new appearance (written into `update`) drawing it over its quads (see [`quads_of`]),
+/// else over its `/Rect` as one quad, its words read as the page shows them. Without anything to
+/// draw over it keeps the one it has (a mark without a `/Rect` is no comment that reacts). Its
+/// `/Rect` grows to take in its lines' strokes, which a tight one from another app would cut
+/// off. An appearance this update wrote for it already is written over; a new one is numbered
+/// from `next`.
 pub(crate) fn recolour(
     dict: &mut Dict,
     kind: TextMarkKind,
     colour: Colour,
     time: LocalTime,
+    page: OnPage<'_>,
     next: &mut u32,
     update: &mut Update,
 ) {
+    let xref = page.xref;
     dict.set(b"C", Value::Array(colour.components().map(Value::Real).to_vec()));
     if let Some(date) = pdf_date(time.time, time.utc_offset_minutes) {
         dict.set(b"M", Value::String(date.into_bytes()));
     }
-    let Some(rect) = rect_of(dict) else { return };
-    let quads = quads_of(dict, rect).unwrap_or_else(|| {
-        let [x0, y0, x1, y1] = [rect.x0, rect.y0, rect.x1, rect.y1];
-        vec![[Point::new(x0, y1), Point::new(x1, y1), Point::new(x0, y0), Point::new(x1, y0)]]
-    });
-    let appearance = write_appearance(kind, colour, &to_mark(&quads), rect, next, update);
+    let Some(rect) = rect_of(dict, xref) else { return };
+    let quads = marked_quads(&quads_of(dict, rect, xref).unwrap_or_else(|| vec![rect_quad(rect, page.rotation)]));
+    let Some(drawn) = drawn_rect(kind, &quads) else { return };
+    let rect = drawn.union(rect);
+    dict.set(b"Rect", rect_value(rect));
+    let own = match dict.get(b"AP") {
+        Some(Value::Dict(ap)) => match ap.get(b"N") {
+            Some(&Value::Ref(id)) => update.mark_appearances.contains(&id).then_some(id),
+            _ => None,
+        },
+        _ => None,
+    };
+    let appearance = write_appearance(kind, colour, &quads, rect, own.unwrap_or_else(|| alloc(next)), update);
     dict.set(b"AP", appearance_dict(appearance));
+}
+
+/// Rect `rect` as a quad (see [`TextMark::pages`]) over words that read as a page turned by
+/// `rotation` degrees clockwise shows them: its top-left corner the one that shows top-left.
+fn rect_quad(rect: Rect, rotation: i32) -> [Point; 4] {
+    let corners =
+        [(rect.x0, rect.y0), (rect.x1, rect.y0), (rect.x0, rect.y1), (rect.x1, rect.y1)].map(|(x, y)| Point::new(x, y));
+    // Where each shows, y down: the page turned, then flipped.
+    let turn = hayro::kurbo::Affine::FLIP_Y * hayro::kurbo::Affine::rotate(-f64::from(rotation).to_radians());
+    let shown = |p: Point| turn * p;
+    let pick = |score: &dyn Fn(Point) -> f64| {
+        corners.into_iter().max_by(|a, b| score(shown(*a)).total_cmp(&score(shown(*b)))).unwrap_or(corners[0])
+    };
+    [pick(&|p| -p.x - p.y), pick(&|p| p.x - p.y), pick(&|p| p.y - p.x), pick(&|p| p.x + p.y)]
+}
+
+/// Quad `q`'s corners in the order Acrobat writes them (top-left, top-right, bottom-left,
+/// bottom-right), from any of the orders apps write: Acrobat's, or its bottom edge first; or
+/// around the quad, as the PDF standard has it (from the bottom-left, anticlockwise), clockwise
+/// from the top-left, or anticlockwise from it. In the PDF's space (y up) the words' top edge
+/// runs clockwise round the quad, whichever way the page turns; around it, the longer of its
+/// first two edges is along the words.
+fn acrobat_order(q: [Point; 4]) -> [Point; 4] {
+    let [a, b, c, d] = q;
+    // Twice the signed area of the quad around `p` in its order: negative clockwise; None unless
+    // it's convex, every turn the same way.
+    let around = |p: [Point; 4]| {
+        let turns: Vec<f64> = (0..4).map(|i| (p[(i + 1) % 4] - p[i]).cross(p[(i + 2) % 4] - p[(i + 1) % 4])).collect();
+        let convex = turns.iter().all(|&t| t > 0.0) || turns.iter().all(|&t| t < 0.0);
+        convex.then(|| (0..4).map(|i| p[i].to_vec2().cross(p[(i + 1) % 4].to_vec2())).sum::<f64>())
+    };
+    if let Some(area) = around([a, b, d, c]) {
+        // A Z: the top edge first (Acrobat's, clockwise round), else the bottom edge.
+        if area < 0.0 { q } else { [c, d, a, b] }
+    } else if let Some(area) = around(q) {
+        if area < 0.0 {
+            // Clockwise from the top-left.
+            [a, b, d, c]
+        } else if (b - a).hypot() >= (c - b).hypot() {
+            // Anticlockwise from the bottom-left, along the words first.
+            [d, c, a, b]
+        } else {
+            // Anticlockwise from the top-left, down first.
+            [a, d, b, c]
+        }
+    } else {
+        q
+    }
 }
 
 /// The number `v` is, if it's one written in place.
@@ -206,38 +278,48 @@ fn number(v: &Value) -> Option<f64> {
     }
 }
 
-/// The numbers of `dict`'s array `key`, if it's an array of numbers only, written in place.
-fn numbers_of(dict: &Dict, key: &[u8]) -> Option<Vec<f64>> {
+/// The numbers of `dict`'s array `key`, if it's an array of numbers only: written in place, or
+/// as an object of its own (read through `xref`).
+fn numbers_of(dict: &Dict, key: &[u8], xref: &XRef) -> Option<Vec<f64>> {
     match dict.get(key)? {
         Value::Array(a) => a.iter().map(number).collect(),
+        &Value::Ref(id) => {
+            let a = xref.get::<Array<'_>>(id)?;
+            let nums: Vec<f64> = a.iter::<f64>().collect();
+            (nums.len() == a.raw_iter().count()).then_some(nums)
+        }
         _ => None,
     }
 }
 
 /// Annotation `dict`'s `/Rect`, whichever way round its corners come.
-fn rect_of(dict: &Dict) -> Option<Rect> {
-    let &[x0, y0, x1, y1] = numbers_of(dict, b"Rect")?.as_slice() else { return None };
+fn rect_of(dict: &Dict, xref: &XRef) -> Option<Rect> {
+    let &[x0, y0, x1, y1] = numbers_of(dict, b"Rect", xref)?.as_slice() else { return None };
     let r = Rect::new(x0, y0, x1, y1).abs();
     [r.x0, r.y0, r.x1, r.y1].iter().all(|v| v.is_finite()).then_some(r)
 }
 
-/// Annotation `dict`'s `/QuadPoints`, their corners as Acrobat writes them (top-left, top-right,
-/// bottom-left, bottom-right): None unless each quad has a height to mark (see [`height`]) and
+/// Annotation `dict`'s `/QuadPoints`, their corners put as Acrobat writes them (top-left,
+/// top-right, bottom-left, bottom-right; see [`acrobat_order`]): None unless each quad has a height to mark (see [`height`]) and
 /// every corner is inside `rect` (give or take a point), as the comment's area takes them.
-fn quads_of(dict: &Dict, rect: Rect) -> Option<Vec<[Point; 4]>> {
-    let nums = numbers_of(dict, b"QuadPoints")?;
+fn quads_of(dict: &Dict, rect: Rect, xref: &XRef) -> Option<Vec<[Point; 4]>> {
+    let nums = numbers_of(dict, b"QuadPoints", xref)?;
     if nums.is_empty() || !nums.len().is_multiple_of(8) {
         return None;
     }
     let slack = rect.inflate(1.0, 1.0);
-    let quads: Vec<[Point; 4]> =
-        nums.as_chunks::<8>().0.iter().map(|q| [0, 2, 4, 6].map(|i| Point::new(q[i], q[i + 1]))).collect();
+    let quads: Vec<[Point; 4]> = nums
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|q| acrobat_order([0, 2, 4, 6].map(|i| Point::new(q[i], q[i + 1]))))
+        .collect();
     quads.iter().all(|&q| height(q).is_some() && q.iter().all(|p| slack.contains(*p))).then_some(quads)
 }
 
 /// `quads` as a mark draws them: their numbers to three places, those without a height to mark
 /// left out.
-fn to_mark(quads: &[[Point; 4]]) -> Vec<[Point; 4]> {
+fn marked_quads(quads: &[[Point; 4]]) -> Vec<[Point; 4]> {
     quads.iter().map(|q| q.map(|p| Point::new(round(p.x), round(p.y)))).filter(|&q| height(q).is_some()).collect()
 }
 
@@ -253,15 +335,15 @@ fn appearance_dict(appearance: ObjectIdentifier) -> Value {
     Value::Dict(ap)
 }
 
-/// Writes into `update`, as a new object numbered from `next`, the appearance of a mark of
-/// `kind` in `colour` over `quads`: a form over `rect` (with `/BBox` the same, so its space is
-/// the page's), a highlight's multiplied with what's under it. Its object.
+/// Writes into `update`, as object `id`, the appearance of a mark of `kind` in `colour` over
+/// `quads`: a form over `rect` (with `/BBox` the same, so its space is the page's), a
+/// highlight's multiplied with what's under it. Its object.
 fn write_appearance(
     kind: TextMarkKind,
     colour: Colour,
     quads: &[[Point; 4]],
     rect: Rect,
-    next: &mut u32,
+    id: ObjectIdentifier,
     update: &mut Update,
 ) -> ObjectIdentifier {
     let content = appearance(kind, colour.components(), quads);
@@ -279,8 +361,8 @@ fn write_appearance(
     form.set(b"Subtype", Value::Name(b"Form".to_vec()));
     form.set(b"BBox", rect_value(rect));
     form.set(b"Resources", Value::Dict(resources));
-    let id = alloc(next);
     update.set(id, Obj::Stream { dict: form, data: content.into_bytes() });
+    update.mark_appearances.insert(id);
     id
 }
 

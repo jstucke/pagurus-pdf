@@ -15,7 +15,7 @@ use crate::comment_edits;
 use crate::comment_edits::Missing;
 use crate::insert::{self, OutlineAppend};
 use crate::links::{Action, Resolver};
-use crate::mark::{self, Colour, LocalTime, TextMark};
+use crate::mark::{self, Colour, LocalTime, OnPage, TextMark};
 use crate::writer::{self, Dict, Obj, Update, Value, WriteError};
 use crate::{Bytes, EditRestrictions, OpenError, Point};
 use crate::{outline, page_tree};
@@ -407,8 +407,21 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
                     .map_err(|m| missing(m, page_number, order))?
             }
             Change::Colour { page_number, order, colour, time } => {
-                comment_edits::set_colour(&mut annots, order, colour, time, &mut next, &mut update, pdf.xref())
-                    .map_err(|m| missing(m, page_number, order))?
+                // As the file turns the page, which tells which way its words read.
+                let rotation = match key {
+                    PageKey::Base(p) => degrees(pages[p].rotation()),
+                    PageKey::Inserted { source, page } => degrees(sources[source].pages()[page].rotation()),
+                };
+                comment_edits::set_colour(
+                    &mut annots,
+                    order,
+                    colour,
+                    time,
+                    OnPage { rotation, xref: pdf.xref() },
+                    &mut next,
+                    &mut update,
+                )
+                .map_err(|m| missing(m, page_number, order))?
             }
         };
         if !annots_changed {

@@ -64,6 +64,11 @@ pub enum CommentKind {
 }
 
 impl CommentKind {
+    /// Is it a text mark: a highlight, an underline, a squiggly underline or a strike-out?
+    pub fn is_text_mark(self) -> bool {
+        matches!(self, CommentKind::Highlight | CommentKind::Underline | CommentKind::Squiggly | CommentKind::StrikeOut)
+    }
+
     /// The kind of comment an annotation of subtype `subtype` is, if it's one.
     fn of(subtype: &[u8]) -> Option<CommentKind> {
         Some(match subtype {

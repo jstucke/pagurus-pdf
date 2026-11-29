@@ -17,6 +17,8 @@ const COMMENTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-
 const ANNAS_NOTE: usize = 0;
 /// Anna's underline, in the green another app wrote ([0 0.5 0]), off the palette.
 const UNDERLINE: usize = 2;
+/// Its colour.
+const OFF_PALETTE_GREEN: pdfcore::Colour = pdfcore::Colour { r: 0, g: 128, b: 0 };
 
 /// The card's swatches as assistive technology reads them: each one's name, and whether it's
 /// the one chosen; in the radio group named "Colour".
@@ -76,7 +78,7 @@ fn a_press_on_a_swatch_recolours_the_mark_as_one_edit_and_the_card_stays_on_it()
     press(&mut rt, "card-swatch-blue");
     assert!(!rt.state.card_text.focused, "the swatch took focus from the field: Ctrl+Z is the document's");
     undo_key(&mut rt);
-    assert_eq!(colour_of(&rt, UNDERLINE), Some(pdfcore::Colour { r: 0, g: 128, b: 0 }), "one undo step");
+    assert_eq!(colour_of(&rt, UNDERLINE), Some(OFF_PALETTE_GREEN), "one undo step");
     assert_eq!(chosen(&rt), None);
     assert!(!rt.state.can_undo(), "and that was the only edit");
     redo_key(&mut rt);
@@ -89,11 +91,11 @@ fn typing_in_the_field_is_kept_first_as_an_edit_of_its_own() {
     click_comment(&mut rt, 0, UNDERLINE);
     type_key(&mut rt, " Yes.", Mods::default());
     press(&mut rt, "card-swatch-red");
-    let order = rt.state.card.unwrap().order;
-    let mark = reopened(&rt).comments(0).into_iter().find(|c| c.order == order).unwrap();
+    let mark = reopened(&rt).comments(0).into_iter().find(|c| Some(c.order) == rt.state.card.map(|id| id.order));
+    let mark = mark.expect("the mark");
     assert_eq!((mark.text.as_deref(), mark.colour), (Some("Is this the right word? Yes."), Some(Swatch::Red.colour())));
     undo_key(&mut rt);
-    assert_eq!(colour_of(&rt, UNDERLINE), Some(pdfcore::Colour { r: 0, g: 128, b: 0 }), "the colour undone first");
+    assert_eq!(colour_of(&rt, UNDERLINE), Some(OFF_PALETTE_GREEN), "the colour undone first");
     assert!(rt.state.can_undo(), "the text is the edit before it");
 }
 

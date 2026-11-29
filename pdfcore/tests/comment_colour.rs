@@ -22,6 +22,8 @@ const COMMENTS: &str = "viewer-test-comments.pdf";
 /// The xref stream fixture, its objects compressed.
 const STREAM: &str = "viewer-test-xref-stream.pdf";
 
+/// The underline's colour in the fixture, as another app wrote it ([0 0.5 0]): off the palette.
+const OFF_PALETTE_GREEN: Colour = Colour { r: 0, g: 128, b: 0 };
 /// The palette's blue, as the viewer writes it.
 const BLUE: Colour = Colour { r: 80, g: 170, b: 255 };
 /// The palette's red.
@@ -63,7 +65,7 @@ fn a_mark_from_another_app_reads_back_its_new_colour_dated_now_its_text_and_auth
     let base = fixture(COMMENTS);
     let doc = Document::open(base.clone()).unwrap();
     let underline = by_text(&doc, 0, "Is this the right word?");
-    assert_eq!(underline.colour, Some(Colour { r: 0, g: 128, b: 0 }), "the fixture's own green, off the palette");
+    assert_eq!(underline.colour, Some(OFF_PALETTE_GREEN));
     let recoloured = at(&after(&base, &[set_colour(0, underline.order, BLUE)]), 0, underline.order);
     assert_eq!(recoloured.colour, Some(BLUE));
     assert_eq!(recoloured.kind, CommentKind::Underline);
