@@ -37,10 +37,10 @@ falls back to drawing on the CPU). On X11 it also needs `libxkbcommon-x11-0`. Th
 neither. `--snap` needs no desktop but does need a Vulkan driver; without a GPU, Mesa's lavapipe
 draws on the CPU (`mesa-vulkan-drivers`; dnf: `mesa-vulkan-drivers`; pacman: `vulkan-swrast`).
 
-Some tests compare with other tools and skip, with a note, where those aren't installed:
+Some tests check with other tools and skip, with a note, where those aren't installed:
 
 ```sh
-sudo apt install qpdf poppler-utils desktop-file-utils   # (dnf: qpdf poppler-utils desktop-file-utils; pacman: qpdf poppler desktop-file-utils)
+sudo apt install qpdf desktop-file-utils   # (dnf: qpdf desktop-file-utils; pacman: qpdf desktop-file-utils)
 ```
 
 ## 3. The checkout
