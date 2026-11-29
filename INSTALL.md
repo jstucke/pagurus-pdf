@@ -33,8 +33,15 @@ sudo apt install gcc libc6-dev libxkbcommon-dev   # (dnf: gcc libxkbcommon-devel
 ```
 
 To run the app in a window you need a Wayland or X11 desktop and a Vulkan driver (without one it
-falls back to drawing on the CPU). On X11 it also needs `libxkbcommon-x11-0`. Headless runs
-(`--snap`, the tests) need neither.
+falls back to drawing on the CPU). On X11 it also needs `libxkbcommon-x11-0`. The tests need
+neither. `--snap` needs no desktop but does need a Vulkan driver; without a GPU, Mesa's lavapipe
+draws on the CPU (`mesa-vulkan-drivers`; dnf: `mesa-vulkan-drivers`; pacman: `vulkan-swrast`).
+
+Some tests compare with other tools and skip, with a note, where those aren't installed:
+
+```sh
+sudo apt install qpdf poppler-utils desktop-file-utils   # (dnf: qpdf poppler-utils desktop-file-utils; pacman: qpdf poppler desktop-file-utils)
+```
 
 ## 3. The checkout
 
