@@ -1,6 +1,7 @@
-//! Comments (see the glossary): the ones that react (all but replies and hidden ones), what the reader is told about them (their
-//! name, tooltip, bylines and review states), and the comment card that a click on one opens. A click or
-//! drag on one goes through `annotations`, as a link's does.
+//! Comments (see the glossary): the ones that react (all but replies and hidden ones), what the
+//! reader is told about them (their name, tooltip, bylines and review states), and the comment
+//! card that a click on one opens. A click or drag on one goes through `annotations`, as a link's
+//! does.
 
 use pdfcore::{Attachment, Comment, CommentKind, Date, Point, Rect, ReviewState, Verdict};
 

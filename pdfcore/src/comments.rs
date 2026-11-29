@@ -86,8 +86,8 @@ impl CommentKind {
     }
 }
 
-/// A comment that reacts to the reader: one that isn't hidden, a reply, or a member of a group
-/// (which acts as its head), whatever it says. Drawings react only with what they draw.
+/// A comment that reacts to the reader, whatever it says: any that isn't hidden or a reply.
+/// Grouped comments react as one, their head. Drawings react only with what they draw.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Comment {
     /// What kind of comment it is.

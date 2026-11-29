@@ -316,7 +316,12 @@ fn the_card_stays_on_its_comment_after_a_mark_on_its_page_and_a_page_reorder() {
     settle(&mut rt);
     assert_eq!(rt.state.card.map(|c| c.page), Some(0));
     assert_eq!(card(&rt), Some(open.clone()), "on its page, moved");
-    // Undoing the reorder and the mark keeps it: the highlight was there before both.
+    // Its page turned: it stays, over the comment as it now shows.
+    rt.update(|s, tx| s.rotate_pages(vec![0], crate::edit::Rotation::Right, tx));
+    settle(&mut rt);
+    assert_eq!(card(&rt), Some(open.clone()), "on its page, turned");
+    // Undoing the turn, the reorder and the mark keeps it: the highlight was there before all.
+    undo_key(&mut rt);
     undo_key(&mut rt);
     undo_key(&mut rt);
     assert_eq!((rt.state.card, card(&rt)), (id, Some(open)));
@@ -326,13 +331,14 @@ fn the_card_stays_on_its_comment_after_a_mark_on_its_page_and_a_page_reorder() {
 fn the_card_on_a_new_mark_closes_when_an_undo_takes_the_mark_away() {
     use super::comments::click_comment;
     let mut rt = comments_doc();
+    rt.state.author = Some("Test Reader".into());
     select_on(&mut rt, 1, "Plain words");
     ctrl_h(&mut rt);
     // The new mark reacts: its card opens, saying who made it and when.
     click_comment(&mut rt, 1, 1);
     assert!(rt.presented("card").is_some(), "the new mark's card");
     let byline = shown_text(&rt, "card-byline");
-    assert!(byline.contains(" · "), "author and date: {byline}");
+    assert!(byline.starts_with("Test Reader · "), "author and date: {byline}");
     undo_key(&mut rt);
     assert_eq!((rt.state.card, rt.presented("card")), (None, None), "the mark is gone, and so is its card");
     // Redone, the mark is back, its card still closed.
