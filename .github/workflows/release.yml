@@ -1,6 +1,7 @@
 # A GitHub Release for a `v<version>` tag (README, "Releases"): the AppImage and the tarball for
 # each target, and the AppImage runtime's source once (ADR 0006: LGPL-2.1). A tag with a suffix
-# (`v0.2.0-rc1`) makes a prerelease.
+# (`v0.2.0-rc1`) makes a prerelease. The binaries' symbols go to a draft release
+# `symbols-<tag>`, which only the repo's maintainers see.
 name: Release
 
 on:
@@ -19,9 +20,12 @@ jobs:
       matrix:
         include:
           # ubuntu-22.04 has glibc 2.35, the release's floor, so --native needs no container.
+          # runtime-source: the one entry that uploads the runtime's source (every entry
+          # writes the same one).
           - target: x86_64-unknown-linux-gnu
             runner: ubuntu-22.04
-          # 7c (planned.md): aarch64, once xtask has its pins.
+            runtime-source: true
+          # 7c (planned.md): aarch64.
           # - target: aarch64-unknown-linux-gnu
           #   runner: ubuntu-22.04-arm
     runs-on: ${{ matrix.runner }}
@@ -41,14 +45,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
+      # `v<version>`, or `v<version>-<suffix>` for a prerelease (letters, digits, dots, dashes).
       - name: The tag names the package version
         run: |
           version=$(cargo metadata --format-version 1 --no-deps --locked \
-            | python3 -c 'import json, sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "pagurus-pdf"))')
-          case "${GITHUB_REF_NAME#v}" in
-            "$version" | "$version"-*) ;;
-            *) echo "::error::tag $GITHUB_REF_NAME doesn't match the package version $version"; exit 1 ;;
-          esac
+            | jq -r '.packages[] | select(.name == "pagurus-pdf") | .version')
+          if [[ ! "${GITHUB_REF_NAME#v}" =~ ^${version//./\\.}(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::tag $GITHUB_REF_NAME isn't v$version or v$version-<suffix>"
+            exit 1
+          fi
       # Builds, checks and smoke-tests the AppImage (--appimage-extract-and-run --snap).
       - name: cargo xtask release
         run: cargo xtask release --native --target ${{ matrix.target }}
@@ -58,35 +63,54 @@ jobs:
           path: |
             target/release-dist/*.AppImage
             target/release-dist/*.tar.gz
-            target/release-dist/appimage-runtime-*-source.tar
           if-no-files-found: error
-      # The binary's symbols, for reading a user's core dump of this version; not in the Release.
+      - if: matrix.runtime-source
+        uses: actions/upload-artifact@v7
+        with:
+          name: runtime-source
+          path: target/release-dist/appimage-runtime-*-source.tar
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
-          name: symbols-${{ github.ref_name }}-${{ matrix.target }}
+          name: symbols-${{ matrix.target }}
           path: target/release-dist/*.debug
           if-no-files-found: error
-          retention-days: 90
 
   publish:
     needs: build
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
-      # Every target writes the same runtime source; merged, it's there once.
+      # Each artifact into its own directory: no two write the same file.
       - uses: actions/download-artifact@v8
         with:
-          pattern: release-*
-          path: dist
-          merge-multiple: true
-      - name: GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+          path: artifacts
+      # Every AppImage needs its tarball, and the runtime source has to be there (ADR 0006).
+      - name: The downloads are complete
         run: |
-          ls -l dist
+          ls -lR artifacts
+          shopt -s nullglob
+          appimages=(artifacts/release-*/*.AppImage)
+          tarballs=(artifacts/release-*/*.tar.gz)
+          sources=(artifacts/runtime-source/appimage-runtime-*-source.tar)
+          symbols=(artifacts/symbols-*/*.debug)
+          if (( ${#appimages[@]} == 0 || ${#tarballs[@]} != ${#appimages[@]} || ${#sources[@]} != 1 || ${#symbols[@]} != ${#appimages[@]} )); then
+            echo "::error::expected an AppImage, a tarball and symbols per target, and one runtime source"
+            exit 1
+          fi
+      - name: GitHub Release
+        run: |
           prerelease=()
-          case "$GITHUB_REF_NAME" in *-*) prerelease=(--prerelease) ;; esac
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then prerelease=(--prerelease); fi
           gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --verify-tag --generate-notes \
-            "${prerelease[@]}" dist/*
+            "${prerelease[@]}" artifacts/release-*/* artifacts/runtime-source/*
+      # Kept for good, for reading a user's core dump of this version; drafts aren't public.
+      - name: Symbols (draft release)
+        run: |
+          gh release create "symbols-$GITHUB_REF_NAME" --draft --title "Symbols for $GITHUB_REF_NAME" \
+            --notes "The stripped binaries' symbols (README, \"Releases\"). Not to be published." \
+            artifacts/symbols-*/*
