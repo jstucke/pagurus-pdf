@@ -73,11 +73,32 @@ cargo xtask notices   # the notices alone; fails on a license packaging/about.to
 `target/appimage-tools/` and checked against their SHA-256 (`xtask/src/release.rs`). The
 runtime's notices and the source download's README are in `packaging/appimage-runtime/`.
 
-CI makes the releases: pushing a tag `v<version>` (the version in `viewer/Cargo.toml`; with a
-suffix, `v0.2.0-rc1`, a prerelease) runs `cargo xtask release --native` on GitHub's
-`ubuntu-22.04` runner (glibc 2.35) and attaches the AppImage, the tarball and the runtime
-source to a GitHub Release named after the tag (`.github/workflows/release.yml`). The `.debug`
-files go to a draft release `symbols-<tag>`, which only the repo's maintainers see.
+### Making a release
+
+CI builds the release when a tag `v<version>` reaches GitHub (`.github/workflows/release.yml`):
+
+1. Set `version` in `viewer/Cargo.toml` (and `Cargo.lock`, with `cargo check`), commit, and push
+   to `main`. Wait for the checks to pass.
+2. Tag that commit and push the tag:
+
+   ```sh
+   git tag v0.2.0          # v0.2.0-rc1 for a prerelease (suffix: letters, digits, dots, dashes)
+   git push origin v0.2.0
+   ```
+
+3. Follow the run under the repo's Actions tab (about 15 minutes). It checks that the tag
+   matches the version, runs `cargo xtask release --native` on GitHub's `ubuntu-22.04` runner
+   (glibc 2.35), and makes the GitHub Release `v0.2.0` with release notes from the commits
+   since the last tag and the AppImage, the tarball and the runtime source attached. If a step
+   fails there's no Release; fix it, delete the tag (`git push --delete origin v0.2.0`,
+   `git tag -d v0.2.0`) and tag again.
+4. Edit the release text on GitHub if you like. The `.debug` files go to a draft release
+   `symbols-v0.2.0`; leave it a draft (only the repo's maintainers see drafts).
+
+Don't start with **Draft a new release** on GitHub's site: a draft doesn't create its tag, so
+nothing is built until it's published, and then the release is public without its files until
+the run attaches them (the workflow does attach them to a release that already exists). If you
+do, choose the tag there as the version above, and expect the files about 15 minutes later.
 
 ## License
 
