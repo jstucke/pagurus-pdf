@@ -26,6 +26,11 @@
 //! dictionaries sit compressed in an object stream, with a page that inherits `/Rotate 90`
 //! from its page tree node, a link and a note.
 //!
+//! And `fixtures/viewer-test-removal.pdf`, with marker bytes in a page, a comment, an attached
+//! file and an object nothing names (see [`removal`]), and
+//! `fixtures/viewer-test-removal-xref-stream.pdf`, the same with its dictionaries in an object
+//! stream and an xref stream.
+//!
 //! And `fixtures/viewer-test-merge-source.pdf`, the document inserted into others (see
 //! [`merge_source`]): three pages in a nested page tree, an outline, direct and named internal
 //! links, a note with its popup, and a content stream kept `/ASCIIHexDecode`-encoded.
@@ -429,6 +434,8 @@ fn main() {
     write_pdf(&attached_files(), "viewer-test-attached-files.pdf");
     write_pdf(&attached_files_open(), "viewer-test-attached-files-open.pdf");
     write_pdf_with_trailer(&removal(), " /Info 16 0 R", "viewer-test-removal.pdf");
+    let removal: Vec<Vec<u8>> = removal().into_iter().map(String::into_bytes).collect();
+    write_file(&xref_stream_bytes(&removal, " /Info 16 0 R"), "viewer-test-removal-xref-stream.pdf");
 }
 
 /// One page whose title is `title`, as objects 2-5 (page tree, page, contents, font) after the
@@ -1260,6 +1267,64 @@ fn pdf_bytes(objects: &[Vec<u8>], trailer: &str) -> Vec<u8> {
     }
     write!(s, "trailer\n<< /Size {} /Root 1 0 R{trailer} >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).unwrap();
     pdf.extend_from_slice(s.as_bytes());
+    pdf
+}
+
+/// [`pdf_bytes`], but PDF 1.5 with an xref stream (object `objects.len() + 2`) and every
+/// object that isn't a stream in one uncompressed object stream (object `objects.len() + 1`).
+fn xref_stream_bytes(objects: &[Vec<u8>], trailer: &str) -> Vec<u8> {
+    let is_stream = |o: &[u8]| o.windows(8).any(|w| w == b"\nstream\n");
+    let (objstm, xref_obj) = (objects.len() + 1, objects.len() + 2);
+    let mut header = String::new();
+    let mut body = Vec::new();
+    // Each object's entry: type, field 2 (offset, or object stream number), field 3 (index).
+    let mut entries = vec![(0u8, 0usize, 65535usize)];
+    let mut pdf = b"%PDF-1.5\n%\xe2\xe3\xcf\xd3\n".to_vec();
+    let mut n_packed = 0;
+    for (i, o) in objects.iter().enumerate() {
+        if is_stream(o) {
+            entries.push((1, pdf.len(), 0));
+            pdf.extend_from_slice(format!("{} 0 obj\n", i + 1).as_bytes());
+            pdf.extend_from_slice(o);
+            pdf.extend_from_slice(b"\nendobj\n");
+        } else {
+            write!(header, "{} {} ", i + 1, body.len()).unwrap();
+            body.extend_from_slice(o);
+            body.push(b'\n');
+            entries.push((2, objstm, n_packed));
+            n_packed += 1;
+        }
+    }
+    let data = [format!("{header}\n").as_bytes(), &body].concat();
+    entries.push((1, pdf.len(), 0));
+    pdf.extend_from_slice(
+        format!(
+            "{objstm} 0 obj\n<< /Type /ObjStm /N {n_packed} /First {} /Length {} >>\nstream\n",
+            header.len() + 1,
+            data.len()
+        )
+        .as_bytes(),
+    );
+    pdf.extend_from_slice(&data);
+    pdf.extend_from_slice(b"\nendstream\nendobj\n");
+    let xref_at = pdf.len();
+    entries.push((1, xref_at, 0));
+    let mut xref = Vec::new();
+    for (kind, field2, field3) in entries {
+        xref.push(kind);
+        xref.extend_from_slice(&(field2 as u32).to_be_bytes());
+        xref.extend_from_slice(&(field3 as u16).to_be_bytes());
+    }
+    pdf.extend_from_slice(
+        format!(
+            "{xref_obj} 0 obj\n<< /Type /XRef /Size {} /W [1 4 2] /Root 1 0 R{trailer} /Length {} >>\nstream\n",
+            xref_obj + 1,
+            xref.len()
+        )
+        .as_bytes(),
+    );
+    pdf.extend_from_slice(&xref);
+    pdf.extend_from_slice(format!("\nendstream\nendobj\nstartxref\n{xref_at}\n%%EOF\n").as_bytes());
     pdf
 }
 

@@ -237,8 +237,6 @@ pub(crate) enum WriteError {
     /// The base file is encrypted (writing encrypted objects isn't supported), and the update
     /// isn't one that needs no encrypting.
     Encrypted,
-    /// A compacted rewrite of a file whose last xref section is a stream isn't written yet.
-    XrefStream,
 }
 
 /// The kind of the base file's last xref section.
@@ -318,16 +316,20 @@ pub(crate) fn encrypt(base: &[u8]) -> Option<Value> {
 }
 
 /// `base`'s trailer's `/Root` and `/Info`, if [`write_whole`] can write a file from it: an error
-/// if it's encrypted or its last xref section is a stream.
+/// if it's encrypted.
 pub(crate) fn whole_file_base(base: &[u8]) -> Result<(ObjectIdentifier, Option<ObjectIdentifier>), WriteError> {
+    let xref = whole_file_xref(base)?;
+    Ok((xref.root, xref.info))
+}
+
+/// `base`'s last xref section, if [`write_whole`] can write a file from it: an error if it's
+/// encrypted.
+fn whole_file_xref(base: &[u8]) -> Result<BaseXref, WriteError> {
     let xref = base_xref(base)?;
     if xref.encrypt.is_some() {
         return Err(WriteError::Encrypted);
     }
-    if xref.kind == XrefKind::Stream {
-        return Err(WriteError::XrefStream);
-    }
-    Ok((xref.root, xref.info))
+    Ok(xref)
 }
 
 /// `base` with `update` appended as one incremental update. An error if `base` is encrypted.
@@ -406,14 +408,14 @@ fn write_update(base: &[u8], xref: &BaseXref, update: &Update) -> Result<Vec<u8>
             let own = ObjectIdentifier::new(xref.size.max(max), 0);
             entries.push((own, xref_at));
             let size = own.obj_number + 1;
-            let width = (usize::BITS - xref_at.leading_zeros()).div_ceil(8).max(1) as usize;
+            let width = field_width(xref_at);
             let mut data = Vec::new();
             let mut index = Vec::new();
             for run in runs(&entries) {
                 index.extend([Value::Int(i64::from(run[0].0.obj_number)), Value::Int(run.len() as i64)]);
                 for (id, offset) in run {
                     data.push(1);
-                    data.extend_from_slice(&offset.to_be_bytes()[size_of::<usize>() - width..]);
+                    push_field(&mut data, *offset, width);
                     data.extend_from_slice(&(id.gen_number as u16).to_be_bytes());
                 }
             }
@@ -433,23 +435,31 @@ fn write_update(base: &[u8], xref: &BaseXref, update: &Update) -> Result<Vec<u8>
 /// A whole file holding `objects`, numbered from 1 in order, after `base`'s header line, with
 /// one xref section of `base`'s kind and a trailer naming `root` and `info` (see `compact`): no
 /// `/Prev`, and an `/ID` keeping `base`'s first element (or deriving one as [`append`] does) with
-/// a second one hashed from the objects. An error if `base` is encrypted.
+/// a second one hashed from the objects. After an xref table, every object is written as it is,
+/// then a table; after an xref stream, the objects that aren't streams are packed into Flate
+/// object streams of [`OBJECTS_PER_STREAM`] (numbered after `objects`), and an xref stream ends
+/// the file. An error if `base` is encrypted.
 pub(crate) fn write_whole(
     base: &[u8],
     objects: &[Obj],
     root: ObjectIdentifier,
     info: Option<ObjectIdentifier>,
 ) -> Result<Vec<u8>, WriteError> {
-    whole_file_base(base)?;
-    let xref = base_xref(base)?;
+    let xref = whole_file_xref(base)?;
     let mut out = header(base);
     // Bytes above 127 in a comment, so that tools treat the file as binary.
     out.extend_from_slice(b"%\xE2\xE3\xCF\xD3\n");
     let objects_start = out.len();
-    let mut offsets = Vec::with_capacity(objects.len());
-    for (i, obj) in objects.iter().enumerate() {
-        offsets.push(out.len());
-        write_indirect(&mut out, ObjectIdentifier::new(i as u32 + 1, 0), obj);
+    // Each object's entry, by its number (0 the free list's head).
+    let mut entries = vec![Entry::Free];
+    match xref.kind {
+        XrefKind::Table => {
+            for (i, obj) in objects.iter().enumerate() {
+                entries.push(Entry::At(out.len()));
+                write_indirect(&mut out, ObjectIdentifier::new(i as u32 + 1, 0), obj);
+            }
+        }
+        XrefKind::Stream => entries.extend(write_packed(&mut out, objects)),
     }
     let xref_at = out.len();
     let first = first_id(base, &xref);
@@ -458,23 +468,122 @@ pub(crate) fn write_whole(
     if xref.id.as_ref().and_then(|(_, s)| s.as_deref()) == Some(second.as_slice()) {
         second[0] ^= 0xFF;
     }
-    let size = objects.len() as u32 + 1;
-    let mut s = format!("xref\n0 {size}\n0000000000 65535 f\r\n");
-    for offset in offsets {
-        write!(s, "{offset:010} 00000 n\r\n").unwrap();
-    }
-    out.extend_from_slice(s.as_bytes());
-    out.extend_from_slice(b"trailer\n");
     let mut trailer = Dict::default();
-    trailer.set(b"Size", Value::Int(i64::from(size)));
+    if xref.kind == XrefKind::Stream {
+        trailer.set(b"Type", Value::Name(b"XRef".to_vec()));
+        // The xref stream is an object of its own, the last one.
+        entries.push(Entry::At(xref_at));
+    }
+    let size = entries.len();
+    trailer.set(b"Size", Value::Int(size as i64));
     trailer.set(b"Root", Value::Ref(root));
     if let Some(info) = info {
         trailer.set(b"Info", Value::Ref(info));
     }
     trailer.set(b"ID", Value::Array(vec![Value::HexString(first), Value::HexString(second)]));
-    write_value(&mut out, &Value::Dict(trailer));
-    out.extend_from_slice(format!("\nstartxref\n{xref_at}\n%%EOF\n").as_bytes());
+    match xref.kind {
+        XrefKind::Table => {
+            let mut s = format!("xref\n0 {size}\n");
+            for entry in &entries {
+                // Each entry 20 bytes, its end of line two.
+                match entry {
+                    Entry::Free => s.push_str("0000000000 65535 f\r\n"),
+                    Entry::At(offset) => write!(s, "{offset:010} 00000 n\r\n").unwrap(),
+                    Entry::Packed { .. } => unreachable!("an xref table's objects aren't packed"),
+                }
+            }
+            out.extend_from_slice(s.as_bytes());
+            out.extend_from_slice(b"trailer\n");
+            write_value(&mut out, &Value::Dict(trailer));
+            out.push(b'\n');
+        }
+        XrefKind::Stream => {
+            // Field 2 is an offset or an object stream's number, whichever needs more bytes.
+            let width = field_width(xref_at.max(size));
+            let mut data = Vec::with_capacity(entries.len() * (width + 3));
+            for entry in &entries {
+                let (kind, field2, field3) = match *entry {
+                    Entry::Free => (0, 0, 65535),
+                    Entry::At(offset) => (1, offset, 0),
+                    Entry::Packed { stream, index } => (2, stream as usize, index),
+                };
+                data.push(kind);
+                push_field(&mut data, field2, width);
+                data.extend_from_slice(&field3.to_be_bytes());
+            }
+            trailer.set(b"W", Value::Array(vec![Value::Int(1), Value::Int(width as i64), Value::Int(2)]));
+            trailer.set(b"Filter", Value::Name(b"FlateDecode".to_vec()));
+            let data = miniz_oxide::deflate::compress_to_vec_zlib(&data, 6);
+            write_indirect(&mut out, ObjectIdentifier::new(size as u32 - 1, 0), &Obj::Stream { dict: trailer, data });
+        }
+    }
+    out.extend_from_slice(format!("startxref\n{xref_at}\n%%EOF\n").as_bytes());
     Ok(out)
+}
+
+/// How many bytes an xref stream's field takes to hold numbers up to `max`.
+fn field_width(max: usize) -> usize {
+    (usize::BITS - max.leading_zeros()).div_ceil(8).max(1) as usize
+}
+
+/// Appends `value` to `data` as an xref stream's field of `width` bytes, big-endian.
+fn push_field(data: &mut Vec<u8>, value: usize, width: usize) {
+    data.extend_from_slice(&value.to_be_bytes()[size_of::<usize>() - width..]);
+}
+
+/// How many objects an object stream of [`write_whole`] holds, at most.
+const OBJECTS_PER_STREAM: usize = 100;
+// An object's index in its object stream is an xref stream's 2-byte field.
+const _: () = assert!(OBJECTS_PER_STREAM <= u16::MAX as usize);
+
+/// Where an object of [`write_whole`] is.
+#[derive(Clone, Copy)]
+enum Entry {
+    /// Object 0, the head of the (empty) list of free objects.
+    Free,
+    /// A plain object, at this offset.
+    At(usize),
+    /// The `index`th object of object stream number `stream`.
+    Packed { stream: u32, index: u16 },
+}
+
+/// Writes `objects` (numbered from 1 in order) to `out`: the streams as plain objects, and the
+/// others packed into Flate object streams numbered after them. Their entries, by number from 1,
+/// and then the object streams'.
+fn write_packed(out: &mut Vec<u8>, objects: &[Obj]) -> Vec<Entry> {
+    let mut entries = vec![Entry::Free; objects.len()];
+    let mut packed = Vec::new();
+    for (i, obj) in objects.iter().enumerate() {
+        match obj {
+            Obj::Stream { .. } => {
+                entries[i] = Entry::At(out.len());
+                write_indirect(out, ObjectIdentifier::new(i as u32 + 1, 0), obj);
+            }
+            Obj::Value(v) => packed.push((i, v)),
+        }
+    }
+    for (nth, chunk) in packed.chunks(OBJECTS_PER_STREAM).enumerate() {
+        let stream = (objects.len() + 1 + nth) as u32;
+        // The objects' numbers and offsets, then the objects.
+        let mut numbers = String::new();
+        let mut body = Vec::new();
+        for (index, &(i, v)) in chunk.iter().enumerate() {
+            write!(numbers, "{} {} ", i + 1, body.len()).unwrap();
+            write_value(&mut body, v);
+            body.push(b'\n');
+            entries[i] = Entry::Packed { stream, index: index as u16 };
+        }
+        numbers.push('\n');
+        let mut dict = Dict::default();
+        dict.set(b"Type", Value::Name(b"ObjStm".to_vec()));
+        dict.set(b"N", Value::Int(chunk.len() as i64));
+        dict.set(b"First", Value::Int(numbers.len() as i64));
+        dict.set(b"Filter", Value::Name(b"FlateDecode".to_vec()));
+        let data = miniz_oxide::deflate::compress_to_vec_zlib(&[numbers.as_bytes(), &body].concat(), 6);
+        entries.push(Entry::At(out.len()));
+        write_indirect(out, ObjectIdentifier::new(stream, 0), &Obj::Stream { dict, data });
+    }
+    entries
 }
 
 /// `base`'s header line, `%PDF-x.y` and an end of line, or `%PDF-1.7` if it has none in its
@@ -721,5 +830,17 @@ mod tests {
         let src = b"<< /I 3 /F 3.5 /N /Na#20me /R 7 0 R /A [1 (s) << /K true >>] /Z null >>";
         let d = Dict::from_hayro(&object::Dict::from_bytes(src).unwrap());
         assert_eq!(written(&Value::Dict(d)), "<</A [1 (s) <</K true>>]/F 3.5/I 3/N /Na#20me/R 7 0 R/Z null>>");
+    }
+
+    #[test]
+    fn an_xref_stream_field_is_as_wide_as_its_largest_number_needs() {
+        for (max, width) in [(0, 1), (1, 1), (255, 1), (256, 2), (65535, 2), (65536, 3), (u32::MAX as usize, 4)] {
+            assert_eq!(field_width(max), width, "{max}");
+        }
+        #[cfg(target_pointer_width = "64")]
+        assert_eq!(field_width(1 << 32), 5);
+        let mut data = Vec::new();
+        push_field(&mut data, 0x01_02_03, 3);
+        assert_eq!(data, [1, 2, 3]);
     }
 }

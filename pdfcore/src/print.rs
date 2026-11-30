@@ -57,8 +57,7 @@ impl std::error::Error for PrintError {}
 impl From<WriteError> for PrintError {
     fn from(e: WriteError) -> PrintError {
         match e {
-            // Printing writes an update, never a whole file.
-            WriteError::NoXref | WriteError::XrefStream => PrintError::Damaged,
+            WriteError::NoXref => PrintError::Damaged,
             WriteError::Encrypted => PrintError::Encrypted,
         }
     }

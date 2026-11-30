@@ -19,65 +19,104 @@ fn fixture(name: &str) -> Bytes {
 /// Three pages; page 2's text, a note on page 1 and the attached file `secret.txt` each hold a
 /// marker, and an object nothing names holds one too.
 const REMOVAL: &str = "viewer-test-removal.pdf";
+/// The same, with its dictionaries in an object stream and an xref stream.
+const REMOVAL_XREF_STREAM: &str = "viewer-test-removal-xref-stream.pdf";
+/// Both removal documents, one per xref kind.
+const REMOVALS: [&str; 2] = [REMOVAL, REMOVAL_XREF_STREAM];
 const PAGE_MARKER: &str = "PAGE-MARKER-2b9e";
 const COMMENT_MARKER: &str = "COMMENT-MARKER-5c1d";
 const FILE_MARKER: &str = "FILE-MARKER-8a4f";
 const ORPHAN_MARKER: &str = "ORPHAN-MARKER-3e7a";
 
+/// Does `bytes` hold `marker`, as it is or in a Flate-compressed stream?
 fn holds(bytes: &[u8], marker: &str) -> bool {
-    bytes.windows(marker.len()).any(|w| w == marker.as_bytes())
+    let found = |b: &[u8]| b.windows(marker.len()).any(|w| w == marker.as_bytes());
+    found(bytes)
+        || streams(bytes).any(|data| miniz_oxide::inflate::decompress_to_vec_zlib(data).is_ok_and(|d| found(&d)))
+}
+
+/// The data of each stream in `bytes`, roughly: from each `stream` keyword to the next
+/// `endstream`.
+fn streams(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let mut rest = bytes;
+    std::iter::from_fn(move || {
+        let start = rest.windows(7).position(|w| w == b"stream\n" || w == b"stream\r")?;
+        let data = &rest[start + 7..];
+        // `stream` and then CR LF, or LF only.
+        let data = if rest[start + 6] == b'\r' { data.strip_prefix(b"\n").unwrap_or(data) } else { data };
+        let end = data.windows(9).position(|w| w == b"endstream")?;
+        rest = &data[end + 9..];
+        Some(&data[..end])
+    })
+}
+
+/// The text of `bytes`' last xref section and what follows it: the table and trailer, or the
+/// xref stream.
+fn last_xref_section(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let at = text.rfind("startxref").unwrap();
+    let offset: usize = text[at + 9..].split_whitespace().next().unwrap().parse().unwrap();
+    String::from_utf8_lossy(&bytes[offset..]).into_owned()
 }
 
 #[test]
 fn compacting_drops_an_object_nothing_names_and_keeps_the_rest() {
-    let base = fixture(REMOVAL);
-    assert!(holds(&base, ORPHAN_MARKER));
-    let out = compact(&base).unwrap();
-    qpdf_check(&out.bytes, "compacted-removal.pdf");
-    assert!(!holds(&out.bytes, ORPHAN_MARKER), "the object nothing names is gone");
-    for kept in [PAGE_MARKER, COMMENT_MARKER, FILE_MARKER] {
-        assert!(holds(&out.bytes, kept), "{kept} is kept");
+    for name in REMOVALS {
+        let base = fixture(name);
+        assert!(holds(&base, ORPHAN_MARKER), "{name}");
+        let out = compact(&base).unwrap();
+        qpdf_check(&out.bytes, &format!("compacted-{name}"));
+        assert!(!holds(&out.bytes, ORPHAN_MARKER), "{name}: the object nothing names is gone");
+        for kept in [PAGE_MARKER, COMMENT_MARKER, FILE_MARKER] {
+            assert!(holds(&out.bytes, kept), "{name}: {kept} is kept");
+        }
+        let doc = Document::open(out.bytes.clone()).unwrap();
+        assert_eq!(doc.page_count(), 3, "{name}");
+        assert_eq!(out.inventory, Document::open(base).unwrap().inventory(), "{name}");
     }
-    let doc = Document::open(out.bytes.clone()).unwrap();
-    assert_eq!(doc.page_count(), 3);
-    assert_eq!(out.inventory, Document::open(base).unwrap().inventory());
 }
 
-/// `edit` applied to the removal document, as incremental bytes and compacted.
-fn edited(edit: Edit) -> (Bytes, Compacted) {
-    let incremental = apply_edits(&fixture(REMOVAL), &[edit]).unwrap();
-    let compacted = compact(&incremental).unwrap();
-    (incremental, compacted)
+/// `edit` applied to each removal document, as incremental bytes and compacted, with the
+/// document's name.
+fn edited(edit: Edit) -> impl Iterator<Item = (&'static str, Bytes, Compacted)> {
+    REMOVALS.into_iter().map(move |name| {
+        let incremental = apply_edits(&fixture(name), std::slice::from_ref(&edit)).unwrap();
+        let compacted = compact(&incremental).unwrap();
+        (name, incremental, compacted)
+    })
 }
 
 #[test]
 fn a_deleted_page_is_gone_from_the_compacted_file_though_a_link_and_a_named_destination_name_it() {
-    let (incremental, out) = edited(Edit::DeletePages { pages: vec![1] });
-    assert!(holds(&incremental, PAGE_MARKER), "the incremental bytes keep it, so the test can fail");
-    assert!(!holds(&out.bytes, PAGE_MARKER), "the deleted page's text is gone");
-    qpdf_check(&out.bytes, "compacted-page-deleted.pdf");
-    let doc = Document::open(out.bytes.clone()).unwrap();
-    assert_eq!(doc.page_count(), 2);
-    assert!(doc.text(1).text().contains("Removal test, page three"));
-    assert!(doc.links(0).is_empty(), "the link to the deleted page leads nowhere");
+    for (name, incremental, out) in edited(Edit::DeletePages { pages: vec![1] }) {
+        assert!(holds(&incremental, PAGE_MARKER), "{name}: the incremental bytes keep it, so the test can fail");
+        assert!(!holds(&out.bytes, PAGE_MARKER), "{name}: the deleted page's text is gone");
+        qpdf_check(&out.bytes, &format!("page-deleted-{name}"));
+        let doc = Document::open(out.bytes.clone()).unwrap();
+        assert_eq!(doc.page_count(), 2, "{name}");
+        assert!(doc.text(1).text().contains("Removal test, page three"), "{name}");
+        assert!(doc.links(0).is_empty(), "{name}: the link to the deleted page leads nowhere");
+    }
 }
 
 #[test]
 fn a_deleted_comment_is_gone_from_the_compacted_file() {
-    let (incremental, out) = edited(Edit::DeleteComment { page: 0, order: 0 });
-    assert!(holds(&incremental, COMMENT_MARKER), "the incremental bytes keep it, so the test can fail");
-    assert!(!holds(&out.bytes, COMMENT_MARKER), "the deleted comment's text is gone");
-    qpdf_check(&out.bytes, "compacted-comment-deleted.pdf");
-    assert_eq!(out.inventory.comments, [0, 0, 0]);
+    for (name, incremental, out) in edited(Edit::DeleteComment { page: 0, order: 0 }) {
+        assert!(holds(&incremental, COMMENT_MARKER), "{name}: the incremental bytes keep it, so the test can fail");
+        assert!(!holds(&out.bytes, COMMENT_MARKER), "{name}: the deleted comment's text is gone");
+        qpdf_check(&out.bytes, &format!("comment-deleted-{name}"));
+        assert_eq!(out.inventory.comments, [0, 0, 0], "{name}");
+    }
 }
 
 #[test]
 fn a_removed_attached_file_is_gone_from_the_compacted_file() {
-    let (incremental, out) = edited(Edit::RemoveAttachedFile { index: 0 });
-    assert!(holds(&incremental, FILE_MARKER), "the incremental bytes keep it, so the test can fail");
-    assert!(!holds(&out.bytes, FILE_MARKER), "the removed file's data is gone");
-    qpdf_check(&out.bytes, "compacted-file-removed.pdf");
-    assert!(out.inventory.attached_files.is_empty());
+    for (name, incremental, out) in edited(Edit::RemoveAttachedFile { index: 0 }) {
+        assert!(holds(&incremental, FILE_MARKER), "{name}: the incremental bytes keep it, so the test can fail");
+        assert!(!holds(&out.bytes, FILE_MARKER), "{name}: the removed file's data is gone");
+        qpdf_check(&out.bytes, &format!("file-removed-{name}"));
+        assert!(out.inventory.attached_files.is_empty(), "{name}");
+    }
 }
 
 /// The page texts, comments (with their text) and attached files of `doc`.
@@ -97,6 +136,8 @@ fn a_compacted_file_opens_as_the_document_it_came_from() {
         "viewer-test-comments.pdf",
         "viewer-test-attached-files.pdf",
         "viewer-test-merge-source.pdf",
+        "viewer-test-xref-stream.pdf",
+        REMOVAL_XREF_STREAM,
     ] {
         let base = fixture(name);
         let out = compact(&base).unwrap();
@@ -122,26 +163,29 @@ fn count(bytes: &[u8], what: &str) -> usize {
 
 #[test]
 fn inserted_pages_keep_their_contents_and_resources_and_the_file_is_one_revision() {
-    let base = fixture("viewer-test.pdf");
     let source = fixture("viewer-test-merge-source.pdf");
-    let edits = [Edit::InsertPages { at: 1, sources: vec![source.clone()] }, Edit::DeletePages { pages: vec![5] }];
-    let incremental = apply_edits(&base, &edits).unwrap();
-    assert_eq!(count(&incremental, "%%EOF"), 2, "an earlier revision to drop");
-    let out = compact(&incremental).unwrap();
-    qpdf_check(&out.bytes, "compacted-merged.pdf");
-    assert_eq!(count(&out.bytes, "%%EOF"), 1);
-    let text = String::from_utf8_lossy(&out.bytes);
-    assert!(!text[text.rfind("trailer").unwrap()..].contains("/Prev"), "no earlier xref section");
-    assert_eq!(count(&out.bytes, "startxref"), 1, "one xref section");
-    let (before, after) = (Document::open(incremental.clone()).unwrap(), Document::open(out.bytes.clone()).unwrap());
-    assert_eq!(after.page_count(), 5);
-    assert_eq!(everything(&after), everything(&before));
-    assert!(after.text(1).text().contains("Merge source page one."));
-    for i in 0..after.page_count() {
-        assert_eq!(after.links(i), before.links(i), "page {}", i + 1);
+    // Each base's page count after the merge, and its last page (deleted).
+    for (name, pages, last) in [("viewer-test.pdf", 5, 5), ("viewer-test-xref-stream.pdf", 4, 4)] {
+        let edits =
+            [Edit::InsertPages { at: 1, sources: vec![source.clone()] }, Edit::DeletePages { pages: vec![last] }];
+        let incremental = apply_edits(&fixture(name), &edits).unwrap();
+        assert_eq!(count(&incremental, "%%EOF"), 2, "{name}: an earlier revision to drop");
+        let out = compact(&incremental).unwrap();
+        qpdf_check(&out.bytes, &format!("merged-{name}"));
+        assert_eq!(count(&out.bytes, "%%EOF"), 1, "{name}");
+        assert!(!last_xref_section(&out.bytes).contains("/Prev"), "{name}: no earlier xref section");
+        assert_eq!(count(&out.bytes, "startxref"), 1, "{name}: one xref section");
+        let before = Document::open(incremental.clone()).unwrap();
+        let after = Document::open(out.bytes.clone()).unwrap();
+        assert_eq!(after.page_count(), pages, "{name}");
+        assert_eq!(everything(&after), everything(&before), "{name}");
+        assert!(after.text(1).text().contains("Merge source page one."), "{name}");
+        for i in 0..after.page_count() {
+            assert_eq!(after.links(i), before.links(i), "{name}, page {}", i + 1);
+        }
+        assert_eq!(after.outline(), before.outline(), "{name}");
+        assert!(out.bytes.len() <= incremental.len(), "{name}: {} bytes from {}", out.bytes.len(), incremental.len());
     }
-    assert_eq!(after.outline(), before.outline());
-    assert!(out.bytes.len() <= incremental.len(), "{} bytes from {}", out.bytes.len(), incremental.len());
 }
 
 /// The `/ID` strings of `bytes`' last trailer, in hex.
@@ -172,16 +216,67 @@ fn the_compacted_file_keeps_the_header_line_and_the_first_file_identifier_with_a
 
 #[test]
 fn the_compacted_removal_document_keeps_its_info() {
-    let out = compact(&fixture(REMOVAL)).unwrap();
-    let text = String::from_utf8_lossy(&out.bytes);
-    assert!(text.contains("/Title (Removal test)"));
-    let trailer = &text[text.rfind("trailer").unwrap()..];
-    assert!(trailer.contains("/Info "), "{trailer}");
+    for name in REMOVALS {
+        let out = compact(&fixture(name)).unwrap();
+        assert!(holds(&out.bytes, "/Title (Removal test)"), "{name}");
+        let trailer = last_xref_section(&out.bytes);
+        assert!(trailer.contains("/Info "), "{name}: {trailer}");
+    }
 }
 
 #[test]
-fn a_file_whose_last_xref_section_is_a_stream_is_not_compacted_yet() {
-    assert_eq!(compact(&fixture("viewer-test-xref-stream.pdf")).unwrap_err(), CompactError::XrefStream);
+fn a_file_whose_last_xref_section_is_a_stream_is_compacted_into_object_streams_and_an_xref_stream() {
+    let base = fixture("viewer-test-xref-stream.pdf");
+    let incremental = apply_edits(&base, &[Edit::RotatePages { pages: vec![0], delta_deg: 90 }]).unwrap();
+    let out = compact(&incremental).unwrap();
+    qpdf_check(&out.bytes, "compacted-xref-stream.pdf");
+    assert!(out.bytes.starts_with(b"%PDF-1.5\n"));
+    let xref = last_xref_section(&out.bytes);
+    assert!(xref.contains("/Type /XRef") && xref.contains("/Root ") && xref.contains("/Info "), "{xref}");
+    assert!(xref.contains("/Filter /FlateDecode"), "the xref stream is compressed: {xref}");
+    assert_eq!(count(&out.bytes, "trailer") + count(&out.bytes, "\nxref"), 0, "no xref table");
+    assert_eq!(count(&out.bytes, "/Type /ObjStm"), 1);
+    assert_eq!(count(&out.bytes, "/Type /Catalog"), 0, "the dictionaries are compressed");
+    assert!(holds(&out.bytes, "/Type /Catalog"));
+    let (before, after) = (file_id(&incremental), file_id(&out.bytes));
+    assert_eq!(after[0], before[0], "the permanent identifier stays");
+    assert_ne!(after[1], before[1], "the revision's identifier is new");
+    let sizes = Document::open(incremental.clone()).unwrap().page_sizes();
+    assert_eq!(sizes, [[792.0, 612.0], [792.0, 612.0]], "both pages turned");
+    assert_eq!(Document::open(out.bytes.clone()).unwrap().page_sizes(), sizes);
+    assert!(out.bytes.len() <= incremental.len(), "{} bytes from {}", out.bytes.len(), incremental.len());
+}
+
+#[test]
+fn a_compacted_xref_stream_file_takes_an_edit_and_compacts_again() {
+    let once = compact(&fixture(REMOVAL_XREF_STREAM)).unwrap().bytes;
+    let edited = apply_edits(&once, &[Edit::DeletePages { pages: vec![1] }]).unwrap();
+    qpdf_check(&edited, "compacted-then-edited.pdf");
+    assert!(holds(&edited, PAGE_MARKER), "the update keeps it, so the test can fail");
+    let twice = compact(&edited).unwrap();
+    qpdf_check(&twice.bytes, "compacted-twice.pdf");
+    assert!(!holds(&twice.bytes, PAGE_MARKER), "the deleted page's text is gone");
+    assert_eq!(twice.inventory, Document::open(edited.clone()).unwrap().inventory());
+    assert_eq!(twice.inventory.pages, 2);
+    let (before, after) = (file_id(&once), file_id(&twice.bytes));
+    assert_eq!(after[0], before[0], "the permanent identifier stays");
+    assert_ne!(after[1], before[1]);
+}
+
+#[test]
+fn more_than_a_hundred_objects_are_packed_into_several_object_streams() {
+    let comments = fixture("viewer-test-comments.pdf");
+    let sources = vec![fixture("viewer-test.pdf"), comments.clone(), comments];
+    let incremental = apply_edits(&fixture("viewer-test-xref-stream.pdf"), &[Edit::InsertPages { at: 2, sources }]);
+    let incremental = incremental.unwrap();
+    let out = compact(&incremental).unwrap();
+    qpdf_check(&out.bytes, "compacted-many-objects.pdf");
+    assert_eq!(count(&out.bytes, "/Type /ObjStm"), 2);
+    assert_eq!(count(&out.bytes, "/N 100/"), 1, "the first one full");
+    let (before, after) = (Document::open(incremental).unwrap(), Document::open(out.bytes.clone()).unwrap());
+    assert_eq!(everything(&after), everything(&before));
+    assert_eq!(after.outline(), before.outline());
+    assert_eq!(out.inventory, before.inventory());
 }
 
 #[test]
@@ -191,15 +286,17 @@ fn an_encrypted_file_is_not_compacted() {
 
 #[test]
 fn a_popup_that_only_its_comment_names_is_kept() {
-    // The removal document with the note's popup taken out of page 1's `/Annots` (the same
-    // length, so the offsets hold): only the note's `/Popup` names it.
-    let base = fixture(REMOVAL);
-    let (from, to) = (b"/Annots [11 0 R 12 0 R 13 0 R]".as_slice(), b"/Annots [11 0 R        13 0 R]".as_slice());
-    let at = base.windows(from.len()).position(|w| w == from).unwrap();
-    let edited: Bytes = Arc::new([&base[..at], to, &base[at + from.len()..]].concat());
-    let out = compact(&edited).unwrap();
-    assert!(!holds(&out.bytes, "/Popup null"), "the popup is kept");
-    assert!(holds(&out.bytes, "/Subtype /Popup"));
+    for name in REMOVALS {
+        // The removal document with the note's popup taken out of page 1's `/Annots` (the same
+        // length, so the offsets hold): only the note's `/Popup` names it.
+        let base = fixture(name);
+        let (from, to) = (b"/Annots [11 0 R 12 0 R 13 0 R]".as_slice(), b"/Annots [11 0 R        13 0 R]".as_slice());
+        let at = base.windows(from.len()).position(|w| w == from).unwrap();
+        let edited: Bytes = Arc::new([&base[..at], to, &base[at + from.len()..]].concat());
+        let out = compact(&edited).unwrap();
+        assert!(!holds(&out.bytes, "/Popup null"), "{name}: the popup is kept");
+        assert!(holds(&out.bytes, "/Subtype /Popup"), "{name}");
+    }
 }
 
 /// A PDF of `objects` (object 1 the catalog, 2 the page tree, 3 its only page) after `header`,

@@ -13,7 +13,9 @@
 //! dead object, or to one that doesn't exist, is written as `null`.
 //!
 //! The file is written by `writer::write_whole`: the original's header line, the objects, and an
-//! xref section of the original's last kind.
+//! xref section of the original's last kind: after a table, plain objects and a table; after an
+//! xref stream, the dictionaries and other objects that aren't streams packed into Flate object
+//! streams, and an xref stream.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
@@ -52,8 +54,6 @@ pub enum CompactError {
     Encrypted,
     /// Its cross-reference data is damaged (hayro may still open it by rebuilding it).
     Damaged,
-    /// Its last xref section is a stream, which isn't supported yet.
-    XrefStream,
     /// The compacted bytes don't open (`OpenError`): a bug in the rewrite.
     Unreadable(OpenError),
 }
@@ -64,7 +64,6 @@ impl fmt::Display for CompactError {
             CompactError::Open(e) => e.fmt(f),
             CompactError::Encrypted => f.write_str("Rewriting encrypted PDFs isn't supported."),
             CompactError::Damaged => f.write_str("Its cross-reference data is damaged."),
-            CompactError::XrefStream => f.write_str("Rewriting PDFs with an xref stream isn't supported yet."),
             CompactError::Unreadable(e) => write!(f, "The rewritten file doesn't open: {e}"),
         }
     }
@@ -77,7 +76,6 @@ impl From<WriteError> for CompactError {
         match e {
             WriteError::NoXref => CompactError::Damaged,
             WriteError::Encrypted => CompactError::Encrypted,
-            WriteError::XrefStream => CompactError::XrefStream,
         }
     }
 }
@@ -95,7 +93,7 @@ impl Document {
 
 /// `bytes` as a compacted rewrite (see the module's documentation), with what it holds.
 pub fn compact(bytes: &Bytes) -> Result<Compacted, CompactError> {
-    // Refuses an encrypted or xref stream base before the work of reading every object.
+    // Refuses an encrypted base before the work of reading every object.
     let (root, info) = writer::whole_file_base(bytes)?;
     let pdf = crate::load(bytes.clone()).map_err(|e| match e {
         OpenError::Encrypted => CompactError::Encrypted,
