@@ -107,6 +107,9 @@ pub(crate) struct Doc {
     pub(crate) saved_as_new_file: bool,
     /// True once the reader confirmed saving this approval-signed document in place.
     pub(crate) warned_signed: bool,
+    /// True once that confirmation was given with the note that deleted pages and comments stay
+    /// recoverable from the signed version.
+    pub(crate) warned_signed_removals: bool,
     /// Widest page, in points.
     pub(crate) max_w: f32,
     /// Tallest page, in points.
@@ -370,6 +373,7 @@ impl State {
             allows_printing,
             saved_as_new_file: false,
             warned_signed: false,
+            warned_signed_removals: false,
             max_w,
             max_h,
         });

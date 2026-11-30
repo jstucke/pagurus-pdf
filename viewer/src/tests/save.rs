@@ -17,7 +17,7 @@ use super::read_only::CERTIFIED_COMMENTS;
 use super::*;
 use crate::failure_toast::TOAST_SECS;
 use crate::marks::Swatch;
-use crate::save::SIGNED_SAVE_NOTE;
+use crate::save::{SIGNED_SAVE_NOTE, signed_save_note};
 
 const COMMENTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-comments.pdf");
 const XREF_STREAM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-xref-stream.pdf");
@@ -911,4 +911,89 @@ fn closing_or_quitting_after_a_save_that_wasnt_compacted_waits_so_its_toast_can_
         assert_eq!(rt.shell_request, Some(shell));
         fs::copy(REMOVAL, &file).unwrap();
     }
+}
+
+#[test]
+fn the_signed_note_says_removed_content_stays_recoverable_only_after_a_removal() {
+    let dir = TempDir::new("signed-removal");
+    let signed = dir.copy_fixture(SIGNED, "signed.pdf");
+    let mut rt = app_on_path(&signed);
+    let note = |rt: &mut Runtime<State>| {
+        ctrl_s(rt);
+        let texts = save_prompt_texts(rt);
+        press(rt, "saveprompt-cancel");
+        texts.into_iter().find(|t| t.starts_with(SIGNED_SAVE_NOTE)).expect("signed note")
+    };
+    let apply = |rt: &mut Runtime<State>, edit: pdfcore::Edit| {
+        rt.update(|s, tx| assert!(s.edit(edit, tx)));
+        settle(rt);
+    };
+
+    // An edit that removes nothing: the note alone.
+    rotate_page_1(&mut rt);
+    assert_eq!(note(&mut rt), SIGNED_SAVE_NOTE);
+
+    let with_sentence = signed_save_note(true);
+    let comment = |rt: &Runtime<State>| {
+        let doc = pdfcore::Document::open(rt.state.doc.as_ref().unwrap().bytes.clone()).unwrap();
+        doc.comments(0).last().unwrap().order
+    };
+    rt.state.author = Some("Zoë".into());
+    select_on(&mut rt, 0, "Signed for approval");
+    rt.update(|s, tx| s.choose_mark_kind(pdfcore::TextMarkKind::StrikeOut, tx));
+    settle(&mut rt);
+    let removals = [
+        pdfcore::Edit::DeletePages { pages: vec![1] },
+        pdfcore::Edit::RemoveAttachedFile { index: 0 },
+        pdfcore::Edit::DeleteComment { page: 0, order: comment(&rt) },
+    ];
+    for removal in removals {
+        let kind = format!("{removal:?}");
+        apply(&mut rt, removal);
+        assert_eq!(note(&mut rt), with_sentence, "{kind}");
+        // Undone, the removal is no longer among the applied edits.
+        undo_key(&mut rt);
+        assert_eq!(note(&mut rt), SIGNED_SAVE_NOTE, "{kind} undone");
+    }
+
+    // An edit after a removal keeps the sentence; redone, a removal brings it back.
+    delete_page_2(&mut rt);
+    rotate_page_1(&mut rt);
+    assert_eq!(note(&mut rt), with_sentence, "edit after a removal");
+    undo_key(&mut rt);
+    undo_key(&mut rt);
+    assert_eq!(note(&mut rt), SIGNED_SAVE_NOTE, "removal undone");
+    redo_key(&mut rt);
+    assert_eq!(note(&mut rt), with_sentence, "removal redone");
+
+    // Closing with a removal shows it in the unsaved-changes dialog too.
+    assert!(!simulate_close_request(&mut rt));
+    assert!(save_prompt_texts(&rt).contains(&with_sentence.to_string()), "close");
+    press(&mut rt, "saveprompt-cancel");
+}
+
+#[test]
+fn a_removal_after_the_signed_warning_warns_again_once_with_the_sentence() {
+    let dir = TempDir::new("signed-removal-later");
+    let signed = dir.copy_fixture(SIGNED, "signed.pdf");
+    let mut rt = app_on_path(&signed);
+    rotate_page_1(&mut rt);
+    ctrl_s(&mut rt);
+    assert!(save_prompt_texts(&rt).iter().any(|t| t == SIGNED_SAVE_NOTE));
+    press(&mut rt, "saveprompt-save");
+    rotate_page_1(&mut rt);
+    ctrl_s(&mut rt);
+    assert!(!save_prompt_open(&rt), "warned once for edits that remove nothing");
+
+    delete_page_2(&mut rt);
+    ctrl_s(&mut rt);
+    assert!(save_prompt_texts(&rt).contains(&signed_save_note(true).into_owned()), "warns again for a removal");
+    press(&mut rt, "saveprompt-save");
+    assert!(!rt.state.dirty());
+
+    rt.update(|s, tx| s.delete_pages(vec![0], tx));
+    settle(&mut rt);
+    ctrl_s(&mut rt);
+    assert!(!save_prompt_open(&rt), "warned once about removals");
+    assert!(!rt.state.dirty());
 }

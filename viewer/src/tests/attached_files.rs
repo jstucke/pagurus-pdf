@@ -13,7 +13,7 @@ use super::pages::small_app_on;
 use super::read_only::{CERTIFIED, CERTIFIED_COMMENTS, ENCRYPTED, SIGNED, description, menu_entries};
 use super::save::{TempDir, answer_file_dialog, ctrl_s, ctrl_shift_s, save_prompt_texts, simulate_close_request};
 use super::*;
-use crate::save::SIGNED_SAVE_NOTE;
+use crate::save::{SIGNED_SAVE_NOTE, signed_save_note};
 
 /// Made by `make_fixture`: one page and six attached files in a nested name tree.
 const ATTACHED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-attached-files.pdf");
@@ -861,5 +861,6 @@ fn backspace_removes_too_as_on_pages_and_a_removal_on_an_approval_signed_documen
     press_key(&mut rt, Key::Backspace);
     assert_eq!(names(&rt).len(), before - 1);
     ctrl_s(&mut rt);
-    assert!(save_prompt_texts(&rt).iter().any(|t| t == SIGNED_SAVE_NOTE));
+    let note = signed_save_note(true).into_owned();
+    assert!(save_prompt_texts(&rt).contains(&note));
 }

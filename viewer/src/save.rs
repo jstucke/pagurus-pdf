@@ -13,7 +13,8 @@
 //! as are a damaged one's (one whose xref hayro rebuilt), which takes no edits.
 //!
 //! The first in-place save in a session asks before overwriting the original file (with a
-//! `Save As…` escape hatch), adding a signed-document note for approval-signed files; later
+//! `Save As…` escape hatch), adding a signed-document note for approval-signed files (saying
+//! deleted pages and comments stay recoverable when the edits removed any); later
 //! in-place saves proceed directly, except that an approval-signed document always warns once
 //! before its first in-place save. Closing the window or opening another document while dirty
 //! shows a single Save / Discard / Cancel dialog folding any unacknowledged overwrite or
@@ -33,6 +34,19 @@ use crate::state::{Doc, State};
 /// Note shown when saving an approval-signed PDF in place.
 pub(crate) const SIGNED_SAVE_NOTE: &str =
     "The document is signed; its signature stays valid, but readers will see it was changed after signing.";
+
+/// Added to [`SIGNED_SAVE_NOTE`] when the edits remove a page, comment or attached file.
+pub(crate) const SIGNED_REMOVAL_NOTE: &str = "Deleted pages and comments stay recoverable from the signed version.";
+
+/// The note shown when saving an approval-signed PDF in place, saying removed content stays
+/// recoverable when `edits_remove_content`.
+pub(crate) fn signed_save_note(edits_remove_content: bool) -> Cow<'static, str> {
+    if edits_remove_content {
+        format!("{SIGNED_SAVE_NOTE} {SIGNED_REMOVAL_NOTE}").into()
+    } else {
+        SIGNED_SAVE_NOTE.into()
+    }
+}
 
 /// What a Save / Discard / Cancel dialog will carry out once changes are saved or discarded.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -173,10 +187,12 @@ impl State {
     }
 
     /// Would saving the open document in place change an approval-signed document the reader
-    /// hasn't been warned about yet?
+    /// hasn't been warned about yet, or remove content from it when the warning they saw didn't
+    /// say removed content stays recoverable?
     fn needs_signed_warning(&self) -> bool {
         let Some(doc) = &self.doc else { return false };
-        doc.restrictions.has_approval_signature() && !doc.warned_signed
+        doc.restrictions.has_approval_signature()
+            && (!doc.warned_signed || (doc.edits.removes_content() && !doc.warned_signed_removals))
     }
 
     fn dismiss_overlays(&mut self) {
@@ -354,6 +370,7 @@ impl State {
         }
         if signed_note && let Some(doc) = self.doc.as_mut() {
             doc.warned_signed = true;
+            doc.warned_signed_removals |= doc.edits.removes_content();
         }
         // Closing now would take the toast saying removed content may still be in the file with
         // it; the document is clean, so closing again goes ahead.
