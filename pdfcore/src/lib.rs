@@ -21,6 +21,8 @@
 //!   update, written by our own writer (`writer.rs`, ADR 0003); [`source_page_count`] checks a
 //!   PDF to insert; [`TextMark`] is a text mark to make from a selection (its quads from
 //!   [`TextPage::mark_quads`]).
+//! - [`compact`] writes a document anew with only what it still uses, as one revision (ADR
+//!   0007), and [`Document::contents`] says what a save compares to check it.
 //!
 //! Replies to comments and the document's own popups are never drawn on the page (see
 //! `comments.rs`).
@@ -36,6 +38,7 @@ mod attach;
 pub mod attached_files;
 mod comment_edits;
 pub mod comments;
+mod compact;
 mod edit;
 mod insert;
 pub mod links;
@@ -65,6 +68,7 @@ pub use area::Area;
 pub use attach::NewFile;
 pub use attached_files::{AttachedFile, FileSize};
 pub use comments::{Attachment, Comment, CommentKind, Date, Reply, ReviewState, Verdict};
+pub use compact::{CompactError, Compacted, Contents, compact};
 pub use edit::{Edit, EditError, apply_edits, source_page_count};
 pub use hayro::kurbo::{Point, Rect};
 pub use links::{Action, Destination, Link, Quad, WebAddress};

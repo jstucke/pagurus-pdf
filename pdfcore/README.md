@@ -6,7 +6,8 @@ outline in `outline`, and whether the document asks to show it; what it allows t
 `EditRestrictions`: nothing if encrypted, little if certified by a signature), `apply_edits`
 (the edit list: rotating, deleting, reordering and inserting pages from other PDFs, written as one
 incremental update by our own writer in `writer.rs`, ADR 0003; structural edits flatten the page
-tree, `page_tree.rs`; inserted pages' object graphs are copied by `insert.rs`)
+tree, `page_tree.rs`; inserted pages' object graphs are copied by `insert.rs`), `compact` (the
+document written anew with only what it still uses, as one revision, ADR 0007; `compact.rs`)
 and `text::TextPage` (glyph boxes → lines → blocks → reading order (XY-cut) → carets, words,
 lines, highlight quads, text). The only crate that depends on hayro.
 

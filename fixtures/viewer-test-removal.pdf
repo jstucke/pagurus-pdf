@@ -1,0 +1,89 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /Names << /Dests << /Names [(gone) [7 0 R /Fit]] >> /EmbeddedFiles << /Names [(secret.txt) 14 0 R] >> >> >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [5 0 R 7 0 R 9 0 R] /Count 3 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F2 3 0 R /F3 4 0 R >> >> /Contents 6 0 R /Annots [11 0 R 12 0 R 13 0 R] >>
+endobj
+6 0 obj
+<< /Length 62 >>
+stream
+BT /F2 20 Tf 1 0 0 1 72 712 Tm (Removal test, page one) Tj ET
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F2 3 0 R /F3 4 0 R >> >> /Contents 8 0 R >>
+endobj
+8 0 obj
+<< /Length 56 >>
+stream
+BT /F3 11 Tf 1 0 0 1 72 712 Tm (PAGE-MARKER-2b9e) Tj ET
+endstream
+endobj
+9 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F2 3 0 R /F3 4 0 R >> >> /Contents 10 0 R >>
+endobj
+10 0 obj
+<< /Length 64 >>
+stream
+BT /F3 11 Tf 1 0 0 1 72 712 Tm (Removal test, page three) Tj ET
+endstream
+endobj
+11 0 obj
+<< /Type /Annot /Subtype /Text /Rect [300 700 320 720] /P 5 0 R /T (Ann) /Contents (COMMENT-MARKER-5c1d) /Name /Comment /C [1 0.8 0] /F 28 /Popup 12 0 R >>
+endobj
+12 0 obj
+<< /Type /Annot /Subtype /Popup /Rect [320 600 500 700] /Parent 11 0 R >>
+endobj
+13 0 obj
+<< /Type /Annot /Subtype /Link /Rect [70 600 200 615] /Border [0 0 0] /Dest [7 0 R /Fit] >>
+endobj
+14 0 obj
+<< /Type /Filespec /F (secret.txt) /UF (secret.txt) /EF << /F 15 0 R >> >>
+endobj
+15 0 obj
+<< /Type /EmbeddedFile /Params << /Size 16 >> /Length 16 >>
+stream
+FILE-MARKER-8a4f
+endstream
+endobj
+16 0 obj
+<< /Title (Removal test) /Producer (make_fixture) >>
+endobj
+17 0 obj
+<< /Leftover (ORPHAN-MARKER-3e7a) >>
+endobj
+xref
+0 18
+0000000000 65535 f 
+0000000009 00000 n 
+0000000163 00000 n 
+0000000232 00000 n 
+0000000334 00000 n 
+0000000433 00000 n 
+0000000600 00000 n 
+0000000711 00000 n 
+0000000847 00000 n 
+0000000952 00000 n 
+0000001089 00000 n 
+0000001203 00000 n 
+0000001375 00000 n 
+0000001465 00000 n 
+0000001573 00000 n 
+0000001664 00000 n 
+0000001774 00000 n 
+0000001843 00000 n 
+trailer
+<< /Size 18 /Root 1 0 R /Info 16 0 R >>
+startxref
+1896
+%%EOF
