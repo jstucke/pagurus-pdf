@@ -121,7 +121,7 @@ impl Value {
 pub(crate) struct Update {
     objects: BTreeMap<ObjectIdentifier, Obj>,
     /// The appearance forms written for text marks (see `mark`), each one's own, which a later
-    /// change of its mark's colour writes over rather than leaving it unreferenced.
+    /// change of its mark's color writes over rather than leaving it unreferenced.
     pub(crate) mark_appearances: BTreeSet<ObjectIdentifier>,
 }
 

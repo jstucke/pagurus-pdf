@@ -15,7 +15,7 @@ use crate::comment_edits;
 use crate::comment_edits::Missing;
 use crate::insert::{self, OutlineAppend};
 use crate::links::{Action, Resolver};
-use crate::mark::{self, Colour, LocalTime, OnPage, TextMark};
+use crate::mark::{self, Color, LocalTime, OnPage, TextMark};
 use crate::writer::{self, Dict, Obj, Update, Value, WriteError};
 use crate::{Bytes, EditRestrictions, OpenError, Point};
 use crate::{outline, page_tree};
@@ -53,11 +53,11 @@ pub enum Edit {
     /// changed at `time`: its author stays, its rich text goes (see `comment_edits`). Changes no
     /// other page.
     SetText { page: usize, order: usize, text: String, time: LocalTime },
-    /// Set the colour of the text mark at place `order` in page `page`'s annotations (as for
-    /// [`Edit::SetText`]) to `colour`, as changed at `time`: it's drawn anew in it over its
+    /// Set the color of the text mark at place `order` in page `page`'s annotations (as for
+    /// [`Edit::SetText`]) to `color`, as changed at `time`: it's drawn anew in it over its
     /// words, whichever app made it, and so are the text marks grouped with it (see
     /// `comment_edits`). Changes no other page.
-    SetColour { page: usize, order: usize, colour: Colour, time: LocalTime },
+    SetColor { page: usize, order: usize, color: Color, time: LocalTime },
     /// Delete the comment at place `order` in page `page`'s annotations (as for
     /// [`Edit::SetText`]) with its popup, its replies and theirs, and a group's members (see
     /// [`crate::Document::deleted_with`]): the later annotations move up by the places they
@@ -78,7 +78,7 @@ impl Edit {
             Edit::AttachFiles { files } => files.is_empty(),
             Edit::RemoveAttachedFile { .. } => false,
             Edit::AddTextMark(mark) => mark.marked_pages().next().is_none(),
-            Edit::SetText { .. } | Edit::SetColour { .. } | Edit::DeleteComment { .. } => false,
+            Edit::SetText { .. } | Edit::SetColor { .. } | Edit::DeleteComment { .. } => false,
         }
     }
 
@@ -90,7 +90,7 @@ impl Edit {
             | Edit::ReorderPages { .. }
             | Edit::InsertPages { .. } => restrictions.can_edit_pages(),
             Edit::AttachFiles { .. } | Edit::RemoveAttachedFile { .. } => restrictions.can_edit_attached_files(),
-            Edit::AddTextMark(_) | Edit::SetText { .. } | Edit::SetColour { .. } | Edit::DeleteComment { .. } => {
+            Edit::AddTextMark(_) | Edit::SetText { .. } | Edit::SetColor { .. } | Edit::DeleteComment { .. } => {
                 restrictions.can_edit_comments()
             }
         }
@@ -103,7 +103,7 @@ impl Edit {
         match self {
             Edit::RotatePages { pages, .. } => pages.clone(),
             Edit::AddTextMark(mark) => mark.marked_pages().map(|(p, _)| p).collect(),
-            Edit::SetText { page, .. } | Edit::SetColour { page, .. } | Edit::DeleteComment { page, .. } => {
+            Edit::SetText { page, .. } | Edit::SetColor { page, .. } | Edit::DeleteComment { page, .. } => {
                 vec![*page]
             }
             Edit::DeletePages { .. }
@@ -140,7 +140,7 @@ impl Edit {
             | Edit::RemoveAttachedFile { .. }
             | Edit::AddTextMark(_)
             | Edit::SetText { .. }
-            | Edit::SetColour { .. }
+            | Edit::SetColor { .. }
             | Edit::DeleteComment { .. } => {}
         }
     }
@@ -242,9 +242,9 @@ enum Change<'e> {
     /// Sets the text of the comment at `order` (see `comment_edits`); `page_number` is its
     /// page's number as the edit names it, for an error.
     Text { page_number: usize, order: usize, text: &'e str, time: LocalTime },
-    /// Sets the colour of the text mark at `order` (see `comment_edits`); `page_number` as for
+    /// Sets the color of the text mark at `order` (see `comment_edits`); `page_number` as for
     /// [`Change::Text`].
-    Colour { page_number: usize, order: usize, colour: Colour, time: LocalTime },
+    Color { page_number: usize, order: usize, color: Color, time: LocalTime },
     /// Deletes the comment at `order` and what goes with it (see `comment_edits`);
     /// `page_number` as for [`Change::Text`].
     Delete { page_number: usize, order: usize },
@@ -341,12 +341,10 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
                 comments
                     .push(CommentChange { page, change: Change::Text { page_number: p, order: place, text, time } });
             }
-            &Edit::SetColour { page: p, order: place, colour, time } => {
+            &Edit::SetColor { page: p, order: place, color, time } => {
                 let page = *order.get(p).ok_or(EditError::NoSuchPage(p))?;
-                comments.push(CommentChange {
-                    page,
-                    change: Change::Colour { page_number: p, order: place, colour, time },
-                });
+                comments
+                    .push(CommentChange { page, change: Change::Color { page_number: p, order: place, color, time } });
             }
             &Edit::DeleteComment { page: p, order: place } => {
                 let page = *order.get(p).ok_or(EditError::NoSuchPage(p))?;
@@ -426,16 +424,16 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
                 comment_edits::set_text(&mut annots, order, text, time, &mut update, pdf.xref())
                     .map_err(|m| missing(m, page_number, order))?
             }
-            Change::Colour { page_number, order, colour, time } => {
+            Change::Color { page_number, order, color, time } => {
                 // As the file turns the page, which tells which way its words read.
                 let rotation = match key {
                     PageKey::Base(p) => degrees(pages[p].rotation()),
                     PageKey::Inserted { source, page } => degrees(sources[source].pages()[page].rotation()),
                 };
-                comment_edits::set_colour(
+                comment_edits::set_color(
                     &mut annots,
                     order,
-                    colour,
+                    color,
                     time,
                     OnPage { rotation, xref: pdf.xref() },
                     &mut next,

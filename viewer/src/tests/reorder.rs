@@ -333,7 +333,7 @@ fn dragging_in_multi_column_shows_vertical_indicator_and_moves_selection_togethe
 }
 
 #[test]
-fn noop_drop_and_cancelled_drag_leave_document_clean_and_selection_intact() {
+fn noop_drop_and_canceled_drag_leave_document_clean_and_selection_intact() {
     let mut rt = app_on(SIX_PAGES);
     open_pages(&mut rt);
     let b = ids(&rt);
@@ -365,7 +365,7 @@ fn noop_drop_and_cancelled_drag_leave_document_clean_and_selection_intact() {
     rt.pointer_up(t5[0] + t5[2] * 0.8, t5[1] + t5[3] / 2.0);
     settle(&mut rt);
     assert!(rt.presented("thumb-drop-indicator").is_none());
-    assert_eq!(ids(&rt), b, "cancelled drag keeps order");
+    assert_eq!(ids(&rt), b, "canceled drag keeps order");
     assert!(!rt.state.dirty());
     assert_eq!(selected(&rt), [1, 2]);
 

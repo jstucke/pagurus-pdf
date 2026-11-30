@@ -3,7 +3,7 @@
 //!
 //! - [`Document::open`] parses a file's bytes,
 //! - [`Document::page_sizes`] gives every page's size in points (after rotation and crop box),
-//! - [`Document::render`] rasterises a page to RGBA,
+//! - [`Document::render`] rasterizes a page to RGBA,
 //! - [`Document::text`] builds a page's text layer for selection ([`text::TextPage`]),
 //! - [`Document::links`] reads a page's links and where they lead ([`links::Link`]): places in
 //!   the document, or web addresses,
@@ -68,7 +68,7 @@ pub use comments::{Attachment, Comment, CommentKind, Date, Reply, ReviewState, V
 pub use edit::{Edit, EditError, apply_edits, source_page_count};
 pub use hayro::kurbo::{Point, Rect};
 pub use links::{Action, Destination, Link, Quad, WebAddress};
-pub use mark::{Colour, LocalTime, TextMark, TextMarkKind};
+pub use mark::{Color, LocalTime, TextMark, TextMarkKind};
 pub use outline::OutlineEntry;
 pub use print::{PrintError, pages_to_print};
 pub use restrictions::EditRestrictions;
@@ -150,7 +150,7 @@ impl Document {
         Renderer { doc: self, cache: RenderCache::new() }
     }
 
-    /// Rasterise page `index` once (see [`Document::renderer`] for several pages).
+    /// Rasterize page `index` once (see [`Document::renderer`] for several pages).
     pub fn render(&self, index: usize, scale: f32) -> Rendered {
         self.renderer().render(index, scale)
     }
@@ -253,7 +253,7 @@ pub struct Renderer<'a> {
 }
 
 impl Renderer<'_> {
-    /// Rasterise page `index` at `scale` pixels per point, on white. The scale is reduced if the
+    /// Rasterize page `index` at `scale` pixels per point, on white. The scale is reduced if the
     /// result would exceed [`MAX_RENDER_SIDE`] pixels on a side.
     pub fn render(&self, index: usize, scale: f32) -> Rendered {
         let page = &self.doc.pdf.pages()[index];

@@ -9,7 +9,7 @@
 //! Where the document takes comment edits, the comment's text is a field to edit instead, named
 //! "Comment text" and saying "Add a comment…" while empty (see `comments` for when the typing
 //! is committed); the replies stay text to select. A text mark's card has the palette's swatches
-//! under its byline, a radio group named "Colour", its colour chosen. At its bottom, Delete
+//! under its byline, a radio group named "Color", its color chosen. At its bottom, Delete
 //! (see `comments`).
 
 use rune::{El, Key, KeyEvent, Mods, Tx, col, el, row, text};
@@ -110,10 +110,10 @@ pub(super) fn comment_card(s: &State, k: &Kit, layer: &mut Vec<El>) {
 /// How wide a swatch is, in points.
 const SWATCH: f32 = 16.0;
 
-/// The palette's swatches, a radio group named "Colour", `chosen` drawn and read as chosen; a
-/// press on one recolours the card's mark.
+/// The palette's swatches, a radio group named "Color", `chosen` drawn and read as chosen; a
+/// press on one recolors the card's mark.
 fn swatches(chosen: Option<Swatch>, k: &Kit) -> El {
-    let mut group = row().key("card-swatches").role("radiogroup").label("Colour").focus_group().gap(6.0);
+    let mut group = row().key("card-swatches").role("radiogroup").label("Color").focus_group().gap(6.0);
     for (i, swatch) in Swatch::ALL.into_iter().enumerate() {
         let on = chosen == Some(swatch);
         let mut e = el()
@@ -129,7 +129,7 @@ fn swatches(chosen: Option<Swatch>, k: &Kit) -> El {
             .focusable(true)
             .focus_selected(on)
             .checked(on)
-            .on_press_tx(move |s: &mut State, tx| s.set_card_colour(swatch, tx));
+            .on_press_tx(move |s: &mut State, tx| s.set_card_color(swatch, tx));
         if on {
             e = e.outline(2.0, 2.0, k.c.border_strong);
         }

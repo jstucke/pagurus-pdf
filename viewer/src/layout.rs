@@ -37,8 +37,8 @@ impl Layout {
 }
 
 /// Where every page sits at `zoom` in a viewport of size `viewport`, in view mode `view_mode`.
-/// Continuous: centred, one under the other. Single page (showing page `page`): that page alone,
-/// centred in a doc element at least the viewport's size, with PAD around it where it's larger.
+/// Continuous: centered, one under the other. Single page (showing page `page`): that page alone,
+/// centered in a doc element at least the viewport's size, with PAD around it where it's larger.
 pub(crate) fn layout(doc: &Doc, zoom: f32, viewport: [f32; 2], view_mode: ViewMode, page: usize) -> Layout {
     match view_mode {
         ViewMode::Continuous => {

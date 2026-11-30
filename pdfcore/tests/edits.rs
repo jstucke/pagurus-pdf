@@ -101,8 +101,8 @@ fn a_rotated_page_keeps_its_text_links_and_comments_on_both_xref_kinds() {
     assert_eq!(doc.comments(0)[0].text.as_deref(), Some("A note on page one"));
 }
 
-/// Page `index` of `doc` at a quarter of its size, as grey levels, with its width and height.
-fn grey(doc: &Document, index: usize) -> (usize, usize, Vec<u8>) {
+/// Page `index` of `doc` at a quarter of its size, as gray levels, with its width and height.
+fn gray(doc: &Document, index: usize) -> (usize, usize, Vec<u8>) {
     let r = doc.render(index, 0.25);
     (
         r.width as usize,
@@ -120,8 +120,8 @@ fn a_page_turned_clockwise_renders_as_its_image_turned_clockwise() {
 
 fn turns_clockwise(name: &str) {
     let base = fixture(name);
-    let (w, h, upright) = grey(&Document::open(base.clone()).unwrap(), 0);
-    let (tw, th, turned) = grey(&Document::open(apply_edits(&base, &[rotate(&[0], 90)]).unwrap()).unwrap(), 0);
+    let (w, h, upright) = gray(&Document::open(base.clone()).unwrap(), 0);
+    let (tw, th, turned) = gray(&Document::open(apply_edits(&base, &[rotate(&[0], 90)]).unwrap()).unwrap(), 0);
     assert_eq!((tw, th), (h, w));
     // Mean difference (antialiasing differs a little) from the upright image turned clockwise (new (x, y) = old (y, h-1-x))
     // and counter-clockwise (new (x, y) = old (w-1-y, x)).
@@ -273,7 +273,7 @@ fn deleting_from_a_nested_page_tree_keeps_what_the_other_pages_inherited() {
     assert_eq!(after.page_sizes(), [[792.0, 612.0]], "still turned sideways");
     assert_eq!(after.text(0).text(), before.text(1).text(), "its fonts still found");
     assert!(!after.text(0).text().is_empty());
-    assert_eq!(grey(&after, 0), grey(&before, 1), "it renders as it did");
+    assert_eq!(gray(&after, 0), gray(&before, 1), "it renders as it did");
 }
 
 /// The dictionary of the outline item titled `title` that `pdf`'s last update wrote, if it did.
@@ -429,7 +429,7 @@ fn reordering_pages_moves_their_content_sizes_and_renders_on_xref_table() {
     let before = Document::open(base.clone()).unwrap();
     let before_sizes = before.page_sizes();
     let before_texts: Vec<String> = (0..3).map(|i| before.text(i).text().to_string()).collect();
-    let before_grey: Vec<_> = (0..3).map(|i| grey(&before, i)).collect();
+    let before_gray: Vec<_> = (0..3).map(|i| gray(&before, i)).collect();
 
     let out = apply_edits(&base, &[reorder(&[2, 0, 1])]).unwrap();
     qpdf_check(&out, "reordered-table.pdf");
@@ -439,9 +439,9 @@ fn reordering_pages_moves_their_content_sizes_and_renders_on_xref_table() {
     assert_eq!(after.text(0).text(), before_texts[2]);
     assert_eq!(after.text(1).text(), before_texts[0]);
     assert_eq!(after.text(2).text(), before_texts[1]);
-    assert_eq!(grey(&after, 0), before_grey[2]);
-    assert_eq!(grey(&after, 1), before_grey[0]);
-    assert_eq!(grey(&after, 2), before_grey[1]);
+    assert_eq!(gray(&after, 0), before_gray[2]);
+    assert_eq!(gray(&after, 1), before_gray[0]);
+    assert_eq!(gray(&after, 2), before_gray[1]);
 }
 
 #[test]
@@ -456,8 +456,8 @@ fn reordering_a_nested_xref_stream_document_keeps_inherited_attributes_and_passe
     assert_eq!(after.page_sizes(), [[792.0, 612.0], [612.0, 792.0]], "inherited rotation kept on moved page");
     assert_eq!(after.text(0).text(), before.text(1).text());
     assert_eq!(after.text(1).text(), before.text(0).text());
-    assert_eq!(grey(&after, 0), grey(&before, 1));
-    assert_eq!(grey(&after, 1), grey(&before, 0));
+    assert_eq!(gray(&after, 0), gray(&before, 1));
+    assert_eq!(gray(&after, 1), gray(&before, 0));
     // Page 1 (now page 2) had a link to page 2 (now page 1).
     assert_eq!(jump_pages(&after, 1), [0], "link followed the moved page");
 }

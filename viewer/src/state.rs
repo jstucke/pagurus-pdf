@@ -231,7 +231,7 @@ pub(crate) struct State {
     /// The kind of text mark the Mark button makes (see `marks`): the last one picked this
     /// session.
     pub(crate) mark_kind: TextMarkKind,
-    /// The colour of new marks: the last one picked this session.
+    /// The color of new marks: the last one picked this session.
     pub(crate) mark_swatch: Swatch,
     /// Where the Mark menu is open; None while it's closed.
     pub(crate) mark_menu: Option<MarkMenu>,

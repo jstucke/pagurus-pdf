@@ -77,7 +77,7 @@ impl State {
         self.wheel_build = Some(WheelBuild { travel, page: self.page, scroll: self.scroll.get() });
         if !e.precise || travel.abs() >= NOTCH {
             self.wheel_build = None;
-            if self.turn_to_neighbour(direction, direction.scroll_landing(), tx) {
+            if self.turn_to_neighbor(direction, direction.scroll_landing(), tx) {
                 self.wheel_turned_at = self.now;
             }
         }

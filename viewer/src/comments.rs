@@ -13,16 +13,16 @@
 //! document's edits. After any edit the field takes its comment's text again if the edit changed
 //! that (an undo of its commit), and keeps the typing otherwise.
 //!
-//! A text mark's card has the five colours of the palette, its own one chosen (none if it's in
-//! another colour, as marks from other apps may be). A press on another recolours it, as one
-//! edit ([`Edit::SetColour`]) after any typing's.
+//! A text mark's card has the five colors of the palette, its own one chosen (none if it's in
+//! another color, as marks from other apps may be). A press on another recolors it, as one
+//! edit ([`Edit::SetColor`]) after any typing's.
 //!
 //! The card's Delete button, at its bottom, deletes its comment without asking ([`Edit::DeleteComment`]:
 //! its replies, popup and group go with it; undo brings them back) and closes the card. It says
 //! how many replies go too ("Delete (and 2 replies)"), and its name says what it deletes.
 //!
 //! A right-click on a comment, away from the selection (whose Mark menu wins inside it), opens
-//! the comment's menu: Edit comment (its card), a text mark's five colours, and Delete as in the
+//! the comment's menu: Edit comment (its card), a text mark's five colors, and Delete as in the
 //! card. On a read-only document it only offers Open comment. Neither card nor menu offers to
 //! change anything there.
 
@@ -255,35 +255,35 @@ impl State {
     }
 
     /// The swatches the open card shows: for a text mark, where the document takes comment
-    /// edits, the one its colour is (None if no swatch is); None if it shows none.
+    /// edits, the one its color is (None if no swatch is); None if it shows none.
     pub(crate) fn card_swatches(&self) -> Option<Option<Swatch>> {
         self.mark_swatch_of(self.card?)
     }
 
     /// The swatch text mark `id` is in, where the document takes comment edits: `Some(None)` for
-    /// one in a colour off the palette; None for a comment that isn't a text mark, or one that
+    /// one in a color off the palette; None for a comment that isn't a text mark, or one that
     /// can't change.
     pub(crate) fn mark_swatch_of(&self, id: CommentId) -> Option<Option<Swatch>> {
         let comment = self.comment(id).filter(|c| c.kind.is_text_mark())?;
         self.comment_edits_blocked()
             .is_none()
-            .then(|| Swatch::ALL.into_iter().find(|s| comment.colour == Some(s.colour())))
+            .then(|| Swatch::ALL.into_iter().find(|s| comment.color == Some(s.color())))
     }
 
-    /// A swatch pressed in the open card: recolours its text mark (see [`State::set_colour`]).
-    pub(crate) fn set_card_colour(&mut self, swatch: Swatch, tx: &mut Tx) {
+    /// A swatch pressed in the open card: recolors its text mark (see [`State::set_color`]).
+    pub(crate) fn set_card_color(&mut self, swatch: Swatch, tx: &mut Tx) {
         if let Some(id) = self.card {
-            self.set_colour(id, swatch, tx);
+            self.set_color(id, swatch, tx);
         }
     }
 
-    /// Commits any typing in the card, then recolours text mark `id` `swatch`, unless it's that
-    /// colour already.
-    pub(crate) fn set_colour(&mut self, id: CommentId, swatch: Swatch, tx: &mut Tx) {
+    /// Commits any typing in the card, then recolors text mark `id` `swatch`, unless it's that
+    /// color already.
+    pub(crate) fn set_color(&mut self, id: CommentId, swatch: Swatch, tx: &mut Tx) {
         self.commit_card_text(tx);
         let Some(current) = self.mark_swatch_of(id) else { return };
         if current != Some(swatch) {
-            self.edit(Edit::SetColour { page: id.page, order: id.order, colour: swatch.colour(), time: now() }, tx);
+            self.edit(Edit::SetColor { page: id.page, order: id.order, color: swatch.color(), time: now() }, tx);
         }
     }
 
@@ -323,10 +323,10 @@ impl State {
         }
     }
 
-    /// A colour in a text mark's menu: closes it and recolours the mark.
-    pub(crate) fn set_menu_comment_colour(&mut self, swatch: Swatch, tx: &mut Tx) {
+    /// A color in a text mark's menu: closes it and recolors the mark.
+    pub(crate) fn set_menu_comment_color(&mut self, swatch: Swatch, tx: &mut Tx) {
         if let Some(menu) = self.comment_menu.take() {
-            self.set_colour(menu.id, swatch, tx);
+            self.set_color(menu.id, swatch, tx);
         }
     }
 
@@ -416,7 +416,7 @@ mod tests {
             author: None,
             date: None,
             text: text.map(str::to_string),
-            colour: None,
+            color: None,
             attachment: None,
             review_states: Vec::new(),
             replies: Vec::new(),

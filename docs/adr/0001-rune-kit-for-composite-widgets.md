@@ -18,7 +18,7 @@ its own toolbar and title-bar layout, so the sidebar's resize grip is our own.
 
 ## Consequences
 
-- Two styling routes exist side by side; the adapter keeps their colours and spacing in step.
+- Two styling routes exist side by side; the adapter keeps their colors and spacing in step.
 - rune-kit's tree row has a fixed layout (disclosure, icon, title, extras), one height for all
   rows and one font for the whole tree, so per-entry bold or italic isn't possible. If that
   matters later: copy its view (about 470 lines) into our crate on top of its `TreeModel`, extend

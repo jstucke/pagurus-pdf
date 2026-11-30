@@ -27,7 +27,7 @@ impl ViewMode {
 
 impl State {
     /// The reader chose view mode `view_mode`. Keeps the current page, and the page point at the
-    /// viewport's top left (the page's top, if grey shows above it) where the scroll range
+    /// viewport's top left (the page's top, if gray shows above it) where the scroll range
     /// allows; never touches the selection.
     /// Entering Single page, or choosing it again, applies Fit page; leaving it turns Fit page
     /// into Fit width and keeps any other zoom. Choosing Continuous while it's on does nothing.
@@ -38,7 +38,7 @@ impl State {
         }
         let page = self.current_page();
         let Some(mut top) = self.position_on(page, [0.0, 0.0]) else { return };
-        // Not above the page: a centred page has grey margin there, which the new zoom would
+        // Not above the page: a centered page has gray margin there, which the new zoom would
         // scale (and could make Continuous report the page before).
         top.point.y = top.point.y.max(0.0);
 

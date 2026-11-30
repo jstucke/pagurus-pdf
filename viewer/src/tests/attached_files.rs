@@ -255,7 +255,7 @@ fn save_a_copy_writes_the_selected_files_bytes_where_the_reader_chooses() {
     assert!(!rt.state.dirty(), "the document doesn't change");
     assert!(copy_toast(&rt).is_empty());
 
-    // Cancelling the dialog writes nothing.
+    // Canceling the dialog writes nothing.
     press(&mut rt, "save-file-copy");
     save_copy_as(&mut rt, "budget.xlsx", None);
     assert_eq!(files_in(&dir), ["budget copy.xlsx"]);

@@ -25,4 +25,4 @@ leaves replies out.
   layer stayed the same on every sample but gained 8 mapped glyphs in one). Drop the patch once
   a hayro release has the setting (or an equivalent).
 - The same setting can later hide all comments (a toggle) or leave out note icons that the
-  viewer draws itself to honour NoZoom and NoRotate.
+  viewer draws itself to honor NoZoom and NoRotate.

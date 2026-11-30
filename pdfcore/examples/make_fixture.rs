@@ -637,7 +637,7 @@ fn xref_stream() -> Vec<u8> {
     pdf
 }
 
-/// A note's appearance: a 20 x 20 square filled with colour `rgb` (as the comments fixture draws
+/// A note's appearance: a 20 x 20 square filled with color `rgb` (as the comments fixture draws
 /// its notes).
 fn note_appearance(rgb: &str) -> String {
     let data = format!("{rgb} rg 0 0 20 20 re f");
@@ -1068,7 +1068,7 @@ const EMBEDDED_FILES: [(&str, &str); 2] = [
     ("", "Notes."),
 ];
 
-/// An attachment's appearance: a grey paper with a darker edge.
+/// An attachment's appearance: a gray paper with a darker edge.
 const ATTACHMENT: &str = "0.85 g 0.3 G 1 w 2.5 0.5 11 19 re B";
 
 /// The red circle's appearance: an ellipse 1.5 points wide inside its 360 x 44 rect, in four
@@ -1093,7 +1093,7 @@ the sentence matters, what the reviewer thinks of it, how it could read better, 
 thing in other words, so that whoever reads it next has everything in one place. The end.)";
 
 /// The appearance drawn for a text mark of `subtype` over `quads` (in its form's space): a
-/// highlight's colour multiplied with the page's, an underline's line under the words, a
+/// highlight's color multiplied with the page's, an underline's line under the words, a
 /// strike-out's through them.
 fn text_mark(subtype: &str, quads: &[[f32; 4]]) -> String {
     let mut s = String::new();

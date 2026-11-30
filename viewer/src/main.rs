@@ -211,10 +211,10 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
             Key::Home => s.remember_jump(tx, |s, tx| s.go_to_page(0, tx)),
             Key::End => s.remember_jump(tx, |s, tx| s.go_to_page(usize::MAX, tx)),
             Key::PageDown if single => {
-                s.turn_to_neighbour(Direction::Forward, Landing::Top, tx);
+                s.turn_to_neighbor(Direction::Forward, Landing::Top, tx);
             }
             Key::PageUp if single => {
-                s.turn_to_neighbour(Direction::Back, Landing::Top, tx);
+                s.turn_to_neighbor(Direction::Back, Landing::Top, tx);
             }
             Key::Down if single => s.scroll_or_turn(60.0, tx),
             Key::Up if single => s.scroll_or_turn(-60.0, tx),

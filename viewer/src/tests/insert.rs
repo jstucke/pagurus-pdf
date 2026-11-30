@@ -117,7 +117,7 @@ fn a_thumbnails_context_menu_inserts_pages_before_or_after_the_pages_it_acts_on(
 }
 
 #[test]
-fn a_cancelled_insert_dialog_changes_nothing() {
+fn a_canceled_insert_dialog_changes_nothing() {
     let mut rt = app_on(SIX_PAGES);
     open_pages(&mut rt);
     press(&mut rt, "insert-pages");

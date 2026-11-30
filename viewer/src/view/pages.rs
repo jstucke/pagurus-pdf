@@ -144,7 +144,7 @@ fn thumbnails(s: &State, width: f32, k: &Kit, layer: &mut Vec<El>) -> El {
     let n = s.page_count();
     let rows_n = n.div_ceil(cols);
     let kit = k.clone();
-    // The grid is centred; a short last row starts at its left edge, under the others.
+    // The grid is centered; a short last row starts at its left edge, under the others.
     let grid_w = grid_width(cols);
     let build = move |s: &State, r: usize| -> El {
         let drag = s.thumb_drag();
@@ -228,7 +228,7 @@ fn thumbnails(s: &State, width: f32, k: &Kit, layer: &mut Vec<El>) -> El {
     thumb_menu(s, list, k, layer)
 }
 
-/// Page `i`'s thumbnail: its image, centred in the box, and its number below, in a badge on the
+/// Page `i`'s thumbnail: its image, centered in the box, and its number below, in a badge on the
 /// page the reader is on. A selected one is highlighted, its image outlined.
 fn thumbnail(s: &State, i: usize, dimmed: bool, k: &Kit) -> El {
     let Some(doc) = &s.doc else { return el() };

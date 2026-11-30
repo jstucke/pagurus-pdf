@@ -12,7 +12,7 @@ mod common;
 
 use common::qpdf_check;
 use pdfcore::{
-    Bytes, Colour, Document, Edit, LocalTime, Rendered, TextMark, TextMarkKind, TextPage, apply_edits, pages_to_print,
+    Bytes, Color, Document, Edit, LocalTime, Rendered, TextMark, TextMarkKind, TextPage, apply_edits, pages_to_print,
 };
 
 fn fixture(name: &str) -> Bytes {
@@ -28,7 +28,7 @@ const COMMENTS: &str = "viewer-test-comments.pdf";
 /// The xref stream fixture, its objects compressed.
 const STREAM: &str = "viewer-test-xref-stream.pdf";
 
-const YELLOW: Colour = Colour { r: 255, g: 230, b: 0 };
+const YELLOW: Color = Color { r: 255, g: 230, b: 0 };
 
 /// The glyphs of `text` that spell `needle` (spaces left out).
 fn find(text: &TextPage, needle: &str) -> Range<usize> {
@@ -49,7 +49,7 @@ fn find(text: &TextPage, needle: &str) -> Range<usize> {
 fn highlight(doc: &Document, pages: &[(usize, &str)]) -> Edit {
     Edit::AddTextMark(TextMark {
         kind: TextMarkKind::Highlight,
-        colour: YELLOW,
+        color: YELLOW,
         author: Some("Anna".into()),
         time: LocalTime { time: UNIX_EPOCH + Duration::from_secs(1_794_834_180), utc_offset_minutes: 60 },
         pages: pages
@@ -65,9 +65,9 @@ fn highlight(doc: &Document, pages: &[(usize, &str)]) -> Edit {
 const FIRST_PARAGRAPH: &str =
     "The first paragraph to mark runs over the end of this line and on to the next one, where it ends.";
 
-/// The colour at page point (x, y) (origin top-left, as the page shows) of `page`, rendered at one
+/// The color at page point (x, y) (origin top-left, as the page shows) of `page`, rendered at one
 /// pixel per point.
-fn colour_at(page: &Rendered, x: f64, y: f64) -> [u8; 3] {
+fn color_at(page: &Rendered, x: f64, y: f64) -> [u8; 3] {
     let i = ((y as u32 * page.width + x as u32) * 4) as usize;
     [page.rgba[i], page.rgba[i + 1], page.rgba[i + 2]]
 }
@@ -77,7 +77,7 @@ fn pixels_in(page: &Rendered, r: pdfcore::Rect) -> Vec<[u8; 3]> {
     let mut out = Vec::new();
     for y in r.y0.ceil() as u32..r.y1.floor() as u32 {
         for x in r.x0.ceil() as u32..r.x1.floor() as u32 {
-            out.push(colour_at(page, f64::from(x), f64::from(y)));
+            out.push(color_at(page, f64::from(x), f64::from(y)));
         }
     }
     out
@@ -179,7 +179,7 @@ fn a_printed_page_holds_its_new_highlight() {
     assert!(pixels_in(&page, area).iter().filter(|&&c| is_yellow(c)).count() > 50, "the highlight prints");
 }
 
-const BLUE: Colour = Colour { r: 0, g: 0, b: 255 };
+const BLUE: Color = Color { r: 0, g: 0, b: 255 };
 
 /// Marks "The second paragraph…" on the comments fixture's page 3 with a blue mark of `kind`,
 /// renders it at 4 pixels per point, and gives for each blue pixel in the line's box how far up
@@ -192,7 +192,7 @@ fn blue_heights(kind: TextMarkKind) -> (Vec<f64>, f64) {
     let [bs, be, _, ts] = text.quads(words.clone())[0];
     let edit = Edit::AddTextMark(TextMark {
         kind,
-        colour: BLUE,
+        color: BLUE,
         author: None,
         time: LocalTime { time: UNIX_EPOCH, utc_offset_minutes: 0 },
         pages: vec![(2, text.mark_quads(words))],

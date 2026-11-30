@@ -6,7 +6,7 @@
 //! (the author), `/M` and `/CreationDate` (when it was made, in the reader's time zone), `/NM` (a
 //! name of its own, from that time), `/P` (its page) and `/F 4` (Print), and an appearance that
 //! other viewers draw as it is: a form over `/Rect` (with `/BBox` the same, so its space is the
-//! page's) drawing each quad in the mark's colour. A highlight fills it, multiplied with what's
+//! page's) drawing each quad in the mark's color. A highlight fills it, multiplied with what's
 //! under it so the words stay readable; an underline is a line near its bottom edge, a squiggly
 //! one a zigzag along it, a strike-out a line through its middle, each as thick as the quad is
 //! tall allows (as Acrobat's are). It is appended to a new version of the page's `/Annots`, so
@@ -28,7 +28,7 @@ use crate::writer::{Dict, Obj, Update, Value, alloc};
 /// What a text mark does to its words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextMarkKind {
-    /// Colours them, as a highlighter pen does.
+    /// Colors them, as a highlighter pen does.
     Highlight,
     /// Underlines them.
     Underline,
@@ -68,9 +68,9 @@ impl TextMarkKind {
     }
 }
 
-/// A colour in RGB, 0 to 255 each.
+/// A color in RGB, 0 to 255 each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Colour {
+pub struct Color {
     /// Red.
     pub r: u8,
     /// Green.
@@ -79,8 +79,8 @@ pub struct Colour {
     pub b: u8,
 }
 
-impl Colour {
-    /// Its components from 0 to 1, as PDF colours go, to three places.
+impl Color {
+    /// Its components from 0 to 1, as PDF colors go, to three places.
     fn components(self) -> [f64; 3] {
         [self.r, self.g, self.b].map(|c| round(f64::from(c) / 255.0))
     }
@@ -95,13 +95,13 @@ pub struct LocalTime {
     pub utc_offset_minutes: i32,
 }
 
-/// A text mark to make: what it does, in which colour, by whom and when, over which words.
+/// A text mark to make: what it does, in which color, by whom and when, over which words.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextMark {
     /// What it does to its words.
     pub kind: TextMarkKind,
-    /// Its colour (`/C`).
-    pub colour: Colour,
+    /// Its color (`/C`).
+    pub color: Color,
     /// Who makes it, if known.
     pub author: Option<String>,
     /// When.
@@ -139,9 +139,9 @@ pub(crate) fn write(
 ) {
     let quads = marked_quads(quads);
     let Some(rect) = drawn_rect(mark.kind, &quads) else { return };
-    let [r, g, b] = mark.colour.components();
+    let [r, g, b] = mark.color.components();
     let num = Value::Real;
-    let appearance = write_appearance(mark.kind, mark.colour, &quads, rect, alloc(next), update);
+    let appearance = write_appearance(mark.kind, mark.color, &quads, rect, alloc(next), update);
 
     let date = pdf_date(mark.time.time, mark.time.utc_offset_minutes).map(|d| Value::String(d.into_bytes()));
     let since = mark.time.time.duration_since(UNIX_EPOCH).unwrap_or_default();
@@ -184,24 +184,24 @@ pub(crate) struct OnPage<'a> {
     pub(crate) xref: &'a XRef,
 }
 
-/// Recolours text mark annotation `dict`, of `kind`, to `colour` at `time`: its `/C`, its `/M`,
+/// Recolors text mark annotation `dict`, of `kind`, to `color` at `time`: its `/C`, its `/M`,
 /// and a new appearance (written into `update`) drawing it over its quads (see [`quads_of`]),
 /// else over its `/Rect` as one quad, its words read as the page shows them. Without anything to
 /// draw over it keeps the one it has (a mark without a `/Rect` is no comment that reacts). Its
 /// `/Rect` grows to take in its lines' strokes, which a tight one from another app would cut
 /// off. An appearance this update wrote for it already is written over; a new one is numbered
 /// from `next`.
-pub(crate) fn recolour(
+pub(crate) fn recolor(
     dict: &mut Dict,
     kind: TextMarkKind,
-    colour: Colour,
+    color: Color,
     time: LocalTime,
     page: OnPage<'_>,
     next: &mut u32,
     update: &mut Update,
 ) {
     let xref = page.xref;
-    dict.set(b"C", Value::Array(colour.components().map(Value::Real).to_vec()));
+    dict.set(b"C", Value::Array(color.components().map(Value::Real).to_vec()));
     if let Some(date) = pdf_date(time.time, time.utc_offset_minutes) {
         dict.set(b"M", Value::String(date.into_bytes()));
     }
@@ -217,7 +217,7 @@ pub(crate) fn recolour(
         },
         _ => None,
     };
-    let appearance = write_appearance(kind, colour, &quads, rect, own.unwrap_or_else(|| alloc(next)), update);
+    let appearance = write_appearance(kind, color, &quads, rect, own.unwrap_or_else(|| alloc(next)), update);
     dict.set(b"AP", appearance_dict(appearance));
 }
 
@@ -237,8 +237,8 @@ fn rect_quad(rect: Rect, rotation: i32) -> [Point; 4] {
 
 /// Quad `q`'s corners in the order Acrobat writes them (top-left, top-right, bottom-left,
 /// bottom-right), from any of the orders apps write: Acrobat's, or its bottom edge first; or
-/// around the quad, as the PDF standard has it (from the bottom-left, anticlockwise), clockwise
-/// from the top-left, or anticlockwise from it. In the PDF's space (y up) the words' top edge
+/// around the quad, as the PDF standard has it (from the bottom-left, counterclockwise), clockwise
+/// from the top-left, or counterclockwise from it. In the PDF's space (y up) the words' top edge
 /// runs clockwise round the quad, whichever way the page turns; around it, the longer of its
 /// first two edges is along the words.
 fn acrobat_order(q: [Point; 4]) -> [Point; 4] {
@@ -258,10 +258,10 @@ fn acrobat_order(q: [Point; 4]) -> [Point; 4] {
             // Clockwise from the top-left.
             [a, b, d, c]
         } else if (b - a).hypot() >= (c - b).hypot() {
-            // Anticlockwise from the bottom-left, along the words first.
+            // Counterclockwise from the bottom-left, along the words first.
             [d, c, a, b]
         } else {
-            // Anticlockwise from the top-left, down first.
+            // Counterclockwise from the top-left, down first.
             [a, d, b, c]
         }
     } else {
@@ -335,18 +335,18 @@ fn appearance_dict(appearance: ObjectIdentifier) -> Value {
     Value::Dict(ap)
 }
 
-/// Writes into `update`, as object `id`, the appearance of a mark of `kind` in `colour` over
+/// Writes into `update`, as object `id`, the appearance of a mark of `kind` in `color` over
 /// `quads`: a form over `rect` (with `/BBox` the same, so its space is the page's), a
 /// highlight's multiplied with what's under it. Its object.
 fn write_appearance(
     kind: TextMarkKind,
-    colour: Colour,
+    color: Color,
     quads: &[[Point; 4]],
     rect: Rect,
     id: ObjectIdentifier,
     update: &mut Update,
 ) -> ObjectIdentifier {
-    let content = appearance(kind, colour.components(), quads);
+    let content = appearance(kind, color.components(), quads);
     let mut resources = Dict::default();
     if kind == TextMarkKind::Highlight {
         let mut gs = Dict::default();
@@ -390,17 +390,17 @@ fn height([tl, _, bl, br]: [Point; 4]) -> Option<f64> {
     (h.is_finite() && length.is_finite() && h >= MIN_HEIGHT && length > 0.0).then_some(h)
 }
 
-/// The content stream drawing a mark of `kind` in colour `rgb` over `quads` (each top-left,
+/// The content stream drawing a mark of `kind` in color `rgb` over `quads` (each top-left,
 /// top-right, bottom-left, bottom-right), in the page's space.
 fn appearance(kind: TextMarkKind, [r, g, b]: [f64; 3], quads: &[[Point; 4]]) -> String {
-    let colour = format!("{} {} {}", fmt(r), fmt(g), fmt(b));
+    let color = format!("{} {} {}", fmt(r), fmt(g), fmt(b));
     match kind {
-        TextMarkKind::Highlight => fill(&colour, quads),
+        TextMarkKind::Highlight => fill(&color, quads),
         TextMarkKind::Underline => {
-            stroke(&colour, quads, kind.line_width(), |a, b, _| vec![a(UNDERLINE_AT), b(UNDERLINE_AT)])
+            stroke(&color, quads, kind.line_width(), |a, b, _| vec![a(UNDERLINE_AT), b(UNDERLINE_AT)])
         }
-        TextMarkKind::StrikeOut => stroke(&colour, quads, kind.line_width(), |a, b, _| vec![a(0.5), b(0.5)]),
-        TextMarkKind::Squiggly => stroke(&colour, quads, kind.line_width(), |a, b, steps| {
+        TextMarkKind::StrikeOut => stroke(&color, quads, kind.line_width(), |a, b, _| vec![a(0.5), b(0.5)]),
+        TextMarkKind::Squiggly => stroke(&color, quads, kind.line_width(), |a, b, steps| {
             (0..=steps)
                 .map(|i| {
                     let swing = if i % 2 == 0 { -SQUIGGLE_SWING } else { SQUIGGLE_SWING };
@@ -417,9 +417,9 @@ fn point(s: &mut String, op: &str, p: Point) {
     write!(s, "{} {} {op} ", fmt(p.x), fmt(p.y)).unwrap();
 }
 
-/// A highlight's content: `quads` filled in `colour`, multiplied with the page (`/GS0`).
-fn fill(colour: &str, quads: &[[Point; 4]]) -> String {
-    let mut s = format!("/GS0 gs {colour} rg\n");
+/// A highlight's content: `quads` filled in `color`, multiplied with the page (`/GS0`).
+fn fill(color: &str, quads: &[[Point; 4]]) -> String {
+    let mut s = format!("/GS0 gs {color} rg\n");
     for &[tl, tr, bl, br] in quads {
         for (op, p) in [("m", tl), ("l", tr), ("l", br), ("l", bl)] {
             point(&mut s, op, p);
@@ -430,17 +430,17 @@ fn fill(colour: &str, quads: &[[Point; 4]]) -> String {
     s
 }
 
-/// A line mark's content: in each of `quads`, a line `width` of its height thick in `colour`
+/// A line mark's content: in each of `quads`, a line `width` of its height thick in `color`
 /// through the points `path` gives. `path` gets the points a share of the way up the quad's
 /// start edge and up its end edge (each edge its own height: a line ending in a superscript is
 /// shorter there), and how many swings of a squiggle fit along it.
 fn stroke(
-    colour: &str,
+    color: &str,
     quads: &[[Point; 4]],
     width: f64,
     path: impl Fn(&dyn Fn(f64) -> Point, &dyn Fn(f64) -> Point, usize) -> Vec<Point>,
 ) -> String {
-    let mut s = format!("{colour} RG 1 j\n");
+    let mut s = format!("{color} RG 1 j\n");
     for &[tl, tr, bl, br] in quads {
         let Some(h) = height([tl, tr, bl, br]) else { continue };
         let start = |t: f64| bl.lerp(tl, t);
@@ -505,7 +505,7 @@ mod tests {
     /// text (lines at y 680 and 666, then 640, in 11 point Times from x 72).
     const COMMENTS: &str = "viewer-test-comments.pdf";
 
-    const YELLOW: Colour = Colour { r: 255, g: 230, b: 0 };
+    const YELLOW: Color = Color { r: 255, g: 230, b: 0 };
     /// 2026-11-16 13:03 UTC.
     const AT: u64 = 1_794_834_180;
 
@@ -530,7 +530,7 @@ mod tests {
     fn highlight(doc: &Document, author: Option<&str>, pages: &[(usize, &str)]) -> Edit {
         Edit::AddTextMark(TextMark {
             kind: TextMarkKind::Highlight,
-            colour: YELLOW,
+            color: YELLOW,
             author: author.map(str::to_string),
             time: LocalTime { time: UNIX_EPOCH + Duration::from_secs(AT), utc_offset_minutes: 60 },
             pages: pages
@@ -629,7 +629,7 @@ mod tests {
         let mark = |kind| {
             Edit::AddTextMark(TextMark {
                 kind,
-                colour: Colour { r: 0, g: 0, b: 255 },
+                color: Color { r: 0, g: 0, b: 255 },
                 author: None,
                 time: LocalTime { time: UNIX_EPOCH + Duration::from_secs(AT), utc_offset_minutes: 0 },
                 pages: vec![(2, quads.clone())],
@@ -663,7 +663,7 @@ mod tests {
         let base = fixture(COMMENTS);
         let edit = Edit::AddTextMark(TextMark {
             kind,
-            colour: YELLOW,
+            color: YELLOW,
             author: None,
             time: LocalTime { time: UNIX_EPOCH, utc_offset_minutes: 0 },
             pages: vec![(2, quads)],
@@ -719,7 +719,7 @@ mod tests {
         let base = fixture(COMMENTS);
         let edit = Edit::AddTextMark(TextMark {
             kind: TextMarkKind::Squiggly,
-            colour: YELLOW,
+            color: YELLOW,
             author: None,
             time: LocalTime { time: UNIX_EPOCH, utc_offset_minutes: 0 },
             pages: vec![(2, vec![flat])],
@@ -744,7 +744,7 @@ mod tests {
             let text = doc.text(0);
             let edit = Edit::AddTextMark(TextMark {
                 kind: TextMarkKind::Underline,
-                colour: YELLOW,
+                color: YELLOW,
                 author: None,
                 time: LocalTime { time: UNIX_EPOCH, utc_offset_minutes: 0 },
                 pages: vec![(0, text.mark_quads(find(&text, needle)))],
@@ -844,7 +844,7 @@ mod tests {
         let base = fixture(COMMENTS);
         let edit = Edit::AddTextMark(TextMark {
             kind: TextMarkKind::Highlight,
-            colour: YELLOW,
+            color: YELLOW,
             author: None,
             time: LocalTime { time: UNIX_EPOCH, utc_offset_minutes: 0 },
             pages: vec![(2, Vec::new())],

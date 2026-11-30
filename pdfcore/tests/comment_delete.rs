@@ -7,7 +7,7 @@ use std::time::{Duration, UNIX_EPOCH};
 mod common;
 
 use pdfcore::{
-    Bytes, Colour, Document, Edit, EditError, EditRestrictions, LocalTime, Point, TextMark, TextMarkKind, apply_edits,
+    Bytes, Color, Document, Edit, EditError, EditRestrictions, LocalTime, Point, TextMark, TextMarkKind, apply_edits,
 };
 
 fn fixture(name: &str) -> Bytes {
@@ -101,7 +101,7 @@ fn mark_on(page: usize) -> Edit {
     let quad = [Point::new(72.0, 720.0), Point::new(200.0, 720.0), Point::new(72.0, 708.0), Point::new(200.0, 708.0)];
     Edit::AddTextMark(TextMark {
         kind: TextMarkKind::Highlight,
-        colour: Colour { r: 80, g: 170, b: 255 },
+        color: Color { r: 80, g: 170, b: 255 },
         author: Some("Anna".into()),
         time: now(),
         pages: vec![(page, vec![quad])],
@@ -114,8 +114,8 @@ fn a_mark_added_and_deleted_in_one_list_is_never_written_on_both_xref_kinds() {
         let base = fixture(name);
         let doc = Document::open(base.clone()).unwrap();
         let order = after(&base, &[mark_on(0)]).comments(0).last().expect("the mark").order;
-        let recolour = Edit::SetColour { page: 0, order, colour: Colour { r: 235, g: 50, b: 50 }, time: now() };
-        let out = apply_edits(&base, &[mark_on(0), recolour, delete(0, order)]).unwrap();
+        let recolor = Edit::SetColor { page: 0, order, color: Color { r: 235, g: 50, b: 50 }, time: now() };
+        let out = apply_edits(&base, &[mark_on(0), recolor, delete(0, order)]).unwrap();
         let update = String::from_utf8_lossy(&out[base.len()..]);
         assert!(!update.contains("/Highlight") && !update.contains("/Form"), "{name}: {update}");
         let edited = Document::open(out).unwrap();
@@ -179,7 +179,7 @@ fn comment_deletions_and_signed_comment_updates_pass_qpdf_check() {
                 mark_on(0),
                 mark_on(0),
                 Edit::SetText { page: 0, order: first_order, text: "Checked.".into(), time: now() },
-                Edit::SetColour { page: 0, order: first_order, colour: Colour { r: 235, g: 50, b: 50 }, time: now() },
+                Edit::SetColor { page: 0, order: first_order, color: Color { r: 235, g: 50, b: 50 }, time: now() },
                 delete(0, second_order),
             ],
         )

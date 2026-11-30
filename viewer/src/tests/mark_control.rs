@@ -1,6 +1,6 @@
 //! App tests for the Mark controls: the toolbar's Mark button (the last kind, in the current
-//! colour) and Mark options, the Mark menu (four kinds, five colours) from there and from a
-//! right-click inside the selection, Ctrl+H in the current colour, and their disabled states,
+//! color) and Mark options, the Mark menu (four kinds, five colors) from there and from a
+//! right-click inside the selection, Ctrl+H in the current color, and their disabled states,
 //! reasons and names. Marks are checked as a fresh render of the document's bytes shows them.
 
 use pdfcore::Rect;
@@ -18,7 +18,7 @@ const FIRST: &str = "The first paragraph to mark runs over the end of this line"
 const SECOND: &str = "The second paragraph to mark is one line.";
 
 /// How many pixels in the box of words `needle` on page `page` (its first line) show `swatch`'s
-/// colour, in a fresh render of the document's bytes at 3 pixels per point; and how far up the
+/// color, in a fresh render of the document's bytes at 3 pixels per point; and how far up the
 /// box the lowest and highest of them are (0 its bottom, 1 its top).
 fn painted(rt: &Runtime<State>, page: usize, needle: &str, swatch: Swatch) -> (usize, f64, f64) {
     let doc = reopened(rt);
@@ -26,7 +26,7 @@ fn painted(rt: &Runtime<State>, page: usize, needle: &str, swatch: Swatch) -> (u
     let [bs, be, _, ts] = text.quads(glyphs(&doc, page, needle))[0];
     let area = Rect::from_points(ts, be).scale_from_origin(3.0);
     let image = doc.render(page, 3.0);
-    let want = swatch.colour();
+    let want = swatch.color();
     let near = |a: u8, b: u8| a.abs_diff(b) < 40;
     let (mut n, mut low, mut high) = (0, 1.0f64, 0.0f64);
     for y in area.y0 as u32..area.y1 as u32 {
@@ -42,7 +42,7 @@ fn painted(rt: &Runtime<State>, page: usize, needle: &str, swatch: Swatch) -> (u
     (n, low, high)
 }
 
-/// Is words `needle` on page `page` highlighted in `swatch`: most of their box in its colour?
+/// Is words `needle` on page `page` highlighted in `swatch`: most of their box in its color?
 fn highlighted_in(rt: &Runtime<State>, page: usize, needle: &str, swatch: Swatch) -> bool {
     let doc = reopened(rt);
     let [_, be, _, ts] = doc.text(page).quads(glyphs(&doc, page, needle))[0];
@@ -50,7 +50,7 @@ fn highlighted_in(rt: &Runtime<State>, page: usize, needle: &str, swatch: Swatch
     painted(rt, page, needle, swatch).0 as f64 > 0.5 * area.area()
 }
 
-/// Are words `needle` on page `page` underlined in `swatch`: a line of its colour near the bottom
+/// Are words `needle` on page `page` underlined in `swatch`: a line of its color near the bottom
 /// of their box, and none of it higher?
 fn underlined_in(rt: &Runtime<State>, page: usize, needle: &str, swatch: Swatch) -> bool {
     let (n, _, high) = painted(rt, page, needle, swatch);
@@ -98,13 +98,13 @@ fn the_mark_button_highlights_in_yellow_at_first_and_says_so() {
 }
 
 #[test]
-fn the_menu_picks_a_colour_then_a_kind_and_the_button_repeats_both() {
+fn the_menu_picks_a_color_then_a_kind_and_the_button_repeats_both() {
     let mut rt = app_on(SIX_PAGES);
     select_on(&mut rt, 2, FIRST);
     open_menu(&mut rt);
     assert_eq!(menu_items(&rt), MENU);
     press(&mut rt, "swatch-green");
-    assert_eq!(menu_items(&rt), MENU, "a colour keeps the menu open");
+    assert_eq!(menu_items(&rt), MENU, "a color keeps the menu open");
     press(&mut rt, "mark-underline");
     assert!(menu_items(&rt).is_empty(), "a kind closes it");
     assert!(underlined_in(&rt, 2, FIRST, Swatch::Green), "underlined in green");
@@ -119,7 +119,7 @@ fn the_menu_picks_a_colour_then_a_kind_and_the_button_repeats_both() {
 }
 
 #[test]
-fn the_chosen_colour_is_checked_in_the_menu() {
+fn the_chosen_color_is_checked_in_the_menu() {
     let mut rt = app_on(SIX_PAGES);
     select_on(&mut rt, 2, SECOND);
     open_menu(&mut rt);
@@ -138,7 +138,7 @@ fn the_chosen_colour_is_checked_in_the_menu() {
 }
 
 #[test]
-fn ctrl_h_highlights_in_the_current_colour_and_leaves_the_buttons_kind_alone() {
+fn ctrl_h_highlights_in_the_current_color_and_leaves_the_buttons_kind_alone() {
     let mut rt = app_on(SIX_PAGES);
     select_on(&mut rt, 2, FIRST);
     open_menu(&mut rt);
@@ -271,7 +271,7 @@ fn the_right_click_menu_closes_when_the_selection_goes_and_the_toolbars_stays() 
     open_menu(&mut rt);
     rt.update(|s, _| s.sel = None);
     settle(&mut rt);
-    assert_eq!(menu_items(&rt), MENU, "the toolbar's menu chooses the kind and colour without one");
+    assert_eq!(menu_items(&rt), MENU, "the toolbar's menu chooses the kind and color without one");
 }
 
 #[test]

@@ -149,7 +149,7 @@ _Avoid_: Status
 **Comment card**:
 The panel that opens beside a comment and shows its author, date, the file it carries (an
 attachment's), its text, review states and replies. The reader can change the text there, a text
-mark's colour, or delete the comment.
+mark's color, or delete the comment.
 _Avoid_: Popup, bubble, balloon
 
 ### Navigation

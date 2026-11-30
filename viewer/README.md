@@ -16,10 +16,10 @@ cargo run --release -p pagurus-pdf              # then Open… or drop a file on
 - **Narrow windows**: groups of toolbar buttons that don't fit move into the More menu (⋯) at
   the toolbar's end, the least needed first (view modes, fits, Back/Forward, tools, Save As and
   Print, Undo/Redo, page buttons, zoom); Sidebar, Open, Save and Mark always stay.
-- **Read**: pages one under the other, centred; rendered on background threads at the screen's
+- **Read**: pages one under the other, centered; rendered on background threads at the screen's
   resolution, only around the visible pages (images far away are released).
 - **View modes**: the toolbar's Continuous and Single page icon buttons (after the tool buttons;
-  the current one drawn pressed). Single page shows one page, centred, and applies Fit page (the
+  the current one drawn pressed). Single page shows one page, centered, and applies Fit page (the
   whole page fits; choosing Single page again gets back to it); ←/→, ‹ ›, PageUp/PageDown and
   Home/End turn the page, ↑/↓ scroll within it and turn it at its edge (↑ lands at the previous
   page's bottom). The wheel scrolls within the page, and a notch more at its edge turns the page (to
@@ -74,13 +74,13 @@ cargo run --release -p pagurus-pdf              # then Open… or drop a file on
 - **Select text** (Select tool): drag (across columns and pages, auto-scrolling past the edge), double-click a
   word, triple-click a line, Shift+click to extend, Ctrl+A for everything, Esc to clear.
 - **Copy**: Ctrl+C, in reading order; lines end with a newline, blocks and pages with a blank line.
-- **Mark text**: the toolbar's Mark button marks the selection with the last kind and colour
+- **Mark text**: the toolbar's Mark button marks the selection with the last kind and color
   (Highlight in yellow at first; its tooltip says which); Mark options beside it, or a
   right-click inside the selection, opens the Mark menu: Highlight, Underline, Squiggly,
-  Strike-out, and five colours (a colour picked stays for the session). Mark options also opens
-  without a selection, to choose the kind and colour first; then Mark is one press after
+  Strike-out, and five colors (a color picked stays for the session). Mark options also opens
+  without a selection, to choose the kind and color first; then Mark is one press after
   selecting. Ctrl+H highlights in the
-  current colour. A mark per page the selection covers, one undo step; the selection clears; the
+  current color. A mark per page the selection covers, one undo step; the selection clears; the
   author is the OS account's name. Not on encrypted documents, nor on ones whose certifying
   signature forbids comments (the controls say why).
 
@@ -100,7 +100,7 @@ cargo run --release -p pagurus-pdf              # then Open… or drop a file on
 | `src/tool.rs` | The Hand and Select tools: choosing one, holding Space, the drag's tool |
 | `src/pan.rs` | Panning, and the document's drag handler that picks a pan or a select drag |
 | `src/selection.rs` | Carets, the select drag, select all, copy, the Select tool's cursor |
-| `src/marks.rs` | Text marks from the selection: the palette, the last kind and colour, the Mark menu's state, Ctrl+H, the author and the local time |
+| `src/marks.rs` | Text marks from the selection: the palette, the last kind and color, the Mark menu's state, Ctrl+H, the author and the local time |
 | `src/links.rs` | Links: the one under a point, click vs drag on one, following one (a web link asks first) |
 | `src/opener.rs` | Opening web addresses: `xdg-open` on a background thread, behind a trait tests replace, which reports failures |
 | `src/failure_toast.rs` | The toast about a web address that didn't open: the last failure, its 10 s, Copy link |

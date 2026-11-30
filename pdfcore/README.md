@@ -34,7 +34,7 @@ cargo run -p pdfcore --example check_edits -- path/to/saved.pdf ...
 ```
 
 Without arguments, applies page edits and comment edits (text marks of every kind, set text,
-set colour, delete, and a combined session) to `fixtures/viewer-test.pdf`,
+set color, delete, and a combined session) to `fixtures/viewer-test.pdf`,
 `fixtures/viewer-test-comments.pdf`, `fixtures/viewer-test-xref-stream.pdf`,
 `fixtures/viewer-test-signed.pdf` and `fixtures/viewer-test-certified-comments.pdf`, writes the
 results to `target/edits/` (ready to open in other viewers), and runs `qpdf --check` on each: it

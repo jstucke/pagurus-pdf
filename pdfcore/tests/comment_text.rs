@@ -7,7 +7,7 @@ use std::time::{Duration, UNIX_EPOCH};
 mod common;
 
 use pdfcore::{
-    Bytes, Colour, Comment, CommentKind, Document, Edit, EditError, EditRestrictions, LocalTime, Point, TextMark,
+    Bytes, Color, Comment, CommentKind, Document, Edit, EditError, EditRestrictions, LocalTime, Point, TextMark,
     TextMarkKind, apply_edits,
 };
 
@@ -108,7 +108,7 @@ fn mark_on(page: usize) -> Edit {
     let quad = [Point::new(72.0, 720.0), Point::new(200.0, 720.0), Point::new(72.0, 708.0), Point::new(200.0, 708.0)];
     Edit::AddTextMark(TextMark {
         kind: TextMarkKind::Highlight,
-        colour: Colour { r: 255, g: 230, b: 0 },
+        color: Color { r: 255, g: 230, b: 0 },
         author: Some("Anna".into()),
         time: now(),
         pages: vec![(page, vec![quad])],

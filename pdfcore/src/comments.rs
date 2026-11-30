@@ -19,7 +19,7 @@ use hayro::kurbo::{Affine, Point, Rect, Vec2};
 use crate::area::{Area, Stroke};
 use crate::attached_files::{FileSize, file_name, file_size};
 use crate::links::{annot_rect, annotations, page_transform, quad_area, rect_area};
-use crate::mark::Colour;
+use crate::mark::Color;
 use crate::text_string::text_entry;
 
 /// What kind of comment it is: its annotation's subtype.
@@ -30,7 +30,7 @@ pub enum CommentKind {
     /// A text box (`/FreeText`): text written onto the page. Its text is already there to read,
     /// so its tooltip leaves it out.
     TextBox,
-    /// A text mark that colours words, as a highlighter pen does.
+    /// A text mark that colors words, as a highlighter pen does.
     Highlight,
     /// A text mark that underlines words.
     Underline,
@@ -105,9 +105,9 @@ pub struct Comment {
     /// What it says (`/Contents`), its lines a `\n` apart, without spaces around it; None if it
     /// says nothing.
     pub text: Option<String>,
-    /// Its colour (`/C`), if the document gives it in RGB, each component to the nearest of 0 to
+    /// Its color (`/C`), if the document gives it in RGB, each component to the nearest of 0 to
     /// 255.
-    pub colour: Option<Colour>,
+    pub color: Option<Color>,
     /// The file it carries, if it's an attachment that names one.
     pub attachment: Option<Attachment>,
     /// Each reviewer's latest verdict on it, in date order (see [`ReviewState`]).
@@ -320,7 +320,7 @@ pub(crate) fn read<'a>(page: &Page<'a>, xref: &'a XRef) -> Vec<Comment> {
                 author: text_entry(&a.dict, b"T"),
                 date: a.date,
                 text,
-                colour: colour(&a.dict),
+                color: color(&a.dict),
                 attachment,
                 review_states,
                 replies,
@@ -463,8 +463,8 @@ fn ellipse(r: Rect) -> Vec<Point> {
         .collect()
 }
 
-/// `annot`'s colour (see [`Comment::colour`]): its `/C`, if that's three numbers from 0 to 1.
-fn colour(annot: &Dict<'_>) -> Option<Colour> {
+/// `annot`'s color (see [`Comment::color`]): its `/C`, if that's three numbers from 0 to 1.
+fn color(annot: &Dict<'_>) -> Option<Color> {
     let c = annot.get::<Array<'_>>(b"C")?;
     let nums: Vec<f64> = c.iter::<f64>().collect();
     let &[r, g, b] = nums.as_slice() else { return None };
@@ -472,7 +472,7 @@ fn colour(annot: &Dict<'_>) -> Option<Colour> {
         return None;
     }
     let byte = |v: f64| (v * 255.0).round() as u8;
-    Some(Colour { r: byte(r), g: byte(g), b: byte(b) })
+    Some(Color { r: byte(r), g: byte(g), b: byte(b) })
 }
 
 /// When `annot` was last changed (`/M`), else made (`/CreationDate`), if it says.
@@ -601,9 +601,9 @@ mod tests {
         Document::open(std::sync::Arc::new(bytes)).unwrap()
     }
 
-    /// The colour drawn at (x, y) in PDF points (origin bottom-left) on page 1 of the comments
+    /// The color drawn at (x, y) in PDF points (origin bottom-left) on page 1 of the comments
     /// document, rendered at one pixel per point.
-    fn colour_at(x: u32, y: u32) -> [u8; 3] {
+    fn color_at(x: u32, y: u32) -> [u8; 3] {
         let page = open("viewer-test-comments.pdf").render(0, 1.0);
         let i = (((page.height - y) * page.width + x) * 4) as usize;
         [page.rgba[i], page.rgba[i + 1], page.rgba[i + 2]]
@@ -612,12 +612,12 @@ mod tests {
     #[test]
     fn a_reply_is_not_drawn_though_it_has_an_appearance() {
         // The reply's icon (blue, at 540..560 x 674..694) would show apart from its note's.
-        assert_eq!(colour_at(550, 684), [255, 255, 255], "page colour where the reply sits");
+        assert_eq!(color_at(550, 684), [255, 255, 255], "page color where the reply sits");
     }
 
     #[test]
     fn the_comment_a_reply_answers_is_drawn() {
-        assert_eq!(colour_at(510, 684), [255, 204, 0], "the note's yellow icon");
+        assert_eq!(color_at(510, 684), [255, 204, 0], "the note's yellow icon");
     }
 
     /// Whether each of `annots` (objects 7, 8, ... of a small PDF, after a note at object 7
@@ -1032,7 +1032,7 @@ mod tests {
             let filled = comment_with_text(&format!("{entries} /IC [1 0.9 0.6]"));
             assert!(filled.contains(Point::new(150.0, 142.0), 0.0), "{subtype}: filled, inside");
             assert!(!filled.contains(Point::new(150.0, 80.0), 4.0), "{subtype}: filled, outside");
-            // An empty colour array is no colour.
+            // An empty color array is no color.
             let empty = comment_with_text(&format!("{entries} /IC []"));
             assert!(!empty.contains(Point::new(150.0, 142.0), 0.0), "{subtype}: /IC []");
         }
@@ -1460,9 +1460,9 @@ mod tests {
         );
         // The dimension line is drawn at PDF y = 70 (page y = 722), not at `/L` (y = 40 / page 752).
         let dim = &doc.comments(0)[20];
-        assert_ne!(colour_at(132, 70), [255, 255, 255], "the offset line's stroke is drawn");
-        assert_ne!(colour_at(72, 60), [255, 255, 255], "the leader line's stroke is drawn");
-        assert_eq!(colour_at(132, 40), [255, 255, 255], "nothing drawn at /L");
+        assert_ne!(color_at(132, 70), [255, 255, 255], "the offset line's stroke is drawn");
+        assert_ne!(color_at(72, 60), [255, 255, 255], "the leader line's stroke is drawn");
+        assert_eq!(color_at(132, 40), [255, 255, 255], "nothing drawn at /L");
         assert!(dim.contains(Point::new(132.0, 722.0), 0.0) && !dim.contains(Point::new(132.0, 752.0), 4.0));
         // The replaced text's text is the new word; it takes in the word it strikes out.
         let replaced = &doc.comments(0)[19];
