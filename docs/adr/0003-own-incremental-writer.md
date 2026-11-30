@@ -24,8 +24,8 @@ table after a table, xref stream after a stream) with `/Prev` pointing to the pr
 - Untouched objects (content streams, fonts, images, existing signatures) stay byte-for-byte
   intact.
 - Deleted pages and comments remain in the earlier revision's bytes on disk (unreferenced from
-  `/Pages` or `/Annots`) until a later step adds a compacting full-file rewrite for unsigned
-  documents.
+  `/Pages` or `/Annots`). For unsigned documents, a save writes a compacted rewrite instead
+  (ADR 0007), so this holds only for signed ones.
 - Merging/inserting another PDF imports each copied page's reachable object graph with
   renumbered object IDs into the incremental update.
 - Encrypted documents take no edits (writing encrypted objects isn't supported). The one
