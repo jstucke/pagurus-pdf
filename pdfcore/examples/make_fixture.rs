@@ -428,11 +428,7 @@ fn main() {
     write_pdf(&merge_source(), "viewer-test-merge-source.pdf");
     write_pdf(&attached_files(), "viewer-test-attached-files.pdf");
     write_pdf(&attached_files_open(), "viewer-test-attached-files-open.pdf");
-    let removal = removal();
-    write_file(
-        &pdf_bytes(&removal.iter().map(|o| o.clone().into_bytes()).collect::<Vec<_>>(), " /Info 16 0 R"),
-        "viewer-test-removal.pdf",
-    );
+    write_pdf_with_trailer(&removal(), " /Info 16 0 R", "viewer-test-removal.pdf");
 }
 
 /// One page whose title is `title`, as objects 2-5 (page tree, page, contents, font) after the
@@ -1238,8 +1234,13 @@ fn comments() -> Vec<String> {
 
 /// Writes `objects` (object 1 the catalog) as `fixtures/{name}`.
 fn write_pdf(objects: &[String], name: &str) {
+    write_pdf_with_trailer(objects, "", name);
+}
+
+/// [`write_pdf`], with `trailer` added to the trailer's entries.
+fn write_pdf_with_trailer(objects: &[String], trailer: &str, name: &str) {
     let objects: Vec<Vec<u8>> = objects.iter().map(|o| o.clone().into_bytes()).collect();
-    write_file(&pdf_bytes(&objects, ""), name);
+    write_file(&pdf_bytes(&objects, trailer), name);
 }
 
 /// A PDF of `objects` (object 1 the catalog), with `trailer` added to its trailer's entries.
