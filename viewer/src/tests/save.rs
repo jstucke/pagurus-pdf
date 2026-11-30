@@ -258,7 +258,7 @@ fn overwrite_warning_save_as_escape_hatch_switches_file_and_suppresses_warning_o
     let mut rt = app_on_path(&orig);
     rotate_page_1(&mut rt);
 
-    // Trigger overwrite warning and use its Save As… escape hatch; cancelling keeps orig dirty.
+    // Trigger overwrite warning and use its Save As… escape hatch; canceling keeps orig dirty.
     ctrl_s(&mut rt);
     assert!(save_prompt_open(&rt));
     press(&mut rt, "saveprompt-save-as");
@@ -648,7 +648,7 @@ fn close_and_quit_paths_prompt_when_dirty_fold_signed_note_and_abort_on_save_err
 fn comment_edits_saved_by_the_viewer_pass_qpdf_check() {
     let dir = TempDir::new("comments-qpdf");
 
-    // Comments fixture: mark (Highlight), edit text + recolour an existing /RC mark, clear text on
+    // Comments fixture: mark (Highlight), edit text + recolor an existing /RC mark, clear text on
     // a strike-out, delete a group head and a note with replies.
     let comments = dir.copy_fixture(COMMENTS, "comments.pdf");
     let mut rt = app_on_path(&comments);
@@ -689,18 +689,19 @@ fn comment_edits_saved_by_the_viewer_pass_qpdf_check() {
         "cleared strike-out kept without text"
     );
     assert!(
-        p0.iter().any(|c| c.text.as_deref() == Some("Is this the right word? Checked.")
-            && c.colour == Some(Swatch::Blue.colour())),
-        "edited and recoloured underline kept"
+        p0.iter()
+            .any(|c| c.text.as_deref() == Some("Is this the right word? Checked.")
+                && c.color == Some(Swatch::Blue.color())),
+        "edited and recolored underline kept"
     );
     assert!(
         p0.iter().any(|c| c.kind == pdfcore::CommentKind::Highlight
             && c.author.as_deref() == Some("Zoë")
-            && c.colour == Some(Swatch::Yellow.colour())),
+            && c.color == Some(Swatch::Yellow.color())),
         "new highlight kept"
     );
 
-    // Main fixture: highlight on page 1, add text and recolour, plus a cross-page underline across
+    // Main fixture: highlight on page 1, add text and recolor, plus a cross-page underline across
     // pages 1 and 2 via the Mark menu, then save.
     let main = dir.copy_fixture(SAMPLE, "main.pdf");
     let mut rt = app_on_path(&main);
@@ -721,8 +722,8 @@ fn comment_edits_saved_by_the_viewer_pass_qpdf_check() {
     let reopened = pdfcore::Document::open(Arc::new(fs::read(&main).unwrap())).unwrap();
     let mark = &reopened.comments(0)[0];
     assert_eq!(
-        (mark.author.as_deref(), mark.text.as_deref(), mark.colour),
-        (Some("Zoë"), Some("Title note."), Some(Swatch::Green.colour()))
+        (mark.author.as_deref(), mark.text.as_deref(), mark.color),
+        (Some("Zoë"), Some("Title note."), Some(Swatch::Green.color()))
     );
     assert_eq!(reopened.comments(0)[1].kind, pdfcore::CommentKind::Underline);
     assert_eq!(reopened.comments(1)[0].kind, pdfcore::CommentKind::Underline);

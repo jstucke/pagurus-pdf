@@ -130,7 +130,7 @@ impl State {
         }
     }
 
-    /// "Attach files?" cancelled: attaches nothing.
+    /// "Attach files?" canceled: attaches nothing.
     pub(crate) fn cancel_attach_prompt(&mut self) {
         self.attach_prompt = None;
     }

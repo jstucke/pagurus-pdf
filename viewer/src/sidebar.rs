@@ -110,12 +110,12 @@ impl SidebarWidth {
         }
     }
 
-    /// The drag on the sidebar's edge ended; a cancelled one (Esc, say) puts the width back.
+    /// The drag on the sidebar's edge ended; a canceled one (Esc, say) puts the width back.
     /// A drag whose release never comes (the sidebar hidden mid-drag) does nothing more: only
     /// its own moves read it, and the next press starts afresh.
-    pub(crate) fn release(&mut self, cancelled: bool) {
+    pub(crate) fn release(&mut self, canceled: bool) {
         if let Some(d) = self.drag.take()
-            && cancelled
+            && canceled
         {
             self.width = d.before;
         }

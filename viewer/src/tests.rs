@@ -17,7 +17,7 @@ use rune::{Cursor, Env, Mods, PointerButton, Runtime, WheelEvent};
 const SAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test.pdf");
 
 mod attached_files;
-mod card_colour;
+mod card_color;
 mod card_delete;
 mod card_text;
 mod comments;
@@ -118,12 +118,12 @@ fn click(rt: &mut Runtime<State>, (x, y): (f32, f32), times: usize) {
 fn opens_at_fit_width_and_renders_the_visible_pages() {
     let rt = app();
     let s = &rt.state;
-    // The widest page (the landscape page 3) fills the width; the others are centred.
+    // The widest page (the landscape page 3) fills the width; the others are centered.
     let wide = rect(&rt, "page2");
     let v = rect(&rt, "viewport");
     assert!((wide[2] - (v[2] - 2.0 * PAD)).abs() < 2.0, "fit width: page {wide:?} in {v:?}");
     let narrow = rect(&rt, "page0");
-    assert!((narrow[0] + narrow[2] / 2.0 - (v[0] + v[2] / 2.0)).abs() < 1.0, "centred: {narrow:?} in {v:?}");
+    assert!((narrow[0] + narrow[2] / 2.0 - (v[0] + v[2] / 2.0)).abs() < 1.0, "centered: {narrow:?} in {v:?}");
     let slot = &s.doc.as_ref().unwrap().pages[0];
     assert!((slot.rendered_scale() - s.zoom * 2.0).abs() < 0.05, "sharp at 2x: {}", slot.rendered_scale());
     assert!(slot.text.is_some(), "text layer ready");
@@ -577,8 +577,8 @@ fn the_hand_tool_shows_an_open_hand_and_a_closed_one_while_panning() {
     type_key(&mut rt, "h", Mods::default());
     let page = drawn(&rt, 0);
     let on_page = (page[0] + page[2] / 2.0, page[1] + page[3] / 2.0);
-    let on_grey = (page[0] - 30.0, on_page.1);
-    for (x, y) in [on_page, on_grey] {
+    let on_gray = (page[0] - 30.0, on_page.1);
+    for (x, y) in [on_page, on_gray] {
         rt.pointer_move(x, y);
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.cursor(), Cursor::Grab, "over ({x}, {y})");
@@ -680,7 +680,7 @@ fn with_the_hand_tool_the_open_hand_shows_below_a_document_shorter_than_the_view
 }
 
 #[test]
-fn a_hand_drag_on_the_grey_background_pans_too() {
+fn a_hand_drag_on_the_gray_background_pans_too() {
     let mut rt = app();
     type_key(&mut rt, "h", Mods::default());
     let before = drawn(&rt, 0);
@@ -770,10 +770,10 @@ fn with_the_select_tool_an_arrow_shows_where_there_is_no_text() {
     let word = over_glyph(&rt, 0, first, 0.5);
     let places = [
         ("the left margin", over_page(&rt, 0, 36.0, 400.0)),
-        // Figure 1, the grey box, spans page points (324, 172) to (540, 302).
+        // Figure 1, the gray box, spans page points (324, 172) to (540, 302).
         ("the figure", over_page(&rt, 0, 432.0, 237.0)),
         // Level with the column's first line, left of the page.
-        ("the grey background", (drawn(&rt, 0)[0] - PAD / 2.0, word.1)),
+        ("the gray background", (drawn(&rt, 0)[0] - PAD / 2.0, word.1)),
     ];
     for (name, at) in places {
         assert_eq!(cursor_at(&mut rt, word), Cursor::Text, "over \"This\"");
@@ -1244,15 +1244,15 @@ fn drawn_pages(rt: &Runtime<State>) -> Vec<usize> {
     (0..rt.state.doc.as_ref().unwrap().pages.len()).filter(|i| rt.presented(&format!("page{i}")).is_some()).collect()
 }
 
-/// Asserts that `inner` is centred in `outer` both ways.
-fn assert_centred(inner: [f32; 4], outer: [f32; 4]) {
-    let centre = |r: [f32; 4]| (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
-    let ((x, y), (cx, cy)) = (centre(inner), centre(outer));
-    assert!((x - cx).abs() < 1.0 && (y - cy).abs() < 1.0, "centred: {inner:?} in {outer:?}");
+/// Asserts that `inner` is centered in `outer` both ways.
+fn assert_centered(inner: [f32; 4], outer: [f32; 4]) {
+    let center = |r: [f32; 4]| (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+    let ((x, y), (cx, cy)) = (center(inner), center(outer));
+    assert!((x - cx).abs() < 1.0 && (y - cy).abs() < 1.0, "centered: {inner:?} in {outer:?}");
 }
 
 #[test]
-fn single_page_shows_only_the_page_the_reader_is_on_whole_and_centred() {
+fn single_page_shows_only_the_page_the_reader_is_on_whole_and_centered() {
     let mut rt = app();
     key(&mut rt, Key::Right);
     settle(&mut rt);
@@ -1262,7 +1262,7 @@ fn single_page_shows_only_the_page_the_reader_is_on_whole_and_centred() {
     assert_eq!(drawn_pages(&rt), [1]);
     // Fit page: the lower of Fit width (1000 - 2 * 20) / 792 and Fit height (776 - 2 * 20) / 792.
     assert!((rt.state.zoom - 0.929).abs() < 0.001, "{}", rt.state.zoom);
-    assert_centred(drawn(&rt, 1), rect(&rt, "viewport"));
+    assert_centered(drawn(&rt, 1), rect(&rt, "viewport"));
     assert_eq!(shown_text(&rt, "pageno"), "2 / 3");
 }
 
@@ -1286,7 +1286,7 @@ fn leaving_single_page_turns_fit_page_into_fit_width_on_the_same_page() {
 }
 
 #[test]
-fn leaving_single_page_with_grey_above_the_page_lands_at_the_pages_top() {
+fn leaving_single_page_with_gray_above_the_page_lands_at_the_pages_top() {
     let mut rt = app();
     // A wide, low window: Fit page (316 - 2 * 20) / 792 leaves PAD above the page, and Fit
     // width (200 %) is almost six times that zoom.
@@ -1407,7 +1407,7 @@ fn the_view_mode_stays_when_another_document_is_opened_which_in_single_page_appl
     assert_eq!(pressed_view_mode(&rt), "single page");
     assert!((rt.state.zoom - 0.929).abs() < 0.001, "{}", rt.state.zoom);
     assert_eq!(drawn_pages(&rt), [0]);
-    assert_centred(drawn(&rt, 0), rect(&rt, "viewport"));
+    assert_centered(drawn(&rt, 0), rect(&rt, "viewport"));
 }
 
 #[test]
@@ -1705,14 +1705,14 @@ fn fit_page_follows_the_window_and_fits_the_widest_page_in_a_narrow_one() {
     assert!((rt.state.zoom - 0.707).abs() < 0.001, "{}", rt.state.zoom);
     let page = drawn(&rt, 2);
     assert!((page[2] - (600.0 - 2.0 * PAD)).abs() < 1.0, "{page:?}");
-    assert_centred(page, rect(&rt, "viewport"));
+    assert_centered(page, rect(&rt, "viewport"));
     // Fit page, neither Fit width nor Fit height (their buttons are in the More menu here).
     assert_eq!(rt.state.fit, Some(Fit::Page));
 
     resize(&mut rt, WINDOW.0, 620.0);
     // Fit height (620 - 44 - 2 * 20) / 792.
     assert!((rt.state.zoom - 0.677).abs() < 0.001, "{}", rt.state.zoom);
-    assert_centred(drawn(&rt, 2), rect(&rt, "viewport"));
+    assert_centered(drawn(&rt, 2), rect(&rt, "viewport"));
 }
 
 #[test]
@@ -1757,7 +1757,7 @@ fn the_view_mode_buttons_follow_the_tool_buttons_after_a_gap_and_have_tooltips()
 }
 
 #[test]
-fn single_page_has_the_neighbouring_pages_rendered_ahead() {
+fn single_page_has_the_neighboring_pages_rendered_ahead() {
     let mut rt = app();
     click_on(&mut rt, "singlepage");
     key(&mut rt, Key::Right);
@@ -1821,7 +1821,7 @@ fn in_single_page_a_wheel_notch_turns_a_page_that_fits_the_window() {
     wheel(&mut rt, WheelEvent::new(0.0, NOTCH));
     settle(&mut rt);
     assert_eq!(shown_page(&rt), 1);
-    assert_centred(drawn(&rt, 1), rect(&rt, "viewport"));
+    assert_centered(drawn(&rt, 1), rect(&rt, "viewport"));
 }
 
 #[test]
@@ -2114,7 +2114,7 @@ fn the_position_at_the_views_top_left_after_home_is_just_above_and_left_of_the_f
     let z = rt.state.zoom;
     let doc = rt.state.doc.as_ref().unwrap();
     // Fit width puts PAD left of the widest page (the landscape one); the first page is
-    // narrower and centred. Home leaves half the gap above it.
+    // narrower and centered. Home leaves half the gap above it.
     let left = (doc.max_w - doc.pages[0].size[0]) / 2.0 + PAD / z;
     let pos = rt.state.here().expect("a position");
     assert_eq!(pos.page, 0);
@@ -2155,7 +2155,7 @@ fn a_position_read_at_a_viewport_point_scrolls_back_to_where_the_view_is() {
 }
 
 #[test]
-fn in_single_page_the_scroll_for_any_pages_corner_is_past_the_grey_margin_whichever_page_shows() {
+fn in_single_page_the_scroll_for_any_pages_corner_is_past_the_gray_margin_whichever_page_shows() {
     let mut rt = single_page_zoomed_in();
     for shown in [0, 2] {
         if shown > 0 {
@@ -2179,7 +2179,7 @@ fn in_single_page_ctrl_wheel_zooms_about_the_pointer_without_moving_the_page() {
     let mut rt = single_page_zoomed_in();
     let (first, _) = find(&rt, 0, "template");
     let (x, y) = over_glyph(&rt, 0, first, 0.0);
-    // 167 %, 200 %, 240 %: the page stays wider than the view, so nothing centres it.
+    // 167 %, 200 %, 240 %: the page stays wider than the view, so nothing centers it.
     for dy in [-120.0, 120.0, 120.0] {
         ctrl_wheel(&mut rt, x, y, dy);
         settle(&mut rt);
@@ -2559,7 +2559,7 @@ fn assistive_tech_sees_links_named_by_their_page_and_can_follow_them() {
 }
 
 #[test]
-fn a_press_on_a_link_cancelled_with_esc_follows_nothing_and_assistive_tech_still_can() {
+fn a_press_on_a_link_canceled_with_esc_follows_nothing_and_assistive_tech_still_can() {
     let mut rt = app();
     let at = over_link(&rt, TO_PAGE_2, 0.5);
     let scroll = rt.state.scroll.get();
@@ -2577,7 +2577,7 @@ fn a_press_on_a_link_cancelled_with_esc_follows_nothing_and_assistive_tech_still
     rt.frame(1.0 / 60.0);
     rt.pointer_up(at.0, at.1);
     settle(&mut rt);
-    assert_eq!(rt.state.scroll.get(), scroll, "cancelled: no jump");
+    assert_eq!(rt.state.scroll.get(), scroll, "canceled: no jump");
     assert!(rt.accessibility_action("link0-0-0", rune::accesskit::Action::Click, None));
     settle(&mut rt);
     assert!(below_view_top(&rt, 1, 0.0).abs() < 1.0, "assistive tech follows it: {}", below_view_top(&rt, 1, 0.0));
@@ -2842,7 +2842,7 @@ fn toast_texts(rt: &Runtime<State>) -> Vec<String> {
     overlay_texts(rt, "linkfailed")
 }
 
-/// Clicks the toast's button labelled `label`.
+/// Clicks the toast's button labeled `label`.
 fn click_in_toast(rt: &mut Runtime<State>, label: &str) {
     let (toast, inside) = overlay(rt, "linkfailed").expect("the toast");
     let button = inside
@@ -3463,7 +3463,7 @@ fn a_click_on_a_triangle_opens_or_closes_its_entry_without_jumping() {
     assert_eq!(rt.state.scroll.get(), scroll, "no jump");
 }
 
-/// (Its dimmed title is checked by eye: the runtime doesn't report text colours.)
+/// (Its dimmed title is checked by eye: the runtime doesn't report text colors.)
 #[test]
 fn an_entry_that_leads_nowhere_only_selects() {
     let mut rt = app();
@@ -3793,7 +3793,7 @@ fn fit_page_follows_the_sidebars_width() {
     drag_grip(&mut rt, 100.0);
     // (900 - 340 - 2 * 20) / 792.
     assert!((rt.state.zoom - 0.657).abs() < 0.002, "{}", rt.state.zoom);
-    assert_centred(drawn(&rt, 2), rt.presented("viewport").unwrap().0);
+    assert_centered(drawn(&rt, 2), rt.presented("viewport").unwrap().0);
 }
 
 #[test]

@@ -88,7 +88,7 @@ impl State {
     }
 
     /// Zoom to `zoom`, keeping the document point under viewport point `at` (default: the
-    /// centre) where it is.
+    /// center) where it is.
     pub(crate) fn set_zoom(&mut self, zoom: f32, at: Option<[f32; 2]>, tx: &mut Tx) {
         let zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
         if (zoom - self.zoom).abs() < 1e-4 {
@@ -188,7 +188,7 @@ impl State {
 
     /// Page turn to the next or previous page (`direction`), landing as `landing` says.
     /// Nothing happens past the first or last page (false).
-    pub(crate) fn turn_to_neighbour(&mut self, direction: Direction, landing: Landing, tx: &mut Tx) -> bool {
+    pub(crate) fn turn_to_neighbor(&mut self, direction: Direction, landing: Landing, tx: &mut Tx) -> bool {
         let page = match direction {
             Direction::Forward => self.page + 1,
             Direction::Back => self.page.wrapping_sub(1),
@@ -217,7 +217,7 @@ impl State {
     pub(crate) fn scroll_or_turn(&mut self, dy: f32, tx: &mut Tx) {
         let direction = if dy > 0.0 { Direction::Forward } else { Direction::Back };
         if self.at_page_edge(direction) {
-            self.turn_to_neighbour(direction, direction.scroll_landing(), tx);
+            self.turn_to_neighbor(direction, direction.scroll_landing(), tx);
         } else {
             let [sx, sy] = self.scroll.get();
             self.jump_to(sx, (sy + dy).clamp(0.0, self.max_scroll()[1]), tx);

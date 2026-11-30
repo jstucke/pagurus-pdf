@@ -1,4 +1,4 @@
-//! A comment's right-click menu (see `comments`): Edit comment, a text mark's colours, and
+//! A comment's right-click menu (see `comments`): Edit comment, a text mark's colors, and
 //! Delete as in its card; Open comment alone on a read-only document.
 
 use rune::{El, el};
@@ -11,7 +11,7 @@ use crate::marks::Swatch;
 use crate::state::State;
 
 /// `area` (the document's viewport, with the Mark menu) with a comment's menu as its context
-/// menu, open where the right-click on the comment landed: Edit comment, a text mark's colours
+/// menu, open where the right-click on the comment landed: Edit comment, a text mark's colors
 /// (its own checked), and Delete as in the card; on a read-only document Open comment alone.
 pub(super) fn comment_context_menu(s: &State, area: El, k: &Kit, layer: &mut Vec<El>) -> El {
     // Open only on a comment there is.
@@ -24,14 +24,14 @@ pub(super) fn comment_context_menu(s: &State, area: El, k: &Kit, layer: &mut Vec
         let open = if editable { "Edit comment" } else { "Open comment" };
         m = m.item(MenuItem::new(open).key("commentmenu-edit").on_select_tx(State::open_menu_comment));
         if let Some(chosen) = menu.and_then(|m| s.mark_swatch_of(m.id)) {
-            m = m.separator().group_label("Colour");
+            m = m.separator().group_label("Color");
             for swatch in Swatch::ALL {
                 let dot = el().size(12.0, 12.0).radius(6.0).fill(swatch_color(swatch)).a11y_hidden();
                 let item = MenuItem::new(swatch.name())
                     .key(format!("commentmenu-swatch-{}", swatch.name().to_lowercase()))
                     .lead(dot)
                     .checked(chosen == Some(swatch))
-                    .on_select_tx(move |s: &mut State, tx| s.set_menu_comment_colour(swatch, tx));
+                    .on_select_tx(move |s: &mut State, tx| s.set_menu_comment_color(swatch, tx));
                 m = m.item(item);
             }
         }

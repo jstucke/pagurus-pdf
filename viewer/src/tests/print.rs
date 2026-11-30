@@ -85,7 +85,7 @@ fn dialog_answered(prepared: PrintPrepared) -> Runtime<State> {
 }
 
 #[test]
-fn a_cancelled_dialog_does_nothing() {
+fn a_canceled_dialog_does_nothing() {
     let rt = dialog_answered(PrintPrepared::Cancelled);
     assert!(rt.print_request().is_none(), "nothing sent");
     assert!(rt.state.failure_toast.is_none(), "nothing said");

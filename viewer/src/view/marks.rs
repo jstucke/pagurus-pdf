@@ -15,10 +15,10 @@ use crate::state::State;
 /// How wide the menu is on a read-only document, so the reason under each entry shows whole.
 const BLOCKED_MENU_W: f32 = 330.0;
 
-/// Swatch `swatch`'s colour, to draw: the sRGB colour its marks are written in (Rune's colours
+/// Swatch `swatch`'s color, to draw: the sRGB color its marks are written in (Rune's colors
 /// are linear).
 pub(super) fn swatch_color(swatch: Swatch) -> Color {
-    let c = swatch.colour();
+    let c = swatch.color();
     let linear = |v: u8| {
         let v = f32::from(v) / 255.0;
         if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
@@ -35,9 +35,9 @@ fn mark_button(key: &str, w: f32, name: &'static str, tip: String, enabled: bool
     b.min_w(w).w(w).role("button").label_static(name).help(tip).child(content)
 }
 
-/// Mark, which makes the last kind of mark in the current colour (the bar under its icon), and
+/// Mark, which makes the last kind of mark in the current color (the bar under its icon), and
 /// Mark options beside it, which opens the Mark menu under it. Mark is disabled without a
-/// selection; Mark options isn't, so the kind and colour can be chosen first. Both are disabled
+/// selection; Mark options isn't, so the kind and color can be chosen first. Both are disabled
 /// on a read-only document, saying why.
 pub(super) fn mark_buttons(s: &State, t: &tok::Theme, k: &Kit, layer: &mut Vec<El>) -> El {
     let blocked = s.comment_edits_blocked();
@@ -87,8 +87,8 @@ pub(super) fn mark_context_menu(s: &State, area: El, k: &Kit, layer: &mut Vec<El
 }
 
 /// `menu` with the Mark menu's entries: the four kinds, which mark the selection (or, without
-/// one, choose the kind Mark makes), then the five colours, the current one checked, which
-/// choose the colour. On a read-only document they're
+/// one, choose the kind Mark makes), then the five colors, the current one checked, which
+/// choose the color. On a read-only document they're
 /// disabled, a line under each saying why (a menu entry has no tooltip).
 fn with_mark_entries(menu: Menu, s: &State) -> Menu {
     let blocked = s.comment_edits_blocked();
@@ -107,14 +107,14 @@ fn with_mark_entries(menu: Menu, s: &State) -> Menu {
         let item = if kind == TextMarkKind::Highlight { item.shortcut("Ctrl+H") } else { item };
         menu = menu.item(with_reason(item));
     }
-    menu = menu.separator().group_label("Colour");
+    menu = menu.separator().group_label("Color");
     for swatch in Swatch::ALL {
         let dot = el().size(12.0, 12.0).radius(6.0).fill(swatch_color(swatch)).a11y_hidden();
         let item = MenuItem::new(swatch.name())
             .key(format!("swatch-{}", swatch.name().to_lowercase()))
             .lead(dot)
             .checked(s.mark_swatch == swatch)
-            .on_select(move |s: &mut State| s.choose_mark_colour(swatch));
+            .on_select(move |s: &mut State| s.choose_mark_color(swatch));
         menu = menu.item(with_reason(item));
     }
     menu

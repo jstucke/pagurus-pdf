@@ -47,7 +47,7 @@ hayro-ccitt = { git = "https://github.com/jstucke/hayro", rev = "e8ec30d04989ce0
 debug = "line-tables-only"
 opt-level = 1
 
-# PDF rendering is unusably slow unoptimised; dependencies build once, so optimise them.
+# PDF rendering is unusably slow unoptimized; dependencies build once, so optimize them.
 [profile.dev.package."*"]
 debug = false
 opt-level = 3

@@ -2,7 +2,7 @@
 //! saved by the viewer.
 //!
 //! - Without arguments (`cargo run -p pdfcore --example check_edits`): applies page edits and
-//!   comment edits (add text marks of every kind, set text, set colour, delete, and a combined
+//!   comment edits (add text marks of every kind, set text, set color, delete, and a combined
 //!   session) to the main, comments, xref-stream, signed and P=3 certified fixtures, writes the
 //!   results to `target/edits/` for a look in other viewers, and checks each with `qpdf --check`.
 //! - With file paths (`cargo run -p pdfcore --example check_edits -- saved.pdf ...`): runs
@@ -14,14 +14,14 @@ use std::process::{Command, ExitCode};
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
-use pdfcore::{Bytes, Colour, CommentKind, Document, Edit, LocalTime, TextMark, TextMarkKind, TextPage, apply_edits};
+use pdfcore::{Bytes, Color, CommentKind, Document, Edit, LocalTime, TextMark, TextMarkKind, TextPage, apply_edits};
 
-/// The viewer's five mark colours (`viewer/src/marks.rs`).
-const YELLOW: Colour = Colour { r: 255, g: 230, b: 0 };
-const GREEN: Colour = Colour { r: 100, g: 220, b: 90 };
-const BLUE: Colour = Colour { r: 80, g: 170, b: 255 };
-const PINK: Colour = Colour { r: 255, g: 120, b: 200 };
-const RED: Colour = Colour { r: 235, g: 50, b: 50 };
+/// The viewer's five mark colors (`viewer/src/marks.rs`).
+const YELLOW: Color = Color { r: 255, g: 230, b: 0 };
+const GREEN: Color = Color { r: 100, g: 220, b: 90 };
+const BLUE: Color = Color { r: 80, g: 170, b: 255 };
+const PINK: Color = Color { r: 255, g: 120, b: 200 };
+const RED: Color = Color { r: 235, g: 50, b: 50 };
 
 /// Fixed timestamp (2026-11-29 10:00+01:00) so outputs are repeatable.
 fn timestamp() -> LocalTime {
@@ -89,10 +89,10 @@ fn find_glyphs(text: &TextPage, needle: &str) -> Range<usize> {
 }
 
 /// One `Edit::AddTextMark` over each `(page, needle)` of `doc`.
-fn mark(doc: &Document, kind: TextMarkKind, colour: Colour, author: Option<&str>, pages: &[(usize, &str)]) -> Edit {
+fn mark(doc: &Document, kind: TextMarkKind, color: Color, author: Option<&str>, pages: &[(usize, &str)]) -> Edit {
     Edit::AddTextMark(TextMark {
         kind,
-        colour,
+        color,
         author: author.map(str::to_string),
         time: timestamp(),
         pages: pages
@@ -155,7 +155,7 @@ fn check_main_comments(root: &Path, out_dir: &Path) -> bool {
     let t = timestamp();
     let mut ok = true;
 
-    // Tickets 01–02: all four kinds, palette colours, non-ASCII author, multi-line, cross-page,
+    // Tickets 01–02: all four kinds, palette colors, non-ASCII author, multi-line, cross-page,
     // cropped page 2, rotated page 3.
     let marked = vec![
         mark(
@@ -196,28 +196,28 @@ fn check_main_comments(root: &Path, out_dir: &Path) -> bool {
     ];
     ok &= write_and_check(out_dir, &format!("comment-text-{fixture}"), &base, &text_edits);
 
-    // Ticket 05: recolour newly added marks (upright and rotated).
+    // Ticket 05: recolor newly added marks (upright and rotated).
     let m3 = mark(&doc, TextMarkKind::Squiggly, GREEN, Some("Zoë"), &[(2, "3 Conclusions")]);
     let o3 = last_order(&base, std::slice::from_ref(&m3), 2);
-    let colour_edits = vec![
+    let color_edits = vec![
         m1.clone(),
         m3.clone(),
-        Edit::SetColour { page: 0, order: o1, colour: BLUE, time: t },
-        Edit::SetColour { page: 2, order: o3, colour: RED, time: t },
+        Edit::SetColor { page: 0, order: o1, color: BLUE, time: t },
+        Edit::SetColor { page: 2, order: o3, color: RED, time: t },
     ];
-    ok &= write_and_check(out_dir, &format!("comment-colour-{fixture}"), &base, &colour_edits);
+    ok &= write_and_check(out_dir, &format!("comment-color-{fixture}"), &base, &color_edits);
 
-    // Ticket 06: delete one of two added marks, and add-recolour-delete another in the same list.
+    // Ticket 06: delete one of two added marks, and add-recolor-delete another in the same list.
     let deleted = vec![
         m1.clone(),
         m2.clone(),
-        Edit::SetColour { page: 0, order: o2, colour: RED, time: t },
+        Edit::SetColor { page: 0, order: o2, color: RED, time: t },
         Edit::DeleteComment { page: 0, order: o2 },
     ];
     ok &= write_and_check(out_dir, &format!("comment-deleted-{fixture}"), &base, &deleted);
 
     // Combined session on the main fixture: all four mark kinds, multiline text on page 1's
-    // highlight, recolouring page 3's strike-out, and adding then deleting a mark in the same list.
+    // highlight, recoloring page 3's strike-out, and adding then deleting a mark in the same list.
     let first_mark_order = last_order(&base, &marked[..1], 0);
     let p3_mark_order = last_order(&base, &marked, 2);
     let mut combined = marked;
@@ -227,7 +227,7 @@ fn check_main_comments(root: &Path, out_dir: &Path) -> bool {
         text: "Multi-line highlight.\nSecond line of comment.".into(),
         time: t,
     });
-    combined.push(Edit::SetColour { page: 2, order: p3_mark_order, colour: PINK, time: t });
+    combined.push(Edit::SetColor { page: 2, order: p3_mark_order, color: PINK, time: t });
     combined.push(m2);
     let temp_order = last_order(&base, &combined, 0);
     combined.push(Edit::DeleteComment { page: 0, order: temp_order });
@@ -282,17 +282,17 @@ fn check_comments_fixture(root: &Path, out_dir: &Path) -> bool {
     ];
     ok &= write_and_check(out_dir, &format!("comment-text-{fixture}"), &base, &text_edits);
 
-    // Ticket 05: recolour off-palette foreign underline, plain highlight, group head, and new mark.
+    // Ticket 05: recolor off-palette foreign underline, plain highlight, group head, and new mark.
     let new_squiggle = mark(&doc, TextMarkKind::Squiggly, YELLOW, Some("Anna"), &[(2, "one line.")]);
     let new_squiggle_order = last_order(&base, std::slice::from_ref(&new_squiggle), 2);
-    let colour_edits = vec![
-        Edit::SetColour { page: 0, order: rc_underline, colour: BLUE, time: t },
-        Edit::SetColour { page: 0, order: plain_highlight, colour: PINK, time: t },
-        Edit::SetColour { page: 0, order: group_head, colour: RED, time: t },
+    let color_edits = vec![
+        Edit::SetColor { page: 0, order: rc_underline, color: BLUE, time: t },
+        Edit::SetColor { page: 0, order: plain_highlight, color: PINK, time: t },
+        Edit::SetColor { page: 0, order: group_head, color: RED, time: t },
         new_squiggle,
-        Edit::SetColour { page: 2, order: new_squiggle_order, colour: GREEN, time: t },
+        Edit::SetColor { page: 2, order: new_squiggle_order, color: GREEN, time: t },
     ];
-    ok &= write_and_check(out_dir, &format!("comment-colour-{fixture}"), &base, &colour_edits);
+    ok &= write_and_check(out_dir, &format!("comment-color-{fixture}"), &base, &color_edits);
 
     // Ticket 06: delete Anna's note (replies, review states, popup), delete the group head (taking
     // its grouped note), and add-then-delete a new mark in the same list.
@@ -313,8 +313,8 @@ fn check_comments_fixture(root: &Path, out_dir: &Path) -> bool {
     // - new Highlight (yellow, Zoë), Underline (green, Anna), Squiggly (blue, Zoë, rotated p2),
     //   StrikeOut (red, Anna, cross-page p2->p3)
     // - new highlight given multiline comment text
-    // - foreign /RC underline recoloured blue and its text edited (/RC dropped)
-    // - plain yellow highlight recoloured pink
+    // - foreign /RC underline recolored blue and its text edited (/RC dropped)
+    // - plain yellow highlight recolored pink
     // - Anna's note (with replies, review states and popup) and the grouped highlight+note deleted
     let p3_highlight_order = last_order(&base, &marked[..1], 2);
     let mut combined = marked;
@@ -330,8 +330,8 @@ fn check_comments_fixture(root: &Path, out_dir: &Path) -> bool {
         text: "Edited in Pagurus PDF (rich text dropped).".into(),
         time: t,
     });
-    combined.push(Edit::SetColour { page: 0, order: rc_underline, colour: BLUE, time: t });
-    combined.push(Edit::SetColour { page: 0, order: plain_highlight, colour: PINK, time: t });
+    combined.push(Edit::SetColor { page: 0, order: rc_underline, color: BLUE, time: t });
+    combined.push(Edit::SetColor { page: 0, order: plain_highlight, color: PINK, time: t });
     combined.push(Edit::DeleteComment { page: 0, order: note });
     combined.push(Edit::DeleteComment { page: 0, order: shifted_group });
     ok &= write_and_check(out_dir, &format!("comments-all-{fixture}"), &base, &combined);
@@ -366,16 +366,16 @@ fn check_xref_stream_comments(root: &Path, out_dir: &Path) -> bool {
     ];
     ok &= write_and_check(out_dir, &format!("comment-text-{fixture}"), &base, &text_edits);
 
-    // Ticket 05: recolour new marks on p1 and rotated p2.
+    // Ticket 05: recolor new marks on p1 and rotated p2.
     let p2_mark = mark(&doc, TextMarkKind::Underline, GREEN, Some("Anna"), &[(1, "The turned page")]);
     let p2_order = last_order(&base, std::slice::from_ref(&p2_mark), 1);
-    let colour_edits = vec![
+    let color_edits = vec![
         new_mark.clone(),
         p2_mark,
-        Edit::SetColour { page: 0, order: new_order, colour: PINK, time: t },
-        Edit::SetColour { page: 1, order: p2_order, colour: RED, time: t },
+        Edit::SetColor { page: 0, order: new_order, color: PINK, time: t },
+        Edit::SetColor { page: 1, order: p2_order, color: RED, time: t },
     ];
-    ok &= write_and_check(out_dir, &format!("comment-colour-{fixture}"), &base, &colour_edits);
+    ok &= write_and_check(out_dir, &format!("comment-color-{fixture}"), &base, &color_edits);
 
     // Ticket 06: delete compressed-object note + add-then-delete new mark.
     let deleted =
@@ -387,7 +387,7 @@ fn check_xref_stream_comments(root: &Path, out_dir: &Path) -> bool {
     let p2_mark_order = last_order(&base, &marked[..3], 1);
     let mut combined = marked;
     combined.push(Edit::SetText { page: 0, order: p1_mark_order, text: "Xref-stream highlight.".into(), time: t });
-    combined.push(Edit::SetColour { page: 1, order: p2_mark_order, colour: PINK, time: t });
+    combined.push(Edit::SetColor { page: 1, order: p2_mark_order, color: PINK, time: t });
     combined.push(Edit::DeleteComment { page: 0, order: note });
     ok &= write_and_check(out_dir, &format!("comments-all-{fixture}"), &base, &combined);
     ok
@@ -410,7 +410,7 @@ fn check_signed_comments(root: &Path, out_dir: &Path) -> bool {
             hl,
             ul,
             Edit::SetText { page: 0, order: o1, text: "Reviewed after signing.".into(), time: t },
-            Edit::SetColour { page: 0, order: o1, colour: BLUE, time: t },
+            Edit::SetColor { page: 0, order: o1, color: BLUE, time: t },
             Edit::DeleteComment { page: 0, order: o2 },
         ];
         ok &= write_and_check(out_dir, &format!("comments-all-{fixture}"), &base, &edits);

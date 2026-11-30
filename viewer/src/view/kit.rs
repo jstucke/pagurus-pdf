@@ -7,7 +7,7 @@ use rune::tok::{radius, type_};
 use rune_kit::{Kit, Radius, Type};
 
 /// The kit for the light (`dark` false) or dark theme. rune-kit's neutral kit already takes its
-/// colours from `rune::tok`, as our controls do. Its text and corners differ from ours, so they
+/// colors from `rune::tok`, as our controls do. Its text and corners differ from ours, so they
 /// come from our type and radius tokens: our body text (13 points) for its UI and body sizes, our
 /// label (12 points, medium) for its smallest medium text, and our three corner sizes with a
 /// step below and above them.
@@ -38,7 +38,7 @@ mod tests {
     use super::kit;
 
     #[test]
-    fn the_kit_takes_its_colours_text_and_corners_from_our_tokens_in_light_and_dark() {
+    fn the_kit_takes_its_colors_text_and_corners_from_our_tokens_in_light_and_dark() {
         for dark in [false, true] {
             let (k, t) = (kit(dark), tok::theme(dark));
             assert_eq!(k.dark, dark);

@@ -1,14 +1,14 @@
 //! Text marks (see the glossary) made from the selection: a highlight, an underline, a squiggly
-//! underline or a strike-out, in one of five colours.
+//! underline or a strike-out, in one of five colors.
 //!
-//! The toolbar's Mark button makes the last kind in the last colour (Highlight and yellow until
+//! The toolbar's Mark button makes the last kind in the last color (Highlight and yellow until
 //! the reader picks others, for the session), its tooltip naming them ("Underline in green").
 //! Mark options beside it opens the Mark menu: the four kinds, which mark the selection and
-//! become the kind Mark makes, and the five colours, which choose the colour (the menu stays
-//! open). It opens without a selection too, a kind then only choosing, so the kind and colour
+//! become the kind Mark makes, and the five colors, which choose the color (the menu stays
+//! open). It opens without a selection too, a kind then only choosing, so the kind and color
 //! can be set before selecting and Mark is one press after it. The same menu opens on a
 //! right-click inside the selection, comments under it included; a right-click elsewhere does
-//! nothing. Ctrl+H highlights in the current colour.
+//! nothing. Ctrl+H highlights in the current color.
 //!
 //! A mark covers exactly the selected words, a quad per line, and one across pages is a mark on
 //! each page, made as one edit (one undo step; see `edit`). After it the selection clears, and
@@ -26,16 +26,16 @@
 
 use std::time::SystemTime;
 
-use pdfcore::{Colour, Edit, EditRestrictions, LocalTime, Point, TextMark, TextMarkKind};
+use pdfcore::{Color, Edit, EditRestrictions, LocalTime, Point, TextMark, TextMarkKind};
 use rune::{PointerPress, Tx};
 
 use crate::selection::{Selection, page_range};
 use crate::state::State;
 
-/// A colour of the palette text marks are made in.
+/// A color of the palette text marks are made in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Swatch {
-    /// The colour new marks start in.
+    /// The color new marks start in.
     Yellow,
     /// Green.
     Green,
@@ -62,8 +62,8 @@ impl Swatch {
         }
     }
 
-    /// The colour written as a mark's `/C`.
-    pub(crate) fn colour(self) -> Colour {
+    /// The color written as a mark's `/C`.
+    pub(crate) fn color(self) -> Color {
         let (r, g, b) = match self {
             Swatch::Yellow => (255, 230, 0),
             Swatch::Green => (100, 220, 90),
@@ -71,7 +71,7 @@ impl Swatch {
             Swatch::Pink => (255, 120, 200),
             Swatch::Red => (235, 50, 50),
         };
-        Colour { r, g, b }
+        Color { r, g, b }
     }
 }
 
@@ -101,7 +101,7 @@ pub(crate) struct PendingMark {
     pub(crate) sel: Selection,
     /// The kind of mark, as asked for.
     pub(crate) kind: TextMarkKind,
-    /// Its colour, as current when it was asked for.
+    /// Its color, as current when it was asked for.
     pub(crate) swatch: Swatch,
 }
 
@@ -151,12 +151,12 @@ impl State {
         format!("{} in {}", kind_name(self.mark_kind), self.mark_swatch.name().to_lowercase())
     }
 
-    /// Ctrl+H: highlights the selection in the current colour.
+    /// Ctrl+H: highlights the selection in the current color.
     pub(crate) fn highlight(&mut self, tx: &mut Tx) {
         self.mark(TextMarkKind::Highlight, tx);
     }
 
-    /// The Mark button: marks the selection with the last kind, in the current colour.
+    /// The Mark button: marks the selection with the last kind, in the current color.
     pub(crate) fn mark_again(&mut self, tx: &mut Tx) {
         self.mark(self.mark_kind, tx);
     }
@@ -182,8 +182,8 @@ impl State {
         stale
     }
 
-    /// A colour picked in the Mark menu: the colour of the marks to come. The menu stays open.
-    pub(crate) fn choose_mark_colour(&mut self, swatch: Swatch) {
+    /// A color picked in the Mark menu: the color of the marks to come. The menu stays open.
+    pub(crate) fn choose_mark_color(&mut self, swatch: Swatch) {
         if self.comment_edits_blocked().is_none() {
             self.mark_swatch = swatch;
         }
@@ -209,7 +209,7 @@ impl State {
             && text.quads(page_range(page, a, b, text.len())).iter().any(|q| in_quad(q, p))
     }
 
-    /// Marks the selection with a mark of `kind` in the current colour, now if every selected
+    /// Marks the selection with a mark of `kind` in the current color, now if every selected
     /// page's text is there, else once it is (see the module's doc). Nothing without a selection
     /// or on a read-only document.
     fn mark(&mut self, kind: TextMarkKind, tx: &mut Tx) {
@@ -255,7 +255,7 @@ impl State {
             return;
         }
         let mark =
-            TextMark { kind: mark.kind, colour: mark.swatch.colour(), author: self.author.clone(), time: now(), pages };
+            TextMark { kind: mark.kind, color: mark.swatch.color(), author: self.author.clone(), time: now(), pages };
         if self.edit(Edit::AddTextMark(mark), tx) {
             self.sel = None;
         }

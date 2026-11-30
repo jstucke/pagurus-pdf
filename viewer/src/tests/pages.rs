@@ -79,13 +79,13 @@ fn columns(rt: &Runtime<State>, n: usize) -> Vec<usize> {
 }
 
 #[test]
-fn thumbnails_sit_in_one_centred_column_and_flow_into_more_as_the_sidebar_widens() {
+fn thumbnails_sit_in_one_centered_column_and_flow_into_more_as_the_sidebar_widens() {
     let mut rt = app_on(SIX_PAGES);
     open_sidebar(&mut rt);
     assert_eq!(columns(&rt, 3), [0, 0, 0], "one column at 240 points");
     let pane = rt.presented("thumbnails").unwrap().0;
     let t = thumb(&rt, 0).unwrap();
-    assert!(((t[0] + t[2] / 2.0) - (pane[0] + pane[2] / 2.0)).abs() < 1.0, "centred: {t:?} in {pane:?}");
+    assert!(((t[0] + t[2] / 2.0) - (pane[0] + pane[2] / 2.0)).abs() < 1.0, "centered: {t:?} in {pane:?}");
     assert!(thumb(&rt, 1).unwrap()[1] > t[1] + t[3], "the next one below");
     drag_grip(&mut rt, 40.0);
     assert_eq!(columns(&rt, 3), [0, 0, 0], "still one at 280 points");

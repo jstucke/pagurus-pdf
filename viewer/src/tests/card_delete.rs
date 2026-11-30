@@ -1,6 +1,6 @@
 //! App tests for deleting a comment (see `comments`): the card's Delete button, its label and
 //! name, the card closing, undo and redo, the open card staying on its comment as a delete
-//! before it moves it, and the comment's right-click menu (Edit comment, a text mark's colours,
+//! before it moves it, and the comment's right-click menu (Edit comment, a text mark's colors,
 //! Delete; Open comment alone on a read-only document), which the selection's menu wins over.
 
 use super::comments::{card, click_comment, over_comment};
@@ -125,7 +125,7 @@ fn the_card_stays_on_a_later_comment_as_a_delete_before_it_and_its_undo_move_it(
 }
 
 #[test]
-fn a_right_click_on_a_comment_offers_edit_its_colours_if_a_mark_and_delete() {
+fn a_right_click_on_a_comment_offers_edit_its_colors_if_a_mark_and_delete() {
     let mut rt = app_on(COMMENTS);
     right_click_comment(&mut rt, ANNAS_NOTE);
     assert_eq!(labels(&rt), ["Edit comment", "Delete (and 2 replies)"]);
@@ -137,7 +137,7 @@ fn a_right_click_on_a_comment_offers_edit_its_colours_if_a_mark_and_delete() {
     settle(&mut rt);
     let order = rt.state.doc.as_ref().unwrap().pages[0].comments[UNDERLINE].order;
     let underline = reopened(&rt).comments(0).into_iter().find(|c| c.order == order).unwrap();
-    assert_eq!(underline.colour, Some(Swatch::Blue.colour()));
+    assert_eq!(underline.color, Some(Swatch::Blue.color()));
     assert!(labels(&rt).is_empty(), "the menu closed");
     // Edit comment opens its card.
     right_click_comment(&mut rt, UNDERLINE);

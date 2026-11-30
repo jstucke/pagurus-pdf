@@ -1,5 +1,5 @@
 //! The sidebar's Pages tab: a thumbnail (see the glossary) for every page, in a grid that flows
-//! from one centred column into more as the sidebar widens.
+//! from one centered column into more as the sidebar widens.
 //!
 //! The thumbnails are one focus stop, which a click on one focuses. It keeps the keys it uses
 //! until Esc leaves it (after leaving one page of several selected): the arrows move the

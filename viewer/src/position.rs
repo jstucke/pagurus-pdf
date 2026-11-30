@@ -13,7 +13,7 @@ use crate::state::State;
 use crate::view_mode::ViewMode;
 
 /// A place in the document: page `page`, at `point` in its own points. The point can lie off
-/// the page, in the grey around it.
+/// the page, in the gray around it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Position {
     pub(crate) page: usize,

@@ -1,4 +1,4 @@
-//! Changes to the comments already on a page, for [`Edit::SetText`], [`Edit::SetColour`] and
+//! Changes to the comments already on a page, for [`Edit::SetText`], [`Edit::SetColor`] and
 //! [`Edit::DeleteComment`]: a comment is named by its place in the page's `/Annots` as the edits
 //! before it left them, and its annotation is written anew in the update (or in the `/Annots`
 //! array, where it's written
@@ -10,8 +10,8 @@
 //! showing the old text. A group's text is its head's (see `comments`), so the head is the one
 //! named, and its members keep theirs.
 //!
-//! Setting a text mark's colour writes its `/C`, sets `/M`, and draws it anew in that colour (see
-//! `mark`), whichever app made it; the text marks grouped with it take the colour too, so the
+//! Setting a text mark's color writes its `/C`, sets `/M`, and draws it anew in that color (see
+//! `mark`), whichever app made it; the text marks grouped with it take the color too, so the
 //! group shows as one.
 //!
 //! Deleting a comment takes it out of the page's `/Annots` with its replies (and theirs), its
@@ -19,14 +19,14 @@
 //!
 //! [`Edit::DeleteComment`]: crate::Edit::DeleteComment
 //! [`Edit::SetText`]: crate::Edit::SetText
-//! [`Edit::SetColour`]: crate::Edit::SetColour
+//! [`Edit::SetColor`]: crate::Edit::SetColor
 
 use std::collections::BTreeSet;
 
 use hayro::hayro_syntax::object::ObjectIdentifier;
 use hayro::hayro_syntax::xref::XRef;
 
-use crate::mark::{self, Colour, LocalTime, OnPage, TextMarkKind};
+use crate::mark::{self, Color, LocalTime, OnPage, TextMarkKind};
 use crate::pdf_date::pdf_date;
 use crate::text_string::text_bytes;
 use crate::writer::{self, Dict, Obj, Update, Value};
@@ -47,14 +47,14 @@ pub(crate) fn set_text(
     })
 }
 
-/// Sets the colour of the text mark at place `order` of `annots`, on `page`, to `colour` at
+/// Sets the color of the text mark at place `order` of `annots`, on `page`, to `color` at
 /// `time`, and that of the text marks grouped with it (see [`group_members`]), so the group
 /// shows as the one comment it acts as; its other members keep theirs. New appearances are
-/// numbered from `next` (see [`change`] and `mark::recolour`).
-pub(crate) fn set_colour(
+/// numbered from `next` (see [`change`] and `mark::recolor`).
+pub(crate) fn set_color(
     annots: &mut [Value],
     order: usize,
-    colour: Colour,
+    color: Color,
     time: LocalTime,
     page: OnPage<'_>,
     next: &mut u32,
@@ -62,13 +62,13 @@ pub(crate) fn set_colour(
 ) -> Result<bool, Missing> {
     let members = group_members(annots, order, update, page.xref);
     let mut changed = change(annots, order, update, page.xref, |dict, update| {
-        mark::recolour(dict, text_mark_kind(dict).ok_or(Missing::TextMark)?, colour, time, page, next, update);
+        mark::recolor(dict, text_mark_kind(dict).ok_or(Missing::TextMark)?, color, time, page, next, update);
         Ok(())
     })?;
     for member in members {
         changed |= change(annots, member, update, page.xref, |dict, update| {
             if let Some(kind) = text_mark_kind(dict) {
-                mark::recolour(dict, kind, colour, time, page, next, update);
+                mark::recolor(dict, kind, color, time, page, next, update);
             }
             Ok(())
         })?;
@@ -259,7 +259,7 @@ mod tests {
     use crate::links::tests::pdf_bytes_with;
     use crate::{Document, Edit, Point, TextMark, apply_edits};
 
-    const RED: Colour = Colour { r: 235, g: 50, b: 50 };
+    const RED: Color = Color { r: 235, g: 50, b: 50 };
 
     /// The content stream of the appearance of the first annotation of page 1 of `doc`.
     fn appearance(doc: &Document) -> String {
@@ -268,30 +268,30 @@ mod tests {
         String::from_utf8(ap.decoded().unwrap().to_vec()).unwrap()
     }
 
-    /// Page 1's only annotation, `entries`, recoloured red: the document after it.
-    fn recoloured(entries: &str) -> Document {
-        recoloured_with(&[], entries)
+    /// Page 1's only annotation, `entries`, recolored red: the document after it.
+    fn recolored(entries: &str) -> Document {
+        recolored_with(&[], entries)
     }
 
-    /// [`recoloured`] in a document with `objects` (7 0 R on) before the annotation.
-    fn recoloured_with(objects: &[&str], entries: &str) -> Document {
-        recoloured_on(objects, entries, 0)
+    /// [`recolored`] in a document with `objects` (7 0 R on) before the annotation.
+    fn recolored_with(objects: &[&str], entries: &str) -> Document {
+        recolored_on(objects, entries, 0)
     }
 
-    /// [`recoloured_with`] on pages turned by `rotate` degrees.
-    fn recoloured_on(objects: &[&str], entries: &str, rotate: u32) -> Document {
+    /// [`recolored_with`] on pages turned by `rotate` degrees.
+    fn recolored_on(objects: &[&str], entries: &str, rotate: u32) -> Document {
         let base = pdf_bytes_with("", objects, &[entries], rotate);
         Document::open(apply_edits(&base, &[red()]).unwrap()).unwrap()
     }
 
-    /// Page 1's first annotation recoloured red.
+    /// Page 1's first annotation recolored red.
     fn red() -> Edit {
-        recolour(RED)
+        recolor(RED)
     }
 
-    /// Page 1's first annotation recoloured `colour`.
-    fn recolour(colour: Colour) -> Edit {
-        Edit::SetColour { page: 0, order: 0, colour, time: LocalTime { time: UNIX_EPOCH, utc_offset_minutes: 0 } }
+    /// Page 1's first annotation recolored `color`.
+    fn recolor(color: Color) -> Edit {
+        Edit::SetColor { page: 0, order: 0, color, time: LocalTime { time: UNIX_EPOCH, utc_offset_minutes: 0 } }
     }
 
     #[test]
@@ -303,15 +303,15 @@ mod tests {
             "/Subtype /Highlight /Rect [300 620 100 600] /QuadPoints [0 0 1 1]",
             "/Subtype /Highlight /Rect [100 600 300 620] /QuadPoints [0 0 10 0 0 -10 10 -10]",
         ] {
-            let doc = recoloured(entries);
+            let doc = recolored(entries);
             assert_eq!(appearance(&doc), format!("/GS0 gs {fill}"), "{entries}");
-            assert_eq!(doc.comments(0)[0].colour, Some(RED), "{entries}");
+            assert_eq!(doc.comments(0)[0].color, Some(RED), "{entries}");
         }
     }
 
     #[test]
     fn a_mark_with_quads_is_drawn_over_them_in_its_own_kind() {
-        let doc = recoloured(
+        let doc = recolored(
             "/Subtype /StrikeOut /Rect [100 600 300 640] /QuadPoints [100 640 300 640 100 620 300 620] \
              /AP << /N 99 0 R /D 98 0 R >>",
         );
@@ -331,8 +331,7 @@ mod tests {
     #[test]
     fn a_tight_rect_grows_to_take_in_the_lines_stroke() {
         // Another app's squiggly underline whose rect is just its quad.
-        let doc =
-            recoloured("/Subtype /Squiggly /Rect [100 620 300 640] /QuadPoints [100 640 300 640 100 620 300 620]");
+        let doc = recolored("/Subtype /Squiggly /Rect [100 620 300 640] /QuadPoints [100 640 300 640 100 620 300 620]");
         let (rect, bbox) = rects(&doc);
         // A squiggle 0.05 of 20 points thick: 0.5 past the quad all round.
         assert_eq!(rect, [99.5, 619.5, 300.5, 640.5]);
@@ -341,7 +340,7 @@ mod tests {
 
     #[test]
     fn a_rect_and_quads_written_as_objects_of_their_own_are_read() {
-        let doc = recoloured_with(
+        let doc = recolored_with(
             &["[100 600 300 640]", "[100 640 300 640 100 620 300 620]"],
             "/Subtype /StrikeOut /Rect 7 0 R /QuadPoints 8 0 R",
         );
@@ -355,12 +354,12 @@ mod tests {
         for (order, quad) in [
             ("Acrobat's", [tl, tr, bl, br]),
             ("Acrobat's, bottom edge first", [bl, br, tl, tr]),
-            ("the standard's, anticlockwise from the bottom-left", [bl, br, tr, tl]),
+            ("the standard's, counterclockwise from the bottom-left", [bl, br, tr, tl]),
             ("clockwise from the top-left", [tl, tr, br, bl]),
-            ("anticlockwise from the top-left", [tl, bl, br, tr]),
+            ("counterclockwise from the top-left", [tl, bl, br, tr]),
         ] {
             let doc =
-                recoloured(&format!("/Subtype /Underline /Rect [99 619 301 641] /QuadPoints [{}]", quad.join(" ")));
+                recolored(&format!("/Subtype /Underline /Rect [99 619 301 641] /QuadPoints [{}]", quad.join(" ")));
             // Under the words, a tenth of the way up from their bottom edge.
             assert_eq!(appearance(&doc), "0.922 0.196 0.196 RG 1 j\n1.4 w 100 622 m 300 622 l S\n", "{order}");
         }
@@ -370,52 +369,52 @@ mod tests {
     fn on_a_page_turned_sideways_a_rect_alone_is_drawn_along_the_words_as_they_show() {
         // Turned a quarter clockwise, the page shows the PDF's +y to the right and +x down: the
         // words read up the rect, their bottom edge at x 120.
-        let doc = recoloured_on(&[], "/Subtype /Underline /Rect [100 600 120 800]", 90);
+        let doc = recolored_on(&[], "/Subtype /Underline /Rect [100 600 120 800]", 90);
         assert_eq!(appearance(&doc), "0.922 0.196 0.196 RG 1 j\n1.4 w 118 600 m 118 800 l S\n");
     }
 
     #[test]
-    fn a_mark_recoloured_again_and_again_keeps_one_appearance() {
+    fn a_mark_recolored_again_and_again_keeps_one_appearance() {
         let base = pdf_bytes_with("", &[], &["/Subtype /Highlight /Rect [100 600 300 620]"], 0);
         let forms = |edits: &[Edit]| {
             let out = apply_edits(&base, edits).unwrap();
             String::from_utf8_lossy(&out[base.len()..]).matches("/Subtype /Form").count()
         };
         assert_eq!(forms(&[red()]), 1);
-        assert_eq!(forms(&[red(), recolour(Colour { r: 80, g: 170, b: 255 }), red()]), 1);
+        assert_eq!(forms(&[red(), recolor(Color { r: 80, g: 170, b: 255 }), red()]), 1);
         // One made in the same update too.
         let quad =
             [Point::new(100.0, 700.0), Point::new(200.0, 700.0), Point::new(100.0, 690.0), Point::new(200.0, 690.0)];
         let mark = Edit::AddTextMark(TextMark {
             kind: TextMarkKind::Highlight,
-            colour: RED,
+            color: RED,
             author: None,
             time: LocalTime { time: UNIX_EPOCH, utc_offset_minutes: 0 },
             pages: vec![(0, vec![quad])],
         });
-        let mark_recoloured = Edit::SetColour {
+        let mark_recolored = Edit::SetColor {
             page: 0,
             order: 1,
-            colour: Colour { r: 80, g: 170, b: 255 },
+            color: Color { r: 80, g: 170, b: 255 },
             time: LocalTime { time: UNIX_EPOCH, utc_offset_minutes: 0 },
         };
-        assert_eq!(forms(&[mark, mark_recoloured]), 1, "the new mark's, written over");
+        assert_eq!(forms(&[mark, mark_recolored]), 1, "the new mark's, written over");
     }
 
     #[test]
     fn a_mark_with_nothing_to_draw_over_keeps_its_appearance() {
-        let doc = recoloured_with(
+        let doc = recolored_with(
             &["<< /Length 0 >>\nstream\nendstream"],
             "/Subtype /Highlight /Rect [100 600 300 600.2] /AP << /N 7 0 R >>",
         );
         let annot = doc.pdf.pages()[0].raw().get::<Array<'_>>(b"Annots").unwrap().iter::<HayroDict<'_>>().next();
         let ap = annot.unwrap().get::<HayroDict<'_>>(b"AP").unwrap();
         assert_eq!(ap.get_ref(b"N").map(|r| r.obj_number), Some(7));
-        assert_eq!(doc.comments(0)[0].colour, Some(RED), "though its colour is set");
+        assert_eq!(doc.comments(0)[0].color, Some(RED), "though its color is set");
     }
 
     /// The `/C` of each annotation of page 1 of `doc`, in order.
-    fn colours(doc: &Document) -> Vec<Vec<f64>> {
+    fn colors(doc: &Document) -> Vec<Vec<f64>> {
         let annots = doc.pdf.pages()[0].raw().get::<Array<'_>>(b"Annots").unwrap();
         annots
             .iter::<HayroDict<'_>>()
@@ -424,7 +423,7 @@ mod tests {
     }
 
     #[test]
-    fn a_groups_text_marks_take_its_heads_colour_its_other_members_and_replies_keep_theirs() {
+    fn a_groups_text_marks_take_its_heads_color_its_other_members_and_replies_keep_theirs() {
         let yellow = "/C [1 0.9 0]";
         let rect = |y: u32| {
             format!("/Rect [100 {y} 300 {}] /QuadPoints [100 {} 300 {} 100 {y} 300 {y}]", y + 20, y + 20, y + 20)
@@ -441,7 +440,7 @@ mod tests {
         let base = pdf_bytes_with("", &[], &annots, 0);
         let doc = Document::open(apply_edits(&base, &[red()]).unwrap()).unwrap();
         let (red, yellow) = (vec![0.922, 0.196, 0.196], vec![1.0, 0.9, 0.0]);
-        assert_eq!(colours(&doc), [red.clone(), red.clone(), red, yellow.clone(), yellow]);
+        assert_eq!(colors(&doc), [red.clone(), red.clone(), red, yellow.clone(), yellow]);
         // The members are drawn anew in it, each in its own kind.
         let member = doc.pdf.pages()[0].raw().get::<Array<'_>>(b"Annots").unwrap().iter::<HayroDict<'_>>().nth(2);
         let ap = member.unwrap().get::<HayroDict<'_>>(b"AP").unwrap().get::<Stream<'_>>(b"N").unwrap();

@@ -503,7 +503,7 @@ fn xy_cut(idx: Vec<usize>, boxes: &[Rect], out: &mut Vec<usize>) {
     }
 }
 
-/// The widest empty band along one axis, as (centre, width), if one is at least 1 pt wide.
+/// The widest empty band along one axis, as (center, width), if one is at least 1 pt wide.
 fn widest_gap(idx: &[usize], span: impl Fn(usize) -> (f64, f64)) -> Option<(f64, f64)> {
     let mut spans: Vec<(f64, f64)> = idx.iter().map(|&i| span(i)).collect();
     spans.sort_by(|a, b| a.0.total_cmp(&b.0));
