@@ -84,7 +84,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
     if let Some(prompt) = &s.save_prompt
         && let Some(doc) = &s.doc
     {
-        save_dialog(prompt, &doc.name, &k, &mut layer);
+        save_dialog(prompt, &doc.name, doc.edits.removes_content(), &k, &mut layer);
     }
     let content = col()
         .w_full()

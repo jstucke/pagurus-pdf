@@ -105,6 +105,13 @@ impl EditList {
         self.saved_at = Some(self.applied);
     }
 
+    /// Do the applied edits take a page, comment or attached file out of the document?
+    pub(crate) fn removes_content(&self) -> bool {
+        self.prefix(self.applied).iter().any(|edit| {
+            matches!(edit, Edit::DeletePages { .. } | Edit::RemoveAttachedFile { .. } | Edit::DeleteComment { .. })
+        })
+    }
+
     /// The first `applied` edits.
     fn prefix(&self, applied: usize) -> &[Edit] {
         &self.edits[..applied]

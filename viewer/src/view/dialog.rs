@@ -14,7 +14,7 @@ use rune::{El, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit};
 
 use crate::attach::AttachPrompt;
-use crate::save::{SIGNED_SAVE_NOTE, SavePrompt};
+use crate::save::{SavePrompt, signed_save_note};
 use crate::state::State;
 
 fn cancel_button(key: &str, on_press: fn(&mut State), k: &Kit) -> El {
@@ -105,8 +105,9 @@ pub(super) fn attach_dialog(prompt: &AttachPrompt, k: &Kit, layer: &mut Vec<El>)
         .build(k, layer);
 }
 
-/// Adds the save or unsaved-changes modal `prompt` for document `name` to `layer`.
-pub(super) fn save_dialog(prompt: &SavePrompt, name: &str, k: &Kit, layer: &mut Vec<El>) {
+/// Adds the save or unsaved-changes modal `prompt` for document `name` to `layer`; a signed
+/// document's note mentions removed content when `edits_remove_content`.
+pub(super) fn save_dialog(prompt: &SavePrompt, name: &str, edits_remove_content: bool, k: &Kit, layer: &mut Vec<El>) {
     let (title, body_text, signed_note) = match prompt {
         SavePrompt::Overwrite { overwrite_note: true, signed_note } => {
             ("Overwrite file?", Some(format!("Saving will overwrite {name}.")), *signed_note)
@@ -132,7 +133,14 @@ pub(super) fn save_dialog(prompt: &SavePrompt, name: &str, k: &Kit, layer: &mut 
         } else {
             k.c.text_muted
         };
-        body = body.child(text(SIGNED_SAVE_NOTE).key("saveprompt-signed").font(k.ty.body).color(color).wrap().w_full());
+        body = body.child(
+            text(signed_save_note(edits_remove_content))
+                .key("saveprompt-signed")
+                .font(k.ty.body)
+                .color(color)
+                .wrap()
+                .w_full(),
+        );
     }
 
     let cancel_btn = cancel_button("saveprompt-cancel", State::cancel_save_prompt, k);
