@@ -1,7 +1,7 @@
 //! Toasts at the window's bottom right: a web link that didn't open (with Copy link), a save that
-//! failed, pages that couldn't be inserted, a file that couldn't be attached, a copy of an
-//! attached file that couldn't be saved, or a print: sent, or why not. Each goes on its own after
-//! `failure_toast::TOAST_SECS`.
+//! failed or wasn't compacted, pages that couldn't be inserted, a file that couldn't be attached,
+//! a copy of an attached file that couldn't be saved, or a print: sent, or why not. Each goes on
+//! its own after `failure_toast::TOAST_SECS`.
 
 use rune::El;
 use rune_kit::{Kit, Toast, ToastRegion};
@@ -27,6 +27,13 @@ pub(super) fn failure_toast(content: &ToastContent, k: &Kit, layer: &mut Vec<El>
             .description(format!("{name}: {error}"))
             .on_close(State::close_failure_toast)
             .build(k),
+        ToastContent::SavedUncompacted(name) => {
+            // The title has one line; the sentence wraps in the description.
+            Toast::new("saveduncompacted", name.clone())
+                .description("Saved, but removed content may still be recoverable from the file.")
+                .on_close(State::close_failure_toast)
+                .build(k)
+        }
         ToastContent::Insert(why) => Toast::new("insertfailed", "Couldn't insert pages")
             .icon(k, k.glyph.circle_x)
             .description(why.clone())

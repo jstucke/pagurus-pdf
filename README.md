@@ -21,9 +21,11 @@ A fast, native PDF viewer for Linux, written purely in Rust: view, comment on an
 - **Views**: continuous or single page, fit width, height or page, zoom with Ctrl+wheel or
   pinch.
 - **Printing** through the desktop's print dialog.
-- **Saves keep the original intact**: changes are appended to the file as an incremental update,
-  and every change can be undone until then. Encrypted documents, and documents whose signature
-  forbids changes, open read-only.
+- **Saved files hold only what's left**: a saved document holds only what it still uses, so deleted
+  pages, comments and attached files, and earlier revisions, are gone from the file. Signed
+  documents keep their signed bytes and get the changes appended. If a save can't leave out what
+  was removed, it says so. Every change can be undone until the document is closed. Encrypted
+  documents, and documents whose signature forbids changes, open read-only.
 
 ## Install
 

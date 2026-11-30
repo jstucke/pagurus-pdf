@@ -13,6 +13,7 @@ use rune::{FileDialogKind, ScriptedFileDialog, Shell};
 use super::comments::click_comment;
 use super::edits::{press, redo_key, sizes, toolbar_button, undo_key};
 use super::marks::{ctrl_h, select, select_on};
+use super::read_only::CERTIFIED_COMMENTS;
 use super::*;
 use crate::failure_toast::TOAST_SECS;
 use crate::marks::Swatch;
@@ -760,4 +761,154 @@ fn comment_edits_saved_by_the_viewer_pass_qpdf_check() {
     qpdf_check(&signed);
     let reopened = pdfcore::Document::open(Arc::new(saved)).unwrap();
     assert_eq!(reopened.comments(0)[0].kind, pdfcore::CommentKind::StrikeOut);
+}
+
+/// What a save of an unsigned document writes: the open document's bytes, compacted.
+fn compacted(rt: &Runtime<State>) -> Vec<u8> {
+    pdfcore::compact(&rt.state.doc.as_ref().unwrap().bytes).unwrap().bytes.to_vec()
+}
+
+fn delete_page_2(rt: &mut Runtime<State>) {
+    rt.update(|s, tx| s.delete_pages(vec![1], tx));
+    settle(rt);
+}
+
+#[test]
+fn saves_of_an_unsigned_document_are_compacted_and_of_a_signed_one_incremental() {
+    let dir = TempDir::new("compacted");
+    for (fixture, name) in [(SAMPLE, "table.pdf"), (XREF_STREAM, "stream.pdf")] {
+        let file = dir.copy_fixture(fixture, name);
+        let mut rt = app_on_path(&file);
+        rt.update(|s, tx| s.delete_pages(vec![1], tx));
+        settle(&mut rt);
+        ctrl_s(&mut rt);
+        press(&mut rt, "saveprompt-save");
+        assert!(!rt.state.dirty(), "{name}");
+        let saved = fs::read(&file).unwrap();
+        assert!(saved != *rt.state.doc.as_ref().unwrap().bytes, "{name}: not the incremental bytes");
+        assert!(saved == compacted(&rt), "{name}: compacted");
+        assert!(rt.state.failure_toast.is_none(), "{name}: no toast");
+        qpdf_check(&file);
+    }
+
+    // Signed and certified documents keep the original bytes and append an incremental update.
+    let signed = [(SIGNED, "signed.pdf", "Signed for approval"), (CERTIFIED_COMMENTS, "certified.pdf", "Certified")];
+    for (fixture, name, text) in signed {
+        let file = dir.copy_fixture(fixture, name);
+        let original = fs::read(&file).unwrap();
+        let mut rt = app_on_path(&file);
+        rt.state.author = Some("Zoë".into());
+        select_on(&mut rt, 0, text);
+        rt.update(|s, tx| s.choose_mark_kind(pdfcore::TextMarkKind::StrikeOut, tx));
+        settle(&mut rt);
+        assert!(rt.state.dirty(), "{name}: edited");
+        ctrl_s(&mut rt);
+        press(&mut rt, "saveprompt-save");
+        let saved = fs::read(&file).unwrap();
+        assert!(saved == *rt.state.doc.as_ref().unwrap().bytes, "{name}: the incremental bytes");
+        assert!(saved.starts_with(&original), "{name}");
+    }
+}
+
+/// Three pages; page 2's text holds [`PAGE_MARKER`], and an object nothing names holds
+/// [`ORPHAN_MARKER`] (`make_fixture.rs`).
+const REMOVAL: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-removal.pdf");
+const PAGE_MARKER: &[u8] = b"PAGE-MARKER-2b9e";
+const ORPHAN_MARKER: &[u8] = b"ORPHAN-MARKER-3e7a";
+
+/// Does `bytes` hold `marker`? (The removal fixture's markers aren't compressed.)
+fn holds(bytes: &[u8], marker: &[u8]) -> bool {
+    bytes.windows(marker.len()).any(|w| w == marker)
+}
+
+#[test]
+fn save_as_without_edits_writes_a_compacted_copy() {
+    let dir = TempDir::new("save-as-compacted");
+    let file = dir.copy_fixture(REMOVAL, "removal.pdf");
+    let copy = dir.path("copy.pdf");
+    let mut rt = app_on_path(&file);
+    assert!(!rt.state.dirty());
+    ctrl_shift_s(&mut rt);
+    answer_file_dialog(&mut rt, ScriptedFileDialog { kind: FileDialogKind::Save, path: Some(copy.clone()) });
+    let saved = fs::read(&copy).unwrap();
+    assert!(holds(&fs::read(&file).unwrap(), ORPHAN_MARKER));
+    assert!(!holds(&saved, ORPHAN_MARKER), "the object nothing names is gone");
+    assert!(saved == compacted(&rt), "compacted");
+    qpdf_check(&copy);
+}
+
+#[test]
+fn a_compacted_rewrite_that_fails_its_check_is_saved_incrementally_with_a_toast() {
+    let dir = TempDir::new("check-fails");
+    let file = dir.copy_fixture(REMOVAL, "removal.pdf");
+    let mut rt = app_on_path(&file);
+    delete_page_2(&mut rt);
+    crate::save::FAIL_COMPACT_CHECK.set(true);
+    ctrl_s(&mut rt);
+    press(&mut rt, "saveprompt-save");
+    assert!(!rt.state.dirty(), "saved");
+    let saved = fs::read(&file).unwrap();
+    assert!(saved == *rt.state.doc.as_ref().unwrap().bytes, "the incremental bytes");
+    assert!(holds(&saved, PAGE_MARKER), "the deleted page is still in the file");
+    let toast = overlay_texts(&rt, "saveduncompacted");
+    assert!(
+        toast.iter().any(|t| t == "Saved, but removed content may still be recoverable from the file."),
+        "{toast:?}"
+    );
+    assert!(toast.iter().any(|t| t == "removal.pdf"), "{toast:?}");
+    assert!(!save_toast_open(&rt), "no error toast");
+
+    // The next save that passes the check compacts, and takes the toast away.
+    rotate_page_1(&mut rt);
+    ctrl_s(&mut rt);
+    assert!(fs::read(&file).unwrap() == compacted(&rt), "compacted");
+    assert!(overlay(&rt, "saveduncompacted").is_none(), "the toast went with the compacted save");
+}
+
+#[test]
+fn undo_and_redo_across_a_compacted_save_bring_back_and_remove_a_deleted_page() {
+    let dir = TempDir::new("undo-compacted");
+    let file = dir.copy_fixture(REMOVAL, "removal.pdf");
+    let mut rt = app_on_path(&file);
+    delete_page_2(&mut rt);
+    ctrl_s(&mut rt);
+    press(&mut rt, "saveprompt-save");
+    assert!(!holds(&fs::read(&file).unwrap(), PAGE_MARKER), "the deleted page is gone from the file");
+
+    undo_key(&mut rt);
+    assert!(rt.state.dirty());
+    ctrl_s(&mut rt);
+    let saved = fs::read(&file).unwrap();
+    assert!(holds(&saved, PAGE_MARKER), "undone: the page is back");
+    assert_eq!(pdfcore::Document::open(Arc::new(saved)).unwrap().page_count(), 3);
+
+    redo_key(&mut rt);
+    ctrl_s(&mut rt);
+    let saved = fs::read(&file).unwrap();
+    assert!(!holds(&saved, PAGE_MARKER), "redone: gone again");
+    assert_eq!(pdfcore::Document::open(Arc::new(saved)).unwrap().page_count(), 2);
+    qpdf_check(&file);
+}
+
+#[test]
+fn closing_or_quitting_after_a_save_that_wasnt_compacted_waits_so_its_toast_can_be_read() {
+    let dir = TempDir::new("close-uncompacted");
+    let file = dir.copy_fixture(REMOVAL, "removal.pdf");
+    for (key, shell) in [('w', Shell::Close), ('q', Shell::Quit)] {
+        let mut rt = app_on_path(&file);
+        delete_page_2(&mut rt);
+        command(&mut rt, key);
+        settle(&mut rt);
+        crate::save::FAIL_COMPACT_CHECK.set(true);
+        press(&mut rt, "saveprompt-save");
+        assert!(!rt.state.dirty(), "saved");
+        assert_eq!(rt.shell_request, None, "Ctrl+{key} waits");
+        assert!(overlay(&rt, "saveduncompacted").is_some(), "the toast shows");
+
+        // Clean now, so asking again goes ahead.
+        command(&mut rt, key);
+        settle(&mut rt);
+        assert_eq!(rt.shell_request, Some(shell));
+        fs::copy(REMOVAL, &file).unwrap();
+    }
 }
