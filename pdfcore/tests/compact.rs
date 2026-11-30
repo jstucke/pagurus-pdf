@@ -201,3 +201,69 @@ fn a_popup_that_only_its_comment_names_is_kept() {
     assert!(!holds(&out.bytes, "/Popup null"), "the popup is kept");
     assert!(holds(&out.bytes, "/Subtype /Popup"));
 }
+
+/// A PDF of `objects` (object 1 the catalog, 2 the page tree, 3 its only page) after `header`,
+/// with one xref table.
+fn pdf(header: &[u8], objects: &[&str]) -> Bytes {
+    let mut out = header.to_vec();
+    let mut offsets = Vec::new();
+    for (i, body) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", i + 1).as_bytes());
+    }
+    let xref = out.len();
+    out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+    for offset in offsets {
+        out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    let trailer = format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1);
+    out.extend_from_slice(trailer.as_bytes());
+    Arc::new(out)
+}
+
+const CATALOG: &str = "<< /Type /Catalog /Pages 2 0 R >>";
+const PAGES: &str = "<< /Type /Pages /Kids [3 0 R] /Count 1 >>";
+
+#[test]
+fn a_reply_whose_comment_is_in_no_page_stays_a_reply() {
+    let base = pdf(
+        b"%PDF-1.7\n",
+        &[
+            CATALOG,
+            PAGES,
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [5 0 R] >>",
+            "<< /Type /Annot /Subtype /Text /Rect [10 10 30 30] /Contents (The comment) >>",
+            "<< /Type /Annot /Subtype /Text /Rect [10 10 30 30] /IRT 4 0 R /Contents (A reply) >>",
+        ],
+    );
+    let before = Document::open(base.clone()).unwrap().inventory();
+    assert_eq!(before.comments, [0], "the reply isn't a comment of its own");
+    assert_eq!(compact(&base).unwrap().inventory, before);
+}
+
+#[test]
+fn a_dictionary_of_another_type_with_a_subtype_and_a_rect_is_kept() {
+    let base = pdf(
+        b"%PDF-1.7\n",
+        &[
+            "<< /Type /Catalog /Pages 2 0 R /Extra 4 0 R >>",
+            PAGES,
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+            "<< /Type /Custom /Subtype /Thing /Rect [0 0 1 1] /Keep (KEPT-MARKER-91c2) >>",
+        ],
+    );
+    assert!(holds(&compact(&base).unwrap().bytes, "KEPT-MARKER-91c2"));
+}
+
+#[test]
+fn the_header_line_is_the_version_only() {
+    let objects = [CATALOG, PAGES, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>"];
+    let out = compact(&pdf(b"%PDF-1.6%\xE2\xE3\xCF\xD3\n", &objects)).unwrap();
+    assert!(out.bytes.starts_with(b"%PDF-1.6\n"), "{:?}", String::from_utf8_lossy(&out.bytes[..20]));
+}
+
+#[test]
+fn a_document_without_pages_is_not_compacted() {
+    let base = pdf(b"%PDF-1.7\n", &[CATALOG, "<< /Type /Pages /Kids [] /Count 0 >>"]);
+    assert_eq!(compact(&base).unwrap_err(), CompactError::Open(pdfcore::OpenError::NoPages));
+}
