@@ -28,7 +28,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - name: Build dependencies (INSTALL.md)
+      - name: Build dependencies (CONTRIBUTING.md)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev
       - name: Rust
         run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
@@ -41,7 +41,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       # qpdf and desktop-file-utils: tests that skip without them.
-      - name: Build dependencies (INSTALL.md)
+      - name: Build dependencies (CONTRIBUTING.md)
         run: >-
           sudo apt-get update && sudo apt-get install -y --no-install-recommends
           libxkbcommon-dev qpdf desktop-file-utils

@@ -18,8 +18,8 @@ case goes upstream as an issue (Rune takes no pull requests).
 - **Our own print dialog with CUPS over IPP (pure-Rust `ipp` crate):** full control and one look
   everywhere, but printers, options, duplex and paper are ours to build: weeks instead of days,
   and it doesn't work inside Flatpak.
-- **Our own dialog and the `lp` command:** a runtime dependency on a command-line tool (README,
-  "Goals").
+- **Our own dialog and the `lp` command:** a runtime dependency on a command-line tool (CONTRIBUTING.md,
+  "Rust only").
 - **Rendering pages ourselves and sending images:** matches the screen exactly, but large jobs
   and soft text; CUPS renders the PDF bytes well enough.
 

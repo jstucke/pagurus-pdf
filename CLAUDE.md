@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-- **Rust only**: every new library must be a Rust crate; README.md "Goals" has the exact rule.
+- **Rust only**: every new library must be a Rust crate; CONTRIBUTING.md "Rust only" has the exact rule.
   Before adding one, run `cargo tree -i cc` and look for new `-sys` crates.
 - `pdfcore` is the only crate that depends on hayro; others use only `pdfcore`'s own types.
 - Text-layer changes: compare before/after with the `inspect` example (`pdfcore/README.md`).
@@ -22,6 +22,8 @@
   `viewer-test-encrypted.pdf`, `-encrypted-no-print.pdf`, `-encrypted-no-id.pdf`, `-certified.pdf`,
   `-certified-comments.pdf`, `-signed.pdf`.
   `sample-PDFs/` is local and untracked.
+- README.md's "Features" and "Known limitations" describe what the app does today: a change that
+  adds, removes or limits a user-visible feature updates them in the same commit.
 - Roadmap and feature findings: `planned.md` (untracked).
 
 ## Agent skills

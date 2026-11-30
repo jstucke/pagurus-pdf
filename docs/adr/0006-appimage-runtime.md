@@ -4,7 +4,7 @@ Status: accepted (2026-11-29)
 
 The AppImage starts with the official AppImage runtime, `type2-runtime` (C, from the AppImage
 project, a pinned release checked against its SHA-256). That is a C program shipped with the
-app, which README "Goals" otherwise rules out, so it's an exception for the packaging format
+app, which CONTRIBUTING.md "Rust only" otherwise rules out, so it's an exception for the packaging format
 alone. The runtime is a separate launcher process: it mounts the squashfs image we built
 (squashfuse over FUSE, or extracts it with `--appimage-extract-and-run`) and starts our binary
 from it. It only reads that image, never sees a PDF (PDFs are read from the real file system),
@@ -30,7 +30,7 @@ mimalloc and musl (all permissive). So:
 
 ## Considered Options
 
-- **Tarball only:** no C beyond what README "Goals" allows, but no "download one file and run it". Users need a shell to
+- **Tarball only:** no C beyond what CONTRIBUTING.md "Rust only" allows, but no "download one file and run it". Users need a shell to
   install it, and it's no use to those who just want to try the app. It stays as the second
   download.
 - **Bare binary that installs itself** (`pagurus-pdf --install` writes the desktop entry and
@@ -49,7 +49,7 @@ mimalloc and musl (all permissive). So:
 
 ## Consequences
 
-- README "Goals" names packaging formats as an allowed exception, bounded the same way as the
+- CONTRIBUTING.md "Rust only" names packaging formats as an allowed exception, bounded the same way as the
   OS libraries: nothing of ours runs in the runtime, and the tarball has no runtime.
 - Each runtime update means new pins in `xtask/src/release.rs`: the runtime for each
   architecture, and in `RUNTIME_SOURCES` its source archive and the libfuse and squashfuse

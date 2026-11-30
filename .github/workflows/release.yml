@@ -1,4 +1,4 @@
-# A GitHub Release for a `v<version>` tag (README, "Releases"): the AppImage and the tarball for
+# A GitHub Release for a `v<version>` tag (docs/releasing.md): the AppImage and the tarball for
 # each target, and the AppImage runtime's source once (ADR 0006: LGPL-2.1). A tag with a suffix
 # (`v0.2.0-rc1`) makes a prerelease. The binaries' symbols go to a draft release
 # `symbols-<tag>`, which only the repo's maintainers see.
@@ -33,7 +33,7 @@ jobs:
       - uses: actions/checkout@v7
       # mesa-vulkan-drivers: lavapipe, a Vulkan driver on the CPU, for the smoke test's --snap
       # (the runner has no GPU).
-      - name: Build dependencies (INSTALL.md)
+      - name: Build dependencies (CONTRIBUTING.md)
         run: >-
           sudo apt-get update && sudo apt-get install -y --no-install-recommends
           libxkbcommon-dev desktop-file-utils appstream mesa-vulkan-drivers
@@ -102,7 +102,7 @@ jobs:
             echo "::error::expected an AppImage, a tarball and symbols per target, and one runtime source"
             exit 1
           fi
-      # A release made on GitHub's site for this tag (README, "Making a release") gets the files
+      # A release made on GitHub's site for this tag (docs/releasing.md, "Making a release") gets the files
       # attached; otherwise the release is made here.
       - name: GitHub Release
         run: |
@@ -122,6 +122,6 @@ jobs:
             gh release upload "symbols-$GITHUB_REF_NAME" --clobber artifacts/symbols-*/*
           else
             gh release create "symbols-$GITHUB_REF_NAME" --draft --title "Symbols for $GITHUB_REF_NAME" \
-              --notes "The stripped binaries' symbols (README, \"Releases\"). Not to be published." \
+              --notes "The stripped binaries' symbols (docs/releasing.md in the repo). Not to be published." \
               artifacts/symbols-*/*
           fi
