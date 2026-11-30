@@ -80,6 +80,11 @@ impl Dict {
         self.0.iter().find(|(k, _)| k == key).map(|(_, v)| v)
     }
 
+    /// Every entry's value.
+    pub(crate) fn values(&self) -> impl Iterator<Item = &Value> {
+        self.0.iter().map(|(_, v)| v)
+    }
+
     /// Every entry's value, to change in place.
     pub(crate) fn values_mut(&mut self) -> impl Iterator<Item = &mut Value> {
         self.0.iter_mut().map(|(_, v)| v)
@@ -312,9 +317,16 @@ pub(crate) fn encrypt(base: &[u8]) -> Option<Value> {
     base_xref(base).ok()?.encrypt
 }
 
-/// `base`'s trailer's `/Root` and `/Info`.
-pub(crate) fn root_and_info(base: &[u8]) -> Result<(ObjectIdentifier, Option<ObjectIdentifier>), WriteError> {
+/// `base`'s trailer's `/Root` and `/Info`, if [`write_whole`] can write a file from it: an error
+/// if it's encrypted or its last xref section is a stream.
+pub(crate) fn whole_file_base(base: &[u8]) -> Result<(ObjectIdentifier, Option<ObjectIdentifier>), WriteError> {
     let xref = base_xref(base)?;
+    if xref.encrypt.is_some() {
+        return Err(WriteError::Encrypted);
+    }
+    if xref.kind == XrefKind::Stream {
+        return Err(WriteError::XrefStream);
+    }
     Ok((xref.root, xref.info))
 }
 
@@ -428,13 +440,8 @@ pub(crate) fn write_whole(
     root: ObjectIdentifier,
     info: Option<ObjectIdentifier>,
 ) -> Result<Vec<u8>, WriteError> {
+    whole_file_base(base)?;
     let xref = base_xref(base)?;
-    if xref.encrypt.is_some() {
-        return Err(WriteError::Encrypted);
-    }
-    if xref.kind == XrefKind::Stream {
-        return Err(WriteError::XrefStream);
-    }
     let mut out = header(base);
     // Bytes above 127 in a comment, so that tools treat the file as binary.
     out.extend_from_slice(b"%\xE2\xE3\xCF\xD3\n");
@@ -470,13 +477,14 @@ pub(crate) fn write_whole(
     Ok(out)
 }
 
-/// `base`'s header line (`%PDF-x.y` and its end of line), or `%PDF-1.7` if it has none in its
+/// `base`'s header line, `%PDF-x.y` and an end of line, or `%PDF-1.7` if it has none in its
 /// first kilobyte.
 fn header(base: &[u8]) -> Vec<u8> {
     let head = &base[..base.len().min(1024)];
-    let Some(at) = find(head, b"%PDF-") else { return b"%PDF-1.7\n".to_vec() };
-    let end = (at..head.len()).find(|&i| head[i].is_ascii_whitespace()).unwrap_or(head.len());
-    let mut line = head[at..end].to_vec();
+    let version = head
+        .windows(8)
+        .find(|w| w.starts_with(b"%PDF-") && w[5].is_ascii_digit() && w[6] == b'.' && w[7].is_ascii_digit());
+    let mut line = version.unwrap_or(b"%PDF-1.7").to_vec();
     line.push(b'\n');
     line
 }
