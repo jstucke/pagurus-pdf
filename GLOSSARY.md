@@ -177,3 +177,11 @@ _Avoid_: Miniature, page preview, tile
 A document that cannot be changed in a given way—because it is encrypted (no edits) or carries a certifying signature (no page edits; comments only if the signature permits them).
 Printing is a separate permission: an encrypted document can also forbid printing, whether or not it can be changed.
 _Avoid_: Locked, protected
+
+**Incremental update**:
+Changes appended after a file's original bytes, which stay as they were; a signed document is saved this way, so its signatures stay valid.
+_Avoid_: Append, patch
+
+**Compacted rewrite**:
+A saved file written anew with only what the document still uses, so deleted pages, comments and attached files and earlier revisions are gone from it (ADR 0007); every save of a document that is neither signed nor encrypted writes one.
+_Avoid_: Full save, clean save, garbage collection

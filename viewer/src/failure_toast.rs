@@ -1,7 +1,8 @@
 //! Error toasts at the bottom right of the window: a web address that didn't open (with Copy
-//! link), a document that couldn't be saved, pages that couldn't be inserted, a file that
-//! couldn't be attached, a copy of an attached file that couldn't be saved, or a print: sent,
-//! or why not. Each stays for [`TOAST_SECS`] unless closed first. Drawn by `view::failure_toast`.
+//! link), a document that couldn't be saved or was saved without compacting it, pages that
+//! couldn't be inserted, a file that couldn't be attached, a copy of an attached file that
+//! couldn't be saved, or a print: sent, or why not. Each stays for [`TOAST_SECS`] unless closed
+//! first. Drawn by `view::failure_toast`.
 
 use std::time::Duration;
 
@@ -20,6 +21,9 @@ pub(crate) enum ToastContent {
         name: String,
         error: String,
     },
+    /// The document `name` was saved, but with its incremental bytes: the compacted rewrite
+    /// didn't hold the same content.
+    SavedUncompacted(String),
     /// Pages couldn't be inserted: why, naming the file if it's one of them.
     Insert(String),
     /// A file couldn't be attached: why, naming the file if it's the reason.
@@ -52,6 +56,12 @@ impl State {
     /// Shows a toast explaining why saving `name` failed.
     pub(crate) fn show_save_error(&mut self, name: String, error: String) {
         self.show_toast(ToastContent::Save { name, error });
+    }
+
+    /// Shows a toast saying `name` was saved, but what was removed may still be recoverable from
+    /// it.
+    pub(crate) fn show_saved_uncompacted(&mut self, name: String) {
+        self.show_toast(ToastContent::SavedUncompacted(name));
     }
 
     /// Shows the toast reporting `content`, for [`TOAST_SECS`].
@@ -104,9 +114,13 @@ impl State {
         }
     }
 
-    /// Dismisses a save-error toast after a later save succeeds.
+    /// Dismisses a save-error toast, or one saying a save wasn't compacted, after a later save
+    /// succeeds.
     pub(crate) fn clear_save_error(&mut self) {
-        if matches!(&self.failure_toast, Some(FailureToast { content: ToastContent::Save { .. }, .. })) {
+        if matches!(
+            &self.failure_toast,
+            Some(FailureToast { content: ToastContent::Save { .. } | ToastContent::SavedUncompacted(_), .. })
+        ) {
             self.failure_toast = None;
         }
     }
