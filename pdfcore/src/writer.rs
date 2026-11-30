@@ -16,6 +16,8 @@
 //! supported), only one from [`append_plain`], whose objects hold no strings or streams and so
 //! need no encrypting; its trailer carries the base's `/Encrypt` over, and its `/ID` (which the
 //! file key comes from) exactly as it was, or none if it had none.
+//!
+//! [`write_whole`] writes a whole file instead, for a compacted rewrite (see `compact`, ADR 0007).
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -175,7 +177,7 @@ impl Update {
 }
 
 /// Adds the objects `v` names, at any depth, to `out`.
-fn refs(v: &Value, out: &mut Vec<ObjectIdentifier>) {
+pub(crate) fn refs(v: &Value, out: &mut Vec<ObjectIdentifier>) {
     match v {
         &Value::Ref(id) => out.push(id),
         Value::Array(items) => items.iter().for_each(|v| refs(v, out)),
@@ -230,6 +232,8 @@ pub(crate) enum WriteError {
     /// The base file is encrypted (writing encrypted objects isn't supported), and the update
     /// isn't one that needs no encrypting.
     Encrypted,
+    /// A compacted rewrite of a file whose last xref section is a stream isn't written yet.
+    XrefStream,
 }
 
 /// The kind of the base file's last xref section.
@@ -306,6 +310,12 @@ fn base_xref(base: &[u8]) -> Result<BaseXref, WriteError> {
 /// itself). None if it isn't encrypted, or its last xref section can't be read.
 pub(crate) fn encrypt(base: &[u8]) -> Option<Value> {
     base_xref(base).ok()?.encrypt
+}
+
+/// `base`'s trailer's `/Root` and `/Info`.
+pub(crate) fn root_and_info(base: &[u8]) -> Result<(ObjectIdentifier, Option<ObjectIdentifier>), WriteError> {
+    let xref = base_xref(base)?;
+    Ok((xref.root, xref.info))
 }
 
 /// `base` with `update` appended as one incremental update. An error if `base` is encrypted.
@@ -406,6 +416,72 @@ fn write_update(base: &[u8], xref: &BaseXref, update: &Update) -> Result<Vec<u8>
     }
     out.extend_from_slice(format!("startxref\n{xref_at}\n%%EOF\n").as_bytes());
     Ok(out)
+}
+
+/// A whole file holding `objects`, numbered from 1 in order, after `base`'s header line, with
+/// one xref section of `base`'s kind and a trailer naming `root` and `info` (see `compact`): no
+/// `/Prev`, and an `/ID` keeping `base`'s first element (or deriving one as [`append`] does) with
+/// a second one hashed from the objects. An error if `base` is encrypted.
+pub(crate) fn write_whole(
+    base: &[u8],
+    objects: &[Obj],
+    root: ObjectIdentifier,
+    info: Option<ObjectIdentifier>,
+) -> Result<Vec<u8>, WriteError> {
+    let xref = base_xref(base)?;
+    if xref.encrypt.is_some() {
+        return Err(WriteError::Encrypted);
+    }
+    if xref.kind == XrefKind::Stream {
+        return Err(WriteError::XrefStream);
+    }
+    let mut out = header(base);
+    // Bytes above 127 in a comment, so that tools treat the file as binary.
+    out.extend_from_slice(b"%\xE2\xE3\xCF\xD3\n");
+    let objects_start = out.len();
+    let mut offsets = Vec::with_capacity(objects.len());
+    for (i, obj) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        write_indirect(&mut out, ObjectIdentifier::new(i as u32 + 1, 0), obj);
+    }
+    let xref_at = out.len();
+    let first = match &xref.id {
+        Some((first, _)) => first.clone(),
+        None => hash_id(b"pagurus-pdf:id:base:0", b"pagurus-pdf:id:base:1", &[base]),
+    };
+    let mut second =
+        hash_id(b"pagurus-pdf:id:whole:0", b"pagurus-pdf:id:whole:1", &[&first, &out[objects_start..xref_at]]);
+    if xref.id.as_ref().and_then(|(_, s)| s.as_deref()) == Some(second.as_slice()) {
+        second[0] ^= 0xFF;
+    }
+    let size = objects.len() as u32 + 1;
+    let mut s = format!("xref\n0 {size}\n0000000000 65535 f\r\n");
+    for offset in offsets {
+        write!(s, "{offset:010} 00000 n\r\n").unwrap();
+    }
+    out.extend_from_slice(s.as_bytes());
+    out.extend_from_slice(b"trailer\n");
+    let mut trailer = Dict::default();
+    trailer.set(b"Size", Value::Int(i64::from(size)));
+    trailer.set(b"Root", Value::Ref(root));
+    if let Some(info) = info {
+        trailer.set(b"Info", Value::Ref(info));
+    }
+    trailer.set(b"ID", Value::Array(vec![Value::HexString(first), Value::HexString(second)]));
+    write_value(&mut out, &Value::Dict(trailer));
+    out.extend_from_slice(format!("\nstartxref\n{xref_at}\n%%EOF\n").as_bytes());
+    Ok(out)
+}
+
+/// `base`'s header line (`%PDF-x.y` and its end of line), or `%PDF-1.7` if it has none in its
+/// first kilobyte.
+fn header(base: &[u8]) -> Vec<u8> {
+    let head = &base[..base.len().min(1024)];
+    let Some(at) = find(head, b"%PDF-") else { return b"%PDF-1.7\n".to_vec() };
+    let end = (at..head.len()).find(|&i| head[i].is_ascii_whitespace()).unwrap_or(head.len());
+    let mut line = head[at..end].to_vec();
+    line.push(b'\n');
+    line
 }
 
 /// A deterministic (per build) 16-byte file identifier element built from two `DefaultHasher`

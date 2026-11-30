@@ -207,7 +207,8 @@ impl std::error::Error for EditError {}
 impl From<WriteError> for EditError {
     fn from(e: WriteError) -> EditError {
         match e {
-            WriteError::NoXref => EditError::Damaged,
+            // Edits write updates, never a whole file.
+            WriteError::NoXref | WriteError::XrefStream => EditError::Damaged,
             WriteError::Encrypted => EditError::Encrypted,
         }
     }

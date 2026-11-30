@@ -428,6 +428,11 @@ fn main() {
     write_pdf(&merge_source(), "viewer-test-merge-source.pdf");
     write_pdf(&attached_files(), "viewer-test-attached-files.pdf");
     write_pdf(&attached_files_open(), "viewer-test-attached-files-open.pdf");
+    let removal = removal();
+    write_file(
+        &pdf_bytes(&removal.iter().map(|o| o.clone().into_bytes()).collect::<Vec<_>>(), " /Info 16 0 R"),
+        "viewer-test-removal.pdf",
+    );
 }
 
 /// One page whose title is `title`, as objects 2-5 (page tree, page, contents, font) after the
@@ -549,6 +554,50 @@ fn merge_source() -> Vec<String> {
         "<< /Title (Source two) /Parent 18 0 R /Dest [7 0 R /Fit] >>".to_string(),
         note_appearance("1 0.8 0"),
     ]
+}
+
+/// The marker bytes of [`removal`]: each is in the file once, in what it names, so that the
+/// tests can tell whether a saved file still holds it.
+const REMOVAL_MARKERS: [&str; 4] =
+    ["PAGE-MARKER-2b9e", "COMMENT-MARKER-5c1d", "FILE-MARKER-8a4f", "ORPHAN-MARKER-3e7a"];
+
+/// The removal document: three pages (2 the page tree, 3 and 4 the fonts, 5-10 the pages and
+/// their contents). Page 2's text holds the page marker; page 1 has a note (11) holding the
+/// comment marker with its popup (12), and a link (13) to page 2, which the named destination
+/// `gone` leads to too; the attached file `secret.txt` (14, 15) holds the file marker. Object 16
+/// is `/Info`; object 17, which nothing names, holds the orphan marker.
+fn removal() -> Vec<String> {
+    let [page_marker, comment_marker, file_marker, orphan_marker] = REMOVAL_MARKERS;
+    let pages = [
+        content(&[(TITLE, 20.0, 72.0, 712.0, "Removal test, page one")], "", Placement::Upright, 792.0),
+        content(&[(BODY, 11.0, 72.0, 712.0, page_marker)], "", Placement::Upright, 792.0),
+        content(&[(BODY, 11.0, 72.0, 712.0, "Removal test, page three")], "", Placement::Upright, 792.0),
+    ];
+    let fonts = "/Resources << /Font << /F2 3 0 R /F3 4 0 R >> >>";
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R /Names << /Dests << /Names [(gone) [7 0 R /Fit]] >> /EmbeddedFiles << /Names [(secret.txt) 14 0 R] >> >> >>".to_string(),
+        "<< /Type /Pages /Kids [5 0 R 7 0 R 9 0 R] /Count 3 >>".to_string(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>".to_string(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>".to_string(),
+    ];
+    for (i, page) in pages.iter().enumerate() {
+        let annots = if i == 0 { " /Annots [11 0 R 12 0 R 13 0 R]" } else { "" };
+        objects.push(format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] {fonts} /Contents {} 0 R{annots} >>",
+            6 + 2 * i
+        ));
+        objects.push(format!("<< /Length {} >>\nstream\n{page}endstream", page.len()));
+    }
+    objects.extend([
+        format!("<< /Type /Annot /Subtype /Text /Rect [300 700 320 720] /P 5 0 R /T (Ann) /Contents ({comment_marker}) /Name /Comment /C [1 0.8 0] /F 28 /Popup 12 0 R >>"),
+        "<< /Type /Annot /Subtype /Popup /Rect [320 600 500 700] /Parent 11 0 R >>".to_string(),
+        "<< /Type /Annot /Subtype /Link /Rect [70 600 200 615] /Border [0 0 0] /Dest [7 0 R /Fit] >>".to_string(),
+        "<< /Type /Filespec /F (secret.txt) /UF (secret.txt) /EF << /F 15 0 R >> >>".to_string(),
+        embedded_file(file_marker, &format!("/Size {}", file_marker.len()), ""),
+        "<< /Title (Removal test) /Producer (make_fixture) >>".to_string(),
+        format!("<< /Leftover ({orphan_marker}) >>"),
+    ]);
+    objects
 }
 
 /// The xref stream document: two pages, the first upright with a link to the second and a note,
