@@ -40,7 +40,7 @@ fn compacting_drops_an_object_nothing_names_and_keeps_the_rest() {
     }
     let doc = Document::open(out.bytes.clone()).unwrap();
     assert_eq!(doc.page_count(), 3);
-    assert_eq!(out.contents, Document::open(base).unwrap().contents());
+    assert_eq!(out.inventory, Document::open(base).unwrap().inventory());
 }
 
 /// `edit` applied to the removal document, as incremental bytes and compacted.
@@ -68,7 +68,7 @@ fn a_deleted_comment_is_gone_from_the_compacted_file() {
     assert!(holds(&incremental, COMMENT_MARKER), "the incremental bytes keep it, so the test can fail");
     assert!(!holds(&out.bytes, COMMENT_MARKER), "the deleted comment's text is gone");
     qpdf_check(&out.bytes, "compacted-comment-deleted.pdf");
-    assert_eq!(out.contents.comments, [0, 0, 0]);
+    assert_eq!(out.inventory.comments, [0, 0, 0]);
 }
 
 #[test]
@@ -77,7 +77,7 @@ fn a_removed_attached_file_is_gone_from_the_compacted_file() {
     assert!(holds(&incremental, FILE_MARKER), "the incremental bytes keep it, so the test can fail");
     assert!(!holds(&out.bytes, FILE_MARKER), "the removed file's data is gone");
     qpdf_check(&out.bytes, "compacted-file-removed.pdf");
-    assert!(out.contents.attached_files.is_empty());
+    assert!(out.inventory.attached_files.is_empty());
 }
 
 /// The page texts, comments (with their text) and attached files of `doc`.
@@ -111,7 +111,7 @@ fn a_compacted_file_opens_as_the_document_it_came_from() {
         for i in 0..before.attached_files().len() {
             assert_eq!(after.attached_file_data(i), before.attached_file_data(i), "{name}, file {}", i + 1);
         }
-        assert_eq!(out.contents, before.contents(), "{name}");
+        assert_eq!(out.inventory, before.inventory(), "{name}");
         assert!(out.bytes.len() <= base.len(), "{name}: {} bytes from {}", out.bytes.len(), base.len());
     }
 }
@@ -187,4 +187,17 @@ fn a_file_whose_last_xref_section_is_a_stream_is_not_compacted_yet() {
 #[test]
 fn an_encrypted_file_is_not_compacted() {
     assert_eq!(compact(&fixture("viewer-test-encrypted.pdf")).unwrap_err(), CompactError::Encrypted);
+}
+
+#[test]
+fn a_popup_that_only_its_comment_names_is_kept() {
+    // The removal document with the note's popup taken out of page 1's `/Annots` (the same
+    // length, so the offsets hold): only the note's `/Popup` names it.
+    let base = fixture(REMOVAL);
+    let (from, to) = (b"/Annots [11 0 R 12 0 R 13 0 R]".as_slice(), b"/Annots [11 0 R        13 0 R]".as_slice());
+    let at = base.windows(from.len()).position(|w| w == from).unwrap();
+    let edited: Bytes = Arc::new([&base[..at], to, &base[at + from.len()..]].concat());
+    let out = compact(&edited).unwrap();
+    assert!(!holds(&out.bytes, "/Popup null"), "the popup is kept");
+    assert!(holds(&out.bytes, "/Subtype /Popup"));
 }

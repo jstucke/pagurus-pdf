@@ -17,7 +17,8 @@
   with `rt.presented`, not `rect`), and `target/debug/pagurus-pdf FILE --snap out.png --at 1`.
 - Tests use `fixtures/viewer-test.pdf`; extend `pdfcore/examples/make_fixture.rs` for new cases.
   It also writes `viewer-test-comments.pdf` (comments), `viewer-test-outline-open.pdf` and
-  `viewer-test-xref-stream.pdf` (xref stream, object stream: edits on the other xref kind): new
+  `viewer-test-xref-stream.pdf` (xref stream, object stream: edits on the other xref kind),
+  `viewer-test-removal.pdf` (marker bytes in a page, a comment and an attached file): new
   pages go there, as tests check the main file's page count and full text. Read-only cases:
   `viewer-test-encrypted.pdf`, `-encrypted-no-print.pdf`, `-encrypted-no-id.pdf`, `-certified.pdf`,
   `-certified-comments.pdf`, `-signed.pdf`.

@@ -8,7 +8,8 @@
 //! of object are dead even where something still names them, as a deleted page or comment would
 //! otherwise stay in the file: a page (`/Type /Page`) that isn't in the page tree (named by a
 //! link's or named destination's `/Dest`, a structure element's `/Pg`), and an annotation, other
-//! than a widget, that's in no page's `/Annots` (named by a reply's `/IRT`). A reference to a
+//! than a widget, that's in no page's `/Annots` and is no popup of one there (named by a reply's
+//! `/IRT`). A reference to a
 //! dead object, or to one that doesn't exist, is written as `null`.
 //!
 //! The file is written by `writer::write_whole`: the original's header line, the objects, and an
@@ -26,7 +27,7 @@ use crate::{Bytes, Document, OpenError};
 
 /// What a document holds, as far as a save checks that a compacted rewrite lost nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Contents {
+pub struct Inventory {
     /// How many pages it has.
     pub pages: usize,
     /// How many comments each page has ([`Document::comments`]).
@@ -39,7 +40,7 @@ pub struct Contents {
 #[derive(Debug, Clone)]
 pub struct Compacted {
     pub bytes: Bytes,
-    pub contents: Contents,
+    pub inventory: Inventory,
 }
 
 /// Why a document couldn't be compacted.
@@ -83,8 +84,8 @@ impl From<WriteError> for CompactError {
 
 impl Document {
     /// What the document holds, for comparing it with a compacted rewrite of it.
-    pub fn contents(&self) -> Contents {
-        Contents {
+    pub fn inventory(&self) -> Inventory {
+        Inventory {
             pages: self.page_count(),
             comments: (0..self.page_count()).map(|i| self.comments(i).len()).collect(),
             attached_files: self.attached_files().into_iter().map(|f| f.name).collect(),
@@ -104,8 +105,8 @@ pub fn compact(bytes: &Bytes) -> Result<Compacted, CompactError> {
     let (root, info) = writer::root_and_info(bytes)?;
     let (objects, root, info) = reachable(&pdf, root, info).ok_or(CompactError::Damaged)?;
     let out: Bytes = Arc::new(writer::write_whole(bytes, &objects, root, info)?);
-    let contents = Document::open(out.clone()).map_err(CompactError::Unreadable)?.contents();
-    Ok(Compacted { bytes: out, contents })
+    let inventory = Document::open(out.clone()).map_err(CompactError::Unreadable)?.inventory();
+    Ok(Compacted { bytes: out, inventory })
 }
 
 /// The objects of `pdf` reachable from `root` and `info` (the trailer's), renumbered from 1 in
@@ -118,20 +119,7 @@ fn reachable(
 ) -> Option<(Vec<Obj>, ObjectIdentifier, Option<ObjectIdentifier>)> {
     let xref = pdf.xref();
     let pages: HashSet<ObjectIdentifier> = pdf.pages().iter().filter_map(|p| p.raw().obj_id()).collect();
-    let annots: HashSet<ObjectIdentifier> = pdf
-        .pages()
-        .iter()
-        .filter_map(|p| p.raw().get_raw::<Array<'_>>(b"Annots"))
-        .filter_map(|a| match a {
-            MaybeRef::Ref(r) => xref.get::<Array<'_>>(r.into()),
-            MaybeRef::NotRef(a) => Some(a),
-        })
-        .flat_map(|a| a.raw_iter().collect::<Vec<_>>())
-        .filter_map(|v| match v {
-            MaybeRef::Ref(r) => Some(ObjectIdentifier::from(r)),
-            MaybeRef::NotRef(_) => None,
-        })
-        .collect();
+    let annots = live_annotations(pdf);
     let dead = |dict: &HayroDict<'_>, id: ObjectIdentifier| {
         let name = |key: &[u8]| dict.get::<Name<'_>>(key);
         let is = |key: &[u8], value: &[u8]| name(key).is_some_and(|n| n.as_ref() == value);
@@ -141,17 +129,10 @@ fn reachable(
             && !annots.contains(&id);
         page || annotation
     };
-
-    // Old identifier to new, and the objects by their new number less one.
-    let mut new: HashMap<ObjectIdentifier, ObjectIdentifier> = HashMap::new();
-    let mut objects: Vec<Obj> = Vec::new();
-    let mut todo: VecDeque<ObjectIdentifier> = VecDeque::new();
+    let mut kept = Kept::default();
     // Gives `id` a new number and queues it, unless it's numbered, dead or missing.
-    let reach = |id: ObjectIdentifier,
-                 new: &mut HashMap<ObjectIdentifier, ObjectIdentifier>,
-                 objects: &mut Vec<Obj>,
-                 todo: &mut VecDeque<ObjectIdentifier>| {
-        if new.contains_key(&id) {
+    let reach = |id: ObjectIdentifier, kept: &mut Kept| {
+        if kept.new.contains_key(&id) {
             return;
         }
         let Some(object) = xref.get::<Object<'_>>(id) else { return };
@@ -165,24 +146,25 @@ fn reachable(
             }
             o => Obj::Value(Value::from_object(o)),
         };
-        objects.push(obj);
-        new.insert(id, ObjectIdentifier::new(objects.len() as u32, 0));
-        todo.push_back(id);
+        kept.objects.push(obj);
+        kept.new.insert(id, ObjectIdentifier::new(kept.objects.len() as u32, 0));
+        kept.todo.push_back(id);
     };
-    reach(root, &mut new, &mut objects, &mut todo);
+    reach(root, &mut kept);
     if let Some(info) = info {
-        reach(info, &mut new, &mut objects, &mut todo);
+        reach(info, &mut kept);
     }
-    while let Some(id) = todo.pop_front() {
+    while let Some(id) = kept.todo.pop_front() {
         let mut named = Vec::new();
-        match &objects[new[&id].obj_number as usize - 1] {
+        match &kept.objects[kept.new[&id].obj_number as usize - 1] {
             Obj::Value(v) => writer::refs(v, &mut named),
             Obj::Stream { dict, .. } => writer::refs(&Value::Dict(dict.clone()), &mut named),
         }
         for r in named {
-            reach(r, &mut new, &mut objects, &mut todo);
+            reach(r, &mut kept);
         }
     }
+    let Kept { new, mut objects, .. } = kept;
     for obj in &mut objects {
         match obj {
             Obj::Value(v) => renumber(v, &new),
@@ -190,6 +172,39 @@ fn reachable(
         }
     }
     Some((objects, *new.get(&root)?, info.and_then(|i| new.get(&i).copied())))
+}
+
+/// The objects a compacted rewrite keeps, as they're found.
+#[derive(Default)]
+struct Kept {
+    /// Each kept object's new identifier, by its old one.
+    new: HashMap<ObjectIdentifier, ObjectIdentifier>,
+    /// The kept objects, by their new number less one.
+    objects: Vec<Obj>,
+    /// The kept objects whose references are still to follow, by their old identifiers.
+    todo: VecDeque<ObjectIdentifier>,
+}
+
+/// The annotations of `pdf`'s pages: those their `/Annots` name, and the popups those name
+/// (which some files leave out of `/Annots`).
+fn live_annotations(pdf: &Pdf) -> HashSet<ObjectIdentifier> {
+    let xref = pdf.xref();
+    let mut live = HashSet::new();
+    for page in pdf.pages().iter() {
+        let annots = match page.raw().get_raw::<Array<'_>>(b"Annots") {
+            Some(MaybeRef::Ref(r)) => xref.get::<Array<'_>>(r.into()),
+            Some(MaybeRef::NotRef(a)) => Some(a),
+            None => None,
+        };
+        for item in annots.iter().flat_map(|a| a.raw_iter()) {
+            let MaybeRef::Ref(r) = item else { continue };
+            live.insert(ObjectIdentifier::from(r));
+            if let Some(popup) = xref.get::<HayroDict<'_>>(r.into()).and_then(|a| a.get_ref(b"Popup")) {
+                live.insert(popup.into());
+            }
+        }
+    }
+    live
 }
 
 /// Renames the objects `v` names, at any depth, as `new` says; one it doesn't name becomes

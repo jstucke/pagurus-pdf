@@ -445,10 +445,7 @@ pub(crate) fn write_whole(
         write_indirect(&mut out, ObjectIdentifier::new(i as u32 + 1, 0), obj);
     }
     let xref_at = out.len();
-    let first = match &xref.id {
-        Some((first, _)) => first.clone(),
-        None => hash_id(b"pagurus-pdf:id:base:0", b"pagurus-pdf:id:base:1", &[base]),
-    };
+    let first = first_id(base, &xref);
     let mut second =
         hash_id(b"pagurus-pdf:id:whole:0", b"pagurus-pdf:id:whole:1", &[&first, &out[objects_start..xref_at]]);
     if xref.id.as_ref().and_then(|(_, s)| s.as_deref()) == Some(second.as_slice()) {
@@ -502,14 +499,20 @@ fn hash_id(tag_a: &[u8], tag_b: &[u8], parts: &[&[u8]]) -> Vec<u8> {
     id
 }
 
+/// The permanent first `/ID` element of a file written from `base`: `base`'s, or one derived
+/// deterministically from `base` if it has none.
+fn first_id(base: &[u8], xref: &BaseXref) -> Vec<u8> {
+    match &xref.id {
+        Some((first, _)) => first.clone(),
+        None => hash_id(b"pagurus-pdf:id:base:0", b"pagurus-pdf:id:base:1", &[base]),
+    }
+}
+
 /// The update's `/ID` pair (ISO 32000-1 §14.4): keeps the base's permanent first element (or
 /// derives one deterministically from `base` if it had none) and hashes the base revision
 /// identity together with `update_bytes` for a fresh second element.
 fn next_id(base: &[u8], xref: &BaseXref, update_bytes: &[u8]) -> [Vec<u8>; 2] {
-    let first = match &xref.id {
-        Some((first, _)) => first.clone(),
-        None => hash_id(b"pagurus-pdf:id:base:0", b"pagurus-pdf:id:base:1", &[base]),
-    };
+    let first = first_id(base, xref);
     let prev_second = xref.id.as_ref().and_then(|(_, s)| s.as_deref());
     let base_len = (base.len() as u64).to_be_bytes();
     let prev_offset = (xref.offset as u64).to_be_bytes();
