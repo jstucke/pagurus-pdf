@@ -171,6 +171,20 @@ _Avoid_: Panel, drawer, outline view
 A small preview of a page in the sidebar, used to jump to a page and to select, reorder, rotate or delete pages.
 _Avoid_: Miniature, page preview, tile
 
+### Encryption
+
+**Password-protected**:
+An encrypted document that asks for a password before it opens; an encrypted document without one opens as usual. Either kind is read-only.
+_Avoid_: Locked, secured
+
+**User password**:
+The password that opens a password-protected document; the one its readers are given.
+_Avoid_: Open password, document password
+
+**Owner password**:
+The other password of an encrypted document, kept by whoever encrypted it: it opens the document too, and lifts the permissions the document sets, such as forbidding printing.
+_Avoid_: Permissions password, master password
+
 ### Editing
 
 **Read-only**:
