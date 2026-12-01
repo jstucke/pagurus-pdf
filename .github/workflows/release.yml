@@ -1,7 +1,7 @@
 # A GitHub Release for a `v<version>` tag (docs/releasing.md): the AppImage and the tarball for
 # each target, and the AppImage runtime's source once (ADR 0006: LGPL-2.1). A tag with a suffix
-# (`v0.2.0-rc1`) makes a prerelease. The binaries' symbols go to a draft release
-# `symbols-<tag>`, which only the repo's maintainers see.
+# (`v0.2.0-rc1`) makes a prerelease. The stripped binaries' symbols (`<name>.debug`) are attached
+# too, for reading a crash's backtrace or core dump.
 name: Release
 
 on:
@@ -103,25 +103,16 @@ jobs:
             exit 1
           fi
       # A release made on GitHub's site for this tag (docs/releasing.md, "Making a release") gets the files
-      # attached; otherwise the release is made here.
+      # attached, and its text should name the .debug file; otherwise the release is made here.
       - name: GitHub Release
         run: |
-          files=(artifacts/release-*/* artifacts/runtime-source/*)
+          files=(artifacts/release-*/* artifacts/runtime-source/* artifacts/symbols-*/*)
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" --clobber "${files[@]}"
           else
             prerelease=()
             if [[ "$GITHUB_REF_NAME" == *-* ]]; then prerelease=(--prerelease); fi
             gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+              --notes "The \`.debug\` files hold the binary's symbols: only needed to read a crash's backtrace or core dump (put one next to the tarball's \`bin/pagurus-pdf\`, or give it to \`gdb\`)." \
               "${prerelease[@]}" "${files[@]}"
-          fi
-      # Kept for good, for reading a user's core dump of this version; drafts aren't public.
-      - name: Symbols (draft release)
-        run: |
-          if gh release view "symbols-$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "symbols-$GITHUB_REF_NAME" --clobber artifacts/symbols-*/*
-          else
-            gh release create "symbols-$GITHUB_REF_NAME" --draft --title "Symbols for $GITHUB_REF_NAME" \
-              --notes "The stripped binaries' symbols (docs/releasing.md in the repo). Not to be published." \
-              artifacts/symbols-*/*
           fi

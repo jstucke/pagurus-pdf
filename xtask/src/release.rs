@@ -95,7 +95,8 @@ pub fn run(root: &Path, args: &[&str]) -> Result<(), String> {
     let tarball_name = format!("{name}.tar.gz");
     let source_name = format!("appimage-runtime-{RUNTIME_VERSION}-source");
     let source_tar_name = format!("{source_name}.tar");
-    // The binary's symbols, for turning a user's backtrace into function names; not shipped.
+    // The binary's symbols, for turning a user's backtrace into function names: attached to the
+    // release, not in the AppImage or the tarball.
     let symbols_name = format!("{name}.debug");
     // The files are made in `work/` and moved into `dist` once every check passed, so a failed
     // run leaves neither an unchecked file nor one from an earlier run.
