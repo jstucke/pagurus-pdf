@@ -14,15 +14,9 @@ use crate::objects::dicts;
 /// How deep a form's field tree may go: real ones have a few levels.
 const MAX_DEPTH: usize = 32;
 
-/// A password no document has, to tell whether one that opened with the empty password is
-/// encrypted (see [`is_encrypted`]).
-const NO_PASSWORD: &str = "\u{1}pagurus: not a password\u{1}";
-
-/// Is `pdf` (opened with the empty password) encrypted? Opening it with a password no file has
-/// fails only if it is; hayro finds the trailer that says so, damaged or linearized files
-/// included.
+/// Is `pdf` encrypted? hayro says which password opened it only if it is.
 pub(crate) fn is_encrypted(pdf: &Pdf) -> bool {
-    Pdf::new_with_password(pdf.data().clone(), NO_PASSWORD).is_err()
+    pdf.password_kind().is_some()
 }
 
 /// What a document allows to change, from the most restrictive reason that applies.
