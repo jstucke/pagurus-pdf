@@ -66,9 +66,9 @@ build needs no glibc newer than 2.35), validates the desktop entry and metainfo 
 `desktop-file-validate` and `appstreamcli` are installed), and runs the AppImage headlessly
 (that needs a Vulkan driver, lavapipe without a GPU: [CONTRIBUTING.md](../CONTRIBUTING.md)).
 The shipped binary is stripped; its symbols go to `pagurus-pdf-<version>-x86_64.debug`, which
-isn't shipped but kept per release: `coredumpctl gdb` or `gdb` take it for a user's core dump,
-and next to the tarball's binary it gives panic backtraces their function names (the binary
-names it in `.gnu_debuglink`).
+isn't in the AppImage or the tarball but is attached to the release beside them: `coredumpctl
+gdb` or `gdb` take it for a core dump, and next to the tarball's binary it gives panic
+backtraces (`RUST_BACKTRACE=1`) their function names (the binary names it in `.gnu_debuglink`).
 
 `cargo xtask notices` writes `THIRD-PARTY-LICENSES.html` alone, and fails on a license
 `packaging/about.toml` doesn't accept.
@@ -93,11 +93,13 @@ CI builds the release when a tag `v<version>` reaches GitHub (`.github/workflows
 3. Follow the run under the repo's Actions tab (about 15 minutes). It checks that the tag
    matches the version, runs `cargo xtask release --native` on GitHub's `ubuntu-22.04` runner
    (glibc 2.35), and makes the GitHub Release `v0.2.0` with release notes from the commits
-   since the last tag and the AppImage, the tarball and the runtime source attached. If a step
-   fails there's no Release; fix it, delete the tag (`git push --delete origin v0.2.0`,
-   `git tag -d v0.2.0`) and tag again.
-4. Edit the release text on GitHub if you like. The `.debug` files go to a draft release
-   `symbols-v0.2.0`; leave it a draft (only the repo's maintainers see drafts).
+   since the last tag and the AppImage, the tarball, the runtime source and the `.debug` file
+   attached. If a step fails there's no Release; fix it, delete the tag
+   (`git push --delete origin v0.2.0`, `git tag -d v0.2.0`) and tag again.
+4. Edit the release text on GitHub if you like. Its downloads list names the `.debug` file in
+   one line: it holds the binary's symbols and is only needed to read a crash's backtrace or core
+   dump. (Releases up to v0.2.0 have their symbols in a draft release `symbols-<tag>`, which
+   only the repo's maintainers see.)
 
 Don't start with **Draft a new release** on GitHub's site: a draft doesn't create its tag, so
 nothing is built until it's published, and then the release is public without its files until
