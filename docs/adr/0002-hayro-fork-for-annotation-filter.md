@@ -26,3 +26,11 @@ leaves replies out.
   a hayro release has the setting (or an equivalent).
 - The same setting can later hide all comments (a toggle) or leave out note icons that the
   viewer draws itself to honor NoZoom and NoRotate.
+- The fork carries more than one change (2026-12-01): each goes on its own branch from hayro's
+  `main` that is also its upstream PR, and branch `pagurus` merges them; the patch pins
+  `pagurus`. The second is `password-kind`, `Pdf::password_kind()`: which password, user or
+  owner, opened an encrypted document, for lifting its permissions after the owner password.
+  hayro's `main` itself accepts the owner password at revisions 2–4 since 2026-11-28 (#1907).
+  Moving to that `main` also made a wrong password fall back to the empty one (#1913), so
+  pdfcore asks `password_kind()` whether a document is encrypted instead of opening it again
+  with a password no file has; the text layer stayed the same on every sample.
