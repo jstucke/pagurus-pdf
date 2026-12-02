@@ -41,9 +41,16 @@ fn app() -> Runtime<State> {
 
 /// The viewer on the document at `path`, headless at 2x, settled.
 fn app_on(path: &str) -> Runtime<State> {
+    let rt = started_with(path);
+    assert!(rt.state.doc.is_some(), "{:?}", rt.state.error);
+    rt
+}
+
+/// The viewer started with `path` on the command line, whether or not it opens, headless at 2x,
+/// settled.
+fn started_with(path: &str) -> Runtime<State> {
     let mut s = new_state(true);
     s.open(Path::new(path), None);
-    assert!(s.doc.is_some(), "{:?}", s.error);
     let mut rt = Runtime::new(s, view, WINDOW, Env { system_dark: true, scale: 2.0 });
     rt.poll = Some(poll);
     rt.on_key = Some(on_key);

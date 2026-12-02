@@ -17,18 +17,6 @@ const PASSWORD: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-
 /// The same with AES-256 (revision 6).
 const PASSWORD_AES256: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-password-aes256.pdf");
 
-/// The viewer started with `path` on the command line.
-fn started_with(path: &str) -> Runtime<State> {
-    let mut s = new_state(true);
-    s.open(Path::new(path), None);
-    let mut rt = Runtime::new(s, view, WINDOW, Env { system_dark: true, scale: 2.0 });
-    rt.poll = Some(poll);
-    rt.on_key = Some(on_key);
-    setup(&mut rt.state, Arc::new(|| {}));
-    settle(&mut rt);
-    rt
-}
-
 /// Is the password dialog showing?
 fn asking(rt: &Runtime<State>) -> bool {
     overlay(rt, "password-dialog").is_some()
@@ -193,9 +181,18 @@ fn with_unsaved_changes_their_dialog_comes_first_and_cancel_keeps_the_document_a
     assert!(asking(&rt) && rt.state.dirty(), "asked, and nothing discarded yet");
     enter(&mut rt, "nope");
     press(&mut rt, "password-cancel");
-    let doc = rt.state.doc.as_ref().unwrap();
-    assert_eq!((doc.name.as_str(), doc.pages.len()), ("viewer-test.pdf", 2));
-    assert!(Arc::ptr_eq(&doc.bytes, &bytes) && rt.state.dirty());
+    let kept = |rt: &Runtime<State>| {
+        let doc = rt.state.doc.as_ref().unwrap();
+        assert_eq!((doc.name.as_str(), doc.pages.len()), ("viewer-test.pdf", 2));
+        assert!(Arc::ptr_eq(&doc.bytes, &bytes) && rt.state.dirty());
+    };
+    kept(&rt);
+    drop_protected(&mut rt);
+    press(&mut rt, "saveprompt-discard");
+    key(&mut rt, Key::Escape);
+    settle(&mut rt);
+    assert!(!asking(&rt));
+    kept(&rt);
     rt.update(|s, tx| s.undo(tx));
     settle(&mut rt);
     assert_eq!(rt.state.page_count(), 3, "undo still works");
