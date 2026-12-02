@@ -1,4 +1,4 @@
-//! Modal dialogs built on `rune_kit::Dialog`, `Button` and `TextInput` (ADR 0001: all `Dialog`
+//! Modal dialogs built on `rune_kit::Dialog` and `rune_kit::Button` (ADR 0001: all `Dialog`
 //! usage stays in one module so it can be swapped cleanly):
 //! - "Open link?": asks before a web link opens outside the viewer, showing the whole address
 //!   unshortened with Cancel and Open (default).
@@ -12,8 +12,8 @@
 //!   with Cancel and Open (default, disabled while the field is empty).
 
 use pdfcore::WebAddress;
-use rune::{El, TextEdit, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, Dialog, Kit, TextInput};
+use rune::{El, TextEdit, Tx, col, el, row, text, text_input};
+use rune_kit::{Button, ButtonVariant, Dialog, Kit};
 
 use crate::attach::AttachPrompt;
 use crate::password::{PasswordPrompt, WRONG_PASSWORD};
@@ -112,21 +112,36 @@ pub(super) fn attach_dialog(prompt: &AttachPrompt, k: &Kit, layer: &mut Vec<El>)
 /// field holds.
 pub(super) fn password_dialog(prompt: &PasswordPrompt, typed: &TextEdit, k: &Kit, layer: &mut Vec<El>) {
     let question = format!("“{}” is password-protected. Enter its password to open it.", prompt.name());
+    let ring = match (prompt.wrong, typed.focused) {
+        (true, _) => k.c.danger.fg,
+        (false, true) => k.c.border_focus,
+        (false, false) => k.c.border_muted,
+    };
     let mut body = col()
         .w_full()
         .px(16.0)
         .gap(8.0)
         .child(text(question).key("password-body").font(k.ty.body).color(k.c.text_base).wrap_anywhere().w_full())
         .child(
-            TextInput::new(typed)
+            // Rune's own field, not rune-kit's, which can't be what the dialog focuses: a click
+            // beside it would move the focus to the close button.
+            text_input(typed, k.ty.ui_compact)
+                .key("password-field")
+                .single_line()
                 .secure()
+                .autofocus()
                 .label("Password")
                 .description(if prompt.wrong { WRONG_PASSWORD } else { "" })
                 .invalid(prompt.wrong)
-                .width(None)
-                .on_edit(|s: &mut State| &mut s.password_text)
-                .build(k)
-                .key("password-field"),
+                .w_full()
+                .px(8.0)
+                .py(6.0)
+                .radius(k.radius.md)
+                .fill(k.c.bg_base)
+                .outline(1.0, 0.0, ring)
+                .color(k.c.text_base)
+                .caret(k.c.text_base, k.selection())
+                .on_edit(|s: &mut State| &mut s.password_text),
         );
     if prompt.wrong {
         body =

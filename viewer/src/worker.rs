@@ -181,6 +181,15 @@ impl Workers {
     }
 }
 
+/// The threads outlive the workers, waiting; the document and its password go.
+impl Drop for Workers {
+    fn drop(&mut self) {
+        let mut q = self.shared.lock();
+        q.doc = None;
+        q.jobs.clear();
+    }
+}
+
 fn worker(shared: &Shared) {
     loop {
         // Wait for a document with work to do.
@@ -315,11 +324,15 @@ mod tests {
             }),
             1,
         );
-        w.set_document(1, Arc::new(std::fs::read(path).unwrap()), Password::new("user"));
+        let password = Password::new("user");
+        w.set_document(1, Arc::new(std::fs::read(path).unwrap()), password.clone());
         w.submit(vec![Job::Text { page: 0 }]);
         finished.recv_timeout(std::time::Duration::from_secs(30)).expect("the job finishes");
         let texts = w.take_texts();
         let text = texts[0].text.as_ref().expect("extracted").text();
         assert!(text.contains("The first of two pages."), "{text}");
+        assert_eq!(password.copies(), 2, "the queue's and this one");
+        drop(w);
+        assert_eq!(password.copies(), 1, "the threads outlive the workers, the password doesn't");
     }
 }

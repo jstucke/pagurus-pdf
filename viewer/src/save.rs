@@ -338,7 +338,7 @@ impl State {
         }
     }
 
-    fn open_unsaved_prompt(&mut self, action: PendingAction) {
+    pub(crate) fn open_unsaved_prompt(&mut self, action: PendingAction) {
         self.dismiss_overlays();
         self.save_prompt = Some(SavePrompt::Unsaved {
             action,
