@@ -1293,7 +1293,7 @@ dependencies = [
 [[package]]
 name = "hayro"
 version = "0.9.0"
-source = "git+https://github.com/jstucke/hayro?rev=267d248fa33814739c889416346f7676f03c3d45#267d248fa33814739c889416346f7676f03c3d45"
+source = "git+https://github.com/jstucke/hayro?rev=6d69e827c189a10b2d30766fc4eb7e501f495b3e#6d69e827c189a10b2d30766fc4eb7e501f495b3e"
 dependencies = [
  "ab_glyph_rasterizer",
  "bytemuck",
@@ -1309,12 +1309,12 @@ dependencies = [
 [[package]]
 name = "hayro-ccitt"
 version = "0.5.0"
-source = "git+https://github.com/jstucke/hayro?rev=267d248fa33814739c889416346f7676f03c3d45#267d248fa33814739c889416346f7676f03c3d45"
+source = "git+https://github.com/jstucke/hayro?rev=6d69e827c189a10b2d30766fc4eb7e501f495b3e#6d69e827c189a10b2d30766fc4eb7e501f495b3e"
 
 [[package]]
 name = "hayro-cmap"
 version = "0.1.1"
-source = "git+https://github.com/jstucke/hayro?rev=267d248fa33814739c889416346f7676f03c3d45#267d248fa33814739c889416346f7676f03c3d45"
+source = "git+https://github.com/jstucke/hayro?rev=6d69e827c189a10b2d30766fc4eb7e501f495b3e#6d69e827c189a10b2d30766fc4eb7e501f495b3e"
 dependencies = [
  "brotli",
  "hayro-postscript",
@@ -1323,7 +1323,7 @@ dependencies = [
 [[package]]
 name = "hayro-font"
 version = "0.5.0"
-source = "git+https://github.com/jstucke/hayro?rev=267d248fa33814739c889416346f7676f03c3d45#267d248fa33814739c889416346f7676f03c3d45"
+source = "git+https://github.com/jstucke/hayro?rev=6d69e827c189a10b2d30766fc4eb7e501f495b3e#6d69e827c189a10b2d30766fc4eb7e501f495b3e"
 dependencies = [
  "bitflags 2.13.2",
  "hayro-cmap",
@@ -1338,7 +1338,7 @@ dependencies = [
 [[package]]
 name = "hayro-interpret"
 version = "0.9.0"
-source = "git+https://github.com/jstucke/hayro?rev=267d248fa33814739c889416346f7676f03c3d45#267d248fa33814739c889416346f7676f03c3d45"
+source = "git+https://github.com/jstucke/hayro?rev=6d69e827c189a10b2d30766fc4eb7e501f495b3e#6d69e827c189a10b2d30766fc4eb7e501f495b3e"
 dependencies = [
  "bitflags 2.13.2",
  "hayro-cmap",
@@ -1355,7 +1355,7 @@ dependencies = [
 [[package]]
 name = "hayro-jbig2"
 version = "0.4.0"
-source = "git+https://github.com/jstucke/hayro?rev=267d248fa33814739c889416346f7676f03c3d45#267d248fa33814739c889416346f7676f03c3d45"
+source = "git+https://github.com/jstucke/hayro?rev=6d69e827c189a10b2d30766fc4eb7e501f495b3e#6d69e827c189a10b2d30766fc4eb7e501f495b3e"
 dependencies = [
  "fearless_simd",
  "hayro-ccitt",
@@ -1364,7 +1364,7 @@ dependencies = [
 [[package]]
 name = "hayro-jpeg2000"
 version = "0.5.0"
-source = "git+https://github.com/jstucke/hayro?rev=267d248fa33814739c889416346f7676f03c3d45#267d248fa33814739c889416346f7676f03c3d45"
+source = "git+https://github.com/jstucke/hayro?rev=6d69e827c189a10b2d30766fc4eb7e501f495b3e#6d69e827c189a10b2d30766fc4eb7e501f495b3e"
 dependencies = [
  "fearless_simd",
 ]
@@ -1372,12 +1372,12 @@ dependencies = [
 [[package]]
 name = "hayro-postscript"
 version = "0.2.0"
-source = "git+https://github.com/jstucke/hayro?rev=267d248fa33814739c889416346f7676f03c3d45#267d248fa33814739c889416346f7676f03c3d45"
+source = "git+https://github.com/jstucke/hayro?rev=6d69e827c189a10b2d30766fc4eb7e501f495b3e#6d69e827c189a10b2d30766fc4eb7e501f495b3e"
 
 [[package]]
 name = "hayro-syntax"
 version = "0.9.0"
-source = "git+https://github.com/jstucke/hayro?rev=267d248fa33814739c889416346f7676f03c3d45#267d248fa33814739c889416346f7676f03c3d45"
+source = "git+https://github.com/jstucke/hayro?rev=6d69e827c189a10b2d30766fc4eb7e501f495b3e#6d69e827c189a10b2d30766fc4eb7e501f495b3e"
 dependencies = [
  "hayro-ccitt",
  "hayro-jbig2",
