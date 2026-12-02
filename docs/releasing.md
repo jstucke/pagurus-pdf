@@ -81,12 +81,13 @@ runtime's notices and the source download's README are in `packaging/appimage-ru
 
 CI builds the release when a tag `v<version>` reaches GitHub (`.github/workflows/release.yml`):
 
-1. Set `version` in `viewer/Cargo.toml` (and `Cargo.lock`, with `cargo check`), commit, and push
-   to `main`. Wait for the checks to pass.
-2. Tag that commit and push the tag:
+1. Set `version` in `viewer/Cargo.toml` (and `Cargo.lock`, with `cargo check`), commit that on a
+   branch and merge its PR: `main` is protected. Wait for the checks on `main` to pass.
+2. Tag the merged commit on `main` (not the branch's, which the merge rewrites) and push the tag:
 
    ```sh
-   git tag v0.2.0          # v0.2.0-rc1 for a prerelease (suffix: letters, digits, dots, dashes)
+   git fetch origin
+   git tag v0.2.0 origin/main   # v0.2.0-rc1 for a prerelease (suffix: letters, digits, dots, dashes)
    git push origin v0.2.0
    ```
 
@@ -96,7 +97,8 @@ CI builds the release when a tag `v<version>` reaches GitHub (`.github/workflows
    since the last tag and the AppImage, the tarball, the runtime source and the `.debug` file
    attached. If a step fails there's no Release; fix it, delete the tag
    (`git push --delete origin v0.2.0`, `git tag -d v0.2.0`) and tag again.
-4. Edit the release text on GitHub if you like. Its downloads list names the `.debug` file in
+4. Add a short "Highlights" list at the top of the release text on GitHub, saying what's new for
+   users: the generated notes only list PR titles. The text names the `.debug` file in
    one line: it holds the binary's symbols and is only needed to read a crash's backtrace or core
    dump. (Releases up to v0.2.0 have their symbols in a draft release `symbols-<tag>`, which
    only the repo's maintainers see.)
