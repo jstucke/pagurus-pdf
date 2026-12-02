@@ -14,3 +14,6 @@ miniz_oxide = "0.8"
 [dev-dependencies]
 # For the inspect example's overlay PNGs.
 image = { version = "0.25", default-features = false, features = ["png"] }
+# For the make_fixture example's AES-256 encrypted document (pure Rust).
+aes = "0.9"
+sha2 = "0.11"

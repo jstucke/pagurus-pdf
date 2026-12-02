@@ -96,7 +96,7 @@ pub fn compact(bytes: &Bytes) -> Result<Compacted, CompactError> {
     // Refuses an encrypted base before the work of reading every object.
     let (root, info) = writer::whole_file_base(bytes)?;
     let pdf = crate::load(bytes.clone()).map_err(|e| match e {
-        OpenError::Encrypted => CompactError::Encrypted,
+        e if e.is_encryption() => CompactError::Encrypted,
         e => CompactError::Open(e),
     })?;
     // Encrypted by an earlier trailer that hayro found when its last one wouldn't do.

@@ -44,7 +44,12 @@
 //! - `fixtures/viewer-test-encrypted.pdf`, encrypted with an owner password only, so it opens
 //!   with the empty user password (see [`encrypted`]), and
 //!   `fixtures/viewer-test-encrypted-no-print.pdf`, the same but forbidding printing too, and
-//!   `fixtures/viewer-test-encrypted-no-id.pdf`, one without a file identifier (`/ID`);
+//!   `fixtures/viewer-test-encrypted-no-id.pdf`, one without a file identifier (`/ID`), and
+//!   `fixtures/viewer-test-encrypted-empty-owner.pdf`, one forbidding printing whose owner
+//!   password is empty too;
+//! - `fixtures/viewer-test-password.pdf` (128-bit RC4) and
+//!   `fixtures/viewer-test-password-aes256.pdf` (AES-256), password-protected: user password
+//!   `user`, owner password `owner`, printing forbidden;
 //! - `fixtures/viewer-test-certified.pdf` and `fixtures/viewer-test-certified-comments.pdf`,
 //!   with a certifying (DocMDP) signature allowing no changes (`/P 1`) or comments (`/P 3`), and
 //!   `fixtures/viewer-test-signed.pdf`, with an approval signature only (see [`signed`]). The
@@ -56,6 +61,10 @@
 
 use std::fmt::Write as _;
 use std::path::Path;
+
+use aes::cipher::{Block, BlockCipherEncrypt, KeyInit};
+use aes::{Aes128, Aes256};
+use sha2::{Digest, Sha256, Sha384, Sha512};
 
 /// One line of text: font resource, size, x, y (PDF points, origin bottom-left), text.
 type Line = (&'static str, f32, f32, f32, &'static str);
@@ -424,9 +433,28 @@ fn main() {
     write_pdf(&outline_open(), "viewer-test-outline-open.pdf");
     write_pdf(&comments(), "viewer-test-comments.pdf");
     write_file(&xref_stream(), "viewer-test-xref-stream.pdf");
-    write_file(&encrypted("Encrypted, no user password", -44, true), "viewer-test-encrypted.pdf");
-    write_file(&encrypted("Encrypted, no printing", -48, true), "viewer-test-encrypted-no-print.pdf");
-    write_file(&encrypted("Encrypted, no file identifier", -44, false), "viewer-test-encrypted-no-id.pdf");
+    let id = b"PagurusEncrypted";
+    write_file(&encrypted("Encrypted, no user password", &rc4_40("owner", -44, id), id), "viewer-test-encrypted.pdf");
+    write_file(
+        &encrypted("Encrypted, no printing", &rc4_40("owner", -48, id), id),
+        "viewer-test-encrypted-no-print.pdf",
+    );
+    write_file(
+        &encrypted("Encrypted, no file identifier", &rc4_40("owner", -44, b""), b""),
+        "viewer-test-encrypted-no-id.pdf",
+    );
+    write_file(
+        &encrypted("Encrypted, empty owner password", &rc4_40("", -48, id), id),
+        "viewer-test-encrypted-empty-owner.pdf",
+    );
+    write_file(
+        &encrypted("Password-protected, RC4", &rc4_128("user", "owner", -48, id), id),
+        "viewer-test-password.pdf",
+    );
+    write_file(
+        &encrypted("Password-protected, AES-256", &aes_256("user", "owner", -48), id),
+        "viewer-test-password-aes256.pdf",
+    );
     write_pdf(&signed(Some(1)), "viewer-test-certified.pdf");
     write_pdf(&signed(Some(3)), "viewer-test-certified-comments.pdf");
     write_pdf(&signed(None), "viewer-test-signed.pdf");
@@ -1406,37 +1434,151 @@ const PASSWORD_PAD: [u8; 32] = [
     0xB6, 0xD0, 0x68, 0x3E, 0x80, 0x2F, 0x0C, 0xA9, 0xFE, 0x64, 0x53, 0x69, 0x7A,
 ];
 
-/// An encrypted document titled `title`: the standard security handler, revision 2 (40-bit
-/// RC4), with the empty user password and owner password `owner`, and permissions `p`: `-44`
-/// forbids changes and comments, as files "protected" against editing are, and `-48` printing
-/// too (bit 3 clear). Its content streams hold encrypted data, and so do its one attached file,
-/// `notes.txt` (objects 9 and 10), and that file's name. Without `with_id` its trailer has no
-/// `/ID`, as in old files, and its key comes from an empty one.
-fn encrypted(title: &'static str, p: i32, with_id: bool) -> Vec<u8> {
-    let id: &[u8] = if with_id { b"PagurusEncrypted" } else { b"" };
-    // The owner entry: the user password, encrypted with a key from the owner password.
-    let mut owner_pw = b"owner".to_vec();
-    owner_pw.extend_from_slice(&PASSWORD_PAD[..32 - owner_pw.len()]);
-    let o = rc4(&md5(&owner_pw)[..5], &PASSWORD_PAD);
-    // The file key from the (empty) user password, the owner entry, the permissions and the id.
-    let mut input = PASSWORD_PAD.to_vec();
-    input.extend_from_slice(&o);
-    input.extend_from_slice(&p.to_le_bytes());
-    input.extend_from_slice(id);
-    let key = md5(&input)[..5].to_vec();
-    let u = rc4(&key, &PASSWORD_PAD);
-    let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02X}")).collect::<String>();
+/// How a document is encrypted: what the standard security handler needs to open it, and the key.
+struct Security {
+    /// The `/Encrypt` dictionary.
+    dict: String,
+    /// The file key.
+    key: Vec<u8>,
+    /// AES-256 with the file key itself, else RC4 with a key for each object.
+    aes: bool,
+}
 
-    // Object `n`'s strings and stream data are encrypted with a key for that object.
-    let seal = |n: usize, data: &[u8]| {
-        let mut object_key = key.clone();
+impl Security {
+    /// Object `n`'s string or stream data `data`, encrypted.
+    fn seal(&self, n: usize, data: &[u8]) -> Vec<u8> {
+        if self.aes {
+            // The initialization vector comes first; the same one each time the fixture is made.
+            let iv = md5(&[&(n as u32).to_le_bytes()[..], data].concat());
+            let padding = 16 - data.len() % 16;
+            let padded = [data, &vec![padding as u8; padding][..]].concat();
+            return [&iv[..], &aes_cbc::<Aes256>(&self.key, iv, &padded)].concat();
+        }
+        let mut object_key = self.key.clone();
         object_key.extend_from_slice(&(n as u32).to_le_bytes()[..3]);
         object_key.extend_from_slice(&[0, 0]);
-        rc4(&md5(&object_key)[..10], data)
+        rc4(&md5(&object_key)[..(self.key.len() + 5).min(16)], data)
+    }
+}
+
+/// `b` as hexadecimal digits.
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02X}")).collect()
+}
+
+/// `password` padded or cut to 32 bytes, as revisions 2 to 4 take it.
+fn pad_password(password: &str) -> [u8; 32] {
+    let mut padded = password.as_bytes().to_vec();
+    padded.extend_from_slice(&PASSWORD_PAD);
+    padded[..32].try_into().unwrap()
+}
+
+/// Revision 2 (40-bit RC4) with the empty user password and owner password `owner`, permissions
+/// `p` and file identifier `id`: `-44` forbids changes and comments, as files "protected" against
+/// editing are, and `-48` printing too (bit 3 clear).
+fn rc4_40(owner: &str, p: i32, id: &[u8]) -> Security {
+    // The owner entry: the user password, encrypted with a key from the owner password.
+    let o = rc4(&md5(&pad_password(owner))[..5], &PASSWORD_PAD);
+    // The file key from the (empty) user password, the owner entry, the permissions and the id.
+    let key = md5(&[&PASSWORD_PAD[..], &o, &p.to_le_bytes(), id].concat())[..5].to_vec();
+    let u = rc4(&key, &PASSWORD_PAD);
+    let dict = format!("<< /Filter /Standard /V 1 /R 2 /Length 40 /O <{}> /U <{}> /P {p} >>", hex(&o), hex(&u));
+    Security { dict, key, aes: false }
+}
+
+/// Revision 3 (128-bit RC4) with passwords `user` and `owner`, permissions `p` and file
+/// identifier `id` (ISO 32000-1, 7.6.3.3 and 7.6.3.4: Algorithms 2, 3 and 5).
+fn rc4_128(user: &str, owner: &str, p: i32, id: &[u8]) -> Security {
+    let md5_51 = |data: &[u8]| (0..50).fold(md5(data), |h, _| md5(&h));
+    // RC4 twenty times over, each with the key's bytes XORed with the round's number.
+    let rc4_20 = |key: &[u8], data: &[u8]| {
+        (0..20u8).fold(data.to_vec(), |d, i| rc4(&key.iter().map(|b| b ^ i).collect::<Vec<u8>>(), &d))
     };
+    let o = rc4_20(&md5_51(&pad_password(owner)), &pad_password(user));
+    let key = md5_51(&[&pad_password(user)[..], &o, &p.to_le_bytes(), id].concat()).to_vec();
+    // The last 16 bytes of the user entry are arbitrary.
+    let u = [rc4_20(&key, &md5(&[&PASSWORD_PAD[..], id].concat())), vec![0; 16]].concat();
+    let dict = format!("<< /Filter /Standard /V 2 /R 3 /Length 128 /O <{}> /U <{}> /P {p} >>", hex(&o), hex(&u));
+    Security { dict, key, aes: false }
+}
+
+/// Revision 6 (AES-256) with passwords `user` and `owner` and permissions `p` (ISO 32000-2,
+/// 7.6.4.4.7 to 7.6.4.4.9: Algorithms 8, 9 and 10). The key and salts, random in real files, are
+/// fixed.
+fn aes_256(user: &str, owner: &str, p: i32) -> Security {
+    let key = b"Pagurus PDF's fixture file key 1".to_vec();
+    // A password's entry (hash, validation salt, key salt) and the file key encrypted with it.
+    let entries = |password: &str, salts: &[u8; 16], user_entry: &[u8]| {
+        let (validation, key_salt) = salts.split_at(8);
+        let hash = hash_r6(password, validation, user_entry);
+        let with = hash_r6(password, key_salt, user_entry);
+        ([&hash[..], salts].concat(), aes_cbc::<Aes256>(&with, [0; 16], &key))
+    };
+    let (u, ue) = entries(user, b"user-valuser-key", b"");
+    let (o, oe) = entries(owner, b"ownervalownerkey", &u);
+    // One block of AES in ECB mode is the same as in CBC mode with a zero vector.
+    let perms = [&p.to_le_bytes()[..], &[0xFF; 4], b"Tadb", b"rand"].concat();
+    let perms = aes_cbc::<Aes256>(&key, [0; 16], &perms);
+    let dict = format!(
+        "<< /Filter /Standard /V 5 /R 6 /Length 256 /O <{}> /U <{}> /OE <{}> /UE <{}> /Perms <{}> /P {p} \
+         /CF << /StdCF << /AuthEvent /DocOpen /CFM /AESV3 /Length 32 >> >> /StmF /StdCF /StrF /StdCF >>",
+        hex(&o),
+        hex(&u),
+        hex(&oe),
+        hex(&ue),
+        hex(&perms)
+    );
+    Security { dict, key, aes: true }
+}
+
+/// Revision 6's hash of `password` with `salt` and, for the owner password, the user entry (ISO
+/// 32000-2, 7.6.4.3.4: Algorithm 2.B).
+fn hash_r6(password: &str, salt: &[u8], user_entry: &[u8]) -> Vec<u8> {
+    let mut k = Sha256::digest([password.as_bytes(), salt, user_entry].concat()).to_vec();
+    for round in 0.. {
+        let k1 = [password.as_bytes(), &k, user_entry].concat().repeat(64);
+        let e = aes_cbc::<Aes128>(&k[..16], k[16..32].try_into().unwrap(), &k1);
+        // The first 16 bytes as a number modulo 3, which is their sum's (256 is 1 modulo 3).
+        k = match e[..16].iter().map(|&b| u32::from(b)).sum::<u32>() % 3 {
+            0 => Sha256::digest(&e).to_vec(),
+            1 => Sha384::digest(&e).to_vec(),
+            _ => Sha512::digest(&e).to_vec(),
+        };
+        if round >= 63 && i32::from(*e.last().unwrap()) <= round - 31 {
+            break;
+        }
+    }
+    k.truncate(32);
+    k
+}
+
+/// `data` (whole blocks) encrypted with AES in CBC mode, without padding.
+fn aes_cbc<C: KeyInit + BlockCipherEncrypt>(key: &[u8], iv: [u8; 16], data: &[u8]) -> Vec<u8> {
+    let cipher = C::new_from_slice(key).unwrap();
+    let mut last = iv;
+    let mut out = Vec::with_capacity(data.len());
+    for block in data.as_chunks::<16>().0 {
+        for (l, b) in last.iter_mut().zip(block) {
+            *l ^= b;
+        }
+        let mut block = Block::<C>::try_from(&last[..]).unwrap();
+        cipher.encrypt_block(&mut block);
+        last.copy_from_slice(&block);
+        out.extend_from_slice(&last);
+    }
+    out
+}
+
+/// A document titled `title`, encrypted with `security`. Its content streams hold encrypted data,
+/// and so do its one attached file, `notes.txt` (objects 9 and 10), and that file's name. With
+/// an empty `id` its trailer has no `/ID`, as in old files.
+fn encrypted(title: &'static str, security: &Security, id: &[u8]) -> Vec<u8> {
+    // `dict`'s `/Length` becomes the encrypted data's (AES makes it longer).
     let stream = |n: usize, dict: &str, data: &[u8]| {
+        let sealed = security.seal(n, data);
+        let dict = dict.replace(&format!("/Length {}", data.len()), &format!("/Length {}", sealed.len()));
         let mut bytes = format!("{dict}stream\n").into_bytes();
-        bytes.extend_from_slice(&seal(n, data));
+        bytes.extend_from_slice(&sealed);
         bytes.extend_from_slice(b"endstream");
         bytes
     };
@@ -1444,7 +1586,7 @@ fn encrypted(title: &'static str, p: i32, with_id: bool) -> Vec<u8> {
     let mut objects: Vec<Vec<u8>> = vec![
         format!(
             "<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [<{}> 9 0 R] >> >> >>",
-            hex(&seal(1, b"notes.txt"))
+            hex(&security.seal(1, b"notes.txt"))
         )
         .into_bytes(),
         b"<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>".to_vec(),
@@ -1458,19 +1600,17 @@ fn encrypted(title: &'static str, p: i32, with_id: bool) -> Vec<u8> {
         objects.push(obj);
     }
     // 9, 10: the attached file notes.txt.
-    objects
-        .push(format!("<< /Type /Filespec /F <{}> /EF << /F 10 0 R >> >>", hex(&seal(9, b"notes.txt"))).into_bytes());
+    let name = hex(&security.seal(9, b"notes.txt"));
+    objects.push(format!("<< /Type /Filespec /F <{name}> /EF << /F 10 0 R >> >>").into_bytes());
     let notes = b"Kept under lock.";
     objects.push(stream(
         10,
         &format!("<< /Type /EmbeddedFile /Params << /Size {0} >> /Length {0} >>\n", notes.len()),
         notes,
     ));
-    objects.push(
-        format!("<< /Filter /Standard /V 1 /R 2 /Length 40 /O <{}> /U <{}> /P {p} >>", hex(&o), hex(&u)).into_bytes(),
-    );
+    objects.push(security.dict.clone().into_bytes());
     let encrypt = objects.len();
-    let id = if with_id { format!(" /ID [<{0}> <{0}>]", hex(id)) } else { String::new() };
+    let id = if id.is_empty() { String::new() } else { format!(" /ID [<{0}> <{0}>]", hex(id)) };
     pdf_bytes(&objects, &format!(" /Encrypt {encrypt} 0 R{id}"))
 }
 
