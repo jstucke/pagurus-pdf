@@ -64,7 +64,7 @@ fn the_field_is_focused_labeled_and_secure_and_its_text_never_shows() {
     let mut rt = started_with(PASSWORD);
     type_key(&mut rt, "hunter2", Mods::default());
     let (_, inside) = overlay(&rt, "password-dialog").unwrap();
-    let field = inside.iter().find(|e| e.key.as_deref() == Some("input")).expect("the field");
+    let field = inside.iter().find(|e| e.key.as_deref() == Some("password-field")).expect("the field");
     assert!(rt.element_is_secure(&field.path));
     assert!(rt.state.password_text.focused);
 
@@ -259,5 +259,55 @@ fn print_is_disabled_saying_it_isnt_supported_yet_whichever_password_opened_it()
         let mut rt = started_with(PASSWORD);
         enter(&mut rt, password);
         print_is_blocked(rt, "Printing password-protected PDFs isn't supported yet.");
+    }
+}
+
+#[test]
+fn a_click_beside_the_field_leaves_the_focus_in_it() {
+    let mut rt = started_with(PASSWORD);
+    click_on(&mut rt, "password-body");
+    settle(&mut rt);
+    enter(&mut rt, "user");
+    assert_eq!(rt.state.page_count(), 2, "typed into the field, not onto the close button");
+}
+
+#[test]
+fn after_a_wrong_password_the_field_reads_as_invalid_saying_why() {
+    let mut rt = started_with(PASSWORD);
+    enter(&mut rt, "nope");
+    let tree = rt.accessibility_tree();
+    let (id, field) = tree.nodes.iter().find(|(_, n)| n.role() == Role::PasswordInput).expect("the field");
+    assert_eq!(field.description(), Some("Wrong password. Try again."));
+    assert!(field.invalid().is_some());
+    assert_eq!(tree.focus, *id);
+}
+
+/// An edit that lands behind the dialog (a text mark that waited for text, pages from an Insert
+/// pages dialog answered late) isn't lost with the document the password replaces.
+#[test]
+fn an_edit_made_behind_the_dialog_asks_about_unsaved_changes_before_the_document_goes() {
+    let mut rt = app();
+    drop_protected(&mut rt);
+    rt.update(|s, tx| s.delete_pages(vec![0], tx));
+    settle(&mut rt);
+    enter(&mut rt, "user");
+    assert_eq!(save_prompt_texts(&rt)[0], "Save changes?");
+    assert_eq!(rt.state.doc.as_ref().unwrap().name, "viewer-test.pdf");
+
+    press(&mut rt, "saveprompt-discard");
+    assert!(asking(&rt), "then the password again");
+    enter(&mut rt, "user");
+    assert_eq!(rt.state.doc.as_ref().unwrap().name, "viewer-test-password.pdf");
+}
+
+#[test]
+fn it_is_read_only_whichever_password_opened_it() {
+    for password in ["user", "owner"] {
+        let mut rt = started_with(PASSWORD);
+        enter(&mut rt, password);
+        assert!(rt.state.page_edits_blocked().is_some() && rt.state.comment_edits_blocked().is_some());
+        rt.update(|s, tx| s.delete_pages(vec![0], tx));
+        settle(&mut rt);
+        assert!(rt.state.page_count() == 2 && !rt.state.dirty(), "{password}");
     }
 }

@@ -13,7 +13,7 @@ use pdfcore::{Bytes, OpenError};
 use rune::{LiveRegion, TextEdit, Tx};
 use zeroize::Zeroizing;
 
-use crate::save::file_name;
+use crate::save::{PendingAction, file_name};
 use crate::state::State;
 
 /// What the dialog says after a wrong password.
@@ -29,6 +29,12 @@ impl Password {
         Password(Arc::new(Zeroizing::new(password.to_string())))
     }
 
+    /// Tests: how many clones share the password.
+    #[cfg(test)]
+    pub(crate) fn copies(&self) -> usize {
+        Arc::strong_count(&self.0)
+    }
+
     pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
@@ -38,6 +44,9 @@ impl Password {
 pub(crate) struct PasswordPrompt {
     path: PathBuf,
     bytes: Bytes,
+    /// The open document as the dialog opened (its `opened_id` and `id`): an edit since then
+    /// changes it.
+    over: Option<(u64, u64)>,
     /// Was the last password tried wrong?
     pub(crate) wrong: bool,
 }
@@ -61,18 +70,24 @@ impl State {
         self.dismiss_overlays();
         self.save_prompt = None;
         self.error = None;
-        self.password_text.focused = true;
-        self.password_prompt = Some(PasswordPrompt { path: path.to_path_buf(), bytes, wrong: false });
+        let over = self.doc.as_ref().map(|d| (d.opened_id, d.id));
+        self.password_prompt = Some(PasswordPrompt { path: path.to_path_buf(), bytes, over, wrong: false });
     }
 
     /// Open in the password dialog: opens the waiting document with the field's password, or
-    /// clears the field and says it's wrong. Nothing while the field is empty.
+    /// clears the field and says it's wrong. Nothing while the field is empty. If the open
+    /// document was edited behind the dialog (a text mark that waited for text, an Insert pages
+    /// dialog answered late), asks about its unsaved changes first, then for the password again.
     pub(crate) fn submit_password(&mut self, tx: &mut Tx) {
         if self.password_text.text.is_empty() {
             return;
         }
         let Some(prompt) = &self.password_prompt else { return };
-        let (path, bytes) = (prompt.path.clone(), prompt.bytes.clone());
+        let (path, bytes, over) = (prompt.path.clone(), prompt.bytes.clone(), prompt.over);
+        self.commit_card_text(tx);
+        if self.dirty() && self.doc.as_ref().map(|d| (d.opened_id, d.id)) != over {
+            return self.open_unsaved_prompt(PendingAction::OpenFile(path));
+        }
         let password = Password::new(&self.password_text.text);
         match self.open_bytes(&path, bytes, password, Some(&mut *tx)) {
             Ok(()) => {}
