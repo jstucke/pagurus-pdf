@@ -27,6 +27,7 @@ mod insert;
 mod mark_control;
 mod marks;
 mod pages;
+mod password;
 mod print;
 mod read_only;
 mod reorder;

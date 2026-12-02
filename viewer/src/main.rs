@@ -24,6 +24,7 @@ mod opener;
 mod outline;
 mod pages;
 mod pan;
+mod password;
 mod position;
 mod print;
 mod save;
@@ -81,7 +82,7 @@ fn setup(s: &mut State, waker: Waker) {
         Workers::spawn(waker, (cores / 2).clamp(1, 4))
     };
     if let Some(doc) = &s.doc {
-        workers.set_document(doc.id, doc.bytes.clone());
+        workers.set_document(doc.id, doc.bytes.clone(), doc.password.clone());
     }
     s.workers = Some(workers);
 }

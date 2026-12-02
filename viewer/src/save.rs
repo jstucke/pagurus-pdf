@@ -195,7 +195,8 @@ impl State {
             && (!doc.warned_signed || (doc.edits.removes_content() && !doc.warned_signed_removals))
     }
 
-    fn dismiss_overlays(&mut self) {
+    /// Closes every menu and dialog but the save prompts.
+    pub(crate) fn dismiss_overlays(&mut self) {
         self.thumb_menu = None;
         self.attached_files.menu = None;
         self.mark_menu = None;
@@ -203,6 +204,7 @@ impl State {
         self.more_menu = false;
         self.asking_to_open = None;
         self.attach_prompt = None;
+        self.close_password_prompt();
     }
 
     /// Saves the open document in place (Ctrl+S or toolbar Save), its card's typing committed

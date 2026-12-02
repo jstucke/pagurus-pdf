@@ -20,5 +20,7 @@ rune-kit = { workspace = true }
 png = "0.18"
 # The author of new comments: the OS account's real name, else its login name (pure Rust).
 whoami = { version = "2", default-features = false, features = ["std"] }
+# Wipes a document's password from memory as it closes (pure Rust; already in the tree via rune).
+zeroize = "1.8"
 # The local time zone, for when new comments were made (pure Rust; reads the system's tzdb).
 jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }

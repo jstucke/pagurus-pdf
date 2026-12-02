@@ -455,7 +455,7 @@ impl State {
         doc.edits.set_applied(applied);
         doc.bytes = bytes.clone();
         if let Some(w) = &self.workers {
-            w.set_document(id, bytes);
+            w.set_document(id, bytes, doc.password.clone());
         }
         let mut old: HashMap<PageId, Page> = doc.pages.drain(..).map(|p| (p.id, p)).collect();
         doc.pages = new_ids

@@ -1,6 +1,6 @@
 //! The window's content: toolbar, then the sidebar (while it shows) beside the document, or the
 //! empty state; over them, the open comment card, the failure toast, and modal dialogs ("Open
-//! link?", save confirmation / unsaved changes).
+//! link?", save confirmation / unsaved changes, the password).
 
 mod comment_card;
 mod comment_menu;
@@ -29,7 +29,7 @@ const OPEN_AT_ONCE: &str = "Ctrl+click to open";
 /// fainter.
 const SELECTED: Color = Color { r: 0.22, g: 0.47, b: 1.0, a: 0.22 };
 use comment_card::comment_card;
-use dialog::{attach_dialog, link_dialog, save_dialog};
+use dialog::{attach_dialog, link_dialog, password_dialog, save_dialog};
 use document::document;
 use failure_toast::failure_toast;
 use kit::kit;
@@ -85,6 +85,9 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         && let Some(doc) = &s.doc
     {
         save_dialog(prompt, &doc.name, doc.edits.removes_content(), &k, &mut layer);
+    }
+    if let Some(prompt) = &s.password_prompt {
+        password_dialog(prompt, &s.password_text, &k, &mut layer);
     }
     let content = col()
         .w_full()

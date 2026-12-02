@@ -8,12 +8,15 @@
 //!   together are attached, with Cancel and Attach (default).
 //! - Unsaved changes: Save / Discard / Cancel when closing or opening another file while dirty,
 //!   folding any unacknowledged overwrite or signed-document note into the same modal.
+//! - "Password required": asks for a password-protected document's password in a secure field,
+//!   with Cancel and Open (default, disabled while the field is empty).
 
 use pdfcore::WebAddress;
-use rune::{El, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, Dialog, Kit};
+use rune::{El, TextEdit, Tx, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, Dialog, Kit, TextInput};
 
 use crate::attach::AttachPrompt;
+use crate::password::{PasswordPrompt, WRONG_PASSWORD};
 use crate::save::{SavePrompt, signed_save_note};
 use crate::state::State;
 
@@ -100,6 +103,55 @@ pub(super) fn attach_dialog(prompt: &AttachPrompt, k: &Kit, layer: &mut Vec<El>)
         .fit()
         .open(true)
         .on_close(State::cancel_attach_prompt)
+        .child(body)
+        .child(actions)
+        .build(k, layer);
+}
+
+/// Adds the dialog asking for the password of `prompt`'s document to `layer`; `typed` is what its
+/// field holds.
+pub(super) fn password_dialog(prompt: &PasswordPrompt, typed: &TextEdit, k: &Kit, layer: &mut Vec<El>) {
+    let question = format!("“{}” is password-protected. Enter its password to open it.", prompt.name());
+    let mut body = col()
+        .w_full()
+        .px(16.0)
+        .gap(8.0)
+        .child(text(question).key("password-body").font(k.ty.body).color(k.c.text_base).wrap_anywhere().w_full())
+        .child(
+            TextInput::new(typed)
+                .secure()
+                .label("Password")
+                .description(if prompt.wrong { WRONG_PASSWORD } else { "" })
+                .invalid(prompt.wrong)
+                .width(None)
+                .on_edit(|s: &mut State| &mut s.password_text)
+                .build(k)
+                .key("password-field"),
+        );
+    if prompt.wrong {
+        body =
+            body.child(text(WRONG_PASSWORD).key("password-wrong").font(k.ty.body).color(k.c.danger.fg).wrap().w_full());
+    }
+    let actions = row()
+        .w_full()
+        .padding(16.0)
+        .gap(8.0)
+        .justify_end()
+        .child(cancel_button("password-cancel", State::close_password_prompt, k))
+        .child(
+            Button::new("Open")
+                .variant(ButtonVariant::Submit)
+                .disabled(typed.text.is_empty())
+                .on_press_tx(State::submit_password)
+                .build(k)
+                .key("password-open")
+                // Enter in the field presses it.
+                .default_button(),
+        );
+    Dialog::new("password", "Password required")
+        .fit()
+        .open(true)
+        .on_close(State::close_password_prompt)
         .child(body)
         .child(actions)
         .build(k, layer);

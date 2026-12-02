@@ -217,7 +217,7 @@ fn with_no_document_print_is_disabled_and_ctrl_p_does_nothing() {
 
 /// On a document `rt` can't print, for reason `tip`: Print… is disabled, saying why, its press
 /// does nothing, and Ctrl+P shows `tip` as a toast.
-fn print_is_blocked(mut rt: Runtime<State>, tip: &str) {
+pub(super) fn print_is_blocked(mut rt: Runtime<State>, tip: &str) {
     assert_eq!(toolbar_button(&rt, "print"), (Role::Button, PRINT.to_string(), true));
     assert_eq!(description(&rt, "print").as_deref(), Some(tip));
     assert_eq!(print_tooltip(&mut rt).as_deref(), Some(tip));

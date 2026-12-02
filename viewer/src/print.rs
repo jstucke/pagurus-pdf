@@ -12,6 +12,9 @@ use crate::state::State;
 const COULDNT_PRINT: &str = "Couldn't print";
 /// Why Print… is disabled on a system other than Linux.
 const UNSUPPORTED: &str = "Printing isn't available on this system yet";
+/// Why Print… is disabled on a password-protected document, whichever password opened it: the
+/// print service would get the encrypted file.
+const PASSWORD_PROTECTED: &str = "Printing password-protected PDFs isn't supported yet.";
 /// Why Print… is disabled on an encrypted document whose permissions forbid printing.
 const FORBIDDEN: &str = "This document doesn't allow printing";
 
@@ -23,11 +26,13 @@ pub(crate) struct PrintMemory {
 }
 
 impl State {
-    /// Why the open document can't be printed, if it can't: on a system that can't print, or
-    /// when its permissions forbid it.
+    /// Why the open document can't be printed, if it can't: on a system that can't print, when
+    /// it's password-protected, or when its permissions forbid it.
     pub(crate) fn print_blocked(&self) -> Option<&'static str> {
         if !self.print_supported {
             Some(UNSUPPORTED)
+        } else if self.doc.as_ref().is_some_and(|d| d.password_protected) {
+            Some(PASSWORD_PROTECTED)
         } else if self.doc.as_ref().is_some_and(|d| !d.allows_printing) {
             Some(FORBIDDEN)
         } else {

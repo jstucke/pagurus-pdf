@@ -183,7 +183,9 @@ impl State {
         self.attached_files.menu = None;
         let (Some((file, place)), Some(doc)) = (self.attached_files.selected_file(), &self.doc) else { return };
         let name = file.name.clone();
-        let data = Document::open(doc.bytes.clone()).ok().and_then(|d| d.attached_file_data(place));
+        let data = Document::open_with_password(doc.bytes.clone(), doc.password.as_str())
+            .ok()
+            .and_then(|d| d.attached_file_data(place));
         let Some(data) = data else {
             self.show_copy_error(format!("Couldn't read {name} from the document"), None);
             return;

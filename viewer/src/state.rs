@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use pdfcore::{Bytes, Comment, Document, EditRestrictions, Link, TextMarkKind, TextPage, WebAddress};
+use pdfcore::{Bytes, Comment, Document, EditRestrictions, Link, OpenError, TextMarkKind, TextPage, WebAddress};
 use rune::{FileDialogOptions, Pixels, TextEdit, Tx};
 use rune_kit::TreeModel;
 
@@ -23,6 +23,7 @@ use crate::navigation::Fit;
 use crate::opener::{FailedOpens, HeadlessOpener, Opener, SystemOpener};
 use crate::outline::{self, Entry};
 use crate::pages::{DropTarget, SelectedPages, ThumbGesture, ThumbMenu, ThumbsInView};
+use crate::password::{Password, PasswordPrompt, password_field};
 use crate::print::PrintMemory;
 use crate::save::{SavePrompt, file_name};
 use crate::selection::{DragMode, Selection};
@@ -98,9 +99,13 @@ pub(crate) struct Doc {
     pub(crate) base_ids: Vec<PageId>,
     /// The bytes the pages show: the original ones with the edits applied.
     pub(crate) bytes: Bytes,
+    /// What `bytes` open with (see `password`).
+    pub(crate) password: Password,
     pub(crate) pages: Vec<Page>,
     /// What the document allows to change (encrypted and certified ones are read-only).
     pub(crate) restrictions: EditRestrictions,
+    /// Did it need a password to open? One that did can't be printed yet (see `print`).
+    pub(crate) password_protected: bool,
     /// False when it's encrypted and its permissions forbid printing.
     pub(crate) allows_printing: bool,
     /// True once saved to a path via Save As…, suppressing the first-save overwrite warning for it.
@@ -214,6 +219,10 @@ pub(crate) struct State {
     pub(crate) save_prompt: Option<SavePrompt>,
     /// The files the "Attach files?" dialog asks about (see `attach`); None while it's closed.
     pub(crate) attach_prompt: Option<AttachPrompt>,
+    /// The document the password dialog asks about (see `password`); None while it's closed.
+    pub(crate) password_prompt: Option<PasswordPrompt>,
+    /// The password dialog's field; empty while it's closed.
+    pub(crate) password_text: TextEdit,
     /// Opens web addresses (see `opener`).
     pub(crate) opener: Box<dyn Opener>,
     /// The web addresses that didn't open, as the opener reports them.
@@ -303,6 +312,8 @@ pub(crate) fn new_state(headless: bool) -> State {
         warned_overwrite_session: false,
         save_prompt: None,
         attach_prompt: None,
+        password_prompt: None,
+        password_text: password_field(),
         opener: if headless { Box::new(HeadlessOpener) } else { Box::new(SystemOpener::new()) },
         // Wakes nothing until `setup` has the window's waker.
         failed_opens: FailedOpens::new(Arc::new(|| {})),
@@ -326,6 +337,9 @@ pub(crate) fn new_state(headless: bool) -> State {
 }
 
 impl State {
+    /// Opens the file at `path` in place of the open document. One that needs a password is
+    /// asked about instead (see `password`); one that can't open leaves everything but the error
+    /// line as it was.
     pub(crate) fn open(&mut self, path: &Path, tx: Option<&mut Tx>) {
         let name = file_name(path);
         let bytes: Bytes = match std::fs::read(path) {
@@ -335,24 +349,45 @@ impl State {
                 return;
             }
         };
-        let opened = Document::open(bytes.clone()).map(|d| {
+        match self.open_bytes(path, bytes.clone(), Password::default(), tx) {
+            Ok(()) => {}
+            Err(OpenError::PasswordRequired) => self.ask_password(path, bytes),
+            Err(e) => self.error = Some(format!("{name}: {e}")),
+        }
+    }
+
+    /// Opens `bytes`, the file at `path`, with `password` in place of the open document; on an
+    /// error nothing changes.
+    pub(crate) fn open_bytes(
+        &mut self,
+        path: &Path,
+        bytes: Bytes,
+        password: Password,
+        tx: Option<&mut Tx>,
+    ) -> Result<(), OpenError> {
+        let opened = Document::open_with_password(bytes.clone(), password.as_str()).map(|d| {
             let files = (d.attached_files(), d.opens_with_attached_files());
-            (d.page_sizes(), d.outline(), d.opens_with_outline(), files, (d.restrictions(), d.allows_printing()))
+            (
+                d.page_sizes(),
+                d.outline(),
+                d.opens_with_outline(),
+                files,
+                (d.restrictions(), d.is_password_protected(), d.allows_printing()),
+            )
         });
-        let (sizes, entries, asks_for_outline, (files, asks_for_files), (restrictions, allows_printing)) = match opened
-        {
-            Ok(opened) => opened,
-            Err(e) => {
-                self.error = Some(format!("{name}: {e}"));
-                return;
-            }
-        };
+        let (
+            sizes,
+            entries,
+            asks_for_outline,
+            (files, asks_for_files),
+            (restrictions, password_protected, allows_printing),
+        ) = opened?;
         let id = self.next_id;
         self.next_id += 1;
         let opened_id = self.next_opened_id;
         self.next_opened_id += 1;
         if let Some(w) = &self.workers {
-            w.set_document(id, bytes.clone());
+            w.set_document(id, bytes.clone(), password.clone());
         }
         let [max_w, max_h] = largest(sizes.iter().copied());
         let first_id = self.next_page_id;
@@ -363,13 +398,15 @@ impl State {
             id,
             opened_id,
             path: path.to_path_buf(),
-            name,
+            name: file_name(path),
             base_bytes: bytes.clone(),
             edits: EditList::default(),
             base_ids,
             bytes,
+            password,
             pages,
             restrictions,
+            password_protected,
             allows_printing,
             saved_as_new_file: false,
             warned_signed: false,
@@ -393,6 +430,7 @@ impl State {
         self.asking_to_open = None;
         self.save_prompt = None;
         self.attach_prompt = None;
+        self.close_password_prompt();
         self.card = None;
         self.copy_pending = false;
         self.mark_pending = None;
@@ -412,12 +450,16 @@ impl State {
             tx.scroll_to_instant(crate::pages::SCROLL, 0.0, 0.0);
             tx.scroll_to_instant(crate::attached_files::SCROLL, 0.0, 0.0);
         }
+        Ok(())
     }
 
-    /// Is a modal dialog open ("Open link?", a save prompt or "Attach files?")? Nothing behind
-    /// it takes keys or dropped files meanwhile.
+    /// Is a modal dialog open ("Open link?", a save prompt, "Attach files?" or the password
+    /// dialog)? Nothing behind it takes keys or dropped files meanwhile.
     pub(crate) fn dialog_open(&self) -> bool {
-        self.asking_to_open.is_some() || self.save_prompt.is_some() || self.attach_prompt.is_some()
+        self.asking_to_open.is_some()
+            || self.save_prompt.is_some()
+            || self.attach_prompt.is_some()
+            || self.password_prompt.is_some()
     }
 
     /// How many pages the open document has (0 without one).

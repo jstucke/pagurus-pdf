@@ -102,7 +102,7 @@ pub enum OpenError {
 impl fmt::Display for OpenError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            OpenError::PasswordRequired => "This PDF is password-protected, which isn't supported yet.",
+            OpenError::PasswordRequired => "This PDF is password-protected.",
             OpenError::WrongPassword => "Wrong password.",
             OpenError::UnsupportedEncryption => "This PDF uses an encryption that isn't supported.",
             OpenError::Invalid => "This file isn't a PDF, or it is too damaged to open.",
