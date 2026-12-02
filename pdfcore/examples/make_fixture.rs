@@ -49,7 +49,9 @@
 //!   password is empty too;
 //! - `fixtures/viewer-test-password.pdf` (128-bit RC4) and
 //!   `fixtures/viewer-test-password-aes256.pdf` (AES-256), password-protected: user password
-//!   `user`, owner password `owner`, printing forbidden;
+//!   `user`, owner password `owner`, printing forbidden, and
+//!   `fixtures/viewer-test-password-form.pdf` (AES-256, same passwords, printing allowed), whose
+//!   first page's text is also in a form, a structure tree and more (see [`encrypted_form`]);
 //! - `fixtures/viewer-test-certified.pdf` and `fixtures/viewer-test-certified-comments.pdf`,
 //!   with a certifying (DocMDP) signature allowing no changes (`/P 1`) or comments (`/P 3`), and
 //!   `fixtures/viewer-test-signed.pdf`, with an approval signature only (see [`signed`]). The
@@ -449,6 +451,7 @@ fn main() {
         &encrypted("Password-protected, AES-256", &aes_256("user", "owner", -48, id)),
         "viewer-test-password-aes256.pdf",
     );
+    write_file(&encrypted_form(&aes_256("user", "owner", -44, id)), "viewer-test-password-form.pdf");
     write_pdf(&signed(Some(1)), "viewer-test-certified.pdf");
     write_pdf(&signed(Some(3)), "viewer-test-certified-comments.pdf");
     write_pdf(&signed(None), "viewer-test-signed.pdf");
@@ -1611,6 +1614,79 @@ fn encrypted(title: &'static str, security: &Security) -> Vec<u8> {
         id => format!(" /ID [<{0}> <{0}>]", hex(id)),
     };
     pdf_bytes(&objects, &format!(" /Encrypt {encrypt} 0 R{id}"))
+}
+
+/// A document encrypted with `security` whose pages are named by more than the page tree: form
+/// fields (9 on page 1, 13 on page 2, and 12 with a widget on each), a structure tree (14, 17)
+/// that a link on page 2 names too, an outline (16, 19), an article thread (18, 20), a script and
+/// `/Info`. What's only page 1's or the whole document's says `FIRST`, what's page 2's `SECOND`.
+fn encrypted_form(security: &Security) -> Vec<u8> {
+    let widget = |page: usize, y: i32, rest: &str| {
+        format!("<< /Type /Annot /Subtype /Widget /F 4 /P {page} 0 R /Rect [72 {y} 272 {}] {rest} >>", y + 20)
+    };
+    let appearance = |text: &str| {
+        let data = format!("/Tx BMC BT /F3 11 Tf 2 5 Td ({text}) Tj ET EMC\n");
+        format!(
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 200 20] /Resources << /Font << /F3 8 0 R >> >> \
+             /Length {} >>\nstream\n{data}endstream",
+            data.len()
+        )
+    };
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 14 0 R /Outlines 16 0 R /Threads [18 0 R] \
+         /OpenAction << /S /JavaScript /JS (FIRST script) >> /AcroForm << /Fields [9 0 R 12 0 R 13 0 R] \
+         /DA (/F3 11 Tf 0 g) /DR << /Font << /F3 8 0 R >> >> >> >>"
+            .to_string(),
+        "<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>".to_string(),
+    ];
+    objects.extend(two_pages("Password-protected form", " /Annots [9 0 R 10 0 R]"));
+    objects[5] = objects[5].replace("/Rotate 90", "/Rotate 90 /Annots [11 0 R 13 0 R 22 0 R] /B [20 0 R]");
+    objects.extend([
+        widget(4, 600, "/FT /Tx /T (FIRST field) /V (FIRST answer) /AP << /N 21 0 R >>"),
+        widget(4, 560, "/Parent 12 0 R /TU (FIRST widget)"),
+        widget(6, 560, "/Parent 12 0 R"),
+        "<< /FT /Tx /T (SHARED field) /V (SHARED answer) /Kids [10 0 R 11 0 R] >>".to_string(),
+        widget(6, 600, "/FT /Tx /T (SECOND field) /V (SECOND answer) /AP << /N 15 0 R >>"),
+        "<< /Type /StructTreeRoot /K 17 0 R >>".to_string(),
+        appearance("SECOND answer"),
+        "<< /Type /Outlines /First 19 0 R /Last 19 0 R /Count 1 >>".to_string(),
+        "<< /S /P /P 14 0 R /Pg 4 0 R /ActualText (FIRST text) >>".to_string(),
+        "<< /Type /Thread /F 20 0 R /I << /Title (FIRST thread) >> >>".to_string(),
+        "<< /Title (FIRST chapter) /Parent 16 0 R /Dest [4 0 R /Fit] >>".to_string(),
+        "<< /Type /Bead /T 18 0 R /N 20 0 R /V 20 0 R /P 6 0 R /R [72 72 540 720] >>".to_string(),
+        appearance("FIRST answer"),
+        "<< /Type /Annot /Subtype /Link /Rect [72 500 272 520] /Border [0 0 0] \
+         /A << /S /GoTo /D [4 0 R /Fit] /SD [17 0 R /Fit] >> >>"
+            .to_string(),
+        "<< /Title (FIRST title) >>".to_string(),
+    ]);
+    let info = objects.len();
+    let mut sealed: Vec<Vec<u8>> =
+        objects.iter().enumerate().map(|(i, obj)| seal_object(security, i + 1, obj)).collect();
+    sealed.push(security.dict.clone().into_bytes());
+    let id = hex(&security.id);
+    pdf_bytes(&sealed, &format!(" /Info {info} 0 R /Encrypt {} 0 R /ID [<{id}> <{id}>]", sealed.len()))
+}
+
+/// Object `n`, `obj`, with its strings (literals without parentheses or escapes in them) and its
+/// stream's data encrypted.
+fn seal_object(security: &Security, n: usize, obj: &str) -> Vec<u8> {
+    let (dict, data) = match obj.split_once("stream\n") {
+        Some((dict, rest)) => (dict, rest.strip_suffix("endstream")),
+        None => (obj, None),
+    };
+    let mut out = String::new();
+    let mut rest = dict;
+    while let Some((before, after)) = rest.split_once('(') {
+        let (string, after) = after.split_once(')').unwrap();
+        write!(out, "{before}<{}>", hex(&security.seal(n, string.as_bytes()))).unwrap();
+        rest = after;
+    }
+    out += rest;
+    let Some(data) = data else { return out.into_bytes() };
+    let sealed = security.seal(n, data.as_bytes());
+    let out = out.replace(&format!("/Length {}", data.len()), &format!("/Length {}", sealed.len()));
+    [out.as_bytes(), b"stream\n", &sealed, b"endstream"].concat()
 }
 
 /// RC4 of `data` with `key`.

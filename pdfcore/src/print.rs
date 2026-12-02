@@ -12,7 +12,7 @@
 //!
 //! The print service can't open a password-protected document, and CUPS refuses one whose
 //! permissions forbid printing, also where the owner password lifts that. Of these it gets a
-//! decrypted copy (`compact::decrypt`) of the chosen pages.
+//! decrypted copy (`compact::decrypt_to_print`) of the chosen pages.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -28,7 +28,7 @@ use crate::restrictions::is_encrypted;
 use crate::writer::{self, Obj, Update, Value, WriteError};
 use crate::{Bytes, Document, OpenError};
 
-/// Why the pages to print can't be cut out.
+/// Why there are no bytes to print.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PrintError {
     /// No page of the ranges is in the document, which has `page_count` pages.
@@ -36,7 +36,7 @@ pub enum PrintError {
     /// The document doesn't open.
     Open(OpenError),
     /// The document's page tree or cross-reference data is damaged, so its pages can't be picked
-    /// out; the whole document's bytes can still be printed.
+    /// out; the whole document may still print.
     Damaged,
     /// The document is encrypted and its page tree holds strings, which would need encrypting;
     /// the whole document's bytes can still be printed.
@@ -73,11 +73,12 @@ impl From<WriteError> for PrintError {
 
 /// The bytes to print pages `ranges` (0-based, inclusive) of document `base`: in document order,
 /// each page once, as the print dialogs themselves print ranges. Pages past the end are left
-/// out; [`PrintError::NothingToPrint`] if none are left. `base` itself if that's every page.
+/// out; [`PrintError::NothingToPrint`] if none are left. `base` itself if that's every page and
+/// the print service can print it.
 ///
-/// `password` opens `base` (empty if it opens without). If it allows printing a document that the
-/// print service couldn't print encrypted, the bytes are a decrypted copy; a document that
-/// doesn't allow printing is never decrypted.
+/// `password` opens `base` (empty if it opens without). Of a password-protected document, or one
+/// whose print permission only the owner password lifts, the bytes are a decrypted copy, if
+/// printing is allowed with `password`; otherwise they stay encrypted.
 pub fn pages_to_print(base: &Bytes, password: &str, ranges: &[RangeInclusive<usize>]) -> Result<Bytes, PrintError> {
     let doc = Document::open_with_password(base.clone(), password).map_err(PrintError::Open)?;
     let pdf = &doc.pdf;
@@ -87,7 +88,8 @@ pub fn pages_to_print(base: &Bytes, password: &str, ranges: &[RangeInclusive<usi
     if chosen.is_empty() {
         return Err(PrintError::NothingToPrint { page_count });
     }
-    if !doc.allows_printing() || (!doc.is_password_protected() && allows_printing(pdf)) {
+    let prints_encrypted = !doc.is_password_protected() && allows_printing(pdf);
+    if prints_encrypted || !doc.allows_printing() {
         return cut(base, pdf, &chosen);
     }
     // The last trailer doesn't name the encryption hayro found, so the file can't be rewritten.
@@ -96,7 +98,7 @@ pub fn pages_to_print(base: &Bytes, password: &str, ranges: &[RangeInclusive<usi
     }
     // Cut first, so that the copy holds nothing of the other pages.
     let pages = cut(base, pdf, &chosen)?;
-    match compact::decrypt(&pages, password) {
+    match compact::decrypt_to_print(&pages, password) {
         Ok(copy) if copy.inventory.pages == chosen.len() => Ok(copy.bytes),
         _ => Err(PrintError::NotDecrypted),
     }

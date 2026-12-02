@@ -75,6 +75,11 @@ impl Dict {
         self.0.retain(|(k, _)| k != key);
     }
 
+    /// Removes every entry whose key isn't one of `keys`.
+    pub(crate) fn keep_only(&mut self, keys: &[&[u8]]) {
+        self.0.retain(|(k, _)| keys.contains(&k.as_slice()));
+    }
+
     /// The value of `key`, if it's there.
     pub(crate) fn get(&self, key: &[u8]) -> Option<&Value> {
         self.0.iter().find(|(k, _)| k == key).map(|(_, v)| v)
