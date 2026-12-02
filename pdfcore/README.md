@@ -1,6 +1,6 @@
 # pdfcore
 
-The viewer's PDF backend: `Document` (open, page sizes, render via `Renderer`, text layer, links
+The viewer's PDF backend: `Document` (open, with a password if need be, page sizes, render via `Renderer`, text layer, links
 and where they lead in `links`: destinations, or http, https and mailto web addresses; the
 outline in `outline`, and whether the document asks to show it; what it allows to change,
 `EditRestrictions`: nothing if encrypted, little if certified by a signature), `apply_edits`
