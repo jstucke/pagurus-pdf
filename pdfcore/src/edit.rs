@@ -257,7 +257,7 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
         return Ok(base.clone());
     }
     let pdf = crate::load(base.clone()).map_err(|e| match e {
-        OpenError::Encrypted => EditError::Encrypted,
+        e if e.is_encryption() => EditError::Encrypted,
         e => EditError::Open(e),
     })?;
     let pages = pdf.pages();

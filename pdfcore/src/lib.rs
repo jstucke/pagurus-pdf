@@ -1,7 +1,8 @@
 //! The viewer's PDF backend. Everything PDF-specific (hayro today) stays behind this small
 //! interface, so the engine can change without touching the app:
 //!
-//! - [`Document::open`] parses a file's bytes,
+//! - [`Document::open`] parses a file's bytes, and [`Document::open_with_password`] those of a
+//!   password-protected one ([`Document::is_password_protected`]),
 //! - [`Document::page_sizes`] gives every page's size in points (after rotation and crop box),
 //! - [`Document::render`] rasterizes a page to RGBA,
 //! - [`Document::text`] builds a page's text layer for selection ([`text::TextPage`]),
@@ -60,7 +61,7 @@ use std::sync::Arc;
 
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::object::{Name, ObjectIdentifier};
-use hayro::hayro_syntax::{LoadPdfError, Pdf};
+use hayro::hayro_syntax::{DecryptionError, LoadPdfError, PasswordKind, Pdf};
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
 
@@ -86,8 +87,12 @@ pub const MAX_RENDER_SIDE: u32 = 8192;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenError {
-    /// Encrypted with a password we don't have (password entry isn't supported yet).
-    Encrypted,
+    /// Password-protected, and no password (or the empty one) was given.
+    PasswordRequired,
+    /// Password-protected, and the password given is neither its user nor its owner password.
+    WrongPassword,
+    /// Encrypted in a way that isn't supported, or with damaged encryption data.
+    UnsupportedEncryption,
     /// Not a PDF, or too damaged to read.
     Invalid,
     /// A PDF without pages.
@@ -97,7 +102,9 @@ pub enum OpenError {
 impl fmt::Display for OpenError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            OpenError::Encrypted => "This PDF is password-protected, which isn't supported yet.",
+            OpenError::PasswordRequired => "This PDF is password-protected, which isn't supported yet.",
+            OpenError::WrongPassword => "Wrong password.",
+            OpenError::UnsupportedEncryption => "This PDF uses an encryption that isn't supported.",
             OpenError::Invalid => "This file isn't a PDF, or it is too damaged to open.",
             OpenError::NoPages => "This PDF has no pages.",
         })
@@ -105,6 +112,16 @@ impl fmt::Display for OpenError {
 }
 
 impl std::error::Error for OpenError {}
+
+impl OpenError {
+    /// Is it the document's encryption that keeps it from opening?
+    pub(crate) fn is_encryption(&self) -> bool {
+        match self {
+            OpenError::PasswordRequired | OpenError::WrongPassword | OpenError::UnsupportedEncryption => true,
+            OpenError::Invalid | OpenError::NoPages => false,
+        }
+    }
+}
 
 /// A rendered page: straight-alpha sRGB RGBA, `width * height * 4` bytes.
 pub struct Rendered {
@@ -118,11 +135,32 @@ pub struct Document {
     settings: InterpreterSettings,
     /// Each page's index by its object id, as destinations name pages; built when first needed.
     page_index: OnceCell<HashMap<ObjectIdentifier, usize>>,
+    /// See [`Document::is_password_protected`].
+    password_protected: bool,
+    /// Was it opened with its owner password, and that isn't empty?
+    owner_password_given: bool,
 }
 
 impl Document {
+    /// The document in `bytes`, without a password (or with the empty one).
     pub fn open(bytes: Bytes) -> Result<Document, OpenError> {
-        let pdf = load(bytes)?;
+        Document::open_with_password(bytes, "")
+    }
+
+    /// The document in `bytes`, opened with its user or owner password. One that opens without a
+    /// password opens with any.
+    pub fn open_with_password(bytes: Bytes, password: &str) -> Result<Document, OpenError> {
+        let pdf = load_with_password(bytes.clone(), password)?;
+        let kind = pdf.password_kind();
+        // hayro falls back to the empty password when `password` is wrong, so only opening with
+        // the empty one too tells which of them opened the document.
+        let (password_protected, owner_password_given) = if password.is_empty() || kind.is_none() {
+            (false, false)
+        } else {
+            let without = load(bytes);
+            let owner_is_empty = without.as_ref().is_ok_and(|p| p.password_kind() == Some(PasswordKind::Owner));
+            (without.is_err(), kind == Some(PasswordKind::Owner) && !owner_is_empty)
+        };
         if pdf.pages().is_empty() {
             return Err(OpenError::NoPages);
         }
@@ -130,7 +168,7 @@ impl Document {
             annotation_filter: Some(Arc::new(comments::drawn)),
             ..InterpreterSettings::default()
         };
-        Ok(Document { pdf, settings, page_index: OnceCell::new() })
+        Ok(Document { pdf, settings, page_index: OnceCell::new(), password_protected, owner_password_given })
     }
 
     pub fn page_count(&self) -> usize {
@@ -225,10 +263,16 @@ impl Document {
         restrictions::read(restrictions::is_encrypted(&self.pdf), self.pdf.xref())
     }
 
+    /// Did the document need a password (a non-empty one) to open? An encrypted one may not.
+    pub fn is_password_protected(&self) -> bool {
+        self.password_protected
+    }
+
     /// May the document be printed? Not if it's encrypted and its permissions forbid printing
-    /// (as Acrobat obeys them), or can't be read; unencrypted documents always may.
+    /// (as Acrobat obeys them), or can't be read, unless it was opened with its owner password
+    /// (a non-empty one); unencrypted documents always may.
     pub fn allows_printing(&self) -> bool {
-        print::allows_printing(&self.pdf)
+        self.owner_password_given || print::allows_printing(&self.pdf)
     }
 
     /// What turns destinations into places in this document.
@@ -244,9 +288,18 @@ impl Document {
 
 /// `bytes` parsed by hayro, with what keeps it from opening.
 pub(crate) fn load(bytes: Bytes) -> Result<Pdf, OpenError> {
-    Pdf::new(bytes).map_err(|e| match e {
-        LoadPdfError::Decryption(_) => OpenError::Encrypted,
-        _ => OpenError::Invalid,
+    load_with_password(bytes, "")
+}
+
+/// [`load`], with a password.
+fn load_with_password(bytes: Bytes, password: &str) -> Result<Pdf, OpenError> {
+    Pdf::new_with_password(bytes, password).map_err(|e| match e {
+        LoadPdfError::Decryption(DecryptionError::PasswordProtected) if password.is_empty() => {
+            OpenError::PasswordRequired
+        }
+        LoadPdfError::Decryption(DecryptionError::PasswordProtected) => OpenError::WrongPassword,
+        LoadPdfError::Decryption(_) => OpenError::UnsupportedEncryption,
+        LoadPdfError::Invalid => OpenError::Invalid,
     })
 }
 
