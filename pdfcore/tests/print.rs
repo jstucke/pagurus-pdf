@@ -31,7 +31,7 @@ fn first_lines(doc: &Document) -> Vec<String> {
 
 #[test]
 fn the_chosen_pages_print_in_document_order_each_once() {
-    let out = pages_to_print(&fixture(TABLE), &[2..=2, 0..=0, 2..=2]).unwrap();
+    let out = pages_to_print(&fixture(TABLE), "", &[2..=2, 0..=0, 2..=2]).unwrap();
     let doc = Document::open(out).unwrap();
     assert_eq!(first_lines(&doc), ["Viewer Test Document", "Back to the first page."]);
     assert_eq!(doc.page_sizes(), [[612.0, 792.0], [792.0, 612.0]]);
@@ -43,13 +43,13 @@ const STREAM: &str = "viewer-test-xref-stream.pdf";
 
 #[test]
 fn a_subset_of_either_xref_kind_passes_qpdf_check() {
-    qpdf_check(&pages_to_print(&fixture(TABLE), &[1..=2]).unwrap(), "subset-table.pdf");
-    qpdf_check(&pages_to_print(&fixture(STREAM), &[1..=1]).unwrap(), "subset-stream.pdf");
+    qpdf_check(&pages_to_print(&fixture(TABLE), "", &[1..=2]).unwrap(), "subset-table.pdf");
+    qpdf_check(&pages_to_print(&fixture(STREAM), "", &[1..=1]).unwrap(), "subset-stream.pdf");
 }
 
 #[test]
 fn a_page_that_inherits_its_rotation_keeps_it_alone() {
-    let out = pages_to_print(&fixture(STREAM), &[1..=1]).unwrap();
+    let out = pages_to_print(&fixture(STREAM), "", &[1..=1]).unwrap();
     let doc = Document::open(out).unwrap();
     assert_eq!(first_lines(&doc), ["The turned page inherits its rotation."]);
     assert_eq!(doc.page_sizes(), [[792.0, 612.0]]);
@@ -57,31 +57,31 @@ fn a_page_that_inherits_its_rotation_keeps_it_alone() {
 
 #[test]
 fn pages_past_the_end_are_left_out() {
-    let out = pages_to_print(&fixture(TABLE), &[1..=1, 2..=60]).unwrap();
+    let out = pages_to_print(&fixture(TABLE), "", &[1..=1, 2..=60]).unwrap();
     assert_eq!(first_lines(&Document::open(out).unwrap()), ["2 Second Page", "Back to the first page."]);
 }
 
 #[test]
 fn ranges_wholly_past_the_end_leave_nothing_to_print() {
-    let err = pages_to_print(&fixture(TABLE), &[49..=59, 3..=3]).unwrap_err();
+    let err = pages_to_print(&fixture(TABLE), "", &[49..=59, 3..=3]).unwrap_err();
     assert_eq!(err, PrintError::NothingToPrint { page_count: 3 });
     assert_eq!(err.to_string(), "Nothing to print: the document has 3 pages");
-    assert_eq!(pages_to_print(&fixture(TABLE), &[]), Err(PrintError::NothingToPrint { page_count: 3 }));
+    assert_eq!(pages_to_print(&fixture(TABLE), "", &[]), Err(PrintError::NothingToPrint { page_count: 3 }));
 }
 
 #[test]
 fn every_page_prints_the_bytes_unchanged() {
     for name in [TABLE, STREAM] {
         let base = fixture(name);
-        assert!(Arc::ptr_eq(&pages_to_print(&base, &[1..=9, 0..=1]).unwrap(), &base), "{name}");
+        assert!(Arc::ptr_eq(&pages_to_print(&base, "", &[1..=9, 0..=1]).unwrap(), &base), "{name}");
     }
 }
 
 #[test]
 fn an_xref_stream_document_leaves_out_pages_past_the_end_and_may_have_nothing_left() {
-    let out = pages_to_print(&fixture(STREAM), &[1..=5]).unwrap();
+    let out = pages_to_print(&fixture(STREAM), "", &[1..=5]).unwrap();
     assert_eq!(first_lines(&Document::open(out).unwrap()), ["The turned page inherits its rotation."]);
-    assert_eq!(pages_to_print(&fixture(STREAM), &[2..=3]), Err(PrintError::NothingToPrint { page_count: 2 }));
+    assert_eq!(pages_to_print(&fixture(STREAM), "", &[2..=3]), Err(PrintError::NothingToPrint { page_count: 2 }));
 }
 
 /// The merge-source fixture: three pages, the second and third under a node of their own that
@@ -90,7 +90,7 @@ const NESTED: &str = "viewer-test-merge-source.pdf";
 
 #[test]
 fn a_page_that_inherits_its_media_box_from_a_node_keeps_it() {
-    let out = pages_to_print(&fixture(NESTED), &[1..=1]).unwrap();
+    let out = pages_to_print(&fixture(NESTED), "", &[1..=1]).unwrap();
     let doc = Document::open(out.clone()).unwrap();
     assert_eq!(first_lines(&doc), ["Merge source page two."]);
     assert_eq!(doc.page_sizes(), [[400.0, 500.0]]);
@@ -106,7 +106,7 @@ const NO_PRINT: &str = "viewer-test-encrypted-no-print.pdf";
 #[test]
 fn an_encrypted_document_that_allows_printing_prints_its_chosen_pages_still_encrypted() {
     let base = fixture(ENCRYPTED);
-    let out = pages_to_print(&base, &[1..=1]).unwrap();
+    let out = pages_to_print(&base, "", &[1..=1]).unwrap();
     let doc = Document::open(out.clone()).unwrap();
     assert_eq!(first_lines(&doc), ["The second page, turned sideways."]);
     assert_eq!(doc.attached_file_data(0).as_deref(), Some(b"Kept under lock.".as_slice()), "decrypts as before");
@@ -125,14 +125,14 @@ fn only_an_encrypted_document_whose_permissions_say_so_forbids_printing() {
 
 #[test]
 fn a_subset_of_an_encrypted_document_keeps_its_print_permission() {
-    let out = pages_to_print(&fixture(NO_PRINT), &[0..=0]).unwrap();
+    let out = pages_to_print(&fixture(NO_PRINT), "", &[0..=0]).unwrap();
     assert!(!Document::open(out).unwrap().allows_printing());
 }
 
 #[test]
 fn an_encrypted_document_without_a_file_identifier_still_decrypts_once_cut() {
     // Its key comes from an empty identifier; a new one in the update would change it.
-    let out = pages_to_print(&fixture("viewer-test-encrypted-no-id.pdf"), &[1..=1]).unwrap();
+    let out = pages_to_print(&fixture("viewer-test-encrypted-no-id.pdf"), "", &[1..=1]).unwrap();
     let doc = Document::open(out.clone()).unwrap();
     assert_eq!(first_lines(&doc), ["The second page, turned sideways."]);
     assert_eq!(doc.attached_file_data(0).as_deref(), Some(b"Kept under lock.".as_slice()));
@@ -156,14 +156,14 @@ fn a_damaged_encrypted_document_whose_permissions_cant_be_read_doesnt_print() {
     for name in [ENCRYPTED, NO_PRINT] {
         let bytes = with_damaged_xref_offset(name);
         assert!(!Document::open(bytes.clone()).unwrap().allows_printing(), "{name}");
-        assert_eq!(pages_to_print(&bytes, &[0..=0]), Err(PrintError::Damaged), "{name}");
+        assert_eq!(pages_to_print(&bytes, "", &[0..=0]), Err(PrintError::Damaged), "{name}");
     }
 }
 
 #[test]
 fn pages_under_the_same_node_as_a_left_out_one_keep_what_they_inherit() {
     // Page 3 shares page 2's node, which gives a 400 x 500 media box; page 3 overrides it.
-    let out = pages_to_print(&fixture(NESTED), &[0..=0, 2..=2]).unwrap();
+    let out = pages_to_print(&fixture(NESTED), "", &[0..=0, 2..=2]).unwrap();
     let doc = Document::open(out.clone()).unwrap();
     assert_eq!(first_lines(&doc), ["Merge source page one.", "Merge source page three: the chapter."]);
     assert_eq!(doc.page_sizes(), [[612.0, 792.0], [612.0, 792.0]]);
@@ -174,7 +174,7 @@ fn pages_under_the_same_node_as_a_left_out_one_keep_what_they_inherit() {
 fn unsaved_edits_print_as_they_show() {
     // Page 1 turned, then the turned page and page 3 chosen.
     let edited = apply_edits(&fixture(TABLE), &[Edit::RotatePages { pages: vec![0], delta_deg: 90 }]).unwrap();
-    let out = pages_to_print(&edited, &[0..=0, 2..=2]).unwrap();
+    let out = pages_to_print(&edited, "", &[0..=0, 2..=2]).unwrap();
     let doc = Document::open(out.clone()).unwrap();
     assert!(doc.text(0).text().contains("Viewer Test Document"));
     assert_eq!(first_lines(&doc)[1], "Back to the first page.");
@@ -184,9 +184,142 @@ fn unsaved_edits_print_as_they_show() {
 
 #[test]
 fn a_one_page_document_and_a_backwards_range_have_nothing_to_print() {
-    let err = pages_to_print(&fixture("viewer-test-outline-open.pdf"), &[1..=1]).unwrap_err();
+    let err = pages_to_print(&fixture("viewer-test-outline-open.pdf"), "", &[1..=1]).unwrap_err();
     assert_eq!(err.to_string(), "Nothing to print: the document has 1 page");
     #[allow(clippy::reversed_empty_ranges)]
     let backwards = 2..=1;
-    assert_eq!(pages_to_print(&fixture(TABLE), &[backwards]), Err(PrintError::NothingToPrint { page_count: 3 }));
+    assert_eq!(pages_to_print(&fixture(TABLE), "", &[backwards]), Err(PrintError::NothingToPrint { page_count: 3 }));
+}
+
+/// Needs a password (user password `user`, owner password `owner`); forbids printing. 128-bit RC4
+/// and AES-256.
+const PROTECTED: [&str; 2] = ["viewer-test-password.pdf", "viewer-test-password-aes256.pdf"];
+
+/// Every page, as a print dialog's "all pages" asks for.
+const ALL: [std::ops::RangeInclusive<usize>; 1] = [0..=usize::MAX];
+
+/// Is the file in `bytes` encrypted? The decrypted copy must not name any encryption.
+fn names_encryption(bytes: &[u8]) -> bool {
+    bytes.windows(8).any(|w| w == b"/Encrypt")
+}
+
+#[test]
+fn the_owner_password_prints_a_decrypted_copy_of_a_document_the_print_service_couldnt_open() {
+    for name in [PROTECTED[0], PROTECTED[1], NO_PRINT] {
+        let base = fixture(name);
+        let original = Document::open_with_password(base.clone(), "owner").unwrap();
+        let out = pages_to_print(&base, "owner", &ALL).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(!names_encryption(&out), "{name}");
+        let doc = Document::open(out.clone()).unwrap_or_else(|e| panic!("{name} without a password: {e}"));
+        assert!(doc.allows_printing(), "{name}");
+        assert_eq!(doc.page_sizes(), original.page_sizes(), "{name}");
+        for page in 0..2 {
+            assert_eq!(doc.text(page).text(), original.text(page).text(), "{name}");
+        }
+        assert_eq!(doc.attached_files()[0].name, "notes.txt", "{name}: strings are decrypted");
+        qpdf_check(&out, &format!("decrypted-{name}"));
+    }
+}
+
+/// Does `bytes` hold the text `needle`?
+fn holds(bytes: &[u8], needle: &str) -> bool {
+    bytes.windows(needle.len()).any(|w| w == needle.as_bytes())
+}
+
+#[test]
+fn a_decrypted_copy_holds_only_the_chosen_pages() {
+    for name in PROTECTED {
+        // The fixtures' content streams aren't compressed, so decrypted text shows in the bytes.
+        let all = pages_to_print(&fixture(name), "owner", &ALL).unwrap();
+        assert!(holds(&all, "first of two pages") && holds(&all, "turned sideways"), "{name}");
+        let out = pages_to_print(&fixture(name), "owner", &[1..=1]).unwrap();
+        assert!(!holds(&out, "first of two pages"), "{name}: page 1 is gone");
+        assert_eq!(first_lines(&Document::open(out.clone()).unwrap()), ["The second page, turned sideways."], "{name}");
+        qpdf_check(&out, &format!("decrypted-subset-{name}"));
+    }
+}
+
+#[test]
+fn without_the_owner_password_a_document_that_forbids_printing_is_never_decrypted() {
+    for (name, password) in [(PROTECTED[0], "user"), (PROTECTED[1], "user"), (NO_PRINT, ""), (NO_PRINT, "wrong")] {
+        for ranges in [ALL, [0..=0]] {
+            let out = pages_to_print(&fixture(name), password, &ranges).unwrap();
+            assert!(names_encryption(&out), "{name} with {password:?}");
+        }
+    }
+    let wrong = pages_to_print(&fixture(PROTECTED[0]), "wrong", &ALL);
+    assert_eq!(wrong, Err(PrintError::Open(pdfcore::OpenError::WrongPassword)));
+}
+
+/// `name`'s bytes with the first `from` replaced by `to`, as long, so the offsets hold.
+fn patched(name: &str, from: &str, to: &str) -> Bytes {
+    assert_eq!(from.len(), to.len());
+    let mut bytes = fixture(name).to_vec();
+    let at = bytes.windows(from.len()).position(|w| w == from.as_bytes()).expect(from);
+    bytes[at..at + to.len()].copy_from_slice(to.as_bytes());
+    Arc::new(bytes)
+}
+
+#[test]
+fn the_user_password_prints_a_decrypted_copy_if_the_permissions_allow_printing() {
+    // An AES-256 file's key doesn't depend on `/P`.
+    let out = pages_to_print(&patched(PROTECTED[1], "/P -48", "/P -44"), "user", &ALL).unwrap();
+    assert!(!names_encryption(&out));
+    assert_eq!(Document::open(out).unwrap().page_count(), 2);
+}
+
+#[test]
+fn an_encrypted_document_the_print_service_can_print_is_handed_over_as_it_is() {
+    let base = fixture(ENCRYPTED);
+    for password in ["", "owner"] {
+        assert!(Arc::ptr_eq(&pages_to_print(&base, password, &ALL).unwrap(), &base), "{password:?}");
+    }
+}
+
+#[test]
+fn a_document_too_damaged_to_decrypt_for_printing_says_so() {
+    for name in [PROTECTED[0], PROTECTED[1], NO_PRINT] {
+        for ranges in [ALL, [0..=0]] {
+            let err = pages_to_print(&with_damaged_xref_offset(name), "owner", &ranges).unwrap_err();
+            assert_eq!(err.to_string(), "This encrypted PDF is too damaged to print.", "{name}");
+        }
+    }
+}
+
+/// The AES-256 fixture with page 1's content stream replaced, in an incremental update, by
+/// `content`, unencrypted, whose dictionary has `entries` (the `/Crypt` filter that says so).
+fn with_unencrypted_content(entries: &str, content: &str) -> Bytes {
+    let mut bytes = fixture(PROTECTED[1]).to_vec();
+    let text = String::from_utf8_lossy(&bytes);
+    let prev: usize = text.rsplit("startxref\n").next().unwrap().lines().next().unwrap().parse().unwrap();
+    let at = bytes.len();
+    let object = format!("5 0 obj\n<< {entries} /Length {} >>\nstream\n{content}\nendstream\nendobj\n", content.len());
+    let xref = at + object.len();
+    bytes.extend_from_slice(object.as_bytes());
+    let id = "[(PagurusEncrypted) (PagurusEncrypted)]";
+    bytes.extend_from_slice(
+        format!(
+            "xref\n5 1\n{at:010} 00000 n\r\ntrailer\n<< /Size 12 /Root 1 0 R /Encrypt 11 0 R /ID {id} /Prev {prev} >>\n\
+             startxref\n{xref}\n%%EOF\n"
+        )
+        .as_bytes(),
+    );
+    Arc::new(bytes)
+}
+
+#[test]
+fn a_stream_with_a_crypt_filter_loses_it_in_the_decrypted_copy() {
+    let content = "BT /F2 12 Tf 72 700 Td (Never encrypted) Tj ET";
+    let hex: String = content.bytes().map(|b| format!("{b:02x}")).chain([">".into()]).collect();
+    let alone = ("/Filter /Crypt /DecodeParms << /Type /CryptFilterDecodeParms /Name /Identity >>", content);
+    let first = ("/Filter [/Crypt /ASCIIHexDecode] /DecodeParms [<< /Name /Identity >> null]", hex.as_str());
+    for (entries, data) in [alone, first] {
+        let base = with_unencrypted_content(entries, data);
+        let original = Document::open_with_password(base.clone(), "owner").unwrap();
+        assert_eq!(original.text(0).text().trim_end(), "Never encrypted", "{entries}: the test's file");
+        let out = pages_to_print(&base, "owner", &ALL).unwrap();
+        assert!(!holds(&out, "/Crypt"), "{entries}");
+        assert_eq!(Document::open(out.clone()).unwrap().text(0).text().trim_end(), "Never encrypted", "{entries}");
+        qpdf_check(&out, "decrypted-crypt-filter.pdf");
+    }
 }

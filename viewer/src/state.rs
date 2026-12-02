@@ -104,8 +104,6 @@ pub(crate) struct Doc {
     pub(crate) pages: Vec<Page>,
     /// What the document allows to change (encrypted and certified ones are read-only).
     pub(crate) restrictions: EditRestrictions,
-    /// Did it need a password to open? One that did can't be printed yet (see `print`).
-    pub(crate) password_protected: bool,
     /// False when it's encrypted and its permissions forbid printing.
     pub(crate) allows_printing: bool,
     /// True once saved to a path via Save As…, suppressing the first-save overwrite warning for it.
@@ -367,21 +365,9 @@ impl State {
     ) -> Result<(), OpenError> {
         let opened = Document::open_with_password(bytes.clone(), password.as_str()).map(|d| {
             let files = (d.attached_files(), d.opens_with_attached_files());
-            (
-                d.page_sizes(),
-                d.outline(),
-                d.opens_with_outline(),
-                files,
-                (d.restrictions(), d.is_password_protected(), d.allows_printing()),
-            )
+            (d.page_sizes(), d.outline(), d.opens_with_outline(), files, (d.restrictions(), d.allows_printing()))
         });
-        let (
-            sizes,
-            entries,
-            asks_for_outline,
-            (files, asks_for_files),
-            (restrictions, password_protected, allows_printing),
-        ) = opened?;
+        let (sizes, entries, asks_for_outline, (files, asks_for_files), (restrictions, allows_printing)) = opened?;
         let id = self.next_id;
         self.next_id += 1;
         let opened_id = self.next_opened_id;
@@ -406,7 +392,6 @@ impl State {
             password,
             pages,
             restrictions,
-            password_protected,
             allows_printing,
             saved_as_new_file: false,
             warned_signed: false,

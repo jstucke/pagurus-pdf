@@ -130,5 +130,5 @@ Headless runs render synchronously, so snapshots are deterministic.
   Rune's virtual rows if so).
 - One image per page, capped at 8192 px a side: very high zoom on a large page gets soft (needs
   tiles).
-- Editing encrypted PDFs, printing password-protected ones, scanned PDFs without OCR text and
+- Editing encrypted PDFs, scanned PDFs without OCR text and
   forms aren't supported yet. Web links open only on Linux; elsewhere the toast says so.

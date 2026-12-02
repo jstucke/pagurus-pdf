@@ -16,6 +16,8 @@
 //! xref section of the original's last kind: after a table, plain objects and a table; after an
 //! xref stream, the dictionaries and other objects that aren't streams packed into Flate object
 //! streams, and an xref stream.
+//!
+//! An encrypted document is only rewritten for printing ([`decrypt`]), without its encryption.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
@@ -23,6 +25,7 @@ use std::sync::Arc;
 
 use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::object::{Array, Dict as HayroDict, MaybeRef, Name, Object, ObjectIdentifier};
+use hayro::hayro_syntax::xref::XRef;
 
 use crate::writer::{self, Obj, Value, WriteError};
 use crate::{Bytes, Document, OpenError, objects};
@@ -93,8 +96,10 @@ impl Document {
 
 /// `bytes` as a compacted rewrite (see the module's documentation), with what it holds.
 pub fn compact(bytes: &Bytes) -> Result<Compacted, CompactError> {
-    // Refuses an encrypted base before the work of reading every object.
-    let (root, info) = writer::whole_file_base(bytes)?;
+    // Before the work of reading every object.
+    if writer::encrypt(bytes).is_some() {
+        return Err(CompactError::Encrypted);
+    }
     let pdf = crate::load(bytes.clone()).map_err(|e| match e {
         e if e.is_encryption() => CompactError::Encrypted,
         e => CompactError::Open(e),
@@ -103,10 +108,24 @@ pub fn compact(bytes: &Bytes) -> Result<Compacted, CompactError> {
     if crate::restrictions::is_encrypted(&pdf) {
         return Err(CompactError::Encrypted);
     }
+    rewrite(bytes, &pdf)
+}
+
+/// `bytes`, an encrypted document that opens with `password`, as a compacted rewrite without its
+/// encryption. hayro decrypts the strings and streams as it reads them; a stream it can't decrypt
+/// is empty, as it is on screen.
+pub(crate) fn decrypt(bytes: &Bytes, password: &str) -> Result<Compacted, CompactError> {
+    let pdf = crate::load_with_password(bytes.clone(), password).map_err(CompactError::Open)?;
+    rewrite(bytes, &pdf)
+}
+
+/// `pdf`, read from `bytes`, as a compacted rewrite.
+fn rewrite(bytes: &Bytes, pdf: &Pdf) -> Result<Compacted, CompactError> {
+    let (root, info) = writer::whole_file_base(bytes)?;
     if pdf.pages().is_empty() {
         return Err(CompactError::Open(OpenError::NoPages));
     }
-    let (objects, root, info) = reachable(&pdf, root, info).ok_or(CompactError::Damaged)?;
+    let (objects, root, info) = reachable(pdf, root, info).ok_or(CompactError::Damaged)?;
     let out: Bytes = Arc::new(writer::write_whole(bytes, &objects, root, info)?);
     let inventory = Document::open(out.clone()).map_err(CompactError::Unreadable)?.inventory();
     Ok(Compacted { bytes: out, inventory })
@@ -121,6 +140,7 @@ fn reachable(
     info: Option<ObjectIdentifier>,
 ) -> Option<(Vec<Obj>, ObjectIdentifier, Option<ObjectIdentifier>)> {
     let xref = pdf.xref();
+    let encrypted = crate::restrictions::is_encrypted(pdf);
     let pages: HashSet<ObjectIdentifier> = pdf.pages().iter().filter_map(|p| p.raw().obj_id()).collect();
     let annots = live_annotations(pdf);
     let dead = |dict: &HayroDict<'_>, id: ObjectIdentifier| {
@@ -145,6 +165,9 @@ fn reachable(
                 let mut dict = writer::Dict::from_hayro(s.dict());
                 // Written from the data; one given by reference would keep its object.
                 dict.remove(b"Length");
+                if encrypted {
+                    drop_crypt_filter(xref, s.dict(), &mut dict);
+                }
                 Obj::Stream { dict, data: s.raw_data().into_owned() }
             }
             o => Obj::Value(Value::from_object(o)),
@@ -175,6 +198,38 @@ fn reachable(
         }
     }
     Some((objects, *new.get(&root)?, info.and_then(|i| new.get(&i).copied())))
+}
+
+/// Takes the `/Crypt` filter, which says how a stream is encrypted, and its parameters out of
+/// `dict`, the copy of a decrypted `stream`'s dictionary: the copy's data has gone through it.
+fn drop_crypt_filter(xref: &XRef, stream: &HayroDict<'_>, dict: &mut writer::Dict) {
+    // Entries given by reference stay references: one that doesn't resolve ends hayro's `iter`.
+    let values = |key: &[u8]| -> Vec<Value> {
+        match stream.get::<Object<'_>>(key) {
+            Some(Object::Array(a)) => a.raw_iter().map(|v| Value::from_hayro(&v)).collect(),
+            Some(o) => vec![Value::from_object(&o)],
+            None => Vec::new(),
+        }
+    };
+    let is_crypt = |v: &Value| match v {
+        Value::Name(n) => n == b"Crypt",
+        Value::Ref(id) => xref.get::<Name<'_>>(*id).is_some_and(|n| n.as_ref() == b"Crypt"),
+        _ => false,
+    };
+    let mut filters = values(b"Filter");
+    let Some(at) = filters.iter().position(is_crypt) else { return };
+    filters.remove(at);
+    let mut params = values(b"DecodeParms");
+    if at < params.len() {
+        params.remove(at);
+    }
+    for (key, left) in [(b"Filter".as_slice(), filters), (b"DecodeParms", params)] {
+        if left.is_empty() {
+            dict.remove(key);
+        } else {
+            dict.set(key, Value::Array(left));
+        }
+    }
 }
 
 /// The objects a compacted rewrite keeps, as they're found.

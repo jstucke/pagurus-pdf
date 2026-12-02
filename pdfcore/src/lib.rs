@@ -18,6 +18,7 @@
 //!   nothing if encrypted, little if certified by a signature,
 //! - [`Document::allows_printing`] says whether an encrypted document's permissions allow
 //!   printing, and [`pages_to_print`] cuts the pages chosen in a print dialog out of the bytes,
+//!   decrypted if the print service couldn't print them otherwise,
 //! - [`apply_edits`] changes a document ([`Edit`]): the original bytes plus one incremental
 //!   update, written by our own writer (`writer.rs`, ADR 0003); [`source_page_count`] checks a
 //!   PDF to insert; [`TextMark`] is a text mark to make from a selection (its quads from

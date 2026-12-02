@@ -170,7 +170,7 @@ fn a_printed_page_holds_its_new_highlight() {
     let base = fixture(COMMENTS);
     let doc = Document::open(base.clone()).unwrap();
     let out = apply_edits(&base, &[highlight(&doc, &[(2, FIRST_PARAGRAPH)])]).unwrap();
-    let printed = Document::open(pages_to_print(&out, &[2..=2]).unwrap()).unwrap();
+    let printed = Document::open(pages_to_print(&out, "", &[2..=2]).unwrap()).unwrap();
     assert_eq!(printed.page_count(), 1);
     let text = doc.text(2);
     let first = text.quads(find(&text, "The first paragraph"))[0];
