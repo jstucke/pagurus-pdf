@@ -215,24 +215,6 @@ fn with_no_document_print_is_disabled_and_ctrl_p_does_nothing() {
     assert!(rt.state.failure_toast.is_none());
 }
 
-/// On a document `rt` can't print, for reason `tip`: Print… is disabled, saying why, its press
-/// does nothing, and Ctrl+P shows `tip` as a toast.
-fn print_is_blocked(mut rt: Runtime<State>, tip: &str) {
-    assert_eq!(toolbar_button(&rt, "print"), (Role::Button, PRINT.to_string(), true));
-    assert_eq!(description(&rt, "print").as_deref(), Some(tip));
-    assert_eq!(print_tooltip(&mut rt).as_deref(), Some(tip));
-    press(&mut rt, "print");
-    rt.accessibility_action("print", Action::Click, None);
-    settle(&mut rt);
-    assert!(rt.print_request().is_none(), "no dialog");
-    assert!(rt.state.failure_toast.is_none());
-
-    command(&mut rt, 'p');
-    settle(&mut rt);
-    assert!(rt.print_request().is_none(), "no dialog");
-    assert_eq!(overlay_texts(&rt, "printfailed"), ["Couldn't print", tip]);
-}
-
 #[test]
 fn off_linux_print_is_disabled_saying_it_isnt_available_yet() {
     // Also where the owner password would be asked for.
@@ -240,7 +222,19 @@ fn off_linux_print_is_disabled_saying_it_isnt_available_yet() {
         let mut rt = app_on(path);
         rt.update(|s, _| s.print_supported = false);
         settle(&mut rt);
-        print_is_blocked(rt, UNSUPPORTED_TIP);
+        assert_eq!(toolbar_button(&rt, "print"), (Role::Button, PRINT.to_string(), true));
+        assert_eq!(description(&rt, "print").as_deref(), Some(UNSUPPORTED_TIP));
+        assert_eq!(print_tooltip(&mut rt).as_deref(), Some(UNSUPPORTED_TIP));
+        press(&mut rt, "print");
+        rt.accessibility_action("print", Action::Click, None);
+        settle(&mut rt);
+        assert!(rt.print_request().is_none(), "no dialog");
+        assert!(rt.state.failure_toast.is_none());
+
+        command(&mut rt, 'p');
+        settle(&mut rt);
+        assert!(rt.print_request().is_none(), "no dialog");
+        assert_eq!(overlay_texts(&rt, "printfailed"), ["Couldn't print", UNSUPPORTED_TIP]);
     }
 }
 

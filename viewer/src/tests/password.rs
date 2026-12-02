@@ -418,6 +418,9 @@ fn unlock_is_disabled_while_the_focused_secure_field_is_empty() {
     let mut rt = started_with(NO_PRINT);
     ask_to_unlock(&mut rt);
     assert_eq!(toolbar_button(&rt, "password-submit"), (Role::DefaultButton, "Unlock".into(), true));
+    key(&mut rt, Key::Enter);
+    settle(&mut rt);
+    assert!(!overlay_texts(&rt, "password-dialog").iter().any(|t| t.contains("Try again")), "not tried");
     type_key(&mut rt, "owner", Mods::default());
     assert_eq!(toolbar_button(&rt, "password-submit"), (Role::DefaultButton, "Unlock".into(), false));
     let (_, inside) = overlay(&rt, "password-dialog").unwrap();
@@ -441,13 +444,21 @@ fn a_password_that_isnt_the_owner_password_empties_the_field_says_so_and_can_be_
         assert!(overlay_texts(&rt, "password-dialog").contains(&MISS.to_string()));
         assert_eq!(rt.state.password_text.text, "");
     }
+    // Also with the Unlock button, which hands the focus back.
+    type_key(&mut rt, "nope", Mods::default());
+    press(&mut rt, "password-submit");
+    let tree = rt.accessibility_tree();
+    let (id, field) = tree.nodes.iter().find(|(_, n)| n.role() == Role::PasswordInput).expect("the field");
+    assert_eq!(field.description(), Some(MISS));
+    assert!(field.invalid().is_some());
+    assert_eq!(tree.focus, *id);
     enter(&mut rt, "owner");
     assert_eq!(dialog_shown(&rt).0, "viewer-test-password.pdf");
 }
 
 /// No password lifts the permissions of a document whose owner password is empty.
 #[test]
-fn a_document_with_an_empty_owner_password_stays_locked() {
+fn a_document_with_an_empty_owner_password_cant_be_unlocked() {
     let mut rt = started_with(EMPTY_OWNER);
     ask_to_unlock(&mut rt);
     enter(&mut rt, "owner");
@@ -462,25 +473,24 @@ fn unlocking_leaves_the_page_zoom_and_selection_and_printing_again_doesnt_ask() 
     key(&mut rt, Key::End);
     command(&mut rt, 'a');
     settle(&mut rt);
+    let selected = copied(&mut rt);
+    assert!(!selected.is_empty());
     let view = |rt: &Runtime<State>| {
-        let doc = rt.state.doc.as_ref().unwrap();
-        (
-            doc.opened_id,
-            doc.id,
-            rt.state.page,
-            rt.state.zoom,
-            rt.state.sel.is_some(),
-            rt.presented("page1").map(|p| p.0),
-        )
+        let opened_id = rt.state.doc.as_ref().unwrap().opened_id;
+        (opened_id, rt.state.page, rt.state.zoom, rt.presented("page1").expect("page 2 drawn").0)
     };
     let before = view(&rt);
-    assert!(before.2 == 1 && before.4 && before.5.is_some(), "{before:?}");
+    assert_eq!(rt.state.page, 1);
 
     ask_to_unlock(&mut rt);
     enter(&mut rt, "owner");
     assert_eq!(view(&rt), before);
+    assert_eq!(copied(&mut rt), selected);
     assert_eq!(rt.state.password_text.text, "");
-    choose(&mut rt, &[]);
+    choose(&mut rt, &[("print-pages", "ranges"), ("page-ranges", "1")]);
+    let printed = pdfcore::Document::open(Arc::new(job_sent(&rt).1)).expect("opens without a password");
+    assert_eq!(printed.page_count(), 1);
+    assert_eq!(rt.state.doc.as_ref().unwrap().bytes.to_vec(), fs::read(PASSWORD).unwrap(), "stays encrypted");
     rt.resolve_print_job(PrintSent::Sent).unwrap();
     settle(&mut rt);
 
@@ -492,7 +502,7 @@ fn unlocking_leaves_the_page_zoom_and_selection_and_printing_again_doesnt_ask() 
 }
 
 #[test]
-fn cancel_or_esc_leaves_the_document_locked_and_so_does_opening_it_again() {
+fn after_cancel_or_esc_or_opening_the_file_again_print_asks_again() {
     for esc in [false, true] {
         let mut rt = started_with(NO_PRINT);
         ask_to_unlock(&mut rt);
@@ -515,4 +525,20 @@ fn cancel_or_esc_leaves_the_document_locked_and_so_does_opening_it_again() {
         settle(&mut rt);
         ask_to_unlock(&mut rt);
     }
+}
+
+/// An Open dialog answered late, with the focus on Cancel in the dialog it replaces.
+#[test]
+fn a_file_chosen_behind_the_dialog_asks_for_its_own_password_with_the_field_focused() {
+    let mut rt = started_with(NO_PRINT);
+    command(&mut rt, 'o');
+    settle(&mut rt);
+    ask_to_unlock(&mut rt);
+    key(&mut rt, Key::Tab);
+    settle(&mut rt);
+    assert!(!rt.state.password_text.focused, "moved on");
+    answer_file_dialog(&mut rt, ScriptedFileDialog { kind: FileDialogKind::Open, path: Some(PASSWORD.into()) });
+    assert_eq!(overlay_texts(&rt, "password-dialog")[0], "Password required");
+    enter(&mut rt, "user");
+    assert_eq!(rt.state.doc.as_ref().unwrap().name, "viewer-test-password.pdf");
 }

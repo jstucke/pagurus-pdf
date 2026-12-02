@@ -185,6 +185,9 @@ _Avoid_: Open password, document password
 The other password of an encrypted document, kept by whoever encrypted it: it opens the document too, and lifts the permissions the document sets, such as forbidding printing.
 _Avoid_: Permissions password, master password
 
+**Unlock**:
+To lift an open document's ban on printing by entering its owner password; it lasts until the document is closed, and the document stays read-only.
+
 ### Editing
 
 **Read-only**:
