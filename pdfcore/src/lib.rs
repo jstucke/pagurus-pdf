@@ -151,16 +151,14 @@ impl Document {
     /// password opens with any.
     pub fn open_with_password(bytes: Bytes, password: &str) -> Result<Document, OpenError> {
         let pdf = load_with_password(bytes.clone(), password)?;
-        let kind = pdf.password_kind();
         // hayro falls back to the empty password when `password` is wrong, so only opening with
         // the empty one too tells which of them opened the document.
-        let (password_protected, owner_password_given) = if password.is_empty() || kind.is_none() {
-            (false, false)
-        } else {
-            let without = load(bytes);
-            let owner_is_empty = without.as_ref().is_ok_and(|p| p.password_kind() == Some(PasswordKind::Owner));
-            (without.is_err(), kind == Some(PasswordKind::Owner) && !owner_is_empty)
-        };
+        let compare = !password.is_empty() && restrictions::is_encrypted(&pdf);
+        let without_password = compare.then(|| load(bytes));
+        let opened_as_owner = |pdf: &Pdf| pdf.password_kind() == Some(PasswordKind::Owner);
+        let password_protected = matches!(without_password, Some(Err(_)));
+        let owner_password_given =
+            opened_as_owner(&pdf) && without_password.is_some_and(|p| !p.is_ok_and(|p| opened_as_owner(&p)));
         if pdf.pages().is_empty() {
             return Err(OpenError::NoPages);
         }
