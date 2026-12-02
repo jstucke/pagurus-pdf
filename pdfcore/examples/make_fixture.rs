@@ -1618,8 +1618,9 @@ fn encrypted(title: &'static str, security: &Security) -> Vec<u8> {
 
 /// A document encrypted with `security` whose pages are named by more than the page tree: form
 /// fields (9 on page 1, 13 on page 2, and 12 with a widget on each), a structure tree (14, 17)
-/// that a link on page 2 names too, an outline (16, 19), an article thread (18, 20), a script and
-/// `/Info`. What's only page 1's or the whole document's says `FIRST`, what's page 2's `SECOND`.
+/// that a link on page 2 names too, an outline (16, 19), an article thread (18, 20), a script, a
+/// metadata stream that an appearance names, and `/Info`; the page tree's root holds a string.
+/// What's only page 1's or the whole document's says `FIRST`, what's page 2's `SECOND`.
 fn encrypted_form(security: &Security) -> Vec<u8> {
     let widget = |page: usize, y: i32, rest: &str| {
         format!("<< /Type /Annot /Subtype /Widget /F 4 /P {page} 0 R /Rect [72 {y} 272 {}] {rest} >>", y + 20)
@@ -1637,7 +1638,9 @@ fn encrypted_form(security: &Security) -> Vec<u8> {
          /OpenAction << /S /JavaScript /JS (FIRST script) >> /AcroForm << /Fields [9 0 R 12 0 R 13 0 R] \
          /DA (/F3 11 Tf 0 g) /DR << /Font << /F3 8 0 R >> >> >> >>"
             .to_string(),
-        "<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>".to_string(),
+        "<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 \
+         /Resources << /Properties << /MC0 << /ActualText (SHARED property) >> >> >> >>"
+            .to_string(),
     ];
     objects.extend(two_pages("Password-protected form", " /Annots [9 0 R 10 0 R]"));
     objects[5] = objects[5].replace("/Rotate 90", "/Rotate 90 /Annots [11 0 R 13 0 R 22 0 R] /B [20 0 R]");
@@ -1648,7 +1651,7 @@ fn encrypted_form(security: &Security) -> Vec<u8> {
         "<< /FT /Tx /T (SHARED field) /V (SHARED answer) /Kids [10 0 R 11 0 R] >>".to_string(),
         widget(6, 600, "/FT /Tx /T (SECOND field) /V (SECOND answer) /AP << /N 15 0 R >>"),
         "<< /Type /StructTreeRoot /K 17 0 R >>".to_string(),
-        appearance("SECOND answer"),
+        appearance("SECOND answer").replace("/BBox", "/Metadata 24 0 R /BBox"),
         "<< /Type /Outlines /First 19 0 R /Last 19 0 R /Count 1 >>".to_string(),
         "<< /S /P /P 14 0 R /Pg 4 0 R /ActualText (FIRST text) >>".to_string(),
         "<< /Type /Thread /F 20 0 R /I << /Title (FIRST thread) >> >>".to_string(),
@@ -1659,8 +1662,9 @@ fn encrypted_form(security: &Security) -> Vec<u8> {
          /A << /S /GoTo /D [4 0 R /Fit] /SD [17 0 R /Fit] >> >>"
             .to_string(),
         "<< /Title (FIRST title) >>".to_string(),
+        "<< /Type /Metadata /Subtype /XML /Length 15 >>\nstream\nFIRST metadata\nendstream".to_string(),
     ]);
-    let info = objects.len();
+    let info = objects.len() - 1;
     let mut sealed: Vec<Vec<u8>> =
         objects.iter().enumerate().map(|(i, obj)| seal_object(security, i + 1, obj)).collect();
     sealed.push(security.dict.clone().into_bytes());
