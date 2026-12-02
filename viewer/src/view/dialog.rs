@@ -1,4 +1,4 @@
-//! Modal dialogs built on `rune_kit::Dialog` and `rune_kit::Button` (ADR 0001: all `Dialog`
+//! Modal dialogs built on `rune_kit::Dialog`, `Button` and `TextInput` (ADR 0001: all `Dialog`
 //! usage stays in one module so it can be swapped cleanly):
 //! - "Open link?": asks before a web link opens outside the viewer, showing the whole address
 //!   unshortened with Cancel and Open (default).

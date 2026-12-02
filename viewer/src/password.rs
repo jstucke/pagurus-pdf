@@ -25,7 +25,7 @@ pub(crate) const WRONG_PASSWORD: &str = "Wrong password. Try again.";
 pub(crate) struct Password(Arc<Zeroizing<String>>);
 
 impl Password {
-    fn new(password: &str) -> Password {
+    pub(crate) fn new(password: &str) -> Password {
         Password(Arc::new(Zeroizing::new(password.to_string())))
     }
 

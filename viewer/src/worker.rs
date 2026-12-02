@@ -304,4 +304,22 @@ mod tests {
         finish(&mut q, (1, (0, Kind::Render)));
         assert_eq!(running_keys(&q), vec![(0, Kind::Render)], "document 2's page 0 still counts as running");
     }
+
+    #[test]
+    fn a_thread_opens_a_password_protected_document_with_its_password() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-password.pdf");
+        let (done, finished) = std::sync::mpsc::channel();
+        let w = Workers::spawn(
+            Arc::new(move || {
+                let _ = done.send(());
+            }),
+            1,
+        );
+        w.set_document(1, Arc::new(std::fs::read(path).unwrap()), Password::new("user"));
+        w.submit(vec![Job::Text { page: 0 }]);
+        finished.recv_timeout(std::time::Duration::from_secs(30)).expect("the job finishes");
+        let texts = w.take_texts();
+        let text = texts[0].text.as_ref().expect("extracted").text();
+        assert!(text.contains("The first of two pages."), "{text}");
+    }
 }
