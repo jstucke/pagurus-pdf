@@ -113,8 +113,8 @@ pub fn compact(bytes: &Bytes) -> Result<Compacted, CompactError> {
     rewrite(bytes, &pdf, false)
 }
 
-/// `bytes`, an encrypted document that opens with `password`, as a compacted rewrite without its
-/// encryption, holding only what printing its pages needs. hayro decrypts the strings and streams as it reads them; a stream it can't decrypt
+/// `bytes`, a document that opens with `password`, as a compacted rewrite without its encryption
+/// (if it has any), holding only what printing its pages needs. hayro decrypts the strings and streams as it reads them; a stream it can't decrypt
 /// is empty, as it is on screen.
 pub(crate) fn decrypt_to_print(bytes: &Bytes, password: &str) -> Result<Compacted, CompactError> {
     let pdf = crate::load_with_password(bytes.clone(), password).map_err(CompactError::Open)?;
@@ -168,6 +168,12 @@ fn reachable(
         let Some(object) = xref.get::<Object<'_>>(id) else { return };
         let obj = match &object {
             Object::Dict(d) if dead(d, id) => return,
+            // Also because hayro garbles one that the encryption leaves out, other than the catalog's.
+            Object::Stream(s)
+                if to_print && s.dict().get::<Name<'_>>(b"Type").is_some_and(|n| n.as_ref() == b"Metadata") =>
+            {
+                return;
+            }
             Object::Stream(s) => {
                 let mut dict = writer::Dict::from_hayro(s.dict());
                 // Written from the data; one given by reference would keep its object.
@@ -217,7 +223,7 @@ fn reachable(
 /// What a copy made for printing leaves out, as it would hold text of pages that aren't printed or
 /// of the document as a whole: of the catalog, all that doesn't change how pages draw (outline,
 /// names with attached files and scripts, metadata, ...); the form fields without a widget on a
-/// page; the structure tree; article threads. What a page's resources name stays, also if only
+/// page; the structure tree; article threads; metadata streams. What a page's resources name stays, also if only
 /// another page that shares them draws it.
 struct PrintCopy {
     /// The form fields, structure elements and threads left out, wherever something names them.

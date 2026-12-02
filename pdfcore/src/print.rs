@@ -96,10 +96,20 @@ pub fn pages_to_print(base: &Bytes, password: &str, ranges: &[RangeInclusive<usi
     if writer::encrypt(base).is_none() {
         return Err(PrintError::NotDecrypted);
     }
-    // Cut first, so that the copy holds nothing of the other pages.
-    let pages = cut(base, pdf, &chosen)?;
-    match compact::decrypt_to_print(&pages, password) {
-        Ok(copy) if copy.inventory.pages == chosen.len() => Ok(copy.bytes),
+    let copy = print_copy(base, password, page_count)?;
+    if chosen.len() == page_count {
+        return Ok(copy);
+    }
+    // Cut once decrypted, as page tree nodes may hold strings; then written anew once more, so
+    // that nothing of the other pages is left.
+    let plain = Document::open(copy.clone()).map_err(|_| PrintError::NotDecrypted)?;
+    print_copy(&cut(&copy, &plain.pdf, &chosen)?, "", chosen.len())
+}
+
+/// The copy for printing of `bytes`, which open with `password` and have `page_count` pages.
+fn print_copy(bytes: &Bytes, password: &str, page_count: usize) -> Result<Bytes, PrintError> {
+    match compact::decrypt_to_print(bytes, password) {
+        Ok(copy) if copy.inventory.pages == page_count => Ok(copy.bytes),
         _ => Err(PrintError::NotDecrypted),
     }
 }

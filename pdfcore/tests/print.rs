@@ -241,7 +241,13 @@ fn a_decrypted_copy_holds_only_the_chosen_pages() {
 
 #[test]
 fn without_the_owner_password_a_document_that_forbids_printing_is_never_decrypted() {
-    for (name, password) in [(PROTECTED[0], "user"), (PROTECTED[1], "user"), (NO_PRINT, ""), (NO_PRINT, "wrong")] {
+    for (name, password) in [
+        (PROTECTED[0], "user"),
+        (PROTECTED[1], "user"),
+        (NO_PRINT, ""),
+        (NO_PRINT, "wrong"),
+        ("viewer-test-encrypted-empty-owner.pdf", ""),
+    ] {
         for ranges in [ALL, [0..=0]] {
             let out = pages_to_print(&fixture(name), password, &ranges).unwrap();
             assert!(names_encryption(&out), "{name} with {password:?}");

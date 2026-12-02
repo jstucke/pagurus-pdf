@@ -17,6 +17,9 @@ const PASSWORD: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-
 /// The same with AES-256 (revision 6).
 const PASSWORD_AES256: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-password-aes256.pdf");
 
+/// The same passwords with AES-256, printing allowed.
+const PASSWORD_FORM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-password-form.pdf");
+
 /// Is the password dialog showing?
 fn asking(rt: &Runtime<State>) -> bool {
     overlay(rt, "password-dialog").is_some()
@@ -280,6 +283,35 @@ fn opened_with_the_owner_password_it_prints_a_decrypted_copy_of_the_pages_chosen
             "the document itself stays encrypted"
         );
     }
+}
+
+#[test]
+fn opened_with_the_user_password_it_prints_a_decrypted_copy_if_the_permissions_allow_printing() {
+    let mut rt = started_with(PASSWORD_FORM);
+    enter(&mut rt, "user");
+    press(&mut rt, "print");
+    settle(&mut rt);
+    choose(&mut rt, &[]);
+    let printed = pdfcore::Document::open(Arc::new(job_sent(&rt).1)).expect("opens without a password");
+    assert_eq!(printed.page_count(), 2);
+}
+
+#[test]
+fn one_too_damaged_to_decrypt_for_printing_says_so_and_sends_nothing() {
+    // `startxref` past the end: hayro rebuilds the cross-reference data and opens it anyway.
+    let mut bytes = fs::read(PASSWORD).unwrap();
+    let at = bytes.windows(10).rposition(|w| w == b"startxref\n").unwrap() + 10;
+    bytes[at..].iter_mut().take_while(|b| b.is_ascii_digit()).for_each(|b| *b = b'9');
+    let dir = TempDir::new("print-damaged");
+    let path = dir.path("damaged.pdf");
+    fs::write(&path, bytes).unwrap();
+    let mut rt = started_with(path.to_str().unwrap());
+    enter(&mut rt, "owner");
+    command(&mut rt, 'p');
+    settle(&mut rt);
+    choose(&mut rt, &[]);
+    assert!(rt.print_request().is_none(), "nothing sent");
+    assert_eq!(overlay_texts(&rt, "printfailed"), ["Couldn't print", "This encrypted PDF is too damaged to print."]);
 }
 
 #[test]
