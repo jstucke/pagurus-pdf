@@ -17,7 +17,9 @@
 //! xref stream, the dictionaries and other objects that aren't streams packed into Flate object
 //! streams, and an xref stream.
 //!
-//! An encrypted document is only rewritten for printing ([`decrypt`]), without its encryption.
+//! An encrypted document is only rewritten for printing ([`decrypt_to_print`]): without its
+//! encryption (stream data is decrypted, and the `/Crypt` filter gone), and without what printing
+//! its pages doesn't need (see [`PrintCopy`]).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
@@ -108,24 +110,25 @@ pub fn compact(bytes: &Bytes) -> Result<Compacted, CompactError> {
     if crate::restrictions::is_encrypted(&pdf) {
         return Err(CompactError::Encrypted);
     }
-    rewrite(bytes, &pdf)
+    rewrite(bytes, &pdf, false)
 }
 
 /// `bytes`, an encrypted document that opens with `password`, as a compacted rewrite without its
-/// encryption. hayro decrypts the strings and streams as it reads them; a stream it can't decrypt
+/// encryption, holding only what printing its pages needs. hayro decrypts the strings and streams as it reads them; a stream it can't decrypt
 /// is empty, as it is on screen.
-pub(crate) fn decrypt(bytes: &Bytes, password: &str) -> Result<Compacted, CompactError> {
+pub(crate) fn decrypt_to_print(bytes: &Bytes, password: &str) -> Result<Compacted, CompactError> {
     let pdf = crate::load_with_password(bytes.clone(), password).map_err(CompactError::Open)?;
-    rewrite(bytes, &pdf)
+    rewrite(bytes, &pdf, true)
 }
 
-/// `pdf`, read from `bytes`, as a compacted rewrite.
-fn rewrite(bytes: &Bytes, pdf: &Pdf) -> Result<Compacted, CompactError> {
+/// `pdf`, read from `bytes`, as a compacted rewrite, `to_print` as [`decrypt_to_print`] makes it.
+fn rewrite(bytes: &Bytes, pdf: &Pdf, to_print: bool) -> Result<Compacted, CompactError> {
     let (root, info) = writer::whole_file_base(bytes)?;
+    let info = info.filter(|_| !to_print);
     if pdf.pages().is_empty() {
         return Err(CompactError::Open(OpenError::NoPages));
     }
-    let (objects, root, info) = reachable(pdf, root, info).ok_or(CompactError::Damaged)?;
+    let (objects, root, info) = reachable(pdf, root, info, to_print).ok_or(CompactError::Damaged)?;
     let out: Bytes = Arc::new(writer::write_whole(bytes, &objects, root, info)?);
     let inventory = Document::open(out.clone()).map_err(CompactError::Unreadable)?.inventory();
     Ok(Compacted { bytes: out, inventory })
@@ -138,11 +141,12 @@ fn reachable(
     pdf: &Pdf,
     root: ObjectIdentifier,
     info: Option<ObjectIdentifier>,
+    to_print: bool,
 ) -> Option<(Vec<Obj>, ObjectIdentifier, Option<ObjectIdentifier>)> {
     let xref = pdf.xref();
-    let encrypted = crate::restrictions::is_encrypted(pdf);
     let pages: HashSet<ObjectIdentifier> = pdf.pages().iter().filter_map(|p| p.raw().obj_id()).collect();
     let annots = live_annotations(pdf);
+    let print_copy = to_print.then(|| PrintCopy::of(xref, root, &annots));
     let dead = |dict: &HayroDict<'_>, id: ObjectIdentifier| {
         let name = |key: &[u8]| dict.get::<Name<'_>>(key);
         let is = |key: &[u8], value: &[u8]| name(key).is_some_and(|n| n.as_ref() == value);
@@ -158,6 +162,9 @@ fn reachable(
         if kept.new.contains_key(&id) {
             return;
         }
+        if print_copy.as_ref().is_some_and(|p| p.dead.contains(&id)) {
+            return;
+        }
         let Some(object) = xref.get::<Object<'_>>(id) else { return };
         let obj = match &object {
             Object::Dict(d) if dead(d, id) => return,
@@ -165,10 +172,17 @@ fn reachable(
                 let mut dict = writer::Dict::from_hayro(s.dict());
                 // Written from the data; one given by reference would keep its object.
                 dict.remove(b"Length");
-                if encrypted {
+                if to_print {
                     drop_crypt_filter(xref, s.dict(), &mut dict);
                 }
                 Obj::Stream { dict, data: s.raw_data().into_owned() }
+            }
+            Object::Dict(d) if to_print => {
+                let mut dict = writer::Dict::from_hayro(d);
+                if let Some(p) = &print_copy {
+                    p.trim(&mut dict, id == root, pages.contains(&id));
+                }
+                Obj::Value(Value::Dict(dict))
             }
             o => Obj::Value(Value::from_object(o)),
         };
@@ -198,6 +212,107 @@ fn reachable(
         }
     }
     Some((objects, *new.get(&root)?, info.and_then(|i| new.get(&i).copied())))
+}
+
+/// What a copy made for printing leaves out, as it would hold text of pages that aren't printed or
+/// of the document as a whole: of the catalog, all that doesn't change how pages draw (outline,
+/// names with attached files and scripts, metadata, ...); the form fields without a widget on a
+/// page; the structure tree; article threads. What a page's resources name stays, also if only
+/// another page that shares them draws it.
+struct PrintCopy {
+    /// The form fields, structure elements and threads left out, wherever something names them.
+    dead: HashSet<ObjectIdentifier>,
+    /// The catalog's `/AcroForm`, cut to what drawing the fields needs.
+    form: Option<writer::Dict>,
+}
+
+impl PrintCopy {
+    /// The catalog's entries that stay.
+    const CATALOG: [&[u8]; 8] = [
+        b"Type",
+        b"Version",
+        b"Extensions",
+        b"Pages",
+        b"OCProperties",
+        b"OutputIntents",
+        b"ViewerPreferences",
+        b"AcroForm",
+    ];
+    /// The form's entries that stay: not `/XFA`, which holds every field's value again.
+    const FORM: [&[u8]; 5] = [b"Fields", b"NeedAppearances", b"DR", b"DA", b"Q"];
+    /// The entries a page loses.
+    const PAGE: [&[u8]; 6] = [b"B", b"PieceInfo", b"Metadata", b"AF", b"AA", b"Thumb"];
+
+    /// For the document of `xref` with catalog `root`, whose pages' annotations are `annots`.
+    fn of(xref: &XRef, root: ObjectIdentifier, annots: &HashSet<ObjectIdentifier>) -> PrintCopy {
+        let catalog = xref.get::<HayroDict<'_>>(root);
+        let entry = |key: &[u8]| catalog.as_ref().and_then(|c| c.get_raw::<Object<'_>>(key));
+        let mut form =
+            catalog.as_ref().and_then(|c| c.get::<HayroDict<'_>>(b"AcroForm")).map(|f| writer::Dict::from_hayro(&f));
+        if let Some(form) = &mut form {
+            form.keep_only(&PrintCopy::FORM);
+        }
+        let mut dead = HashSet::new();
+        if let Some(fields) = form.as_ref().and_then(|f| f.get(b"Fields")) {
+            named_below(xref, fields.clone(), b"Kids", &mut dead);
+        }
+        // The fields on a page stay: the widgets there and what they're under, also if that
+        // doesn't list them.
+        let mut live = HashSet::new();
+        for &annot in annots {
+            let mut field = Some(annot);
+            while let Some(id) = field.filter(|&id| live.insert(id)) {
+                field = xref.get::<HayroDict<'_>>(id).and_then(|d| d.get_ref(b"Parent")).map(Into::into);
+            }
+        }
+        dead.retain(|id| !live.contains(id));
+        for (key, below) in [(b"StructTreeRoot".as_slice(), b"K".as_slice()), (b"Threads", b"F")] {
+            if let Some(v) = entry(key) {
+                named_below(xref, Value::from_hayro(&v), below, &mut dead);
+            }
+        }
+        PrintCopy { dead, form }
+    }
+
+    /// Takes out of `dict`, a copy of the catalog, of a page or of another dictionary, what the
+    /// copy leaves out.
+    fn trim(&self, dict: &mut writer::Dict, is_catalog: bool, is_page: bool) {
+        if is_catalog {
+            dict.keep_only(&PrintCopy::CATALOG);
+            if let Some(mut form) = self.form.clone() {
+                self.drop_dead(&mut form, b"Fields");
+                dict.set(b"AcroForm", Value::Dict(form));
+            }
+        } else if is_page {
+            PrintCopy::PAGE.iter().for_each(|key| dict.remove(key));
+        } else {
+            self.drop_dead(dict, b"Kids");
+        }
+    }
+
+    /// Takes the dead objects out of `dict`'s array `key`, rather than leaving `null`s.
+    fn drop_dead(&self, dict: &mut writer::Dict, key: &[u8]) {
+        if let Some(Value::Array(items)) = dict.get(key) {
+            let live = items.iter().filter(|v| !matches!(v, Value::Ref(id) if self.dead.contains(id)));
+            let live = Value::Array(live.cloned().collect());
+            dict.set(key, live);
+        }
+    }
+}
+
+/// Adds the objects `v` names to `out`, with those under them through entry `key`.
+fn named_below(xref: &XRef, v: Value, key: &[u8], out: &mut HashSet<ObjectIdentifier>) {
+    let mut todo = vec![v];
+    while let Some(v) = todo.pop() {
+        match v {
+            Value::Ref(id) if out.insert(id) => {
+                todo.extend(xref.get::<Object<'_>>(id).map(|o| Value::from_object(&o)));
+            }
+            Value::Array(items) => todo.extend(items),
+            Value::Dict(d) => todo.extend(d.get(key).cloned()),
+            _ => {}
+        }
+    }
 }
 
 /// Takes the `/Crypt` filter, which says how a stream is encrypted, and its parameters out of

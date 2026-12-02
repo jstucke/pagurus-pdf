@@ -197,5 +197,5 @@ Changes appended after a file's original bytes, which stay as they were; a signe
 _Avoid_: Append, patch
 
 **Compacted rewrite**:
-A saved file written anew with only what the document still uses, so deleted pages, comments and attached files and earlier revisions are gone from it (ADR 0007); every save of a document that is neither signed nor encrypted writes one.
+A saved file written anew with only what the document still uses, so deleted pages, comments and attached files and earlier revisions are gone from it (ADR 0007); every save of a document that is neither signed nor encrypted writes one. Printing an encrypted document may make a decrypted one for the print service, which is never saved.
 _Avoid_: Full save, clean save, garbage collection

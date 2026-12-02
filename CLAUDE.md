@@ -22,8 +22,8 @@
   `-removal-xref-stream.pdf` (the same with an xref stream): new pages go in these, as tests
   check the main file's page count and full text. Read-only cases:
   `viewer-test-encrypted.pdf`, `-encrypted-no-print.pdf`, `-encrypted-no-id.pdf`,
-  `-encrypted-empty-owner.pdf`, `-password.pdf`, `-password-aes256.pdf` (passwords `user` and
-  `owner`), `-certified.pdf`, `-certified-comments.pdf`, `-signed.pdf`.
+  `-encrypted-empty-owner.pdf`, `-password.pdf`, `-password-aes256.pdf`, `-password-form.pdf`
+  (passwords `user` and `owner`), `-certified.pdf`, `-certified-comments.pdf`, `-signed.pdf`.
   `sample-PDFs/` is local and untracked.
 - README.md's "Features" and "Known limitations" describe what the app does today: a change that
   adds, removes or limits a user-visible feature updates them in the same commit.

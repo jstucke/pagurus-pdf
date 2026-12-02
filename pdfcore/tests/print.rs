@@ -200,7 +200,7 @@ const ALL: [std::ops::RangeInclusive<usize>; 1] = [0..=usize::MAX];
 
 /// Is the file in `bytes` encrypted? The decrypted copy must not name any encryption.
 fn names_encryption(bytes: &[u8]) -> bool {
-    bytes.windows(8).any(|w| w == b"/Encrypt")
+    holds(bytes, "/Encrypt")
 }
 
 #[test]
@@ -216,7 +216,7 @@ fn the_owner_password_prints_a_decrypted_copy_of_a_document_the_print_service_co
         for page in 0..2 {
             assert_eq!(doc.text(page).text(), original.text(page).text(), "{name}");
         }
-        assert_eq!(doc.attached_files()[0].name, "notes.txt", "{name}: strings are decrypted");
+        assert!(doc.attached_files().is_empty(), "{name}: printing doesn't need them");
         qpdf_check(&out, &format!("decrypted-{name}"));
     }
 }
@@ -251,21 +251,36 @@ fn without_the_owner_password_a_document_that_forbids_printing_is_never_decrypte
     assert_eq!(wrong, Err(PrintError::Open(pdfcore::OpenError::WrongPassword)));
 }
 
-/// `name`'s bytes with the first `from` replaced by `to`, as long, so the offsets hold.
-fn patched(name: &str, from: &str, to: &str) -> Bytes {
-    assert_eq!(from.len(), to.len());
-    let mut bytes = fixture(name).to_vec();
-    let at = bytes.windows(from.len()).position(|w| w == from.as_bytes()).expect(from);
-    bytes[at..at + to.len()].copy_from_slice(to.as_bytes());
-    Arc::new(bytes)
-}
+/// Needs a password as [`PROTECTED`] do (AES-256), but allows printing. Page 1's text is also in a
+/// form, a structure tree, an outline and more, marked `FIRST`; page 2's is marked `SECOND`.
+const FORM: &str = "viewer-test-password-form.pdf";
 
 #[test]
 fn the_user_password_prints_a_decrypted_copy_if_the_permissions_allow_printing() {
-    // An AES-256 file's key doesn't depend on `/P`.
-    let out = pages_to_print(&patched(PROTECTED[1], "/P -48", "/P -44"), "user", &ALL).unwrap();
+    let out = pages_to_print(&fixture(FORM), "user", &ALL).unwrap();
     assert!(!names_encryption(&out));
     assert_eq!(Document::open(out).unwrap().page_count(), 2);
+}
+
+#[test]
+fn a_decrypted_copy_holds_nothing_of_the_other_pages_in_the_form_or_the_documents_other_parts() {
+    let out = pages_to_print(&fixture(FORM), "user", &[1..=1]).unwrap();
+    let text = String::from_utf8_lossy(&out);
+    let left: Vec<&str> = text.lines().filter(|l| l.contains("FIRST")).collect();
+    assert!(left.is_empty(), "{left:#?}");
+    qpdf_check(&out, "decrypted-form.pdf");
+}
+
+#[test]
+fn a_decrypted_copy_keeps_the_chosen_pages_form_fields() {
+    let out = pages_to_print(&fixture(FORM), "user", &[1..=1]).unwrap();
+    for kept in ["(SECOND field)", "(SECOND answer) Tj", "(SHARED answer)", "(/F3 11 Tf 0 g)", "/Fields"] {
+        assert!(holds(&out, kept), "{kept}");
+    }
+    let all = pages_to_print(&fixture(FORM), "user", &ALL).unwrap();
+    for kept in ["(FIRST answer) Tj", "(FIRST field)", "(FIRST widget)", "(SECOND field)"] {
+        assert!(holds(&all, kept), "{kept}");
+    }
 }
 
 #[test]
