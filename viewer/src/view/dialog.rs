@@ -9,14 +9,15 @@
 //! - Unsaved changes: Save / Discard / Cancel when closing or opening another file while dirty,
 //!   folding any unacknowledged overwrite or signed-document note into the same modal.
 //! - "Password required": asks for a password-protected document's password in a secure field,
-//!   with Cancel and Open (default, disabled while the field is empty).
+//!   with Cancel and Open (default, disabled while the field is empty). "Owner password required"
+//!   is the same with Unlock, before printing a document whose permissions forbid it.
 
 use pdfcore::WebAddress;
 use rune::{El, TextEdit, Tx, col, el, row, text, text_input};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit};
 
 use crate::attach::AttachPrompt;
-use crate::password::{PasswordPrompt, WRONG_PASSWORD};
+use crate::password::PasswordPrompt;
 use crate::save::{SavePrompt, signed_save_note};
 use crate::state::State;
 
@@ -108,10 +109,8 @@ pub(super) fn attach_dialog(prompt: &AttachPrompt, k: &Kit, layer: &mut Vec<El>)
         .build(k, layer);
 }
 
-/// Adds the dialog asking for the password of `prompt`'s document to `layer`; `typed` is what its
-/// field holds.
+/// Adds the dialog asking for `prompt`'s password to `layer`; `typed` is what its field holds.
 pub(super) fn password_dialog(prompt: &PasswordPrompt, typed: &TextEdit, k: &Kit, layer: &mut Vec<El>) {
-    let question = format!("“{}” is password-protected. Enter its password to open it.", prompt.name());
     let ring = match (prompt.wrong, typed.focused) {
         (true, _) => k.c.danger.fg,
         (false, true) => k.c.border_focus,
@@ -121,7 +120,9 @@ pub(super) fn password_dialog(prompt: &PasswordPrompt, typed: &TextEdit, k: &Kit
         .w_full()
         .px(16.0)
         .gap(8.0)
-        .child(text(question).key("password-body").font(k.ty.body).color(k.c.text_base).wrap_anywhere().w_full())
+        .child(
+            text(prompt.question()).key("password-body").font(k.ty.body).color(k.c.text_base).wrap_anywhere().w_full(),
+        )
         .child(
             // Rune's own field, not rune-kit's, which can't be what the dialog focuses: a click
             // beside it would move the focus to the close button.
@@ -131,7 +132,7 @@ pub(super) fn password_dialog(prompt: &PasswordPrompt, typed: &TextEdit, k: &Kit
                 .secure()
                 .autofocus()
                 .label("Password")
-                .description(if prompt.wrong { WRONG_PASSWORD } else { "" })
+                .description(if prompt.wrong { prompt.wrong_text() } else { "" })
                 .invalid(prompt.wrong)
                 .w_full()
                 .px(8.0)
@@ -144,8 +145,9 @@ pub(super) fn password_dialog(prompt: &PasswordPrompt, typed: &TextEdit, k: &Kit
                 .on_edit(|s: &mut State| &mut s.password_text),
         );
     if prompt.wrong {
-        body =
-            body.child(text(WRONG_PASSWORD).key("password-wrong").font(k.ty.body).color(k.c.danger.fg).wrap().w_full());
+        body = body.child(
+            text(prompt.wrong_text()).key("password-wrong").font(k.ty.body).color(k.c.danger.fg).wrap().w_full(),
+        );
     }
     let actions = row()
         .w_full()
@@ -154,16 +156,16 @@ pub(super) fn password_dialog(prompt: &PasswordPrompt, typed: &TextEdit, k: &Kit
         .justify_end()
         .child(cancel_button("password-cancel", State::close_password_prompt, k))
         .child(
-            Button::new("Open")
+            Button::new(prompt.submit_label())
                 .variant(ButtonVariant::Submit)
                 .disabled(typed.text.is_empty())
                 .on_press_tx(State::submit_password)
                 .build(k)
-                .key("password-open")
+                .key("password-submit")
                 // Enter in the field presses it.
                 .default_button(),
         );
-    Dialog::new("password", "Password required")
+    Dialog::new("password", prompt.title())
         .fit()
         .open(true)
         .on_close(State::close_password_prompt)
