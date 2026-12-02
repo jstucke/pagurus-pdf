@@ -315,21 +315,10 @@ pub(crate) fn encrypt(base: &[u8]) -> Option<Value> {
     base_xref(base).ok()?.encrypt
 }
 
-/// `base`'s trailer's `/Root` and `/Info`, if [`write_whole`] can write a file from it: an error
-/// if it's encrypted.
+/// `base`'s trailer's `/Root` and `/Info`, for [`write_whole`].
 pub(crate) fn whole_file_base(base: &[u8]) -> Result<(ObjectIdentifier, Option<ObjectIdentifier>), WriteError> {
-    let xref = whole_file_xref(base)?;
-    Ok((xref.root, xref.info))
-}
-
-/// `base`'s last xref section, if [`write_whole`] can write a file from it: an error if it's
-/// encrypted.
-fn whole_file_xref(base: &[u8]) -> Result<BaseXref, WriteError> {
     let xref = base_xref(base)?;
-    if xref.encrypt.is_some() {
-        return Err(WriteError::Encrypted);
-    }
-    Ok(xref)
+    Ok((xref.root, xref.info))
 }
 
 /// `base` with `update` appended as one incremental update. An error if `base` is encrypted.
@@ -438,14 +427,14 @@ fn write_update(base: &[u8], xref: &BaseXref, update: &Update) -> Result<Vec<u8>
 /// a second one hashed from the objects. After an xref table, every object is written as it is,
 /// then a table; after an xref stream, the objects that aren't streams are packed into Flate
 /// object streams of [`OBJECTS_PER_STREAM`] (numbered after `objects`), and an xref stream ends
-/// the file. An error if `base` is encrypted.
+/// the file. It isn't encrypted, whether or not `base` is: `objects` are written as they are.
 pub(crate) fn write_whole(
     base: &[u8],
     objects: &[Obj],
     root: ObjectIdentifier,
     info: Option<ObjectIdentifier>,
 ) -> Result<Vec<u8>, WriteError> {
-    let xref = whole_file_xref(base)?;
+    let xref = base_xref(base)?;
     let mut out = header(base);
     // Bytes above 127 in a comment, so that tools treat the file as binary.
     out.extend_from_slice(b"%\xE2\xE3\xCF\xD3\n");

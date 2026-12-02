@@ -1,8 +1,9 @@
 //! Printing (ADR 0005): Print… (`Ctrl+P`) shows the desktop's print dialog through Rune's print
 //! portal client, then sends the document as it is in memory (unsaved edits included, the dirty
 //! mark left alone), cut to the pages chosen there (`pdfcore::pages_to_print`): the portals
-//! ignore the page range themselves. The dialog's settings and page setup start the next print
-//! of the session, without the page choice.
+//! ignore the page range themselves. Of an encrypted document the print service couldn't print,
+//! that's a decrypted copy. The dialog's settings and page setup start the next print of the
+//! session, without the page choice.
 
 use rune::{PageSetup, PrintJob, PrintOptions, PrintPages, PrintPrepared, PrintSent, PrintSettings, Tx};
 
@@ -12,9 +13,6 @@ use crate::state::State;
 const COULDNT_PRINT: &str = "Couldn't print";
 /// Why Print… is disabled on a system other than Linux.
 const UNSUPPORTED: &str = "Printing isn't available on this system yet";
-/// Why Print… is disabled on a password-protected document, whichever password opened it: the
-/// print service would get the encrypted file.
-const PASSWORD_PROTECTED: &str = "Printing password-protected PDFs isn't supported yet.";
 /// Why Print… is disabled on an encrypted document whose permissions forbid printing.
 const FORBIDDEN: &str = "This document doesn't allow printing";
 
@@ -26,13 +24,11 @@ pub(crate) struct PrintMemory {
 }
 
 impl State {
-    /// Why the open document can't be printed, if it can't: on a system that can't print, when
-    /// it's password-protected, or when its permissions forbid it.
+    /// Why the open document can't be printed, if it can't: on a system that can't print, or when
+    /// its permissions forbid it.
     pub(crate) fn print_blocked(&self) -> Option<&'static str> {
         if !self.print_supported {
             Some(UNSUPPORTED)
-        } else if self.doc.as_ref().is_some_and(|d| d.password_protected) {
-            Some(PASSWORD_PROTECTED)
         } else if self.doc.as_ref().is_some_and(|d| !d.allows_printing) {
             Some(FORBIDDEN)
         } else {
@@ -78,15 +74,13 @@ impl State {
             return self.show_print_error(COULDNT_PRINT, why.into());
         };
         let name = doc.name.clone();
-        let bytes = match &setup.pages {
-            PrintPages::All => doc.bytes.clone(),
-            PrintPages::Ranges(ranges) => {
-                let ranges: Vec<_> = ranges.iter().map(|r| *r.start() as usize..=*r.end() as usize).collect();
-                match pdfcore::pages_to_print(&doc.bytes, &ranges) {
-                    Ok(bytes) => bytes,
-                    Err(e) => return self.show_print_error(COULDNT_PRINT, e.to_string()),
-                }
-            }
+        let ranges: Vec<_> = match &setup.pages {
+            PrintPages::All => std::iter::once(0..=usize::MAX).collect(),
+            PrintPages::Ranges(ranges) => ranges.iter().map(|r| *r.start() as usize..=*r.end() as usize).collect(),
+        };
+        let bytes = match pdfcore::pages_to_print(&doc.bytes, doc.password.as_str(), &ranges) {
+            Ok(bytes) => bytes,
+            Err(e) => return self.show_print_error(COULDNT_PRINT, e.to_string()),
         };
         let job = PrintJob { title: name.clone(), setup, bytes: bytes.to_vec() };
         tx.print_pdf(job, move |s: &mut State, sent, _| s.print_sent(name, sent));

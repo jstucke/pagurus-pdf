@@ -46,3 +46,6 @@ still be recoverable.
   removed something, the save note says so.
 - Files that hayro opens only by rebuilding their xref still take no edits. A compacted rewrite
   could repair them, but that is left for later.
+- 2026-12-02: the rewrite also makes the decrypted copy handed to the print service for an
+  encrypted document it couldn't print (`compact::decrypt`). It is never saved; saving an encrypted
+  document still writes its own bytes.

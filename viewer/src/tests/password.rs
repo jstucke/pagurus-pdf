@@ -8,7 +8,7 @@ use rune::{FileDialogKind, ScriptedFileDialog};
 
 use super::attached_files::{names, open_files};
 use super::edits::{press, toolbar_button};
-use super::print::print_is_blocked;
+use super::print::{choose, job_sent, print_is_blocked};
 use super::save::{TempDir, answer_file_dialog, ctrl_shift_s, save_prompt_texts, simulate_close_request};
 use super::*;
 
@@ -254,11 +254,31 @@ fn its_attached_files_extract_and_save_as_writes_it_still_encrypted() {
 }
 
 #[test]
-fn print_is_disabled_saying_it_isnt_supported_yet_whichever_password_opened_it() {
-    for password in ["user", "owner"] {
+fn opened_with_the_user_password_print_is_disabled_as_the_permissions_forbid_it() {
+    let mut rt = started_with(PASSWORD);
+    enter(&mut rt, "user");
+    print_is_blocked(rt, "This document doesn't allow printing");
+}
+
+#[test]
+fn opened_with_the_owner_password_it_prints_a_decrypted_copy_of_the_pages_chosen() {
+    let all: &[(&str, &str)] = &[];
+    for (choice, pages) in [(all, 2), (&[("print-pages", "ranges"), ("page-ranges", "1")], 1)] {
         let mut rt = started_with(PASSWORD);
-        enter(&mut rt, password);
-        print_is_blocked(rt, "Printing password-protected PDFs isn't supported yet.");
+        enter(&mut rt, "owner");
+        command(&mut rt, 'p');
+        settle(&mut rt);
+        choose(&mut rt, choice);
+        let (title, bytes) = job_sent(&rt);
+        assert_eq!(title, "viewer-test-password.pdf");
+        let printed = pdfcore::Document::open(Arc::new(bytes)).expect("opens without a password");
+        assert_eq!(printed.page_count(), pages);
+        assert_eq!(printed.text(pages - 1).text().trim_end(), "The second page, turned sideways.");
+        assert_eq!(
+            fs::read(PASSWORD).unwrap(),
+            rt.state.doc.as_ref().unwrap().bytes.to_vec(),
+            "the document itself stays encrypted"
+        );
     }
 }
 
