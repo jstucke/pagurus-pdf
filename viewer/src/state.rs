@@ -99,12 +99,13 @@ pub(crate) struct Doc {
     pub(crate) base_ids: Vec<PageId>,
     /// The bytes the pages show: the original ones with the edits applied.
     pub(crate) bytes: Bytes,
-    /// What `bytes` open with (see `password`).
+    /// What `bytes` open with (see `password`): the owner password once it unlocked printing.
     pub(crate) password: Password,
     pub(crate) pages: Vec<Page>,
     /// What the document allows to change (encrypted and certified ones are read-only).
     pub(crate) restrictions: EditRestrictions,
-    /// False when it's encrypted and its permissions forbid printing.
+    /// False when it's encrypted and its permissions forbid printing, until its owner password
+    /// unlocks it (see `password`).
     pub(crate) allows_printing: bool,
     /// True once saved to a path via Save As…, suppressing the first-save overwrite warning for it.
     pub(crate) saved_as_new_file: bool,
@@ -217,7 +218,7 @@ pub(crate) struct State {
     pub(crate) save_prompt: Option<SavePrompt>,
     /// The files the "Attach files?" dialog asks about (see `attach`); None while it's closed.
     pub(crate) attach_prompt: Option<AttachPrompt>,
-    /// The document the password dialog asks about (see `password`); None while it's closed.
+    /// What the password dialog asks for (see `password`); None while it's closed.
     pub(crate) password_prompt: Option<PasswordPrompt>,
     /// The password dialog's field; empty while it's closed.
     pub(crate) password_text: TextEdit,

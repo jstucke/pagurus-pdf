@@ -22,8 +22,9 @@ A fast, native PDF viewer for Linux, written purely in Rust: view, comment on an
   pinch.
 - **Printing** through the desktop's print dialog.
 - **Password-protected PDFs** open with their user or owner password, which is never stored.
-  They are read-only, and print if their permissions allow it or the owner password opened them.
-  What is printed, also to a file, isn't encrypted.
+  They are read-only. What is printed, also to a file, isn't encrypted.
+- **PDFs that forbid printing** ask for their owner password when you print, and stay unlocked
+  until they're closed.
 - **Saved files hold only what's left**: a saved document holds only what it still uses, so deleted
   pages, comments and attached files, and earlier revisions, are gone from the file. Signed
   documents keep their signed bytes and get the changes appended. If a save can't leave out what
@@ -70,6 +71,7 @@ has the details, the tests, and how the code is laid out.
 
 - Linux only so far.
 - Encrypted PDFs can't be edited.
+- A PDF that forbids printing and has an empty owner password can't be unlocked.
 - No form filling, and signatures aren't checked yet.
 - Scanned pages without OCR text have nothing to select.
 

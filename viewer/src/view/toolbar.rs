@@ -86,7 +86,7 @@ pub(super) fn with_reason(button: El, why: Option<&'static str>) -> El {
     }
 }
 
-/// Print…: disabled with no document, and saying why when the document can't be printed.
+/// Print…: disabled with no document, and saying why where printing isn't available.
 fn print_button(s: &State, t: &tok::Theme) -> El {
     let blocked = s.print_blocked();
     let enabled = s.doc.is_some() && blocked.is_none();

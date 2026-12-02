@@ -100,7 +100,7 @@ cargo run --release -p pagurus-pdf              # then Open… or drop a file on
 | `src/navigation.rs` | Zoom (Fit width, Fit height, Fit page, steps, Ctrl+wheel), jumps, moving through pages, page turns |
 | `src/wheel.rs` | The viewport's wheel handler: Ctrl+wheel zoom; in Single page, scrolling within the page and the page turn past its edge |
 | `src/tool.rs` | The Hand and Select tools: choosing one, holding Space, the drag's tool |
-| `src/password.rs` | Password-protected documents: the one waiting behind the password dialog, trying a password, keeping it in memory |
+| `src/password.rs` | Password-protected documents: the one waiting behind the password dialog, trying a password, keeping it in memory; the same dialog asking for the owner password before printing |
 | `src/pan.rs` | Panning, and the document's drag handler that picks a pan or a select drag |
 | `src/selection.rs` | Carets, the select drag, select all, copy, the Select tool's cursor |
 | `src/marks.rs` | Text marks from the selection: the palette, the last kind and color, the Mark menu's state, Ctrl+H, the author and the local time |

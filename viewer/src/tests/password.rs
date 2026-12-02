@@ -4,11 +4,11 @@
 use std::fs;
 
 use rune::accesskit::Role;
-use rune::{FileDialogKind, ScriptedFileDialog};
+use rune::{FileDialogKind, PrintPrepared, PrintSent, ScriptedFileDialog};
 
 use super::attached_files::{names, open_files};
 use super::edits::{press, toolbar_button};
-use super::print::{choose, job_sent, print_is_blocked};
+use super::print::{NO_PRINT, PRINT, choose, dialog_shown, job_sent, print_tooltip};
 use super::save::{TempDir, answer_file_dialog, ctrl_shift_s, save_prompt_texts, simulate_close_request};
 use super::*;
 
@@ -19,6 +19,9 @@ const PASSWORD_AES256: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/
 
 /// The same passwords with AES-256, printing allowed.
 const PASSWORD_FORM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-password-form.pdf");
+
+/// Opens without a password, forbids printing, and its owner password is empty.
+const EMPTY_OWNER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-encrypted-empty-owner.pdf");
 
 /// Is the password dialog showing?
 fn asking(rt: &Runtime<State>) -> bool {
@@ -94,7 +97,7 @@ fn a_wrong_password_empties_the_field_says_so_and_can_be_retried() {
     }
     // Also with the Open button, which hands the focus back.
     type_key(&mut rt, "nope", Mods::default());
-    press(&mut rt, "password-open");
+    press(&mut rt, "password-submit");
     assert!(asking(&rt));
     enter(&mut rt, "user");
     assert!(!asking(&rt));
@@ -104,13 +107,13 @@ fn a_wrong_password_empties_the_field_says_so_and_can_be_retried() {
 #[test]
 fn open_is_disabled_while_the_field_is_empty() {
     let mut rt = started_with(PASSWORD);
-    assert_eq!(toolbar_button(&rt, "password-open"), (Role::DefaultButton, "Open".into(), true));
+    assert_eq!(toolbar_button(&rt, "password-submit"), (Role::DefaultButton, "Open".into(), true));
     key(&mut rt, Key::Enter);
     settle(&mut rt);
     assert!(asking(&rt));
     assert!(!overlay_texts(&rt, "password-dialog").contains(&"Wrong password. Try again.".to_string()), "not tried");
     type_key(&mut rt, "u", Mods::default());
-    assert_eq!(toolbar_button(&rt, "password-open"), (Role::DefaultButton, "Open".into(), false));
+    assert_eq!(toolbar_button(&rt, "password-submit"), (Role::DefaultButton, "Open".into(), false));
 }
 
 #[test]
@@ -257,13 +260,6 @@ fn its_attached_files_extract_and_save_as_writes_it_still_encrypted() {
 }
 
 #[test]
-fn opened_with_the_user_password_print_is_disabled_as_the_permissions_forbid_it() {
-    let mut rt = started_with(PASSWORD);
-    enter(&mut rt, "user");
-    print_is_blocked(rt, "This document doesn't allow printing");
-}
-
-#[test]
 fn opened_with_the_owner_password_it_prints_a_decrypted_copy_of_the_pages_chosen() {
     let all: &[(&str, &str)] = &[];
     for (choice, pages) in [(all, 2), (&[("print-pages", "ranges"), ("page-ranges", "1")], 1)] {
@@ -361,5 +357,162 @@ fn it_is_read_only_whichever_password_opened_it() {
         rt.update(|s, tx| s.delete_pages(vec![0], tx));
         settle(&mut rt);
         assert!(rt.state.page_count() == 2 && !rt.state.dirty(), "{password}");
+    }
+}
+
+/// Presses Ctrl+P on `rt`'s document, which forbids printing.
+fn ask_to_unlock(rt: &mut Runtime<State>) {
+    command(rt, 'p');
+    settle(rt);
+    assert!(asking(rt) && rt.print_request().is_none(), "asked first");
+}
+
+#[test]
+fn ctrl_p_on_a_document_that_forbids_printing_asks_for_its_owner_password_then_shows_the_print_dialog() {
+    for (path, name, opened_with) in [
+        (NO_PRINT, "viewer-test-encrypted-no-print.pdf", None),
+        (PASSWORD, "viewer-test-password.pdf", Some("user")),
+        (PASSWORD_AES256, "viewer-test-password-aes256.pdf", Some("user")),
+    ] {
+        let mut rt = started_with(path);
+        if let Some(password) = opened_with {
+            enter(&mut rt, password);
+        }
+        ask_to_unlock(&mut rt);
+        let texts = overlay_texts(&rt, "password-dialog");
+        assert_eq!(texts[0], "Owner password required");
+        let question = format!("“{name}” doesn't allow printing. Enter its owner password to print it.");
+        assert!(texts.contains(&question), "{texts:?}");
+
+        enter(&mut rt, "owner");
+        assert!(!asking(&rt), "{name}");
+        assert_eq!(dialog_shown(&rt).0, name);
+        choose(&mut rt, &[]);
+        let printed = pdfcore::Document::open(Arc::new(job_sent(&rt).1)).expect("opens without a password");
+        assert!(printed.allows_printing(), "decrypted");
+        assert_eq!(printed.page_count(), 2);
+    }
+}
+
+#[test]
+fn the_toolbar_and_the_more_menu_ask_for_the_owner_password_too() {
+    let mut rt = started_with(NO_PRINT);
+    assert_eq!(toolbar_button(&rt, "print"), (Role::Button, PRINT.to_string(), false));
+    assert_eq!(print_tooltip(&mut rt).as_deref(), Some(PRINT), "the usual tooltip");
+    press(&mut rt, "print");
+    settle(&mut rt);
+    assert!(asking(&rt));
+
+    let mut rt = started_with(NO_PRINT);
+    resize(&mut rt, 480.0, WINDOW.1);
+    press(&mut rt, "more");
+    press(&mut rt, "more-print");
+    settle(&mut rt);
+    assert!(asking(&rt) && !rt.state.more_menu);
+    enter(&mut rt, "owner");
+    assert_eq!(dialog_shown(&rt).0, "viewer-test-encrypted-no-print.pdf");
+}
+
+#[test]
+fn unlock_is_disabled_while_the_focused_secure_field_is_empty() {
+    let mut rt = started_with(NO_PRINT);
+    ask_to_unlock(&mut rt);
+    assert_eq!(toolbar_button(&rt, "password-submit"), (Role::DefaultButton, "Unlock".into(), true));
+    type_key(&mut rt, "owner", Mods::default());
+    assert_eq!(toolbar_button(&rt, "password-submit"), (Role::DefaultButton, "Unlock".into(), false));
+    let (_, inside) = overlay(&rt, "password-dialog").unwrap();
+    let field = inside.iter().find(|e| e.key.as_deref() == Some("password-field")).expect("the field");
+    assert!(rt.element_is_secure(&field.path));
+    press(&mut rt, "password-submit");
+    settle(&mut rt);
+    assert_eq!(dialog_shown(&rt).0, "viewer-test-encrypted-no-print.pdf");
+}
+
+#[test]
+fn a_password_that_isnt_the_owner_password_empties_the_field_says_so_and_can_be_retried() {
+    const MISS: &str = "That isn't the owner password. Try again.";
+    let mut rt = started_with(PASSWORD);
+    enter(&mut rt, "user");
+    ask_to_unlock(&mut rt);
+    assert!(!overlay_texts(&rt, "password-dialog").contains(&MISS.to_string()));
+    for wrong in ["nope", "user"] {
+        enter(&mut rt, wrong);
+        assert!(asking(&rt) && rt.print_request().is_none(), "{wrong}");
+        assert!(overlay_texts(&rt, "password-dialog").contains(&MISS.to_string()));
+        assert_eq!(rt.state.password_text.text, "");
+    }
+    enter(&mut rt, "owner");
+    assert_eq!(dialog_shown(&rt).0, "viewer-test-password.pdf");
+}
+
+/// No password lifts the permissions of a document whose owner password is empty.
+#[test]
+fn a_document_with_an_empty_owner_password_stays_locked() {
+    let mut rt = started_with(EMPTY_OWNER);
+    ask_to_unlock(&mut rt);
+    enter(&mut rt, "owner");
+    assert!(asking(&rt) && rt.print_request().is_none());
+}
+
+#[test]
+fn unlocking_leaves_the_page_zoom_and_selection_and_printing_again_doesnt_ask() {
+    let mut rt = started_with(PASSWORD);
+    enter(&mut rt, "user");
+    command(&mut rt, '+');
+    key(&mut rt, Key::End);
+    command(&mut rt, 'a');
+    settle(&mut rt);
+    let view = |rt: &Runtime<State>| {
+        let doc = rt.state.doc.as_ref().unwrap();
+        (
+            doc.opened_id,
+            doc.id,
+            rt.state.page,
+            rt.state.zoom,
+            rt.state.sel.is_some(),
+            rt.presented("page1").map(|p| p.0),
+        )
+    };
+    let before = view(&rt);
+    assert!(before.2 == 1 && before.4 && before.5.is_some(), "{before:?}");
+
+    ask_to_unlock(&mut rt);
+    enter(&mut rt, "owner");
+    assert_eq!(view(&rt), before);
+    assert_eq!(rt.state.password_text.text, "");
+    choose(&mut rt, &[]);
+    rt.resolve_print_job(PrintSent::Sent).unwrap();
+    settle(&mut rt);
+
+    command(&mut rt, 'p');
+    settle(&mut rt);
+    assert!(!asking(&rt));
+    assert_eq!(dialog_shown(&rt).0, "viewer-test-password.pdf");
+    assert_eq!(page_text(&rt, 1), "The second page, turned sideways.");
+}
+
+#[test]
+fn cancel_or_esc_leaves_the_document_locked_and_so_does_opening_it_again() {
+    for esc in [false, true] {
+        let mut rt = started_with(NO_PRINT);
+        ask_to_unlock(&mut rt);
+        type_key(&mut rt, "owner", Mods::default());
+        if esc {
+            key(&mut rt, Key::Escape);
+            settle(&mut rt);
+        } else {
+            press(&mut rt, "password-cancel");
+        }
+        assert!(!asking(&rt) && rt.print_request().is_none(), "esc {esc}");
+        assert_eq!(rt.state.password_text.text, "", "what was typed is gone");
+        assert_eq!(rt.state.page_count(), 2);
+
+        ask_to_unlock(&mut rt);
+        enter(&mut rt, "owner");
+        rt.resolve_print_dialog(PrintPrepared::Cancelled).unwrap();
+        settle(&mut rt);
+        rt.drop_files(vec![NO_PRINT.into()], Some((500.0, 400.0)));
+        settle(&mut rt);
+        ask_to_unlock(&mut rt);
     }
 }

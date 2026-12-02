@@ -13,8 +13,6 @@ use crate::state::State;
 const COULDNT_PRINT: &str = "Couldn't print";
 /// Why Print… is disabled on a system other than Linux.
 const UNSUPPORTED: &str = "Printing isn't available on this system yet";
-/// Why Print… is disabled on an encrypted document whose permissions forbid printing.
-const FORBIDDEN: &str = "This document doesn't allow printing";
 
 /// The dialog's last choice this session, minus the pages, to start the next print from.
 #[derive(Default)]
@@ -24,19 +22,14 @@ pub(crate) struct PrintMemory {
 }
 
 impl State {
-    /// Why the open document can't be printed, if it can't: on a system that can't print, or when
-    /// its permissions forbid it.
+    /// Why nothing can be printed, if so: on a system that can't print. A document whose
+    /// permissions forbid printing doesn't block it, as Print… asks for its owner password.
     pub(crate) fn print_blocked(&self) -> Option<&'static str> {
-        if !self.print_supported {
-            Some(UNSUPPORTED)
-        } else if self.doc.as_ref().is_some_and(|d| !d.allows_printing) {
-            Some(FORBIDDEN)
-        } else {
-            None
-        }
+        (!self.print_supported).then_some(UNSUPPORTED)
     }
 
-    /// Print… and `Ctrl+P`: shows the print dialog for the open document, or a toast saying why
+    /// Print… and `Ctrl+P`: shows the print dialog for the open document, first asking for its
+    /// owner password if its permissions forbid printing (see `password`), or a toast saying why
     /// it can't be printed.
     pub(crate) fn request_print(&mut self, tx: &mut Tx) {
         if self.doc.is_none() {
@@ -48,6 +41,10 @@ impl State {
             return self.show_print_error(COULDNT_PRINT, why.to_string());
         }
         let Some(doc) = &self.doc else { return };
+        if !doc.allows_printing {
+            let name = doc.name.clone();
+            return self.ask_owner_password(name);
+        }
         let options = PrintOptions {
             title: doc.name.clone(),
             settings: self.print_memory.settings.clone(),
