@@ -29,19 +29,20 @@ accesskit_windows = { git = "https://github.com/jstucke/rune", rev = "a1cd13665c
 accesskit_macos = { git = "https://github.com/jstucke/rune", rev = "a1cd13665c51ff38f07815c2b6d4be6f8c8acbe5" }
 accesskit_atspi_common = { git = "https://github.com/jstucke/rune", rev = "a1cd13665c51ff38f07815c2b6d4be6f8c8acbe5" }
 # hayro's main plus our changes (ADR 0002): the fork's branch pagurus, which merges the branches of
-# the upstream PRs, annotation-filter (an annotation filter) and password-kind (which password
-# opened a document), until a hayro release has both. Every hayro crate in use comes from
+# the upstream PRs, annotation-filter (an annotation filter), password-kind (which password
+# opened a document) and fallback-decryption-error (a damaged file's missing or wrong password
+# reported as such), until a hayro release has them all. Every hayro crate in use comes from
 # the fork: its crates depend on each other by path, so patching only hayro-interpret would leave
 # two hayro-syntax crates whose types don't match.
-hayro = { git = "https://github.com/jstucke/hayro", rev = "267d248fa33814739c889416346f7676f03c3d45" }
-hayro-interpret = { git = "https://github.com/jstucke/hayro", rev = "267d248fa33814739c889416346f7676f03c3d45" }
-hayro-syntax = { git = "https://github.com/jstucke/hayro", rev = "267d248fa33814739c889416346f7676f03c3d45" }
-hayro-font = { git = "https://github.com/jstucke/hayro", rev = "267d248fa33814739c889416346f7676f03c3d45" }
-hayro-cmap = { git = "https://github.com/jstucke/hayro", rev = "267d248fa33814739c889416346f7676f03c3d45" }
-hayro-postscript = { git = "https://github.com/jstucke/hayro", rev = "267d248fa33814739c889416346f7676f03c3d45" }
-hayro-jbig2 = { git = "https://github.com/jstucke/hayro", rev = "267d248fa33814739c889416346f7676f03c3d45" }
-hayro-jpeg2000 = { git = "https://github.com/jstucke/hayro", rev = "267d248fa33814739c889416346f7676f03c3d45" }
-hayro-ccitt = { git = "https://github.com/jstucke/hayro", rev = "267d248fa33814739c889416346f7676f03c3d45" }
+hayro = { git = "https://github.com/jstucke/hayro", rev = "6d69e827c189a10b2d30766fc4eb7e501f495b3e" }
+hayro-interpret = { git = "https://github.com/jstucke/hayro", rev = "6d69e827c189a10b2d30766fc4eb7e501f495b3e" }
+hayro-syntax = { git = "https://github.com/jstucke/hayro", rev = "6d69e827c189a10b2d30766fc4eb7e501f495b3e" }
+hayro-font = { git = "https://github.com/jstucke/hayro", rev = "6d69e827c189a10b2d30766fc4eb7e501f495b3e" }
+hayro-cmap = { git = "https://github.com/jstucke/hayro", rev = "6d69e827c189a10b2d30766fc4eb7e501f495b3e" }
+hayro-postscript = { git = "https://github.com/jstucke/hayro", rev = "6d69e827c189a10b2d30766fc4eb7e501f495b3e" }
+hayro-jbig2 = { git = "https://github.com/jstucke/hayro", rev = "6d69e827c189a10b2d30766fc4eb7e501f495b3e" }
+hayro-jpeg2000 = { git = "https://github.com/jstucke/hayro", rev = "6d69e827c189a10b2d30766fc4eb7e501f495b3e" }
+hayro-ccitt = { git = "https://github.com/jstucke/hayro", rev = "6d69e827c189a10b2d30766fc4eb7e501f495b3e" }
 
 # Full debug info makes Rune builds very memory-hungry (Rune's own setting).
 [profile.dev]

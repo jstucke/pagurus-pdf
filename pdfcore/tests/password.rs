@@ -133,15 +133,33 @@ fn an_empty_owner_password_doesnt_lift_the_print_permission() {
     }
 }
 
-#[test]
-fn the_owner_password_lifts_the_print_permission_of_a_damaged_document_too() {
-    // With `startxref` pointing nowhere hayro rebuilds the cross-reference data, and the
-    // permissions can't be read.
-    let mut bytes = fixture("viewer-test-encrypted-no-print.pdf").to_vec();
+/// `name`'s bytes with `startxref` pointing past the end: hayro rebuilds the cross-reference data.
+fn with_damaged_xref_offset(name: &str) -> Bytes {
+    let mut bytes = fixture(name).to_vec();
     let at = bytes.windows(10).rposition(|w| w == b"startxref\n").expect("startxref") + 10;
     bytes[at..].iter_mut().take_while(|b| b.is_ascii_digit()).for_each(|b| *b = b'9');
-    let bytes: Bytes = Arc::new(bytes);
+    Arc::new(bytes)
+}
+
+#[test]
+fn the_owner_password_lifts_the_print_permission_of_a_damaged_document_too() {
+    // Its permissions can't be read.
+    let bytes = with_damaged_xref_offset("viewer-test-encrypted-no-print.pdf");
     let allows = |password| Document::open_with_password(bytes.clone(), password).expect("opens").allows_printing();
     assert!(!allows("") && !allows("wrong"));
     assert!(allows("owner"));
+}
+
+#[test]
+fn a_damaged_password_protected_document_asks_for_its_password_too() {
+    for (name, _) in PROTECTED {
+        let bytes = with_damaged_xref_offset(name);
+        assert_eq!(refusal(bytes.clone(), ""), OpenError::PasswordRequired, "{name}");
+        assert_eq!(refusal(bytes.clone(), "wrong"), OpenError::WrongPassword, "{name}");
+        for password in ["user", "owner"] {
+            let doc = Document::open_with_password(bytes.clone(), password).expect("opens");
+            assert!(doc.is_password_protected(), "{name} with {password}");
+        }
+        assert_eq!(source_page_count(&bytes), Err(EditError::SourceEncrypted), "{name}");
+    }
 }

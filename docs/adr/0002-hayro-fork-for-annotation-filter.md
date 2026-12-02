@@ -34,3 +34,7 @@ leaves replies out.
   Moving to that `main` also made a wrong password fall back to the empty one (#1913), so
   pdfcore asks `password_kind()` whether a document is encrypted instead of opening it again
   with a password no file has; the text layer stayed the same on every sample.
+- The third (2026-12-02) is `fallback-decryption-error`: when hayro rebuilds a damaged file's
+  cross-reference data, a missing or wrong password or an unsupported encryption is reported as
+  such, not as an invalid PDF, so a damaged password-protected document can still ask for its
+  password.
