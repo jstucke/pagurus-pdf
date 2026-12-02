@@ -12,7 +12,9 @@ cargo run --release -p pagurus-pdf              # then Open… or drop a file on
 ## What it does
 
 - **Open**: toolbar button / Ctrl+O (desktop file chooser via the XDG portal), drag a PDF onto the
-  window, or pass a path on the command line.
+  window, or pass a path on the command line. A password-protected PDF asks for its user or owner
+  password first; Cancel leaves what was open as it was. The password is kept in memory only
+  while the document is open.
 - **Narrow windows**: groups of toolbar buttons that don't fit move into the More menu (⋯) at
   the toolbar's end, the least needed first (view modes, fits, Back/Forward, tools, Save As and
   Print, Undo/Redo, page buttons, zoom); Sidebar, Open, Save and Mark always stay.
@@ -98,6 +100,7 @@ cargo run --release -p pagurus-pdf              # then Open… or drop a file on
 | `src/navigation.rs` | Zoom (Fit width, Fit height, Fit page, steps, Ctrl+wheel), jumps, moving through pages, page turns |
 | `src/wheel.rs` | The viewport's wheel handler: Ctrl+wheel zoom; in Single page, scrolling within the page and the page turn past its edge |
 | `src/tool.rs` | The Hand and Select tools: choosing one, holding Space, the drag's tool |
+| `src/password.rs` | Password-protected documents: the one waiting behind the password dialog, trying a password, keeping it in memory |
 | `src/pan.rs` | Panning, and the document's drag handler that picks a pan or a select drag |
 | `src/selection.rs` | Carets, the select drag, select all, copy, the Select tool's cursor |
 | `src/marks.rs` | Text marks from the selection: the palette, the last kind and color, the Mark menu's state, Ctrl+H, the author and the local time |
@@ -127,5 +130,5 @@ Headless runs render synchronously, so snapshots are deterministic.
   Rune's virtual rows if so).
 - One image per page, capped at 8192 px a side: very high zoom on a large page gets soft (needs
   tiles).
-- Password-protected PDFs, scanned PDFs without OCR text and forms aren't
-  supported yet. Web links open only on Linux; elsewhere the toast says so.
+- Editing encrypted PDFs, printing password-protected ones, scanned PDFs without OCR text and
+  forms aren't supported yet. Web links open only on Linux; elsewhere the toast says so.

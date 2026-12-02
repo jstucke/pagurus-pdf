@@ -1,0 +1,266 @@
+//! App tests for password-protected documents (see the glossary): the dialog asking for the
+//! password, what it opens, what Cancel leaves, and what the opened document can do.
+
+use std::fs;
+
+use rune::accesskit::Role;
+use rune::{FileDialogKind, ScriptedFileDialog};
+
+use super::attached_files::{names, open_files};
+use super::edits::{press, toolbar_button};
+use super::print::print_is_blocked;
+use super::save::{TempDir, answer_file_dialog, ctrl_shift_s, save_prompt_texts, simulate_close_request};
+use super::*;
+
+/// User password `user`, owner password `owner`; printing forbidden. RC4 (revision 3).
+const PASSWORD: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-password.pdf");
+/// The same with AES-256 (revision 6).
+const PASSWORD_AES256: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-password-aes256.pdf");
+
+/// The viewer started with `path` on the command line.
+fn started_with(path: &str) -> Runtime<State> {
+    let mut s = new_state(true);
+    s.open(Path::new(path), None);
+    let mut rt = Runtime::new(s, view, WINDOW, Env { system_dark: true, scale: 2.0 });
+    rt.poll = Some(poll);
+    rt.on_key = Some(on_key);
+    setup(&mut rt.state, Arc::new(|| {}));
+    settle(&mut rt);
+    rt
+}
+
+/// Is the password dialog showing?
+fn asking(rt: &Runtime<State>) -> bool {
+    overlay(rt, "password-dialog").is_some()
+}
+
+/// Types `password` into what has focus and presses Enter.
+fn enter(rt: &mut Runtime<State>, password: &str) {
+    type_key(rt, password, Mods::default());
+    key(rt, Key::Enter);
+    settle(rt);
+}
+
+/// Page `page`'s text, once the workers have extracted it.
+fn page_text(rt: &Runtime<State>, page: usize) -> String {
+    rt.state.page_text(page).expect("the page's text").text().trim_end().to_string()
+}
+
+#[test]
+fn the_user_or_owner_password_opens_the_document_and_its_pages_render() {
+    for (path, name, title) in [
+        (PASSWORD, "viewer-test-password.pdf", "Password-protected, RC4"),
+        (PASSWORD_AES256, "viewer-test-password-aes256.pdf", "Password-protected, AES-256"),
+    ] {
+        for password in ["user", "owner"] {
+            let mut rt = started_with(path);
+            assert!(asking(&rt) && rt.state.doc.is_none(), "{name}");
+            let texts = overlay_texts(&rt, "password-dialog");
+            assert_eq!(texts[0], "Password required");
+            assert!(
+                texts.contains(&format!("“{name}” is password-protected. Enter its password to open it.")),
+                "{texts:?}"
+            );
+
+            enter(&mut rt, password);
+            assert!(!asking(&rt), "{name} with {password}");
+            assert_eq!(rt.state.page_count(), 2);
+            assert_eq!(page_text(&rt, 0), format!("{title}\n\nThe first of two pages."));
+            assert!(rt.state.doc.as_ref().unwrap().pages[0].pixels.size().0 > 0, "page 1 rendered");
+        }
+    }
+}
+
+#[test]
+fn the_field_is_focused_labeled_and_secure_and_its_text_never_shows() {
+    let mut rt = started_with(PASSWORD);
+    type_key(&mut rt, "hunter2", Mods::default());
+    let (_, inside) = overlay(&rt, "password-dialog").unwrap();
+    let field = inside.iter().find(|e| e.key.as_deref() == Some("input")).expect("the field");
+    assert!(rt.element_is_secure(&field.path));
+    assert!(rt.state.password_text.focused);
+
+    let tree = rt.accessibility_tree();
+    let (id, _) = tree
+        .nodes
+        .iter()
+        .find(|(_, n)| n.role() == Role::PasswordInput && n.label() == Some("Password"))
+        .expect("named");
+    assert_eq!(tree.focus, *id);
+    assert!(!format!("{tree:?}").contains("hunter2"), "not in the accessibility tree");
+    assert!(inside.iter().all(|e| !e.text.as_deref().unwrap_or_default().contains("hunter2")), "nor drawn");
+}
+
+#[test]
+fn a_wrong_password_empties_the_field_says_so_and_can_be_retried() {
+    let mut rt = started_with(PASSWORD);
+    assert!(!overlay_texts(&rt, "password-dialog").contains(&"Wrong password. Try again.".to_string()));
+    for wrong in ["User", "nope"] {
+        enter(&mut rt, wrong);
+        assert!(asking(&rt) && rt.state.doc.is_none());
+        assert!(overlay_texts(&rt, "password-dialog").contains(&"Wrong password. Try again.".to_string()));
+        assert_eq!(rt.state.password_text.text, "");
+    }
+    // Also with the Open button, which hands the focus back.
+    type_key(&mut rt, "nope", Mods::default());
+    press(&mut rt, "password-open");
+    assert!(asking(&rt));
+    enter(&mut rt, "user");
+    assert!(!asking(&rt));
+    assert_eq!(rt.state.page_count(), 2);
+}
+
+#[test]
+fn open_is_disabled_while_the_field_is_empty() {
+    let mut rt = started_with(PASSWORD);
+    assert_eq!(toolbar_button(&rt, "password-open"), (Role::DefaultButton, "Open".into(), true));
+    key(&mut rt, Key::Enter);
+    settle(&mut rt);
+    assert!(asking(&rt));
+    assert!(!overlay_texts(&rt, "password-dialog").contains(&"Wrong password. Try again.".to_string()), "not tried");
+    type_key(&mut rt, "u", Mods::default());
+    assert_eq!(toolbar_button(&rt, "password-open"), (Role::DefaultButton, "Open".into(), false));
+}
+
+#[test]
+fn cancel_or_esc_with_nothing_open_shows_the_empty_window_without_an_error() {
+    for esc in [false, true] {
+        let mut rt = started_with(PASSWORD);
+        enter(&mut rt, "nope");
+        type_key(&mut rt, "hunter2", Mods::default());
+        if esc {
+            key(&mut rt, Key::Escape);
+            settle(&mut rt);
+        } else {
+            press(&mut rt, "password-cancel");
+        }
+        assert!(!asking(&rt) && rt.state.doc.is_none(), "esc {esc}");
+        assert!(rt.presented("empty-title").is_some());
+        assert!(rt.presented("error").is_none());
+        assert_eq!(rt.state.password_text.text, "", "what was typed is gone");
+    }
+}
+
+#[test]
+fn the_dialog_replaces_an_earlier_files_error_line() {
+    let dir = TempDir::new("password-error");
+    let broken = dir.path("broken.pdf");
+    fs::write(&broken, b"no PDF").unwrap();
+    let mut rt = started_with(broken.to_str().unwrap());
+    assert!(rt.presented("error").is_some());
+    rt.drop_files(vec![PASSWORD.into()], Some((500.0, 400.0)));
+    settle(&mut rt);
+    press(&mut rt, "password-cancel");
+    assert!(rt.presented("error").is_none());
+}
+
+/// Drops the password-protected document onto `rt`'s window.
+fn drop_protected(rt: &mut Runtime<State>) {
+    rt.drop_files(vec![PASSWORD.into()], Some((500.0, 400.0)));
+    settle(rt);
+}
+
+#[test]
+fn a_dropped_or_chosen_file_asks_too() {
+    let mut rt = empty_app();
+    drop_protected(&mut rt);
+    assert!(asking(&rt));
+    // Nothing behind the dialog takes another drop.
+    rt.drop_files(vec![SAMPLE.into()], Some((500.0, 400.0)));
+    settle(&mut rt);
+    assert!(asking(&rt) && rt.state.doc.is_none());
+
+    let mut rt = empty_app();
+    command(&mut rt, 'o');
+    settle(&mut rt);
+    answer_file_dialog(&mut rt, ScriptedFileDialog { kind: FileDialogKind::Open, path: Some(PASSWORD.into()) });
+    assert!(asking(&rt));
+    enter(&mut rt, "owner");
+    assert_eq!(rt.state.page_count(), 2);
+}
+
+#[test]
+fn with_unsaved_changes_their_dialog_comes_first_and_cancel_keeps_the_document_and_its_edits() {
+    let mut rt = app();
+    rt.update(|s, tx| s.delete_pages(vec![0], tx));
+    settle(&mut rt);
+    let bytes = rt.state.doc.as_ref().unwrap().bytes.clone();
+    drop_protected(&mut rt);
+    assert_eq!(save_prompt_texts(&rt)[0], "Save changes?");
+    assert!(!asking(&rt));
+
+    press(&mut rt, "saveprompt-discard");
+    assert!(asking(&rt) && rt.state.dirty(), "asked, and nothing discarded yet");
+    enter(&mut rt, "nope");
+    press(&mut rt, "password-cancel");
+    let doc = rt.state.doc.as_ref().unwrap();
+    assert_eq!((doc.name.as_str(), doc.pages.len()), ("viewer-test.pdf", 2));
+    assert!(Arc::ptr_eq(&doc.bytes, &bytes) && rt.state.dirty());
+    rt.update(|s, tx| s.undo(tx));
+    settle(&mut rt);
+    assert_eq!(rt.state.page_count(), 3, "undo still works");
+
+    // The right password replaces it.
+    rt.update(|s, tx| s.redo(tx));
+    drop_protected(&mut rt);
+    press(&mut rt, "saveprompt-discard");
+    enter(&mut rt, "user");
+    assert_eq!(rt.state.doc.as_ref().unwrap().name, "viewer-test-password.pdf");
+    assert!(!rt.state.dirty());
+}
+
+#[test]
+fn closing_the_window_with_unsaved_changes_shows_only_their_dialog() {
+    let mut rt = app();
+    rt.update(|s, tx| s.delete_pages(vec![0], tx));
+    drop_protected(&mut rt);
+    press(&mut rt, "saveprompt-discard");
+    type_key(&mut rt, "hunter2", Mods::default());
+    assert!(!simulate_close_request(&mut rt));
+    assert_eq!(save_prompt_texts(&rt)[0], "Save changes?");
+    assert!(!asking(&rt));
+    assert_eq!(rt.state.password_text.text, "");
+}
+
+#[test]
+fn opening_the_file_again_or_another_one_forgets_the_password() {
+    let mut rt = started_with(PASSWORD);
+    enter(&mut rt, "user");
+    drop_protected(&mut rt);
+    assert!(asking(&rt), "asked again");
+    press(&mut rt, "password-cancel");
+    assert_eq!(page_text(&rt, 1), "The second page, turned sideways.", "the open one still works");
+
+    drop_sample(&mut rt);
+    assert_eq!(rt.state.doc.as_ref().unwrap().password.as_str(), "");
+    assert_eq!(rt.state.password_text.text, "");
+}
+
+#[test]
+fn its_attached_files_extract_and_save_as_writes_it_still_encrypted() {
+    let dir = TempDir::new("password");
+    let mut rt = started_with(PASSWORD);
+    enter(&mut rt, "user");
+    open_files(&mut rt);
+    assert_eq!(names(&rt), ["notes.txt, 16 B"]);
+    click_on(&mut rt, "file0");
+    settle(&mut rt);
+    press(&mut rt, "save-file-copy");
+    let copy = dir.path("notes.txt");
+    answer_file_dialog(&mut rt, ScriptedFileDialog { kind: FileDialogKind::Save, path: Some(copy.clone()) });
+    assert_eq!(fs::read(&copy).unwrap(), b"Kept under lock.");
+
+    ctrl_shift_s(&mut rt);
+    let saved = dir.path("copy.pdf");
+    answer_file_dialog(&mut rt, ScriptedFileDialog { kind: FileDialogKind::Save, path: Some(saved.clone()) });
+    assert_eq!(fs::read(&saved).unwrap(), fs::read(PASSWORD).unwrap());
+}
+
+#[test]
+fn print_is_disabled_saying_it_isnt_supported_yet_whichever_password_opened_it() {
+    for password in ["user", "owner"] {
+        let mut rt = started_with(PASSWORD);
+        enter(&mut rt, password);
+        print_is_blocked(rt, "Printing password-protected PDFs isn't supported yet.");
+    }
+}

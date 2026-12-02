@@ -21,7 +21,7 @@ const ATTACHED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-
 const ATTACHED_OPEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-attached-files-open.pdf");
 
 /// Opens the sidebar on its Files tab.
-fn open_files(rt: &mut Runtime<State>) {
+pub(super) fn open_files(rt: &mut Runtime<State>) {
     open_sidebar(rt);
     click_on(rt, "segment2");
     settle(rt);
@@ -59,7 +59,7 @@ fn rows(rt: &Runtime<State>) -> Vec<(String, String, bool)> {
 }
 
 /// The rows' names, top to bottom.
-fn names(rt: &Runtime<State>) -> Vec<String> {
+pub(super) fn names(rt: &Runtime<State>) -> Vec<String> {
     rows(rt).into_iter().map(|(name, ..)| name).collect()
 }
 

@@ -16,6 +16,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use pdfcore::{Bytes, Comment, Document, Link, Renderer, TextPage};
 use rune::{Pixels, Waker};
 
+use crate::password::Password;
+
 pub enum Job {
     Render {
         page: usize,
@@ -66,7 +68,7 @@ pub struct TextDone {
 
 #[derive(Default)]
 struct Queue {
-    doc: Option<(u64, Bytes)>,
+    doc: Option<(u64, Bytes, Password)>,
     jobs: VecDeque<Job>,
     /// Jobs a thread is working on now, with their document; a resubmission skips them.
     running: Vec<(u64, (usize, Kind))>,
@@ -110,10 +112,11 @@ impl Workers {
         Workers { shared: Arc::new(Shared { queue: Mutex::default(), ready: Condvar::new(), waker }), threaded: false }
     }
 
-    /// Switch to another document; drops the old one's pending jobs and results.
-    pub fn set_document(&self, id: u64, bytes: Bytes) {
+    /// Switch to another document, which opens with `password`; drops the old one's pending
+    /// jobs and results.
+    pub fn set_document(&self, id: u64, bytes: Bytes, password: Password) {
         let mut q = self.shared.lock();
-        q.doc = Some((id, bytes));
+        q.doc = Some((id, bytes, password));
         q.jobs.clear();
         q.texts.clear();
         // `running` keeps the old document's jobs until they finish: each removes only its own.
@@ -163,8 +166,12 @@ impl Workers {
             let mut q = self.shared.lock();
             (q.doc.clone(), std::mem::take(&mut q.jobs))
         };
-        let Some((id, bytes)) = doc else { return };
-        let Ok(doc) = Document::open(bytes) else { return };
+        let Some((id, bytes, password)) = doc else { return };
+        // Opening takes a while with AES-256, and this runs every frame.
+        if jobs.is_empty() {
+            return;
+        }
+        let Ok(doc) = Document::open_with_password(bytes, password.as_str()) else { return };
         let renderer = doc.renderer();
         for job in jobs {
             if let Some(done) = run(&doc, &renderer, id, job) {
@@ -177,7 +184,7 @@ impl Workers {
 fn worker(shared: &Shared) {
     loop {
         // Wait for a document with work to do.
-        let (id, bytes) = {
+        let (id, bytes, password) = {
             let mut q = shared.lock();
             loop {
                 if let (Some(doc), false) = (&q.doc, q.jobs.is_empty()) {
@@ -186,11 +193,13 @@ fn worker(shared: &Shared) {
                 q = shared.ready.wait(q).unwrap_or_else(|e| e.into_inner());
             }
         };
-        let Ok(doc) = Document::open(bytes) else {
+        let Ok(doc) = Document::open_with_password(bytes, password.as_str()) else {
             // The UI opened it fine, so this can't normally happen; drop the jobs.
             shared.lock().jobs.clear();
             continue;
         };
+        // The queue's copy is enough, and goes with the document.
+        drop(password);
         let renderer = doc.renderer();
         loop {
             let job = {
@@ -262,13 +271,13 @@ mod tests {
     use super::*;
 
     fn queue(doc: u64) -> Queue {
-        Queue { doc: Some((doc, Arc::new(Vec::new()))), ..Queue::default() }
+        Queue { doc: Some((doc, Arc::new(Vec::new()), Password::default())), ..Queue::default() }
     }
 
     #[test]
     fn a_page_being_rendered_is_skipped_and_reported() {
         let w = Workers::sync(Arc::new(|| {}));
-        w.shared.lock().doc = Some((1, Arc::new(Vec::new())));
+        w.shared.lock().doc = Some((1, Arc::new(Vec::new()), Password::default()));
         w.shared.lock().running.push((1, (0, Kind::Render)));
         let skipped = w.submit(vec![
             Job::Render { page: 0, scale: 3.0, pixels: Pixels::new() },
@@ -281,7 +290,7 @@ mod tests {
     #[test]
     fn a_pages_thumbnail_renders_alongside_its_page() {
         let w = Workers::sync(Arc::new(|| {}));
-        w.shared.lock().doc = Some((1, Arc::new(Vec::new())));
+        w.shared.lock().doc = Some((1, Arc::new(Vec::new()), Password::default()));
         w.shared.lock().running.push((1, (0, Kind::Render)));
         let skipped = w.submit(vec![Job::Thumb { page: 0, scale: 0.3, pixels: Pixels::new() }]);
         assert_eq!(skipped, 0, "a thumbnail isn't the page's render");
