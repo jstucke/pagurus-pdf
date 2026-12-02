@@ -118,6 +118,8 @@ impl State {
     fn show_password_prompt(&mut self, name: String, purpose: Purpose) {
         self.dismiss_overlays();
         self.save_prompt = None;
+        // The dialog's autofocus doesn't move a focus already inside the one this replaces.
+        self.password_text.focused = true;
         self.password_prompt = Some(PasswordPrompt { name, purpose, wrong: false });
     }
 
