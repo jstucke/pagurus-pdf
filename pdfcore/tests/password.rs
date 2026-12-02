@@ -3,7 +3,10 @@
 
 use std::sync::Arc;
 
-use pdfcore::{Bytes, CompactError, Document, Edit, EditError, OpenError, apply_edits, compact};
+use pdfcore::{
+    Bytes, CompactError, Document, Edit, EditError, EditRestrictions, OpenError, apply_edits, compact,
+    source_page_count,
+};
 
 fn fixture(name: &str) -> Bytes {
     let path = format!("{}/../fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
@@ -29,6 +32,7 @@ fn a_password_protected_document_opens_with_its_user_or_owner_password() {
             assert_eq!(doc.page_sizes(), [[612.0, 792.0], [792.0, 612.0]], "{name}");
             assert_eq!(doc.text(0).text().trim_end(), format!("{title}\n\nThe first of two pages."), "{name}");
             assert_eq!(doc.text(1).text().trim_end(), "The second page, turned sideways.", "{name}");
+            assert_eq!(doc.restrictions(), EditRestrictions::Encrypted, "{name}");
             assert_eq!(doc.attached_files()[0].name, "notes.txt", "{name}: strings decrypt");
             assert_eq!(doc.attached_file_data(0).as_deref(), Some(b"Kept under lock.".as_slice()), "{name}");
         }
@@ -72,11 +76,14 @@ fn an_encryption_that_isnt_supported_says_so_whatever_the_password() {
 }
 
 #[test]
-fn a_password_protected_document_is_neither_edited_nor_compacted() {
-    let base = fixture("viewer-test-password.pdf");
-    let edit = Edit::RotatePages { pages: vec![0], delta_deg: 90 };
-    assert_eq!(apply_edits(&base, &[edit]), Err(EditError::Encrypted));
-    assert_eq!(compact(&base).unwrap_err(), CompactError::Encrypted);
+fn a_password_protected_document_is_neither_edited_nor_compacted_nor_inserted() {
+    for (name, _) in PROTECTED {
+        let base = fixture(name);
+        let edit = Edit::RotatePages { pages: vec![0], delta_deg: 90 };
+        assert_eq!(apply_edits(&base, &[edit]), Err(EditError::Encrypted), "{name}");
+        assert_eq!(compact(&base).unwrap_err(), CompactError::Encrypted, "{name}");
+        assert_eq!(source_page_count(&base), Err(EditError::SourceEncrypted), "{name}");
+    }
 }
 
 /// Encrypted, but opening without a password.
@@ -124,4 +131,17 @@ fn an_empty_owner_password_doesnt_lift_the_print_permission() {
     for password in ["", "wrong"] {
         assert!(!allows_printing("viewer-test-encrypted-empty-owner.pdf", password), "{password:?}");
     }
+}
+
+#[test]
+fn the_owner_password_lifts_the_print_permission_of_a_damaged_document_too() {
+    // With `startxref` pointing nowhere hayro rebuilds the cross-reference data, and the
+    // permissions can't be read.
+    let mut bytes = fixture("viewer-test-encrypted-no-print.pdf").to_vec();
+    let at = bytes.windows(10).rposition(|w| w == b"startxref\n").expect("startxref") + 10;
+    bytes[at..].iter_mut().take_while(|b| b.is_ascii_digit()).for_each(|b| *b = b'9');
+    let bytes: Bytes = Arc::new(bytes);
+    let allows = |password| Document::open_with_password(bytes.clone(), password).expect("opens").allows_printing();
+    assert!(!allows("") && !allows("wrong"));
+    assert!(allows("owner"));
 }

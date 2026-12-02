@@ -151,6 +151,9 @@ impl Document {
     /// password opens with any.
     pub fn open_with_password(bytes: Bytes, password: &str) -> Result<Document, OpenError> {
         let pdf = load_with_password(bytes.clone(), password)?;
+        if pdf.pages().is_empty() {
+            return Err(OpenError::NoPages);
+        }
         // hayro falls back to the empty password when `password` is wrong, so only opening with
         // the empty one too tells which of them opened the document.
         let compare = !password.is_empty() && restrictions::is_encrypted(&pdf);
@@ -159,9 +162,6 @@ impl Document {
         let password_protected = matches!(without_password, Some(Err(_)));
         let owner_password_given =
             opened_as_owner(&pdf) && without_password.is_some_and(|p| !p.is_ok_and(|p| opened_as_owner(&p)));
-        if pdf.pages().is_empty() {
-            return Err(OpenError::NoPages);
-        }
         let settings = InterpreterSettings {
             annotation_filter: Some(Arc::new(comments::drawn)),
             ..InterpreterSettings::default()
