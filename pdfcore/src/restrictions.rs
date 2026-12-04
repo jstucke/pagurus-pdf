@@ -1,7 +1,8 @@
 //! What a document allows the viewer to change ([`EditRestrictions`]; see "Read-only" in the
 //! glossary): an encrypted document nothing (writing encrypted objects isn't supported), one
-//! certified by a DocMDP signature only what its level allows, and one with approval signatures
-//! anything, though readers will see the change came after signing.
+//! certified by a DocMDP signature only what its level allows, one with approval signatures
+//! anything, though readers will see the change came after signing, and one with usage rights
+//! anything too.
 
 use std::collections::HashSet;
 
@@ -33,19 +34,23 @@ pub enum EditRestrictions {
     /// Signed with approval signatures only: any change, which leaves them valid but shows
     /// readers it came after signing.
     HasApprovalSignature,
+    /// Carries usage rights (`/Perms /UR3`) and no other signature: any change. Like a signed
+    /// document it is saved as an incremental update, so the usage rights stay valid, but
+    /// without a note that it was changed after signing (ADR 0008).
+    UsageRights,
 }
 
 impl EditRestrictions {
     /// May pages be rotated, deleted, moved or inserted?
     pub fn can_edit_pages(self) -> bool {
-        matches!(self, EditRestrictions::None | EditRestrictions::HasApprovalSignature)
+        matches!(self, EditRestrictions::None | EditRestrictions::HasApprovalSignature | EditRestrictions::UsageRights)
     }
 
     /// May files be attached or removed? Not on a certified document: no DocMDP level allows
     /// it.
     pub fn can_edit_attached_files(self) -> bool {
         match self {
-            EditRestrictions::None | EditRestrictions::HasApprovalSignature => true,
+            EditRestrictions::None | EditRestrictions::HasApprovalSignature | EditRestrictions::UsageRights => true,
             EditRestrictions::Encrypted | EditRestrictions::CertifiedDocMdp { .. } => false,
         }
     }
@@ -53,7 +58,7 @@ impl EditRestrictions {
     /// May comments be added, changed or removed?
     pub fn can_edit_comments(self) -> bool {
         match self {
-            EditRestrictions::None | EditRestrictions::HasApprovalSignature => true,
+            EditRestrictions::None | EditRestrictions::HasApprovalSignature | EditRestrictions::UsageRights => true,
             EditRestrictions::Encrypted => false,
             EditRestrictions::CertifiedDocMdp { p } => p >= 3,
         }
@@ -73,12 +78,16 @@ pub(crate) fn read(encrypted: bool, xref: &XRef) -> EditRestrictions {
         return EditRestrictions::Encrypted;
     }
     let Some(catalog) = xref.get::<Dict<'_>>(xref.root_id()) else { return EditRestrictions::None };
-    if let Some(sig) = catalog.get::<Dict<'_>>(b"Perms").and_then(|p| p.get::<Dict<'_>>(b"DocMDP")) {
+    let perms = catalog.get::<Dict<'_>>(b"Perms");
+    if let Some(sig) = perms.as_ref().and_then(|p| p.get::<Dict<'_>>(b"DocMDP")) {
         return EditRestrictions::CertifiedDocMdp { p: docmdp_level(&sig, xref) };
     }
     let fields = catalog.get::<Dict<'_>>(b"AcroForm").and_then(|f| f.get::<Array<'_>>(b"Fields"));
     if fields.is_some_and(|f| any_signed(&f, xref, false, 0, &mut HashSet::new())) {
         return EditRestrictions::HasApprovalSignature;
+    }
+    if perms.is_some_and(|p| p.get::<Dict<'_>>(b"UR3").is_some()) {
+        return EditRestrictions::UsageRights;
     }
     EditRestrictions::None
 }
@@ -185,6 +194,26 @@ mod tests {
     fn a_certifying_signature_without_a_reference_or_with_a_level_out_of_range_allows_forms() {
         assert_eq!(certified("null"), EditRestrictions::CertifiedDocMdp { p: 2 });
         assert_eq!(certified("[<< /TransformParams << /P 4 >> >>]"), EditRestrictions::CertifiedDocMdp { p: 2 });
+    }
+
+    /// A usage-rights signature (7), as `/Perms /UR3` names it.
+    const UR3: &str = "/Perms << /UR3 7 0 R >>";
+    const UR3_SIG: &str = "<< /Type /Sig /Reference [<< /TransformMethod /UR3 /TransformParams << /Document [/FullSave] /Form [/FillIn] >> >>] >>";
+
+    #[test]
+    fn usage_rights_allow_every_change_without_flagging_a_signature() {
+        let r = of(UR3, &[UR3_SIG]);
+        assert_eq!(r, EditRestrictions::UsageRights);
+        assert!(r.can_edit_pages() && r.can_edit_attached_files() && r.can_edit_comments());
+        assert!(!r.has_approval_signature());
+    }
+
+    #[test]
+    fn usage_rights_with_a_signature_read_as_the_signature() {
+        let r = of("/Perms << /UR3 7 0 R /DocMDP 8 0 R >>", &[UR3_SIG, SIG]);
+        assert_eq!(r, EditRestrictions::CertifiedDocMdp { p: 2 });
+        let r = of(&format!("{UR3} /AcroForm << /Fields [8 0 R] >>"), &[UR3_SIG, "<< /FT /Sig /V 7 0 R >>"]);
+        assert_eq!(r, EditRestrictions::HasApprovalSignature);
     }
 
     #[test]

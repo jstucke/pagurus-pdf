@@ -24,6 +24,7 @@
   `viewer-test-encrypted.pdf`, `-encrypted-no-print.pdf`, `-encrypted-no-id.pdf`,
   `-encrypted-empty-owner.pdf`, `-password.pdf`, `-password-aes256.pdf`, `-password-form.pdf`
   (passwords `user` and `owner`), `-certified.pdf`, `-certified-comments.pdf`, `-signed.pdf`.
+  `viewer-test-usage-rights.pdf` carries usage rights (`/Perms /UR3`): saved incrementally.
   `sample-PDFs/` is local and untracked.
 - README.md's "Features" and "Known limitations" describe what the app does today: a change that
   adds, removes or limits a user-visible feature updates them in the same commit.

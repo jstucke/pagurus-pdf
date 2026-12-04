@@ -1,6 +1,7 @@
 //! What a document allows to change ([`EditRestrictions`]): encrypted documents nothing,
 //! certified ones (a DocMDP signature) no page changes and comments only at `/P 3`, approval
-//! signed ones anything, flagged so a save can say readers will see the change.
+//! signed ones anything, flagged so a save can say readers will see the change, and ones with
+//! usage rights anything, unflagged.
 
 use std::sync::Arc;
 
@@ -72,6 +73,14 @@ fn an_approval_signature_allows_every_change_but_is_flagged() {
     assert!(r.can_edit_pages());
     assert!(r.can_edit_comments());
     assert!(r.has_approval_signature());
+}
+
+#[test]
+fn usage_rights_allow_every_change_and_arent_flagged_as_a_signature() {
+    let r = restrictions(fixture("viewer-test-usage-rights.pdf"));
+    assert_eq!(r, EditRestrictions::UsageRights);
+    assert!(r.can_edit_pages() && r.can_edit_attached_files() && r.can_edit_comments());
+    assert!(!r.has_approval_signature());
 }
 
 #[test]

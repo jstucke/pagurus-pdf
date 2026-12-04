@@ -23,6 +23,7 @@ const COMMENTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-
 const XREF_STREAM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-xref-stream.pdf");
 const ENCRYPTED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-encrypted.pdf");
 const SIGNED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed.pdf");
+const USAGE_RIGHTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-usage-rights.pdf");
 
 /// Page 1's comments in `COMMENTS`, by their index among those that react.
 const ANNAS_NOTE: usize = 0;
@@ -808,6 +809,37 @@ fn saves_of_an_unsigned_document_are_compacted_and_of_a_signed_one_incremental()
         assert!(saved == *rt.state.doc.as_ref().unwrap().bytes, "{name}: the incremental bytes");
         assert!(saved.starts_with(&original), "{name}");
     }
+}
+
+#[test]
+fn a_document_with_usage_rights_is_saved_incrementally_without_the_signed_note() {
+    let dir = TempDir::new("usage-rights");
+    let file = dir.copy_fixture(USAGE_RIGHTS, "usage-rights.pdf");
+    let original = fs::read(&file).unwrap();
+    let mut rt = app_on_path(&file);
+
+    // The first save asks before overwriting the original, without a word about signing.
+    delete_page_2(&mut rt);
+    ctrl_s(&mut rt);
+    let texts = save_prompt_texts(&rt);
+    assert!(!texts.is_empty(), "the overwrite warning");
+    assert!(!texts.iter().any(|t| t.starts_with(SIGNED_SAVE_NOTE)), "{texts:?}");
+    press(&mut rt, "saveprompt-save");
+    assert!(!rt.state.dirty());
+    let saved = fs::read(&file).unwrap();
+    assert!(saved == *rt.state.doc.as_ref().unwrap().bytes, "the incremental bytes");
+    assert!(saved.starts_with(&original), "the usage rights' bytes stay as they were");
+    assert!(rt.state.failure_toast.is_none(), "no toast");
+    qpdf_check(&file);
+
+    // A later save goes ahead without a prompt, and is incremental again.
+    rotate_page_1(&mut rt);
+    ctrl_s(&mut rt);
+    assert!(rt.state.save_prompt.is_none());
+    assert!(!rt.state.dirty());
+    let again = fs::read(&file).unwrap();
+    assert!(again != saved && again == *rt.state.doc.as_ref().unwrap().bytes, "the new incremental bytes");
+    assert!(again.starts_with(&original), "the usage rights' bytes still stay as they were");
 }
 
 /// Three pages; page 2's text holds [`PAGE_MARKER`], and an object nothing names holds
