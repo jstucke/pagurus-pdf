@@ -224,7 +224,7 @@ fn value_gap(xml: &Xml, id: XmlId, name: &str) -> Option<String> {
             None | Some("text/html" | "text/plain") => None,
             Some(t) => Some(format!("content of type {t}")),
         },
-        "image" if attr("href").is_none() => match attr("contentType") {
+        "image" => match attr("contentType") {
             None | Some("image/gif" | "image/jpeg" | "image/jpg" | "image/png") => None,
             Some(t) => Some(format!("images of type {t}")),
         },
@@ -232,11 +232,14 @@ fn value_gap(xml: &Xml, id: XmlId, name: &str) -> Option<String> {
     }
 }
 
-/// Is `r` a plain data reference, `$.Name` or `$.Name.Name…`?
+/// Is `r` a plain data reference, `$.Name` or `$.Name.Name…`, each name an XML name (letters,
+/// digits, `_` and `-`, not starting with a digit or `-`)?
 pub(crate) fn is_plain_ref(r: &str) -> bool {
-    r.strip_prefix("$.").is_some_and(|path| {
-        path.split('.').all(|n| !n.is_empty() && !n.contains(['[', ']', '*', '#', '$', '(', ')', ' ']))
-    })
+    let name = |n: &str| {
+        n.chars().next().is_some_and(|c| c.is_alphabetic() || c == '_')
+            && n.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-')
+    };
+    r.strip_prefix("$.").is_some_and(|path| path.split('.').all(name))
 }
 
 #[cfg(test)]
@@ -312,7 +315,22 @@ mod tests {
     #[test]
     fn plain_references_name_data_by_dotted_names() {
         assert!(is_plain_ref("$.Formulardaten") && is_plain_ref("$.A.B"));
-        for r in ["$", "$.", "$.A..B", "$.A[0]", "$.*", "$record.A", "A.B", "$..A"] {
+        assert!(is_plain_ref("$.Straße_1-a"));
+        for r in [
+            "$",
+            "$.",
+            "$.A..B",
+            "$.A[0]",
+            "$.*",
+            "$record.A",
+            "A.B",
+            "$..A",
+            "$.P.@id",
+            "$.A/B",
+            "$.A!B",
+            "$.A\tB",
+            "$.1A",
+        ] {
             assert!(!is_plain_ref(r), "{r}");
         }
     }
