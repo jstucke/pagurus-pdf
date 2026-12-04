@@ -210,6 +210,16 @@ mod tests {
     }
 
     #[test]
+    fn usage_rights_count_inline_or_behind_an_indirect_perms_but_not_as_null() {
+        let inline = format!("/Perms << /UR3 {USAGE_RIGHTS_SIG} >>");
+        assert_eq!(of(&inline, &[]), EditRestrictions::UsageRights);
+        let indirect = of("/Perms 7 0 R", &["<< /UR3 8 0 R >>", USAGE_RIGHTS_SIG]);
+        assert_eq!(indirect, EditRestrictions::UsageRights);
+        assert_eq!(of("/Perms << /UR3 null >>", &[]), EditRestrictions::None);
+        assert_eq!(of("/Perms << /UR3 99 0 R >>", &[]), EditRestrictions::None);
+    }
+
+    #[test]
     fn usage_rights_with_a_signature_read_as_the_signature() {
         let r = of("/Perms << /UR3 7 0 R /DocMDP 8 0 R >>", &[USAGE_RIGHTS_SIG, SIG]);
         assert_eq!(r, EditRestrictions::CertifiedDocMdp { p: 2 });
