@@ -61,6 +61,12 @@
 //! rights (`/Perms /UR3`, see [`usage_rights`]), so a save appends an incremental update. Its
 //! signature's contents are zeros too.
 //!
+//! `fixtures/viewer-test-form.pdf` is a dynamic form (see [`FORM_TEMPLATE`]): the reader lays
+//! it out from its packets (`/NeedsRendering true`), and its one stored page is a placeholder.
+//! It covers the subset of dynamic forms the form view supports, and carries data, a form
+//! state whose checksum matches, and usage rights (signature contents are zeros).
+//! `fixtures/viewer-test-form-unsupported.pdf` is one with a barcode, which the subset lacks.
+//!
 //! Pages 2 and 3 show exactly as if they were plain 612 x 792 and 792 x 612 pages: the lines and
 //! links below are given as they show (PDF points, origin bottom-left), and [`Placement`]
 //! takes them into each page's own space.
@@ -460,6 +466,25 @@ fn main() {
     write_pdf(&signed(Some(3)), "viewer-test-certified-comments.pdf");
     write_pdf(&signed(None), "viewer-test-signed.pdf");
     write_pdf(&usage_rights(), "viewer-test-usage-rights.pdf");
+    let state = FORM_STATE.replace("{checksum}", &xfa::checksum(FORM_TEMPLATE.as_bytes(), FORM_DATASETS.as_bytes()));
+    let packets = [
+        ("preamble", FORM_PREAMBLE),
+        ("config", FORM_CONFIG),
+        ("template", FORM_TEMPLATE),
+        ("localeSet", FORM_LOCALE_SET),
+        ("datasets", FORM_DATASETS),
+        ("form", &state),
+        ("postamble", "</xdp:xdp>"),
+    ];
+    write_pdf(&dynamic_form(&packets, true), "viewer-test-form.pdf");
+    let packets = [
+        ("preamble", FORM_PREAMBLE),
+        ("config", FORM_CONFIG),
+        ("template", UNSUPPORTED_FORM_TEMPLATE),
+        ("datasets", "<xfa:datasets xmlns:xfa=\"http://www.xfa.org/schema/xfa-data/1.0/\"><xfa:data/></xfa:datasets>"),
+        ("postamble", "</xdp:xdp>"),
+    ];
+    write_pdf(&dynamic_form(&packets, false), "viewer-test-form-unsupported.pdf");
     write_pdf(&merge_source(), "viewer-test-merge-source.pdf");
     write_pdf(&attached_files(), "viewer-test-attached-files.pdf");
     write_pdf(&attached_files_open(), "viewer-test-attached-files-open.pdf");
@@ -1441,6 +1466,279 @@ fn usage_rights() -> Vec<String> {
     ));
     objects
 }
+
+/// A dynamic form of XFA `packets` (name, XML), with usage rights if `usage_rights`: the
+/// catalog asks to lay it out from the packets (`/NeedsRendering true`, `/AcroForm` 6 holds
+/// the `/XFA` array), and the one stored page (3) says to wait, as Designer's placeholder does.
+/// Objects 7 on are the packets, then the usage rights' signature.
+fn dynamic_form(packets: &[(&str, &str)], usage_rights: bool) -> Vec<String> {
+    let signature_ref = 7 + packets.len();
+    let perms = if usage_rights { format!(" /Perms << /UR3 {signature_ref} 0 R >>") } else { String::new() };
+    let mut objects = vec![format!(
+        "<< /Type /Catalog /Pages 2 0 R /NeedsRendering true /AcroForm 6 0 R{perms} /Extensions << /ADBE << /BaseVersion /1.7 /ExtensionLevel 3 >> >> >>"
+    )];
+    objects.extend(one_page("Please wait...", ""));
+    let xfa: Vec<String> = packets.iter().enumerate().map(|(i, (name, _))| format!("({name}) {} 0 R", 7 + i)).collect();
+    objects.push(format!("<< /Fields [] /XFA [{}] >>", xfa.join(" ")));
+    for (_, xml) in packets {
+        objects.push(format!("<< /Length {} >>\nstream\n{xml}\nendstream", xml.len()));
+    }
+    if usage_rights {
+        objects.push(signature(
+            " /Reference [<< /Type /SigRef /TransformMethod /UR3 /TransformParams << /Type /TransformParams /V /2.2 /Document [/FullSave] /Form [/FillIn /Add /Delete /SpawnTemplate] >> >>]",
+        ));
+    }
+    objects
+}
+
+const FORM_PREAMBLE: &str = r#"<xdp:xdp xmlns:xdp="http://ns.adobe.com/xdp/" timeStamp="2026-12-04T12:00:00Z" uuid="7a1c0f3e-0000-4000-8000-000000000001">"#;
+
+const FORM_CONFIG: &str = r#"<config xmlns="http://www.xfa.org/schema/xci/3.0/">
+<agent name="designer"><destination>pdf</destination></agent>
+<present><pdf><version>1.7</version><adobeExtensionLevel>3</adobeExtensionLevel><renderPolicy>client</renderPolicy><scriptModel>XFA</scriptModel></pdf><xdp><packets>*</packets></xdp><destination>pdf</destination><script><runScripts>server</runScripts></script></present>
+<acrobat><acrobat7><dynamicRender>required</dynamicRender></acrobat7><validate>preSubmit</validate></acrobat>
+</config>"#;
+
+/// The test form's template, inside the subset: a header on the first page area with a field
+/// bound `global`; a script object (`Rules`); `Person` with a required field, the same global
+/// field, a date with a picture clause, a comb field and a number field; `Travel` with a
+/// dropdown (display and save items) whose `change` shows the hidden `Address`, and a field
+/// with a `calculate`; `Trip`, repeating 0 to 3 times from data groups, with "+"/"-" buttons in
+/// a positioned box; `Meals`, a table whose rows (up to 5) are transparent, their fields flat in
+/// `Form1`'s data; `Costs`, a table of unbound rows (only in the form state) with a bound field
+/// each, also flat; an unbound field (`Note`), radio buttons (`Choice`), a hidden draw
+/// (`Hint`), a line, rich text, and `Extra`, bound by a plain reference (`$.More.Extra`).
+const FORM_TEMPLATE: &str = r#"<template xmlns="http://www.xfa.org/schema/xfa-template/2.8/"><?templateDesigner DefaultLanguage JavaScript?>
+<subform name="Form1" layout="tb" locale="de_DE" restoreState="auto" w="190mm">
+  <pageSet>
+    <pageArea name="Page1" id="Page1">
+      <contentArea x="10mm" y="20mm" w="190mm" h="267mm"/>
+      <medium stock="a4" short="210mm" long="297mm"/>
+      <draw name="Heading" x="10mm" y="8mm" w="110mm" h="8mm">
+        <value><text>Pagurus PDF test form</text></value>
+        <font typeface="Arial" size="14pt" weight="bold"/>
+      </draw>
+      <field name="Title" x="120mm" y="8mm" w="80mm" h="8mm" access="readOnly">
+        <ui><textEdit/></ui>
+        <bind match="global"/>
+      </field>
+    </pageArea>
+  </pageSet>
+  <variables>
+    <script name="Rules" contentType="application/x-javascript">
+      function show(node, on) { node.presence = on ? "visible" : "hidden"; }
+    </script>
+  </variables>
+  <subform name="Person" layout="lr-tb" w="190mm">
+    <field name="Name" w="90mm" minH="9mm">
+      <ui><textEdit/></ui>
+      <caption placement="top" reserve="4mm"><value><text>Name</text></value></caption>
+      <validate nullTest="error"/>
+    </field>
+    <field name="Title" w="90mm" minH="9mm">
+      <ui><textEdit/></ui>
+      <caption placement="top" reserve="4mm"><value><text>Title</text></value></caption>
+      <bind match="global"/>
+    </field>
+    <field name="Born" w="60mm" h="9mm">
+      <ui><dateTimeEdit/></ui>
+      <caption placement="left" reserve="20mm"><value><text>Born</text></value></caption>
+      <format><picture>date{D. MMMM YYYY}</picture></format>
+      <value><date/></value>
+    </field>
+    <field name="Code" w="60mm" h="9mm">
+      <ui><textEdit><comb numberOfCells="5"/></textEdit></ui>
+      <caption placement="left" reserve="20mm"><value><text>Code</text></value></caption>
+      <value><text maxChars="5"/></value>
+    </field>
+    <field name="Count" w="40mm" h="9mm">
+      <ui><numericEdit/></ui>
+      <caption placement="left" reserve="20mm"><value><text>Count</text></value></caption>
+      <value><integer/></value>
+    </field>
+  </subform>
+  <subform name="Travel" layout="tb" w="190mm">
+    <field name="Mode" w="80mm" h="9mm">
+      <ui><choiceList/></ui>
+      <caption placement="left" reserve="20mm"><value><text>Travel by</text></value></caption>
+      <items><text>Train</text><text>Car</text><text>Other place</text></items>
+      <items save="1" presence="hidden"><text>train</text><text>car</text><text>other</text></items>
+      <event activity="change" name="event__change">
+        <script contentType="application/x-javascript">Rules.show(Address, this.boundItem(xfa.event.newText) == "other");</script>
+      </event>
+    </field>
+    <subform name="Address" layout="lr-tb" w="190mm" presence="hidden">
+      <field name="Street" w="120mm" h="9mm">
+        <ui><textEdit/></ui>
+        <caption placement="top" reserve="4mm"><value><text>Street</text></value></caption>
+      </field>
+    </subform>
+    <field name="Documents" w="190mm" h="9mm" access="readOnly">
+      <ui><textEdit/></ui>
+      <caption placement="left" reserve="20mm"><value><text>Documents</text></value></caption>
+      <value><text>Ticket</text></value>
+      <calculate override="error">
+        <script contentType="application/x-javascript">this.rawValue = Mode.rawValue == "car" ? "Logbook" : "Ticket";</script>
+      </calculate>
+    </field>
+  </subform>
+  <subform name="Trip" layout="lr-tb" w="190mm">
+    <occur min="0" max="3"/>
+    <field name="Place" w="90mm" h="9mm">
+      <ui><textEdit/></ui>
+      <caption placement="left" reserve="20mm"><value><text>Place</text></value></caption>
+    </field>
+  </subform>
+  <subform w="50mm" h="9mm">
+    <field name="AddTrip" x="0mm" y="0mm" w="20mm" h="8mm">
+      <ui><button highlight="inverted"/></ui>
+      <caption><value><text>+</text></value></caption>
+      <bind match="none"/>
+      <event activity="click" name="event__click">
+        <script contentType="application/x-javascript">if (_Trip.count &lt; _Trip.occur.max) _Trip.addInstance(1);</script>
+      </event>
+    </field>
+    <field name="RemoveTrip" x="25mm" y="0mm" w="20mm" h="8mm">
+      <ui><button highlight="inverted"/></ui>
+      <caption><value><text>-</text></value></caption>
+      <bind match="none"/>
+      <event activity="click" name="event__click">
+        <script contentType="application/x-javascript">if (_Trip.count &gt; _Trip.occur.min) _Trip.removeInstance(_Trip.count - 1);</script>
+      </event>
+    </field>
+  </subform>
+  <subform name="Meals" layout="table" columnWidths="40mm 30mm 30mm" w="100mm">
+    <bind match="none"/>
+    <subform name="Head" layout="row">
+      <bind match="none"/>
+      <draw w="40mm" h="7mm"><value><text>Day</text></value></draw>
+      <draw w="30mm" h="7mm"><value><text>Lunch</text></value></draw>
+      <draw w="30mm" h="7mm"><value><text>Dinner</text></value></draw>
+    </subform>
+    <subform name="Row" layout="row">
+      <bind match="none"/>
+      <occur max="5"/>
+      <field name="Day" h="7mm">
+        <ui><dateTimeEdit/></ui>
+        <format><picture>date{DD.MM.YYYY}</picture></format>
+        <value><date/></value>
+      </field>
+      <field name="Lunch" h="7mm">
+        <ui><checkButton mark="cross"/></ui>
+        <items><integer>1</integer><integer>0</integer></items>
+        <value><integer>0</integer></value>
+      </field>
+      <field name="Dinner" h="7mm">
+        <ui><checkButton mark="cross"/></ui>
+        <items><integer>1</integer><integer>0</integer></items>
+        <value><integer>0</integer></value>
+      </field>
+    </subform>
+  </subform>
+  <subform name="Costs" layout="table" columnWidths="60mm 60mm -1" w="190mm">
+    <bind match="none"/>
+    <subform name="Cost" layout="row">
+      <bind match="none"/>
+      <occur max="-1"/>
+      <field name="Kind" h="7mm">
+        <ui><choiceList/></ui>
+        <items><text>Hotel</text><text>Fee</text></items>
+        <bind match="none"/>
+      </field>
+      <field name="Amount" h="7mm">
+        <ui><textEdit/></ui>
+        <bind match="none"/>
+      </field>
+      <field name="Receipt" h="7mm">
+        <ui><textEdit/></ui>
+      </field>
+    </subform>
+  </subform>
+  <field name="Note" w="190mm" minH="18mm">
+    <ui><textEdit multiLine="1"/></ui>
+    <caption placement="top" reserve="4mm"><value><text>Note</text></value></caption>
+    <bind match="none"/>
+  </field>
+  <exclGroup name="Choice" layout="lr-tb" w="190mm">
+    <field name="Yes" w="30mm" h="7mm">
+      <ui><checkButton shape="round"/></ui>
+      <caption placement="right" reserve="20mm"><value><text>Yes</text></value></caption>
+      <items><text>yes</text></items>
+    </field>
+    <field name="No" w="30mm" h="7mm">
+      <ui><checkButton shape="round"/></ui>
+      <caption placement="right" reserve="20mm"><value><text>No</text></value></caption>
+      <items><text>no</text></items>
+    </field>
+  </exclGroup>
+  <draw name="Hint" w="190mm" h="7mm" presence="hidden">
+    <value><text>Shown by the form state.</text></value>
+  </draw>
+  <draw name="Rule" w="190mm" h="2mm">
+    <value><line/></value>
+  </draw>
+  <draw name="Rich" w="190mm" minH="7mm">
+    <value><exData contentType="text/html"><body xmlns="http://www.w3.org/1999/xhtml"><p>Plain, <span style="font-weight:bold">bold</span> and <span style="font-style:italic">italic</span>.<br/>A second line.</p></body></exData></value>
+  </draw>
+  <subform name="Extra" layout="tb" w="190mm">
+    <bind match="dataRef" ref="$.More.Extra"/>
+    <field name="Inner" w="90mm" h="9mm">
+      <ui><textEdit/></ui>
+    </field>
+  </subform>
+</subform>
+</template>"#;
+
+/// The test form's locale: German month and day names, and number symbols.
+const FORM_LOCALE_SET: &str = r#"<localeSet xmlns="http://www.xfa.org/schema/xfa-locale-set/2.7/"><locale name="de_DE" desc="German (Germany)"><calendarSymbols name="gregorian"><monthNames><month>Januar</month><month>Februar</month><month>März</month><month>April</month><month>Mai</month><month>Juni</month><month>Juli</month><month>August</month><month>September</month><month>Oktober</month><month>November</month><month>Dezember</month></monthNames><monthNames abbr="1"><month>Jan</month><month>Feb</month><month>Mrz</month><month>Apr</month><month>Mai</month><month>Jun</month><month>Jul</month><month>Aug</month><month>Sep</month><month>Okt</month><month>Nov</month><month>Dez</month></monthNames><dayNames><day>Sonntag</day><day>Montag</day><day>Dienstag</day><day>Mittwoch</day><day>Donnerstag</day><day>Freitag</day><day>Samstag</day></dayNames><meridiemNames><meridiem>AM</meridiem><meridiem>PM</meridiem></meridiemNames><eraNames><era>v. Chr.</era><era>n. Chr.</era></eraNames></calendarSymbols><numberSymbols><numberSymbol name="decimal">,</numberSymbol><numberSymbol name="grouping">.</numberSymbol><numberSymbol name="percent">%</numberSymbol><numberSymbol name="minus">-</numberSymbol><numberSymbol name="zero">0</numberSymbol></numberSymbols></locale></localeSet>"#;
+
+/// The test form's data: two trips, two meal rows lying flat in `Form1`, one cost row's
+/// receipt, and what the other fields hold.
+const FORM_DATASETS: &str = r#"<xfa:datasets xmlns:xfa="http://www.xfa.org/schema/xfa-data/1.0/">
+<xfa:data>
+<Form1>
+<Title>Test form</Title>
+<Person><Name>Ada Lovelace</Name><Born>1815-12-10</Born><Code>12345</Code><Count>3</Count></Person>
+<Travel><Mode>other</Mode><Address><Street>Main Street 1</Street></Address><Documents>Ticket</Documents></Travel>
+<Trip><Place>Berlin</Place></Trip>
+<Trip><Place>Paris</Place></Trip>
+<Day>2026-12-01</Day><Lunch>1</Lunch><Dinner>0</Dinner>
+<Day>2026-12-02</Day><Lunch>0</Lunch><Dinner>1</Dinner>
+<Receipt>Invoice</Receipt>
+<Choice>no</Choice>
+<More><Extra><Inner>Found by reference</Inner></Extra></More>
+</Form1>
+</xfa:data>
+</xfa:datasets>"#;
+
+/// The test form's state, as Reader writes it (`{checksum}` is filled in): `Address` and `Hint`
+/// shown, two cost rows with their unbound values, and the unbound note.
+const FORM_STATE: &str = r#"<form checksum="{checksum}" xmlns="http://www.xfa.org/schema/xfa-form/2.8/">
+<subform name="Form1">
+<instanceManager name="_Person"/><subform name="Person"/>
+<instanceManager name="_Travel"/><subform name="Travel"><instanceManager name="_Address"/><subform name="Address" presence="visible"/></subform>
+<instanceManager name="_Trip"/><subform name="Trip"/><subform name="Trip"/>
+<subform/>
+<instanceManager name="_Meals"/><subform name="Meals"><instanceManager name="_Head"/><subform name="Head"/><instanceManager name="_Row"/><subform name="Row"/><subform name="Row"/></subform>
+<instanceManager name="_Costs"/><subform name="Costs"><instanceManager name="_Cost"/>
+<subform name="Cost"><field name="Kind"><value override="1"><text>Hotel</text></value></field><field name="Amount"><value override="1"><text>120,00 EUR</text></value></field></subform>
+<subform name="Cost"><field name="Kind"><value override="1"><text>Fee</text></value></field><field name="Amount"><value override="1"><text>45,50 EUR</text></value></field></subform>
+</subform>
+<field name="Note"><value override="1"><text>Kept in the form state.</text></value></field>
+<draw name="Hint" presence="visible"/>
+<instanceManager name="_Extra"/><subform name="Extra"/>
+<pageSet><pageArea name="Page1"/></pageSet>
+</subform>
+</form>"#;
+
+/// A dynamic form outside the subset: one with a barcode field.
+const UNSUPPORTED_FORM_TEMPLATE: &str = r#"<template xmlns="http://www.xfa.org/schema/xfa-template/2.8/">
+<subform name="Form1" layout="tb" w="190mm">
+  <pageSet><pageArea name="Page1"><contentArea x="10mm" y="10mm" w="190mm" h="277mm"/><medium stock="a4" short="210mm" long="297mm"/></pageArea></pageSet>
+  <field name="Name" w="90mm" h="9mm"><ui><textEdit/></ui></field>
+  <field name="Code" w="60mm" h="30mm"><ui><barcode type="QRCode" moduleWidth="1mm"/></ui><bind match="none"/></field>
+</subform>
+</template>"#;
 
 /// A signature dictionary whose contents are zeros, with `entries` (its `/Reference`) added.
 fn signature(entries: &str) -> String {

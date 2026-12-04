@@ -1,0 +1,17 @@
+//! Dynamic forms (XFA, ADR 0008): forms that lay themselves out from XML packets, shown in the
+//! form view. This crate works on the packets' bytes (`pdfcore` reads them from a document):
+//!
+//! - [`Form::read`] reads a form from its [`Packets`]: the template is checked against the
+//!   subset the form view supports ([`ReadError::Unsupported`] names what's beyond it), merged
+//!   with the data, and the form state is applied if its checksum matches;
+//! - [`checksum`] is the checksum a form state must carry for the template and data it goes
+//!   with;
+//! - [`xml`] is the owned XML tree the packets are read into.
+
+mod checksum;
+mod form;
+mod subset;
+pub mod xml;
+
+pub use checksum::checksum;
+pub use form::{DATA_NAMESPACE, Form, Kind, Node, NodeId, Packets, Presence, ReadError};

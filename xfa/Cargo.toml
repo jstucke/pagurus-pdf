@@ -1,0 +1,18 @@
+[package]
+name = "xfa"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Dynamic forms (XFA): the template, the data merge, the form state and its checksum. Works on packet bytes; no PDF."
+
+[dependencies]
+# Reading the packets (pure Rust, no dependencies).
+roxmltree = "0.21"
+# The form state's checksum: Base64(SHA-1(...)) (RustCrypto, pure Rust).
+sha1 = "0.11"
+base64 = "0.22"
+
+[dev-dependencies]
+# Reads the fixtures' and the local sample forms' packets.
+pdfcore = { path = "../pdfcore" }

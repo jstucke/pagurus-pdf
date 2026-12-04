@@ -16,6 +16,8 @@
 //!   [`Document::opens_with_attached_files`] whether it asks to show them,
 //! - [`Document::restrictions`] says what the document allows to change ([`EditRestrictions`]):
 //!   nothing if encrypted, little if certified by a signature,
+//! - [`Document::form_packets`] gives a dynamic form's packets ([`FormPackets`]), which the
+//!   `xfa` crate makes a form of,
 //! - [`Document::allows_printing`] says whether an encrypted document's permissions allow
 //!   printing, and [`pages_to_print`] cuts the pages chosen in a print dialog out of the bytes,
 //!   decrypted if the print service couldn't print them otherwise,
@@ -42,6 +44,7 @@ mod comment_edits;
 pub mod comments;
 mod compact;
 mod edit;
+mod form_packets;
 mod insert;
 pub mod links;
 mod mark;
@@ -72,6 +75,7 @@ pub use attached_files::{AttachedFile, FileSize};
 pub use comments::{Attachment, Comment, CommentKind, Date, Reply, ReviewState, Verdict};
 pub use compact::{CompactError, Compacted, Inventory, compact};
 pub use edit::{Edit, EditError, apply_edits, source_page_count};
+pub use form_packets::{FormPackets, FormPacketsError};
 pub use hayro::kurbo::{Point, Rect};
 pub use links::{Action, Destination, Link, Quad, WebAddress};
 pub use mark::{Color, LocalTime, TextMark, TextMarkKind};
@@ -260,6 +264,12 @@ impl Document {
     /// it has approval signatures only (flagged).
     pub fn restrictions(&self) -> EditRestrictions {
         restrictions::read(restrictions::is_encrypted(&self.pdf), self.pdf.xref())
+    }
+
+    /// The packets of a dynamic form: None unless the document asks to be laid out from them
+    /// (`/NeedsRendering true`) instead of showing its pages, an error if it has none to read.
+    pub fn form_packets(&self) -> Option<Result<FormPackets, FormPacketsError>> {
+        form_packets::read(self.pdf.xref())
     }
 
     /// Did the document need a password (a non-empty one) to open? An encrypted one may not.
