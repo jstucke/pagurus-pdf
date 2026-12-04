@@ -57,6 +57,10 @@
 //!   `fixtures/viewer-test-signed.pdf`, with an approval signature only (see [`signed`]). The
 //!   signatures' contents are zeros: what's checked is what they allow, not that they're valid.
 //!
+//! `fixtures/viewer-test-usage-rights.pdf`, two pages like the read-only ones, carries usage
+//! rights (`/Perms /UR3`, see [`usage_rights`]), so a save appends an incremental update. Its
+//! signature's contents are zeros too.
+//!
 //! Pages 2 and 3 show exactly as if they were plain 612 x 792 and 792 x 612 pages: the lines and
 //! links below are given as they show (PDF points, origin bottom-left), and [`Placement`]
 //! takes them into each page's own space.
@@ -455,6 +459,7 @@ fn main() {
     write_pdf(&signed(Some(1)), "viewer-test-certified.pdf");
     write_pdf(&signed(Some(3)), "viewer-test-certified-comments.pdf");
     write_pdf(&signed(None), "viewer-test-signed.pdf");
+    write_pdf(&usage_rights(), "viewer-test-usage-rights.pdf");
     write_pdf(&merge_source(), "viewer-test-merge-source.pdf");
     write_pdf(&attached_files(), "viewer-test-attached-files.pdf");
     write_pdf(&attached_files_open(), "viewer-test-attached-files-open.pdf");
@@ -1422,6 +1427,22 @@ fn signed(docmdp: Option<u8>) -> Vec<String> {
     // 11, 12: the attached file terms.txt.
     objects.push("<< /Type /Filespec /F (terms.txt) /EF << /F 12 0 R >> >>".to_string());
     objects.push(embedded_file("Signed as agreed.", "/Size 17", ""));
+    objects
+}
+
+/// A document with usage rights: the catalog's `/Perms /UR3` names signature 9, which lets
+/// Adobe Reader fill in forms, comment and save. It has no signature field (usage rights don't
+/// take one).
+fn usage_rights() -> Vec<String> {
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R /Perms << /UR3 9 0 R >> >>".to_string(),
+        "<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>".to_string(),
+    ];
+    objects.extend(two_pages("Usage rights", ""));
+    let zeros = "0".repeat(64);
+    objects.push(format!(
+        "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /ByteRange [0 0 0 0] /Contents <{zeros}> /Reference [<< /Type /SigRef /TransformMethod /UR3 /TransformParams << /Type /TransformParams /V /2.2 /Document [/FullSave] /Form [/FillIn /Add /Delete] /Annots [/Create /Delete /Modify /Copy /Import /Export] >> >>] >>"
+    ));
     objects
 }
 

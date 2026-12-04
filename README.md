@@ -28,9 +28,10 @@ A fast, native PDF viewer for Linux, written purely in Rust: view, comment on an
   password-protected PDF, also to a file, isn't encrypted.
 - **Saved files hold only what's left**: a saved document holds only what it still uses, so deleted
   pages, comments and attached files, and earlier revisions, are gone from the file. Signed
-  documents keep their signed bytes and get the changes appended. If a save can't leave out what
-  was removed, it says so. Every change can be undone until the document is closed. Encrypted
-  documents, and documents whose signature forbids changes, open read-only.
+  documents, and forms that Adobe Reader may save (usage rights), keep their signed bytes and
+  get the changes appended. If a save can't leave out what was removed, it says so. Every change
+  can be undone until the document is closed. Encrypted documents, and documents whose signature
+  forbids changes, open read-only.
 
 ## Install
 
