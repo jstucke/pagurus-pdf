@@ -13,9 +13,9 @@ use crate::state::State;
 use crate::view_mode::ViewMode;
 
 pub(crate) const MIN_ZOOM: f32 = 0.1;
+/// Zooming by hand never zooms in past this. The fits do, to fit exactly: zooming in from there
+/// stays where it is, zooming out works.
 pub(crate) const MAX_ZOOM: f32 = 8.0;
-/// Fit width and Fit height never zoom in past this.
-pub(crate) const MAX_FIT: f32 = 2.0;
 /// Zoom per point of Ctrl+wheel: exp(120 * this) = 1.2 per Linux mouse notch.
 pub(crate) const WHEEL_ZOOM: f32 = 0.00152;
 
@@ -80,7 +80,7 @@ impl State {
             Fit::Height => height,
             Fit::Page => width.min(height),
         }
-        .clamp(MIN_ZOOM, MAX_FIT);
+        .max(MIN_ZOOM);
         if (z - self.zoom).abs() > 1e-3 {
             self.zoom = z;
             self.zoom_at = self.now;
@@ -88,9 +88,9 @@ impl State {
     }
 
     /// Zoom to `zoom`, keeping the document point under viewport point `at` (default: the
-    /// center) where it is.
+    /// center) where it is. Past `MAX_ZOOM`, after a fit, it zooms in no further.
     pub(crate) fn set_zoom(&mut self, zoom: f32, at: Option<[f32; 2]>, tx: &mut Tx) {
-        let zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
+        let zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM.max(self.zoom));
         if (zoom - self.zoom).abs() < 1e-4 {
             return;
         }
