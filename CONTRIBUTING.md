@@ -92,6 +92,19 @@ cargo run --release -- file.pdf   # the app
 cargo test --workspace            # all tests, xtask's included
 ```
 
+## Branches and pull requests
+
+`main` is protected: every change goes on a branch and into a pull request. The history stays
+linear, so we always rebase and never merge:
+
+- Start a branch from an up-to-date `origin/main` (`git fetch origin`, then
+  `git switch -c NAME origin/main`).
+- When `main` moves on, rebase the branch onto it (`git rebase origin/main`) and push with
+  `git push --force-with-lease`, rather than merging `main` into the branch.
+- Pull requests are merged with "Rebase and merge". Their commits get new hashes on `main`, so a
+  file that names a commit by its hash (such as `.git-blame-ignore-revs`) gets that entry in a
+  follow-up after the merge.
+
 ## The README's screenshot
 
 `docs/screenshot.png` is taken headlessly from the test document, with `docs/screenshot.json`
