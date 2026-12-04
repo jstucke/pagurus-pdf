@@ -7,17 +7,22 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct XmlId(usize);
 
+/// An element: its name, attributes and content.
 #[derive(Debug, Clone)]
 pub struct Element {
     /// The local name (`datasets` for `xfa:datasets`).
     pub name: String,
+    /// The namespace's URI (not the prefix), None if in none.
     pub namespace: Option<String>,
     /// Each attribute's local name, namespace and value, in document order.
     pub attributes: Vec<Attribute>,
     pub children: Vec<Content>,
+    /// None for the root.
     pub parent: Option<XmlId>,
 }
 
+/// An attribute: its local name, its namespace's URI (None if in none, as unprefixed
+/// attributes are) and its value.
 #[derive(Debug, Clone)]
 pub struct Attribute {
     pub name: String,
@@ -32,6 +37,7 @@ pub enum Content {
     Text(String),
 }
 
+/// A whole XML tree.
 #[derive(Debug, Clone)]
 pub struct Xml {
     elements: Vec<Element>,
@@ -95,14 +101,17 @@ impl Xml {
         XmlId(self.elements.len() - 1)
     }
 
+    /// The root element.
     pub fn root(&self) -> XmlId {
         self.root
     }
 
+    /// Element `id`, with all it holds.
     pub fn get(&self, id: XmlId) -> &Element {
         &self.elements[id.0]
     }
 
+    /// `id`'s local name.
     pub fn name(&self, id: XmlId) -> &str {
         &self.elements[id.0].name
     }
@@ -112,6 +121,7 @@ impl Xml {
         self.elements[id.0].attributes.iter().find(|a| a.name == name).map(|a| a.value.as_str())
     }
 
+    /// The element holding `id`, None for the root.
     pub fn parent(&self, id: XmlId) -> Option<XmlId> {
         self.elements[id.0].parent
     }

@@ -4,7 +4,8 @@
 //!
 //! N is written here as a small byte-level tokenizer, not on top of an XML library, so it sees
 //! exactly the bytes in the file. It follows the Python port the checksum was found with
-//! (`xfa_checksum.py`, which reproduces three checksums from real forms), token for token:
+//! (kept with the local analysis of the first target form; it reproduces three checksums from
+//! real forms), token for token:
 //! - a start tag becomes `<name a="1" b="2">`: attributes in double quotes, one space before
 //!   each, nothing else; an empty element `<name/>` becomes `<name></name>`;
 //! - an end tag becomes `</name>`;

@@ -1,4 +1,4 @@
-//! The subset of XFA the form view supports (spec "Which documents"): the union of what the two
+//! The subset of XFA the form view supports (ADR 0008): the union of what the two
 //! target forms use. It's checked over the template's elements, attributes and bindings, not
 //! over its scripts (those fail at run time instead). What a template uses beyond it comes out
 //! as short descriptions for the "not supported" message.
@@ -98,6 +98,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
 /// Elements parsed and ignored, with all they hold: looks, layout hints that don't apply
 /// without page breaks, descriptions, unused prototypes, and the placeholder controls (image
 /// and signature fields).
+/// Prototypes are only ever used through `use` or `usehref`, which are outside the subset, so a
+/// `proto` here is one nothing uses.
 const IGNORED: &[&str] = &[
     "margin",
     "font",
