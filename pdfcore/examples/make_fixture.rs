@@ -1416,10 +1416,7 @@ fn signed(docmdp: Option<u8>) -> Vec<String> {
         "<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>".to_string(),
     ];
     objects.extend(two_pages(title, " /Annots [10 0 R]"));
-    let zeros = "0".repeat(64);
-    objects.push(format!(
-        "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /ByteRange [0 0 0 0] /Contents <{zeros}>{reference} >>"
-    ));
+    objects.push(signature(&reference));
     objects.push(
         "<< /FT /Sig /T (Signature1) /V 9 0 R /Type /Annot /Subtype /Widget /Rect [0 0 0 0] /F 132 /P 4 0 R >>"
             .to_string(),
@@ -1439,11 +1436,18 @@ fn usage_rights() -> Vec<String> {
         "<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>".to_string(),
     ];
     objects.extend(two_pages("Usage rights", ""));
-    let zeros = "0".repeat(64);
-    objects.push(format!(
-        "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /ByteRange [0 0 0 0] /Contents <{zeros}> /Reference [<< /Type /SigRef /TransformMethod /UR3 /TransformParams << /Type /TransformParams /V /2.2 /Document [/FullSave] /Form [/FillIn /Add /Delete] /Annots [/Create /Delete /Modify /Copy /Import /Export] >> >>] >>"
+    objects.push(signature(
+        " /Reference [<< /Type /SigRef /TransformMethod /UR3 /TransformParams << /Type /TransformParams /V /2.2 /Document [/FullSave] /Form [/FillIn /Add /Delete] /Annots [/Create /Delete /Modify /Copy /Import /Export] >> >>]",
     ));
     objects
+}
+
+/// A signature dictionary whose contents are zeros, with `entries` (its `/Reference`) added.
+fn signature(entries: &str) -> String {
+    let zeros = "0".repeat(64);
+    format!(
+        "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /ByteRange [0 0 0 0] /Contents <{zeros}>{entries} >>"
+    )
 }
 
 /// The padding a password is filled up to 32 bytes with (ISO 32000-1, 7.6.3.3).

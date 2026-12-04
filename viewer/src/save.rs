@@ -9,9 +9,10 @@
 //! What's written (ADR 0007): for a document that's neither signed, encrypted nor carries usage
 //! rights, the compacted rewrite of its bytes, once reading it back shows the same pages,
 //! comments on each page and attached files; if it doesn't, the incremental bytes and a toast
-//! saying removed content may still be recoverable. A signed document's incremental bytes, and
-//! one's with usage rights (which a compacted rewrite would break, ADR 0008), and an encrypted
-//! one's as opened, as are a damaged one's (one whose xref hayro rebuilt), which takes no edits.
+//! saying removed content may still be recoverable. For a signed document, or one with usage
+//! rights (which a compacted rewrite would break, ADR 0008), the incremental bytes. An encrypted
+//! document is written as opened, as is a damaged one (one whose xref hayro rebuilt), since
+//! neither takes edits.
 //!
 //! The first in-place save in a session asks before overwriting the original file (with a
 //! `Save As…` escape hatch), adding a signed-document note for approval-signed files (saying
