@@ -27,3 +27,6 @@ accepted = ["GPL-3.0-or-later"]
 
 [pdfcore]
 accepted = ["GPL-3.0-or-later"]
+
+[xfa]
+accepted = ["GPL-3.0-or-later"]
