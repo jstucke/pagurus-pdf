@@ -11,6 +11,10 @@ use xfa::{Form, Packets, ReadError};
 /// `sample-PDFs/XFA-test/`), which identifies it whatever its file is called.
 const FIRST_TARGET: &str = "SKdwt0KARszumNXDSu1Yi763kVk=";
 
+/// The checksums known to be reproduced (spec "Testing Decisions"): the first target form's,
+/// `Formatix_Beispiel_2D_Barcode_RE.pdf`'s and `Formular_Versicherungsrechner_neu_2018_RE.pdf`'s.
+const KNOWN_CHECKSUMS: [&str; 3] = [FIRST_TARGET, "SbNyY4cqyaIq2/a/U0hIUR0Ec40=", "yPLdhWvQ8TDoPsO55x5LJ92B/bE="];
+
 /// Every PDF under `sample-PDFs/` with packets of a dynamic form, with its path.
 fn sample_forms() -> Vec<(PathBuf, FormPackets)> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../sample-PDFs");
@@ -58,7 +62,10 @@ fn stored_checksums_are_reproduced() {
     if checked.is_empty() {
         eprintln!("skipped: no form with a stored checksum under sample-PDFs/");
     }
-    eprintln!("checked: {checked:?}");
+    let missing: Vec<&str> = KNOWN_CHECKSUMS.iter().copied().filter(|k| !checked.iter().any(|c| c == k)).collect();
+    if !missing.is_empty() {
+        eprintln!("not under sample-PDFs/, so not checked: the forms with checksums {missing:?}");
+    }
 }
 
 #[test]

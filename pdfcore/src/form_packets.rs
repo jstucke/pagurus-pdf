@@ -15,6 +15,7 @@ use crate::text_string::text_string;
 /// decoded stream bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FormPackets {
+    /// Each packet's name (`template`, `datasets`, …) and decoded bytes.
     pub packets: Vec<(String, Vec<u8>)>,
 }
 
@@ -39,9 +40,9 @@ pub enum FormPacketsError {
 impl fmt::Display for FormPacketsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            FormPacketsError::Missing => "the form's description is missing",
-            FormPacketsError::NotAnArray => "the form's description is in one piece",
-            FormPacketsError::Damaged => "the form's description is damaged",
+            FormPacketsError::Missing => "the form's packets are missing",
+            FormPacketsError::NotAnArray => "the form is stored as one packet, which isn't supported",
+            FormPacketsError::Damaged => "the form's packets are damaged",
         })
     }
 }
@@ -102,6 +103,7 @@ mod tests {
         pdf_with(catalog, objects, &[] as &[&str], 0).form_packets()
     }
 
+    /// A stream object holding `data`.
     fn stream(data: &str) -> String {
         format!("<< /Length {} >>\nstream\n{data}\nendstream", data.len())
     }

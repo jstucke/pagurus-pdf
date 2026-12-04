@@ -228,3 +228,45 @@ fn a_packet_that_isnt_xml_is_unreadable() {
     let broken = Packets { template, datasets: Some(b"<xfa:datasets"), form: None };
     assert_eq!(Form::read(&broken).err(), Some(ReadError::Unreadable("datasets")));
 }
+
+/// The test form read with its data and form state changed by `data` and `state`; the state's
+/// checksum is made to match the changed data.
+fn read_changed(data: impl Fn(&str) -> String, state: impl Fn(&str) -> String) -> Form {
+    let p = packets_of("viewer-test-form.pdf");
+    let template = p.get("template").unwrap();
+    let old_data = std::str::from_utf8(p.get("datasets").unwrap()).unwrap();
+    let datasets = data(old_data);
+    let old_state = std::str::from_utf8(p.get("form").unwrap()).unwrap();
+    let state = state(old_state)
+        .replace(&xfa::checksum(template, old_data.as_bytes()), &xfa::checksum(template, datasets.as_bytes()));
+    let form = Form::read(&Packets { template, datasets: Some(datasets.as_bytes()), form: Some(state.as_bytes()) });
+    let form = form.unwrap();
+    assert!(form.state_applied());
+    form
+}
+
+const TRIPS: &str = "<Trip><Place>Berlin</Place></Trip>\n<Trip><Place>Paris</Place></Trip>";
+
+#[test]
+fn the_form_state_can_leave_no_instance() {
+    let form = read_changed(str::to_string, |s| s.replace(r#"<subform name="Trip"/><subform name="Trip"/>"#, ""));
+    assert_eq!(count(&form, "Form1", "Trip"), 0, "after its instance manager, none");
+}
+
+#[test]
+fn the_form_state_adds_instances_the_data_has_none_for_in_template_order() {
+    let form = read_changed(|d| d.replace(TRIPS, ""), str::to_string);
+    assert_eq!(count(&form, "Form1", "Trip"), 2);
+    let root = form.node(form.root());
+    let names: Vec<Option<&str>> = root.children.iter().map(|&c| form.node(c).name.as_deref()).collect();
+    assert_eq!(&names[2..6], [Some("Travel"), Some("Trip"), Some("Trip"), None]);
+    assert!(form.is_bound(form.resolve("Form1.Trip[1].Place").unwrap()), "with new data");
+}
+
+#[test]
+fn only_values_the_form_state_overrides_are_applied() {
+    let form = read_changed(str::to_string, |s| {
+        s.replace(r#"<field name="Note"><value override="1">"#, r#"<field name="Note"><value>"#)
+    });
+    assert_eq!(value(&form, "Form1.Note"), None);
+}

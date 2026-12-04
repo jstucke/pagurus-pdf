@@ -1,4 +1,4 @@
-//! The merged form (spec "Reading a form"): the template's containers bound to the data, as
+//! The merged form (ADR 0008): the template's containers bound to the data, as
 //! Reader merges them, then the form state applied if its checksum matches.
 //!
 //! Binding, for the subset:
@@ -32,8 +32,10 @@ pub const DATA_NAMESPACE: &str = "http://www.xfa.org/schema/xfa-data/1.0/";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NodeId(usize);
 
+/// What a node of the merged form is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
+    /// A section: it holds other nodes, and may repeat.
     Subform,
     Field,
     /// A group of fields of which one is on (radio buttons).
@@ -91,6 +93,7 @@ impl Presence {
         }
     }
 
+    /// The `presence` value, as the template and the form packet write it.
     pub fn as_str(self) -> &'static str {
         match self {
             Presence::Visible => "visible",
@@ -115,9 +118,12 @@ enum Value {
 #[derive(Debug, Clone)]
 pub struct Node {
     pub kind: Kind,
+    /// None for an unnamed node (unnamed subforms are transparent to the data and to paths).
     pub name: Option<String>,
     pub presence: Presence,
+    /// None for the root.
     pub parent: Option<NodeId>,
+    /// In the template's order, each instance of a repeating subform in its place.
     pub children: Vec<NodeId>,
     /// The template element it's made from (instances of a repeating subform share it).
     pub template: XmlId,
@@ -188,6 +194,7 @@ impl Form {
         Ok(form)
     }
 
+    /// The root subform.
     pub fn root(&self) -> NodeId {
         self.root
     }
@@ -336,8 +343,7 @@ impl Form {
         for (at, c) in page_sets.into_iter().rev() {
             let before = self.nodes[id.0].children.len();
             self.child(c, id, scope);
-            let added: Vec<NodeId> = self.nodes[id.0].children.drain(before..).collect();
-            self.nodes[id.0].children.splice(at..at, added);
+            self.move_added(id, before, at);
         }
         id
     }
@@ -454,9 +460,16 @@ impl Form {
     /// The data group named by template container `t` directly under `scope` (the root
     /// subform's), added if there's none.
     fn group_for(&mut self, t: XmlId, scope: XmlId) -> XmlId {
-        let Some(name) = self.template.attr(t, "name").map(str::to_string) else { return scope };
-        let group = self.unbound(scope, &name, true).first().copied();
-        let group = group.unwrap_or_else(|| self.add_group(scope, &name));
+        match self.template.attr(t, "name").map(str::to_string) {
+            Some(name) => self.take_group(scope, &name),
+            None => scope,
+        }
+    }
+
+    /// The first unbound data group `name` in `scope`, added if there's none, now bound.
+    fn take_group(&mut self, scope: XmlId, name: &str) -> XmlId {
+        let group = self.unbound(scope, name, true).first().copied();
+        let group = group.unwrap_or_else(|| self.add_group(scope, name));
         self.bound.insert(group);
         group
     }
@@ -551,6 +564,7 @@ impl Form {
         }
         if matches!(self.nodes[id.0].value, Value::Own(_))
             && let Some(value) = state.child(s, "value")
+            && state.attr(value, "override") == Some("1")
             && let Some(content) = state.children(value).next()
         {
             let text = state.text(content);
@@ -560,16 +574,22 @@ impl Form {
             .children(s)
             .filter_map(|c| Some((Kind::of(state.name(c))?, state.attr(c, "name").map(Into::into), c)))
             .collect();
-        // Instance counts first, from how many subforms of each name the packet holds.
-        let mut names: Vec<&Option<String>> = Vec::new();
-        for (kind, name, _) in &entries {
-            if *kind == Kind::Subform && name.is_some() && !names.contains(&name) {
-                names.push(name);
+        // Instance counts first: how many subforms of each name the packet holds, also none
+        // after an `instanceManager` (`_Name`) of its own.
+        let mut names: Vec<String> = Vec::new();
+        for c in state.children(s) {
+            let name = match state.name(c) {
+                "subform" => state.attr(c, "name"),
+                "instanceManager" => state.attr(c, "name").and_then(|n| n.strip_prefix('_')),
+                _ => None,
+            };
+            if let Some(name) = name.filter(|n| !names.iter().any(|m| m == n)) {
+                names.push(name.into());
             }
         }
         for name in names {
-            let count = entries.iter().filter(|(k, n, _)| *k == Kind::Subform && n == name).count();
-            self.set_instances(id, name.as_deref().unwrap(), count);
+            let count = entries.iter().filter(|(k, n, _)| *k == Kind::Subform && n.as_deref() == Some(&name)).count();
+            self.set_instances(id, &name, count);
         }
         let mut seen: Vec<(Kind, Option<String>, usize)> = Vec::new();
         for (kind, name, c) in entries {
@@ -595,46 +615,59 @@ impl Form {
         }
     }
 
-    /// Makes the instances of the repeating subform named `name` under `parent` `count`
-    /// (within its `occur`), adding instances at the end or taking them off it.
+    /// Makes the instances of the subform named `name` under `parent` `count` (within its
+    /// `occur`), taking instances off the end or adding them after the last one (or where the
+    /// template puts it, if there's none).
     fn set_instances(&mut self, parent: NodeId, name: &str, count: usize) {
+        let parent_t = self.nodes[parent.0].template;
+        let Some(t) = self
+            .template
+            .children(parent_t)
+            .find(|&c| self.template.name(c) == "subform" && self.template.attr(c, "name") == Some(name))
+        else {
+            return;
+        };
         let instances: Vec<NodeId> = self.nodes[parent.0]
             .children
             .iter()
             .copied()
             .filter(|&n| self.nodes[n.0].kind == Kind::Subform && self.nodes[n.0].name.as_deref() == Some(name))
             .collect();
-        let Some(&first) = instances.first() else { return };
-        let t = self.nodes[first.0].template;
         if instances.iter().any(|&i| self.nodes[i.0].template != t) {
             return;
         }
         let count = Occur::of(&self.template, t).clamp(count);
-        let have = instances.len();
         for &extra in instances.iter().skip(count) {
             self.nodes[parent.0].children.retain(|&c| c != extra);
         }
-        if count > have {
-            // New instances go right after the last one.
-            let at = self.nodes[parent.0].children.iter().position(|&c| c == instances[have - 1]).unwrap() + 1;
-            let scope = self.nodes[parent.0].scope;
-            let before = self.nodes[parent.0].children.len();
-            for _ in have..count {
-                match self.binding(t) {
-                    Binding::Once(name) => {
-                        let group = self.unbound(scope, &name, true).first().copied();
-                        let group = group.unwrap_or_else(|| self.add_group(scope, &name));
-                        self.bound.insert(group);
-                        self.instance(t, Some(parent), group);
-                    }
-                    _ => {
-                        self.instance(t, Some(parent), scope);
-                    }
-                }
-            }
-            let added: Vec<NodeId> = self.nodes[parent.0].children.drain(before..).collect();
-            self.nodes[parent.0].children.splice(at..at, added);
+        if count <= instances.len() {
+            return;
         }
+        let at = match instances.last() {
+            Some(last) => self.nodes[parent.0].children.iter().position(|c| c == last).unwrap() + 1,
+            None => {
+                let order = |x: XmlId| self.template.children(parent_t).position(|c| c == x);
+                let place = order(t);
+                let children = &self.nodes[parent.0].children;
+                children.iter().position(|c| order(self.nodes[c.0].template) > place).unwrap_or(children.len())
+            }
+        };
+        let scope = self.nodes[parent.0].scope;
+        let before = self.nodes[parent.0].children.len();
+        for _ in instances.len()..count {
+            let group = match self.binding(t) {
+                Binding::Once(name) => self.take_group(scope, &name),
+                _ => scope,
+            };
+            self.instance(t, Some(parent), group);
+        }
+        self.move_added(parent, before, at);
+    }
+
+    /// Moves `parent`'s children from `before` on (just added) to `at`.
+    fn move_added(&mut self, parent: NodeId, before: usize, at: usize) {
+        let added: Vec<NodeId> = self.nodes[parent.0].children.drain(before..).collect();
+        self.nodes[parent.0].children.splice(at..at, added);
     }
 }
 
