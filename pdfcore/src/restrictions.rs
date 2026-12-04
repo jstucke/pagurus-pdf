@@ -196,13 +196,14 @@ mod tests {
         assert_eq!(certified("[<< /TransformParams << /P 4 >> >>]"), EditRestrictions::CertifiedDocMdp { p: 2 });
     }
 
-    /// A usage-rights signature (7), as `/Perms /UR3` names it.
-    const UR3: &str = "/Perms << /UR3 7 0 R >>";
-    const UR3_SIG: &str = "<< /Type /Sig /Reference [<< /TransformMethod /UR3 /TransformParams << /Document [/FullSave] /Form [/FillIn] >> >>] >>";
+    /// Catalog entries naming usage rights: signature 7, [`USAGE_RIGHTS_SIG`].
+    const USAGE_RIGHTS: &str = "/Perms << /UR3 7 0 R >>";
+    /// The signature that grants usage rights.
+    const USAGE_RIGHTS_SIG: &str = "<< /Type /Sig /Reference [<< /TransformMethod /UR3 /TransformParams << /Document [/FullSave] /Form [/FillIn] >> >>] >>";
 
     #[test]
     fn usage_rights_allow_every_change_without_flagging_a_signature() {
-        let r = of(UR3, &[UR3_SIG]);
+        let r = of(USAGE_RIGHTS, &[USAGE_RIGHTS_SIG]);
         assert_eq!(r, EditRestrictions::UsageRights);
         assert!(r.can_edit_pages() && r.can_edit_attached_files() && r.can_edit_comments());
         assert!(!r.has_approval_signature());
@@ -210,9 +211,12 @@ mod tests {
 
     #[test]
     fn usage_rights_with_a_signature_read_as_the_signature() {
-        let r = of("/Perms << /UR3 7 0 R /DocMDP 8 0 R >>", &[UR3_SIG, SIG]);
+        let r = of("/Perms << /UR3 7 0 R /DocMDP 8 0 R >>", &[USAGE_RIGHTS_SIG, SIG]);
         assert_eq!(r, EditRestrictions::CertifiedDocMdp { p: 2 });
-        let r = of(&format!("{UR3} /AcroForm << /Fields [8 0 R] >>"), &[UR3_SIG, "<< /FT /Sig /V 7 0 R >>"]);
+        let r = of(
+            &format!("{USAGE_RIGHTS} /AcroForm << /Fields [8 0 R] >>"),
+            &[USAGE_RIGHTS_SIG, "<< /FT /Sig /V 9 0 R >>", SIG],
+        );
         assert_eq!(r, EditRestrictions::HasApprovalSignature);
     }
 

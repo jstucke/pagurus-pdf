@@ -541,6 +541,7 @@ mod tests {
             EditRestrictions::Encrypted,
             EditRestrictions::CertifiedDocMdp { p: 3 },
             EditRestrictions::HasApprovalSignature,
+            EditRestrictions::UsageRights,
         ] {
             assert_eq!(remove.allowed_by(r), r.can_edit_attached_files(), "{r:?}");
             assert_eq!(Edit::DeletePages { pages: vec![0] }.allowed_by(r), r.can_edit_pages(), "{r:?}");

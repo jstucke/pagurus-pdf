@@ -864,6 +864,7 @@ mod tests {
             EditRestrictions::CertifiedDocMdp { p: 1 },
             EditRestrictions::CertifiedDocMdp { p: 3 },
             EditRestrictions::HasApprovalSignature,
+            EditRestrictions::UsageRights,
         ] {
             assert_eq!(edit.allowed_by(r), r.can_edit_comments(), "{r:?}");
         }
