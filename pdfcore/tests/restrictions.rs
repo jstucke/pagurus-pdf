@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use pdfcore::{Bytes, Document, Edit, EditError, EditRestrictions, apply_edits};
+use pdfcore::{Bytes, Document, Edit, EditError, EditRestrictions, NewFile, apply_edits};
 
 fn fixture(name: &str) -> Bytes {
     let path = format!("{}/../fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
@@ -81,6 +81,16 @@ fn usage_rights_allow_every_change_and_arent_flagged_as_a_signature() {
     assert_eq!(r, EditRestrictions::UsageRights);
     assert!(r.can_edit_pages() && r.can_edit_attached_files() && r.can_edit_comments());
     assert!(!r.has_approval_signature());
+}
+
+#[test]
+fn usage_rights_stay_after_edits_that_rewrite_the_catalog() {
+    let edits = [
+        Edit::AttachFiles { files: vec![NewFile::new("notes.txt", b"Filled in.", None)] },
+        Edit::DeletePages { pages: vec![1] },
+    ];
+    let edited = apply_edits(&fixture("viewer-test-usage-rights.pdf"), &edits).expect("edits apply");
+    assert_eq!(restrictions(edited), EditRestrictions::UsageRights);
 }
 
 #[test]

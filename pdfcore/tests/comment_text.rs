@@ -166,6 +166,7 @@ fn setting_text_changes_only_its_page_and_follows_the_comments_restriction() {
         EditRestrictions::CertifiedDocMdp { p: 1 },
         EditRestrictions::CertifiedDocMdp { p: 3 },
         EditRestrictions::HasApprovalSignature,
+        EditRestrictions::UsageRights,
     ] {
         assert_eq!(edit.allowed_by(r), r.can_edit_comments(), "{r:?}");
     }
