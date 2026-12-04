@@ -1,0 +1,691 @@
+//! The merged form (spec "Reading a form"): the template's containers bound to the data, as
+//! Reader merges them, then the form state applied if its checksum matches.
+//!
+//! Binding, for the subset:
+//! - a named subform binds to the first unbound data group of its name in its parent's data
+//!   (default binding, `once`), and is the data scope of what it holds; an unnamed one, or one
+//!   with `match="none"`, is transparent: what it holds binds in its parent's scope;
+//! - a field (or exclusion group) binds to the first unbound data value of its name in its
+//!   scope; `global` to a value of its name in its scope, else anywhere in the data (shared by
+//!   every field that binds so); `none` leaves it unbound; `dataRef` (`$.A.B`) to the value or
+//!   group that path names from its scope;
+//! - what binds but finds no data gets new data, as Reader adds it: a group, or a value holding
+//!   the field's default;
+//! - a repeating subform (`occur`) gets one instance per data group of its name, within `min`
+//!   and `max`, and `initial` instances when the data has none. A transparent repeating
+//!   subform (table rows whose fields lie flat in the parent's data) gets instances while the
+//!   next one would take some data.
+//!
+//! The page set binds last, so the fields on its pages (mostly `global`) don't take data meant
+//! for the body.
+
+use std::collections::HashSet;
+
+use crate::checksum::checksum;
+use crate::xml::{Xml, XmlId};
+
+/// The namespace of the data packet's own elements and attributes (`xfa:data`,
+/// `xfa:dataNode`).
+pub const DATA_NAMESPACE: &str = "http://www.xfa.org/schema/xfa-data/1.0/";
+
+/// A node of the merged form.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct NodeId(usize);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Subform,
+    Field,
+    /// A group of fields of which one is on (radio buttons).
+    ExclGroup,
+    Draw,
+    PageSet,
+    PageArea,
+}
+
+impl Kind {
+    fn of(element: &str) -> Option<Kind> {
+        Some(match element {
+            "subform" => Kind::Subform,
+            "field" => Kind::Field,
+            "exclGroup" => Kind::ExclGroup,
+            "draw" => Kind::Draw,
+            "pageSet" => Kind::PageSet,
+            "pageArea" => Kind::PageArea,
+            _ => return None,
+        })
+    }
+
+    /// The element name, as in the template and the form packet.
+    pub fn element(self) -> &'static str {
+        match self {
+            Kind::Subform => "subform",
+            Kind::Field => "field",
+            Kind::ExclGroup => "exclGroup",
+            Kind::Draw => "draw",
+            Kind::PageSet => "pageSet",
+            Kind::PageArea => "pageArea",
+        }
+    }
+}
+
+/// Whether a node shows, and whether it takes room when it doesn't.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Presence {
+    Visible,
+    /// Not shown, but takes its room.
+    Invisible,
+    /// Not shown, and takes no room.
+    Hidden,
+    /// Hidden, and its events and calculations don't run.
+    Inactive,
+}
+
+impl Presence {
+    fn parse(value: Option<&str>) -> Presence {
+        match value {
+            Some("invisible") => Presence::Invisible,
+            Some("hidden") => Presence::Hidden,
+            Some("inactive") => Presence::Inactive,
+            _ => Presence::Visible,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Presence::Visible => "visible",
+            Presence::Invisible => "invisible",
+            Presence::Hidden => "hidden",
+            Presence::Inactive => "inactive",
+        }
+    }
+}
+
+/// Where a node's value lives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Value {
+    /// Not a node with a value (a subform, a draw…).
+    None,
+    /// In the data: the value element it's bound to.
+    Data(XmlId),
+    /// In the node itself (unbound fields; their value is saved in the form state).
+    Own(Option<String>),
+}
+
+#[derive(Debug, Clone)]
+pub struct Node {
+    pub kind: Kind,
+    pub name: Option<String>,
+    pub presence: Presence,
+    pub parent: Option<NodeId>,
+    pub children: Vec<NodeId>,
+    /// The template element it's made from (instances of a repeating subform share it).
+    pub template: XmlId,
+    /// For a subform, the data group its children bind in.
+    scope: XmlId,
+    value: Value,
+}
+
+/// The packets a form is read from (decoded stream bytes).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Packets<'a> {
+    pub template: &'a [u8],
+    pub datasets: Option<&'a [u8]>,
+    pub form: Option<&'a [u8]>,
+}
+
+/// Why a form can't show in the form view.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadError {
+    /// The packet named isn't well-formed XML.
+    Unreadable(&'static str),
+    /// The template uses what the form view doesn't support, as short descriptions ("barcode
+    /// fields").
+    Unsupported(Vec<String>),
+}
+
+/// A merged form: its nodes, its template and its data.
+#[derive(Debug, Clone)]
+pub struct Form {
+    template: Xml,
+    data: Xml,
+    /// The `xfa:data` element.
+    data_root: XmlId,
+    nodes: Vec<Node>,
+    root: NodeId,
+    /// Data elements bound once already.
+    bound: HashSet<XmlId>,
+    /// Data groups the merge added (empty ones would look like values).
+    added_groups: HashSet<XmlId>,
+    state_applied: bool,
+}
+
+impl Form {
+    /// The form in `packets`: the template checked against the subset, merged with the data,
+    /// and the form state applied if its checksum matches the template and data.
+    pub fn read(packets: &Packets<'_>) -> Result<Form, ReadError> {
+        let template = Xml::parse(packets.template).ok_or(ReadError::Unreadable("template"))?;
+        let gaps = crate::subset::gaps(&template);
+        if !gaps.is_empty() {
+            return Err(ReadError::Unsupported(gaps));
+        }
+        let data = match packets.datasets {
+            Some(bytes) => Some(Xml::parse(bytes).ok_or(ReadError::Unreadable("datasets"))?),
+            None => None,
+        };
+        let state = match packets.form {
+            Some(bytes) => Some(Xml::parse(bytes).ok_or(ReadError::Unreadable("form"))?),
+            None => None,
+        };
+        let mut form = Form::merge(template, data);
+        if let Some(state) = state {
+            let stored = state.attr(state.root(), "checksum");
+            if stored.is_some_and(|s| s == checksum(packets.template, packets.datasets.unwrap_or_default())) {
+                form.apply_state(&state);
+                form.state_applied = true;
+            }
+        }
+        Ok(form)
+    }
+
+    pub fn root(&self) -> NodeId {
+        self.root
+    }
+
+    pub fn node(&self, id: NodeId) -> &Node {
+        &self.nodes[id.0]
+    }
+
+    /// The template the form is made from.
+    pub fn template(&self) -> &Xml {
+        &self.template
+    }
+
+    /// The data, with what the merge added (the `xfa:datasets` packet's tree).
+    pub fn data(&self) -> &Xml {
+        &self.data
+    }
+
+    /// Was the form state applied (its checksum matched)?
+    pub fn state_applied(&self) -> bool {
+        self.state_applied
+    }
+
+    /// The value of field or exclusion group `id`: None if it's null (empty) or has none.
+    pub fn value(&self, id: NodeId) -> Option<String> {
+        match &self.nodes[id.0].value {
+            Value::None => None,
+            Value::Data(d) => Some(self.data.text(*d)).filter(|t| !t.is_empty()),
+            Value::Own(v) => v.clone(),
+        }
+    }
+
+    /// Is `id` bound to data (its value is saved in the data, not the form state)?
+    pub fn is_bound(&self, id: NodeId) -> bool {
+        matches!(self.nodes[id.0].value, Value::Data(_))
+    }
+
+    /// The node `path` names from the root: names joined by dots, each with an optional `[n]`
+    /// for the n-th (from 0) of that name; the root subform's name comes first. Unnamed
+    /// subforms are looked through, as in Reader's scripts.
+    pub fn resolve(&self, path: &str) -> Option<NodeId> {
+        let mut steps = path.split('.');
+        let (first, index) = step(steps.next()?)?;
+        let root = &self.nodes[self.root.0];
+        if root.name.as_deref() != Some(first) || index != 0 {
+            return None;
+        }
+        steps.try_fold(self.root, |at, s| {
+            let (name, index) = step(s)?;
+            self.named_children(at, name).into_iter().nth(index)
+        })
+    }
+
+    /// The children of `id` named `name`, looking through unnamed subforms, in order.
+    pub fn named_children(&self, id: NodeId, name: &str) -> Vec<NodeId> {
+        let mut out = Vec::new();
+        for &c in &self.nodes[id.0].children {
+            let node = &self.nodes[c.0];
+            match &node.name {
+                Some(n) if n == name => out.push(c),
+                None if matches!(node.kind, Kind::Subform | Kind::PageSet | Kind::PageArea) => {
+                    out.extend(self.named_children(c, name))
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    // --- The merge ---
+
+    fn merge(template: Xml, data: Option<Xml>) -> Form {
+        let mut data = data.unwrap_or_else(|| {
+            let mut d = Xml::new("datasets", Some(DATA_NAMESPACE));
+            let root = d.root();
+            d.append(root, "data", Some(DATA_NAMESPACE));
+            d
+        });
+        let found = data.children(data.root()).find(|&c| data.name(c) == "data");
+        let data_root = match found {
+            Some(d) => d,
+            None => {
+                let root = data.root();
+                data.append(root, "data", Some(DATA_NAMESPACE))
+            }
+        };
+        let mut form = Form {
+            template,
+            data,
+            data_root,
+            nodes: Vec::new(),
+            root: NodeId(0),
+            bound: HashSet::new(),
+            added_groups: HashSet::new(),
+            state_applied: false,
+        };
+        let root_subform = form.template.child(form.template.root(), "subform");
+        let root = match root_subform {
+            Some(t) => {
+                let scope = form.group_for(t, data_root);
+                form.instance(t, None, scope)
+            }
+            None => {
+                let t = form.template.root();
+                form.push(Kind::Subform, t, None, data_root, Value::None)
+            }
+        };
+        form.root = root;
+        form
+    }
+
+    fn push(&mut self, kind: Kind, template: XmlId, parent: Option<NodeId>, scope: XmlId, value: Value) -> NodeId {
+        let t = &self.template;
+        self.nodes.push(Node {
+            kind,
+            name: t.attr(template, "name").map(Into::into),
+            presence: Presence::parse(t.attr(template, "presence")),
+            parent,
+            children: Vec::new(),
+            template,
+            scope,
+            value,
+        });
+        let id = NodeId(self.nodes.len() - 1);
+        if let Some(p) = parent {
+            self.nodes[p.0].children.push(id);
+        }
+        id
+    }
+
+    /// One instance of container `t` (a subform, page set or page area) under `parent`, binding
+    /// in data group `scope`, with everything it holds.
+    fn instance(&mut self, t: XmlId, parent: Option<NodeId>, scope: XmlId) -> NodeId {
+        let kind = Kind::of(self.template.name(t)).unwrap_or(Kind::Subform);
+        let id = self.push(kind, t, parent, scope, Value::None);
+        let children: Vec<XmlId> = self.template.children(t).collect();
+        // The page set binds last but keeps its place among the children.
+        let mut page_sets = Vec::new();
+        for c in children {
+            if self.template.name(c) == "pageSet" {
+                page_sets.push((self.nodes[id.0].children.len(), c));
+            } else {
+                self.child(c, id, scope);
+            }
+        }
+        for (at, c) in page_sets.into_iter().rev() {
+            let before = self.nodes[id.0].children.len();
+            self.child(c, id, scope);
+            let added: Vec<NodeId> = self.nodes[id.0].children.drain(before..).collect();
+            self.nodes[id.0].children.splice(at..at, added);
+        }
+        id
+    }
+
+    /// Merges template element `t` under `parent`, in data group `scope`.
+    fn child(&mut self, t: XmlId, parent: NodeId, scope: XmlId) {
+        match self.template.name(t) {
+            "subform" => {
+                self.subform(t, parent, scope);
+            }
+            "pageSet" | "pageArea" => {
+                self.instance(t, Some(parent), scope);
+            }
+            "field" | "exclGroup" => {
+                let in_group = self.nodes[parent.0].kind == Kind::ExclGroup;
+                let value = if in_group { Value::Own(None) } else { self.bind_value(t, scope) };
+                let kind = Kind::of(self.template.name(t)).unwrap();
+                let id = self.push(kind, t, Some(parent), scope, value);
+                if kind == Kind::ExclGroup {
+                    for c in self.template.children(t).collect::<Vec<_>>() {
+                        if self.template.name(c) == "field" {
+                            self.child(c, id, scope);
+                        }
+                    }
+                }
+            }
+            "draw" => {
+                self.push(Kind::Draw, t, Some(parent), scope, Value::None);
+            }
+            _ => {}
+        }
+    }
+
+    /// Merges repeating or single subform `t`: its instances under `parent`.
+    fn subform(&mut self, t: XmlId, parent: NodeId, scope: XmlId) {
+        let occur = Occur::of(&self.template, t);
+        let count = match self.binding(t) {
+            Binding::Once(name) => {
+                let groups: Vec<XmlId> = self.unbound(scope, &name, true).into_iter().take(occur.max_count()).collect();
+                let count = occur.clamp(if groups.is_empty() { occur.initial } else { groups.len() });
+                for i in 0..count {
+                    let group = match groups.get(i) {
+                        Some(&g) => g,
+                        None => self.add_group(scope, &name),
+                    };
+                    self.bound.insert(group);
+                    self.instance(t, Some(parent), group);
+                }
+                return;
+            }
+            Binding::DataRef(path) => {
+                let group = self.path(scope, &path, true);
+                for _ in 0..occur.clamp(1) {
+                    self.instance(t, Some(parent), group);
+                }
+                return;
+            }
+            Binding::None | Binding::Global(_) if occur.max == Some(1) => occur.clamp(1),
+            Binding::None | Binding::Global(_) => {
+                let mut taken = 0;
+                while taken < occur.max_count() && self.would_take(t, scope) {
+                    self.instance(t, Some(parent), scope);
+                    taken += 1;
+                }
+                let count = occur.clamp(if taken == 0 { occur.initial } else { taken });
+                count.saturating_sub(taken)
+            }
+        };
+        for _ in 0..count {
+            self.instance(t, Some(parent), scope);
+        }
+    }
+
+    /// Would an instance of transparent subform `t` take some unbound data in `scope`?
+    fn would_take(&self, t: XmlId, scope: XmlId) -> bool {
+        self.template.children(t).any(|c| match self.template.name(c) {
+            "field" | "exclGroup" | "subform" => match self.binding(c) {
+                Binding::Once(name) => !self.unbound(scope, &name, self.template.name(c) == "subform").is_empty(),
+                Binding::None if self.template.name(c) == "subform" => self.would_take(c, scope),
+                _ => false,
+            },
+            _ => false,
+        })
+    }
+
+    /// The value field or exclusion group `t` binds to in `scope`.
+    fn bind_value(&mut self, t: XmlId, scope: XmlId) -> Value {
+        let found = match self.binding(t) {
+            Binding::None => return Value::Own(self.default_value(t)),
+            Binding::Once(name) => self.unbound(scope, &name, false).first().copied().ok_or(name),
+            Binding::Global(name) => {
+                let in_scope = self.data.children(scope).find(|&d| self.data.name(d) == name && !self.is_group(d));
+                let anywhere = || {
+                    self.data
+                        .descendants(self.data_root)
+                        .into_iter()
+                        .find(|&d| self.data.name(d) == name && !self.is_group(d))
+                };
+                in_scope.or_else(anywhere).ok_or(name)
+            }
+            Binding::DataRef(path) => Ok(self.path(scope, &path, false)),
+        };
+        let value = found.unwrap_or_else(|name| {
+            let v = self.data.append(scope, &name, None);
+            if let Some(default) = self.default_value(t) {
+                self.data.set_text(v, &default);
+            }
+            v
+        });
+        self.bound.insert(value);
+        Value::Data(value)
+    }
+
+    /// The data group named by template container `t` directly under `scope` (the root
+    /// subform's), added if there's none.
+    fn group_for(&mut self, t: XmlId, scope: XmlId) -> XmlId {
+        let Some(name) = self.template.attr(t, "name").map(str::to_string) else { return scope };
+        let group = self.unbound(scope, &name, true).first().copied();
+        let group = group.unwrap_or_else(|| self.add_group(scope, &name));
+        self.bound.insert(group);
+        group
+    }
+
+    /// The data element `path` (`A.B`, from a `$.A.B` reference) names from `scope`, added as
+    /// needed; a group if `group`.
+    fn path(&mut self, scope: XmlId, path: &str, group: bool) -> XmlId {
+        let names: Vec<&str> = path.split('.').collect();
+        let mut at = scope;
+        for (i, name) in names.iter().enumerate() {
+            let last = i == names.len() - 1;
+            let want_group = !last || group;
+            let found =
+                self.data.children(at).find(|&d| self.data.name(d) == *name && (self.is_group(d) == want_group));
+            at = match found {
+                Some(d) => d,
+                None if want_group => self.add_group(at, name),
+                None => self.data.append(at, name, None),
+            };
+        }
+        at
+    }
+
+    /// A new data group `name` at the end of `scope`.
+    fn add_group(&mut self, scope: XmlId, name: &str) -> XmlId {
+        let group = self.data.append(scope, name, None);
+        self.added_groups.insert(group);
+        group
+    }
+
+    /// The unbound data groups (or values) named `name` directly in `scope`, in order.
+    fn unbound(&self, scope: XmlId, name: &str, group: bool) -> Vec<XmlId> {
+        self.data
+            .children(scope)
+            .filter(|&d| self.data.name(d) == name && self.is_group(d) == group && !self.bound.contains(&d))
+            .collect()
+    }
+
+    /// Is data element `d` a group (it holds elements, or says so) rather than a value?
+    fn is_group(&self, d: XmlId) -> bool {
+        if self.added_groups.contains(&d) {
+            return true;
+        }
+        match self.data.get(d).attributes.iter().find(|a| a.name == "dataNode") {
+            Some(a) => a.value == "dataGroup",
+            None => self.data.children(d).next().is_some() && self.data.attr(d, "contentType").is_none(),
+        }
+    }
+
+    /// How template element `t` binds.
+    fn binding(&self, t: XmlId) -> Binding {
+        let name = self.template.attr(t, "name");
+        let bind = self.template.child(t, "bind");
+        let r#match = bind.and_then(|b| self.template.attr(b, "match")).unwrap_or("once");
+        match (r#match, name) {
+            ("dataRef", _) => {
+                let r = bind.and_then(|b| self.template.attr(b, "ref")).unwrap_or_default();
+                match r.strip_prefix("$.") {
+                    Some(path) => Binding::DataRef(path.into()),
+                    None => Binding::None,
+                }
+            }
+            (_, None) | ("none", _) => Binding::None,
+            ("global", Some(n)) => Binding::Global(n.into()),
+            (_, Some(n)) => Binding::Once(n.into()),
+        }
+    }
+
+    /// The default value of field `t`: the content of its `<value>`, None if empty.
+    fn default_value(&self, t: XmlId) -> Option<String> {
+        let value = self.template.child(t, "value")?;
+        let content = self.template.children(value).next()?;
+        Some(self.template.text(content)).filter(|s| !s.is_empty())
+    }
+
+    // --- The form state ---
+
+    /// Applies form packet `state`: instance counts, presence and the values of unbound fields.
+    fn apply_state(&mut self, state: &Xml) {
+        if let Some(top) = state.children(state.root()).find(|&c| state.name(c) == "subform") {
+            let root = self.root;
+            if state.attr(top, "name") == self.nodes[root.0].name.as_deref() {
+                self.apply(state, top, root);
+            }
+        }
+    }
+
+    /// Applies form packet element `s` to node `id`, and its children to `id`'s.
+    fn apply(&mut self, state: &Xml, s: XmlId, id: NodeId) {
+        if let Some(p) = state.attr(s, "presence") {
+            self.nodes[id.0].presence = Presence::parse(Some(p));
+        }
+        if matches!(self.nodes[id.0].value, Value::Own(_))
+            && let Some(value) = state.child(s, "value")
+            && let Some(content) = state.children(value).next()
+        {
+            let text = state.text(content);
+            self.nodes[id.0].value = Value::Own(Some(text).filter(|t| !t.is_empty()));
+        }
+        let entries: Vec<(Kind, Option<String>, XmlId)> = state
+            .children(s)
+            .filter_map(|c| Some((Kind::of(state.name(c))?, state.attr(c, "name").map(Into::into), c)))
+            .collect();
+        // Instance counts first, from how many subforms of each name the packet holds.
+        let mut names: Vec<&Option<String>> = Vec::new();
+        for (kind, name, _) in &entries {
+            if *kind == Kind::Subform && name.is_some() && !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        for name in names {
+            let count = entries.iter().filter(|(k, n, _)| *k == Kind::Subform && n == name).count();
+            self.set_instances(id, name.as_deref().unwrap(), count);
+        }
+        let mut seen: Vec<(Kind, Option<String>, usize)> = Vec::new();
+        for (kind, name, c) in entries {
+            let nth = match seen.iter_mut().find(|(k, n, _)| *k == kind && *n == name) {
+                Some(entry) => {
+                    entry.2 += 1;
+                    entry.2
+                }
+                None => {
+                    seen.push((kind, name.clone(), 0));
+                    0
+                }
+            };
+            let target = self.nodes[id.0]
+                .children
+                .iter()
+                .copied()
+                .filter(|&n| self.nodes[n.0].kind == kind && self.nodes[n.0].name == name)
+                .nth(nth);
+            if let Some(target) = target {
+                self.apply(state, c, target);
+            }
+        }
+    }
+
+    /// Makes the instances of the repeating subform named `name` under `parent` `count`
+    /// (within its `occur`), adding instances at the end or taking them off it.
+    fn set_instances(&mut self, parent: NodeId, name: &str, count: usize) {
+        let instances: Vec<NodeId> = self.nodes[parent.0]
+            .children
+            .iter()
+            .copied()
+            .filter(|&n| self.nodes[n.0].kind == Kind::Subform && self.nodes[n.0].name.as_deref() == Some(name))
+            .collect();
+        let Some(&first) = instances.first() else { return };
+        let t = self.nodes[first.0].template;
+        if instances.iter().any(|&i| self.nodes[i.0].template != t) {
+            return;
+        }
+        let count = Occur::of(&self.template, t).clamp(count);
+        let have = instances.len();
+        for &extra in instances.iter().skip(count) {
+            self.nodes[parent.0].children.retain(|&c| c != extra);
+        }
+        if count > have {
+            // New instances go right after the last one.
+            let at = self.nodes[parent.0].children.iter().position(|&c| c == instances[have - 1]).unwrap() + 1;
+            let scope = self.nodes[parent.0].scope;
+            let before = self.nodes[parent.0].children.len();
+            for _ in have..count {
+                match self.binding(t) {
+                    Binding::Once(name) => {
+                        let group = self.unbound(scope, &name, true).first().copied();
+                        let group = group.unwrap_or_else(|| self.add_group(scope, &name));
+                        self.bound.insert(group);
+                        self.instance(t, Some(parent), group);
+                    }
+                    _ => {
+                        self.instance(t, Some(parent), scope);
+                    }
+                }
+            }
+            let added: Vec<NodeId> = self.nodes[parent.0].children.drain(before..).collect();
+            self.nodes[parent.0].children.splice(at..at, added);
+        }
+    }
+}
+
+/// One step of a path: a name and an index.
+fn step(s: &str) -> Option<(&str, usize)> {
+    match s.strip_suffix(']').and_then(|s| s.split_once('[')) {
+        Some((name, index)) => Some((name, index.parse().ok()?)),
+        None => Some((s, 0)),
+    }
+}
+
+/// How a template element binds to the data.
+enum Binding {
+    None,
+    Once(String),
+    Global(String),
+    /// A plain reference's path, without its `$.`.
+    DataRef(String),
+}
+
+/// How often a subform occurs: at least `min`, at most `max` (None: no limit), `initial`
+/// times when the data has none.
+#[derive(Debug, Clone, Copy)]
+struct Occur {
+    min: usize,
+    max: Option<usize>,
+    initial: usize,
+}
+
+impl Occur {
+    /// `t`'s `occur`, with XFA's defaults: `min` 1, `max` its `min` (or 1 if neither is given),
+    /// `initial` its `min`.
+    fn of(template: &Xml, t: XmlId) -> Occur {
+        let occur = template.child(t, "occur");
+        let get = |a| occur.and_then(|o| template.attr(o, a)).and_then(|v| v.trim().parse::<i64>().ok());
+        let min = get("min").map_or(1, |m| m.max(0) as usize);
+        let max = match get("max") {
+            Some(m) if m < 0 => None,
+            Some(m) => Some((m as usize).max(min)),
+            None if get("min").is_some() => Some(min.max(1)),
+            None => Some(1),
+        };
+        let initial = get("initial").map_or(min, |i| i.max(0) as usize);
+        Occur { min, max, initial }
+    }
+
+    fn max_count(self) -> usize {
+        self.max.unwrap_or(usize::MAX)
+    }
+
+    fn clamp(self, n: usize) -> usize {
+        n.max(self.min).min(self.max_count())
+    }
+}

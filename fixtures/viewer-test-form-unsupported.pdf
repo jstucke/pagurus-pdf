@@ -1,0 +1,81 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /NeedsRendering true /AcroForm 6 0 R /Extensions << /ADBE << /BaseVersion /1.7 /ExtensionLevel 3 >> >> >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F2 5 0 R >> >> /Contents 4 0 R >>
+endobj
+4 0 obj
+<< /Length 54 >>
+stream
+BT /F2 20 Tf 1 0 0 1 72 712 Tm (Please wait...) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+6 0 obj
+<< /Fields [] /XFA [(preamble) 7 0 R (config) 8 0 R (template) 9 0 R (datasets) 10 0 R (postamble) 11 0 R] >>
+endobj
+7 0 obj
+<< /Length 123 >>
+stream
+<xdp:xdp xmlns:xdp="http://ns.adobe.com/xdp/" timeStamp="2026-12-04T12:00:00Z" uuid="7a1c0f3e-0000-4000-8000-000000000001">
+endstream
+endobj
+8 0 obj
+<< /Length 504 >>
+stream
+<config xmlns="http://www.xfa.org/schema/xci/3.0/">
+<agent name="designer"><destination>pdf</destination></agent>
+<present><pdf><version>1.7</version><adobeExtensionLevel>3</adobeExtensionLevel><renderPolicy>client</renderPolicy><scriptModel>XFA</scriptModel></pdf><xdp><packets>*</packets></xdp><destination>pdf</destination><script><runScripts>server</runScripts></script></present>
+<acrobat><acrobat7><dynamicRender>required</dynamicRender></acrobat7><validate>preSubmit</validate></acrobat>
+</config>
+endstream
+endobj
+9 0 obj
+<< /Length 471 >>
+stream
+<template xmlns="http://www.xfa.org/schema/xfa-template/2.8/">
+<subform name="Form1" layout="tb" w="190mm">
+  <pageSet><pageArea name="Page1"><contentArea x="10mm" y="10mm" w="190mm" h="277mm"/><medium stock="a4" short="210mm" long="297mm"/></pageArea></pageSet>
+  <field name="Name" w="90mm" h="9mm"><ui><textEdit/></ui></field>
+  <field name="Code" w="60mm" h="30mm"><ui><barcode type="QRCode" moduleWidth="1mm"/></ui><bind match="none"/></field>
+</subform>
+</template>
+endstream
+endobj
+10 0 obj
+<< /Length 92 >>
+stream
+<xfa:datasets xmlns:xfa="http://www.xfa.org/schema/xfa-data/1.0/"><xfa:data/></xfa:datasets>
+endstream
+endobj
+11 0 obj
+<< /Length 10 >>
+stream
+</xdp:xdp>
+endstream
+endobj
+xref
+0 12
+0000000000 65535 f 
+0000000009 00000 n 
+0000000161 00000 n 
+0000000218 00000 n 
+0000000344 00000 n 
+0000000447 00000 n 
+0000000549 00000 n 
+0000000674 00000 n 
+0000000848 00000 n 
+0000001403 00000 n 
+0000001925 00000 n 
+0000002068 00000 n 
+trailer
+<< /Size 12 /Root 1 0 R >>
+startxref
+2129
+%%EOF

@@ -2550,6 +2550,7 @@ dependencies = [
  "image",
  "miniz_oxide 0.8.9",
  "sha2",
+ "xfa",
 ]
 
 [[package]]
@@ -3469,6 +3470,17 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "sha1"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aacc4cc499359472b4abe1bf11d0b12e688af9a805fa5e3016f9a386dc2d0214"
+dependencies = [
+ "cfg-if",
+ "cpufeatures",
+ "digest",
 ]
 
 [[package]]
@@ -4860,6 +4872,16 @@ name = "xcursor"
 version = "0.3.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "163b33ed8786455e2fa5d72f554057ce3f3182425434f756cd39c99839d88e23"
+
+[[package]]
+name = "xfa"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "pdfcore",
+ "roxmltree 0.21.2",
+ "sha1",
+]
 
 [[package]]
 name = "xkbcommon"

@@ -1,0 +1,303 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /NeedsRendering true /AcroForm 6 0 R /Perms << /UR3 14 0 R >> /Extensions << /ADBE << /BaseVersion /1.7 /ExtensionLevel 3 >> >> >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F2 5 0 R >> >> /Contents 4 0 R >>
+endobj
+4 0 obj
+<< /Length 54 >>
+stream
+BT /F2 20 Tf 1 0 0 1 72 712 Tm (Please wait...) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+6 0 obj
+<< /Fields [] /XFA [(preamble) 7 0 R (config) 8 0 R (template) 9 0 R (localeSet) 10 0 R (datasets) 11 0 R (form) 12 0 R (postamble) 13 0 R] >>
+endobj
+7 0 obj
+<< /Length 123 >>
+stream
+<xdp:xdp xmlns:xdp="http://ns.adobe.com/xdp/" timeStamp="2026-12-04T12:00:00Z" uuid="7a1c0f3e-0000-4000-8000-000000000001">
+endstream
+endobj
+8 0 obj
+<< /Length 504 >>
+stream
+<config xmlns="http://www.xfa.org/schema/xci/3.0/">
+<agent name="designer"><destination>pdf</destination></agent>
+<present><pdf><version>1.7</version><adobeExtensionLevel>3</adobeExtensionLevel><renderPolicy>client</renderPolicy><scriptModel>XFA</scriptModel></pdf><xdp><packets>*</packets></xdp><destination>pdf</destination><script><runScripts>server</runScripts></script></present>
+<acrobat><acrobat7><dynamicRender>required</dynamicRender></acrobat7><validate>preSubmit</validate></acrobat>
+</config>
+endstream
+endobj
+9 0 obj
+<< /Length 7620 >>
+stream
+<template xmlns="http://www.xfa.org/schema/xfa-template/2.8/"><?templateDesigner DefaultLanguage JavaScript?>
+<subform name="Form1" layout="tb" locale="de_DE" restoreState="auto" w="190mm">
+  <pageSet>
+    <pageArea name="Page1" id="Page1">
+      <contentArea x="10mm" y="20mm" w="190mm" h="267mm"/>
+      <medium stock="a4" short="210mm" long="297mm"/>
+      <draw name="Heading" x="10mm" y="8mm" w="110mm" h="8mm">
+        <value><text>Pagurus PDF test form</text></value>
+        <font typeface="Arial" size="14pt" weight="bold"/>
+      </draw>
+      <field name="Title" x="120mm" y="8mm" w="80mm" h="8mm" access="readOnly">
+        <ui><textEdit/></ui>
+        <bind match="global"/>
+      </field>
+    </pageArea>
+  </pageSet>
+  <variables>
+    <script name="Rules" contentType="application/x-javascript">
+      function show(node, on) { node.presence = on ? "visible" : "hidden"; }
+    </script>
+  </variables>
+  <subform name="Person" layout="lr-tb" w="190mm">
+    <field name="Name" w="90mm" minH="9mm">
+      <ui><textEdit/></ui>
+      <caption placement="top" reserve="4mm"><value><text>Name</text></value></caption>
+      <validate nullTest="error"/>
+    </field>
+    <field name="Title" w="90mm" minH="9mm">
+      <ui><textEdit/></ui>
+      <caption placement="top" reserve="4mm"><value><text>Title</text></value></caption>
+      <bind match="global"/>
+    </field>
+    <field name="Born" w="60mm" h="9mm">
+      <ui><dateTimeEdit/></ui>
+      <caption placement="left" reserve="20mm"><value><text>Born</text></value></caption>
+      <format><picture>date{D. MMMM YYYY}</picture></format>
+      <value><date/></value>
+    </field>
+    <field name="Code" w="60mm" h="9mm">
+      <ui><textEdit><comb numberOfCells="5"/></textEdit></ui>
+      <caption placement="left" reserve="20mm"><value><text>Code</text></value></caption>
+      <value><text maxChars="5"/></value>
+    </field>
+    <field name="Count" w="40mm" h="9mm">
+      <ui><numericEdit/></ui>
+      <caption placement="left" reserve="20mm"><value><text>Count</text></value></caption>
+      <value><integer/></value>
+    </field>
+  </subform>
+  <subform name="Travel" layout="tb" w="190mm">
+    <field name="Mode" w="80mm" h="9mm">
+      <ui><choiceList/></ui>
+      <caption placement="left" reserve="20mm"><value><text>Travel by</text></value></caption>
+      <items><text>Train</text><text>Car</text><text>Other place</text></items>
+      <items save="1" presence="hidden"><text>train</text><text>car</text><text>other</text></items>
+      <event activity="change" name="event__change">
+        <script contentType="application/x-javascript">Rules.show(Address, this.boundItem(xfa.event.newText) == "other");</script>
+      </event>
+    </field>
+    <subform name="Address" layout="lr-tb" w="190mm" presence="hidden">
+      <field name="Street" w="120mm" h="9mm">
+        <ui><textEdit/></ui>
+        <caption placement="top" reserve="4mm"><value><text>Street</text></value></caption>
+      </field>
+    </subform>
+    <field name="Documents" w="190mm" h="9mm" access="readOnly">
+      <ui><textEdit/></ui>
+      <caption placement="left" reserve="20mm"><value><text>Documents</text></value></caption>
+      <value><text>Ticket</text></value>
+      <calculate override="error">
+        <script contentType="application/x-javascript">this.rawValue = Mode.rawValue == "car" ? "Logbook" : "Ticket";</script>
+      </calculate>
+    </field>
+  </subform>
+  <subform name="Trip" layout="lr-tb" w="190mm">
+    <occur min="0" max="3"/>
+    <field name="Place" w="90mm" h="9mm">
+      <ui><textEdit/></ui>
+      <caption placement="left" reserve="20mm"><value><text>Place</text></value></caption>
+    </field>
+  </subform>
+  <subform w="50mm" h="9mm">
+    <field name="AddTrip" x="0mm" y="0mm" w="20mm" h="8mm">
+      <ui><button highlight="inverted"/></ui>
+      <caption><value><text>+</text></value></caption>
+      <bind match="none"/>
+      <event activity="click" name="event__click">
+        <script contentType="application/x-javascript">if (_Trip.count &lt; _Trip.occur.max) _Trip.addInstance(1);</script>
+      </event>
+    </field>
+    <field name="RemoveTrip" x="25mm" y="0mm" w="20mm" h="8mm">
+      <ui><button highlight="inverted"/></ui>
+      <caption><value><text>-</text></value></caption>
+      <bind match="none"/>
+      <event activity="click" name="event__click">
+        <script contentType="application/x-javascript">if (_Trip.count &gt; _Trip.occur.min) _Trip.removeInstance(_Trip.count - 1);</script>
+      </event>
+    </field>
+  </subform>
+  <subform name="Meals" layout="table" columnWidths="40mm 30mm 30mm" w="100mm">
+    <bind match="none"/>
+    <subform name="Head" layout="row">
+      <bind match="none"/>
+      <draw w="40mm" h="7mm"><value><text>Day</text></value></draw>
+      <draw w="30mm" h="7mm"><value><text>Lunch</text></value></draw>
+      <draw w="30mm" h="7mm"><value><text>Dinner</text></value></draw>
+    </subform>
+    <subform name="Row" layout="row">
+      <bind match="none"/>
+      <occur max="5"/>
+      <field name="Day" h="7mm">
+        <ui><dateTimeEdit/></ui>
+        <format><picture>date{DD.MM.YYYY}</picture></format>
+        <value><date/></value>
+      </field>
+      <field name="Lunch" h="7mm">
+        <ui><checkButton mark="cross"/></ui>
+        <items><integer>1</integer><integer>0</integer></items>
+        <value><integer>0</integer></value>
+      </field>
+      <field name="Dinner" h="7mm">
+        <ui><checkButton mark="cross"/></ui>
+        <items><integer>1</integer><integer>0</integer></items>
+        <value><integer>0</integer></value>
+      </field>
+    </subform>
+  </subform>
+  <subform name="Costs" layout="table" columnWidths="60mm 60mm -1" w="190mm">
+    <bind match="none"/>
+    <subform name="Cost" layout="row">
+      <bind match="none"/>
+      <occur max="-1"/>
+      <field name="Kind" h="7mm">
+        <ui><choiceList/></ui>
+        <items><text>Hotel</text><text>Fee</text></items>
+        <bind match="none"/>
+      </field>
+      <field name="Amount" h="7mm">
+        <ui><textEdit/></ui>
+        <bind match="none"/>
+      </field>
+      <field name="Receipt" h="7mm">
+        <ui><textEdit/></ui>
+      </field>
+    </subform>
+  </subform>
+  <field name="Note" w="190mm" minH="18mm">
+    <ui><textEdit multiLine="1"/></ui>
+    <caption placement="top" reserve="4mm"><value><text>Note</text></value></caption>
+    <bind match="none"/>
+  </field>
+  <exclGroup name="Choice" layout="lr-tb" w="190mm">
+    <field name="Yes" w="30mm" h="7mm">
+      <ui><checkButton shape="round"/></ui>
+      <caption placement="right" reserve="20mm"><value><text>Yes</text></value></caption>
+      <items><text>yes</text></items>
+    </field>
+    <field name="No" w="30mm" h="7mm">
+      <ui><checkButton shape="round"/></ui>
+      <caption placement="right" reserve="20mm"><value><text>No</text></value></caption>
+      <items><text>no</text></items>
+    </field>
+  </exclGroup>
+  <draw name="Hint" w="190mm" h="7mm" presence="hidden">
+    <value><text>Shown by the form state.</text></value>
+  </draw>
+  <draw name="Rule" w="190mm" h="2mm">
+    <value><line/></value>
+  </draw>
+  <draw name="Rich" w="190mm" minH="7mm">
+    <value><exData contentType="text/html"><body xmlns="http://www.w3.org/1999/xhtml"><p>Plain, <span style="font-weight:bold">bold</span> and <span style="font-style:italic">italic</span>.<br/>A second line.</p></body></exData></value>
+  </draw>
+  <subform name="Extra" layout="tb" w="190mm">
+    <bind match="dataRef" ref="$.More.Extra"/>
+    <field name="Inner" w="90mm" h="9mm">
+      <ui><textEdit/></ui>
+    </field>
+  </subform>
+</subform>
+</template>
+endstream
+endobj
+10 0 obj
+<< /Length 1247 >>
+stream
+<localeSet xmlns="http://www.xfa.org/schema/xfa-locale-set/2.7/"><locale name="de_DE" desc="German (Germany)"><calendarSymbols name="gregorian"><monthNames><month>Januar</month><month>Februar</month><month>März</month><month>April</month><month>Mai</month><month>Juni</month><month>Juli</month><month>August</month><month>September</month><month>Oktober</month><month>November</month><month>Dezember</month></monthNames><monthNames abbr="1"><month>Jan</month><month>Feb</month><month>Mrz</month><month>Apr</month><month>Mai</month><month>Jun</month><month>Jul</month><month>Aug</month><month>Sep</month><month>Okt</month><month>Nov</month><month>Dez</month></monthNames><dayNames><day>Sonntag</day><day>Montag</day><day>Dienstag</day><day>Mittwoch</day><day>Donnerstag</day><day>Freitag</day><day>Samstag</day></dayNames><meridiemNames><meridiem>AM</meridiem><meridiem>PM</meridiem></meridiemNames><eraNames><era>v. Chr.</era><era>n. Chr.</era></eraNames></calendarSymbols><numberSymbols><numberSymbol name="decimal">,</numberSymbol><numberSymbol name="grouping">.</numberSymbol><numberSymbol name="percent">%</numberSymbol><numberSymbol name="minus">-</numberSymbol><numberSymbol name="zero">0</numberSymbol></numberSymbols></locale></localeSet>
+endstream
+endobj
+11 0 obj
+<< /Length 651 >>
+stream
+<xfa:datasets xmlns:xfa="http://www.xfa.org/schema/xfa-data/1.0/">
+<xfa:data>
+<Form1>
+<Title>Test form</Title>
+<Person><Name>Ada Lovelace</Name><Born>1815-12-10</Born><Code>12345</Code><Count>3</Count></Person>
+<Travel><Mode>other</Mode><Address><Street>Main Street 1</Street></Address><Documents>Ticket</Documents></Travel>
+<Trip><Place>Berlin</Place></Trip>
+<Trip><Place>Paris</Place></Trip>
+<Day>2026-12-01</Day><Lunch>1</Lunch><Dinner>0</Dinner>
+<Day>2026-12-02</Day><Lunch>0</Lunch><Dinner>1</Dinner>
+<Receipt>Invoice</Receipt>
+<Choice>no</Choice>
+<More><Extra><Inner>Found by reference</Inner></Extra></More>
+</Form1>
+</xfa:data>
+</xfa:datasets>
+endstream
+endobj
+12 0 obj
+<< /Length 1311 >>
+stream
+<form checksum="sMWqZy99wfXLsY5J8pPK3iAoW8U=" xmlns="http://www.xfa.org/schema/xfa-form/2.8/">
+<subform name="Form1">
+<instanceManager name="_Person"/><subform name="Person"/>
+<instanceManager name="_Travel"/><subform name="Travel"><instanceManager name="_Address"/><subform name="Address" presence="visible"/></subform>
+<instanceManager name="_Trip"/><subform name="Trip"/><subform name="Trip"/>
+<subform/>
+<instanceManager name="_Meals"/><subform name="Meals"><instanceManager name="_Head"/><subform name="Head"/><instanceManager name="_Row"/><subform name="Row"/><subform name="Row"/></subform>
+<instanceManager name="_Costs"/><subform name="Costs"><instanceManager name="_Cost"/>
+<subform name="Cost"><field name="Kind"><value override="1"><text>Hotel</text></value></field><field name="Amount"><value override="1"><text>120,00 EUR</text></value></field></subform>
+<subform name="Cost"><field name="Kind"><value override="1"><text>Fee</text></value></field><field name="Amount"><value override="1"><text>45,50 EUR</text></value></field></subform>
+</subform>
+<field name="Note"><value override="1"><text>Kept in the form state.</text></value></field>
+<draw name="Hint" presence="visible"/>
+<instanceManager name="_Extra"/><subform name="Extra"/>
+<pageSet><pageArea name="Page1"/></pageSet>
+</subform>
+</form>
+endstream
+endobj
+13 0 obj
+<< /Length 10 >>
+stream
+</xdp:xdp>
+endstream
+endobj
+14 0 obj
+<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /ByteRange [0 0 0 0] /Contents <0000000000000000000000000000000000000000000000000000000000000000> /Reference [<< /Type /SigRef /TransformMethod /UR3 /TransformParams << /Type /TransformParams /V /2.2 /Document [/FullSave] /Form [/FillIn /Add /Delete /SpawnTemplate] >> >>] >>
+endobj
+xref
+0 15
+0000000000 65535 f 
+0000000009 00000 n 
+0000000186 00000 n 
+0000000243 00000 n 
+0000000369 00000 n 
+0000000472 00000 n 
+0000000574 00000 n 
+0000000732 00000 n 
+0000000906 00000 n 
+0000001461 00000 n 
+0000009133 00000 n 
+0000010433 00000 n 
+0000011136 00000 n 
+0000012500 00000 n 
+0000012561 00000 n 
+trailer
+<< /Size 15 /Root 1 0 R >>
+startxref
+12922
+%%EOF
