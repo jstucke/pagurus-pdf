@@ -65,7 +65,7 @@ _Avoid_: Highlight, marked text
 ### Document content
 
 **Annotation**:
-Anything attached to a page on top of its content: comments, but also links, form fields and signature fields.
+Anything attached to a page on top of its content: comments, but also links, form fields drawn on a page and signature fields.
 _Avoid_: Markup
 
 **Link**:
@@ -88,6 +88,29 @@ _Avoid_: Bookmark, chapter, node
 **Attached file**:
 A file the document as a whole carries, not tied to a page. The reader can add or remove one, or save a copy of it, but the viewer never opens it. Not an **Attachment**, which is a comment on a page.
 _Avoid_: Embedded file, document attachment, portfolio
+
+### Forms
+
+**Form**:
+The fields a document asks its reader to fill in. Some forms are drawn on the document's pages;
+others lay themselves out, and show in the form view instead of pages.
+_Avoid_: XFA form, AcroForm, fillable PDF
+
+**Form field**:
+One place in a form that takes a value: a text, date or time, a choice from a list, a checkbox or
+a choice among options. Some form fields sit in a section the form repeats or shows only when
+another field's value calls for it.
+_Avoid_: Widget, input, control
+
+**Form view**:
+What shows in place of the pages for a form that lays itself out: its form fields, text and
+sections, in the form's order, not as the pages its readers' Adobe Reader draws.
+_Avoid_: Form mode, XFA view
+
+**Usage rights**:
+A signature from Adobe in a form that lets Adobe Reader save the form once it's filled in. It
+signs the form, not its content, and stays valid only while the form itself is unchanged.
+_Avoid_: UR3, Reader extensions, rights signature
 
 ### Comments
 
@@ -191,14 +214,14 @@ To lift an open document's ban on printing by entering its owner password; it la
 ### Editing
 
 **Read-only**:
-A document that cannot be changed in a given way—because it is encrypted (no edits) or carries a certifying signature (no page edits; comments only if the signature permits them).
+A document that cannot be changed in a given way—because it is encrypted (no edits), carries a certifying signature (no page edits; comments only if the signature permits them) or shows in the form view (only its form can be filled in).
 Printing is a separate permission: an encrypted document can also forbid printing, whether or not it can be changed.
 _Avoid_: Locked, protected
 
 **Incremental update**:
-Changes appended after a file's original bytes, which stay as they were; a signed document is saved this way, so its signatures stay valid.
+Changes appended after a file's original bytes, which stay as they were; a signed document, or one with usage rights, is saved this way, so its signatures stay valid.
 _Avoid_: Append, patch
 
 **Compacted rewrite**:
-A saved file written anew with only what the document still uses, so deleted pages, comments and attached files and earlier revisions are gone from it (ADR 0007); every save of a document that is neither signed nor encrypted writes one. Printing an encrypted document may make a decrypted one for the print service, which is never saved.
+A saved file written anew with only what the document still uses, so deleted pages, comments and attached files and earlier revisions are gone from it (ADR 0007); every save of a document that is neither signed, encrypted nor carries usage rights writes one. Printing an encrypted document may make a decrypted one for the print service, which is never saved.
 _Avoid_: Full save, clean save, garbage collection
