@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::layout::{GAP, PAD};
-use crate::navigation::MAX_FIT;
+use crate::navigation::MAX_ZOOM;
 use crate::opener::{OpenFailure, Opener, Report};
 use crate::position::Position;
 use pdfcore::{Point, WebAddress};
@@ -253,11 +253,11 @@ fn ctrl_wheel_zooms_about_the_pointer_without_moving_the_page() {
 #[test]
 fn a_plain_wheel_still_scrolls() {
     let mut rt = app();
-    let v = rect(&rt, "viewport");
+    let (v, zoom) = (rect(&rt, "viewport"), rt.state.zoom);
     rt.wheel_event(WheelEvent::new(0.0, -200.0).at(v[0] + 300.0, v[1] + 300.0));
     settle(&mut rt);
     assert!(rt.state.scroll.get()[1] > 100.0, "scrolled: {:?}", rt.state.scroll.get());
-    assert_eq!(rt.state.zoom, rt.state.zoom.clamp(0.0, MAX_FIT));
+    assert_eq!(rt.state.zoom, zoom, "no zoom");
 }
 
 /// Where page `i` is drawn, as of the last frame.
@@ -1162,14 +1162,50 @@ fn resize(rt: &mut Runtime<State>, w: f32, h: f32) {
 }
 
 #[test]
-fn fit_height_never_zooms_in_past_200_percent() {
+fn fit_height_zooms_in_past_200_percent() {
     let mut rt = app();
-    // (2000 - 44 - 2 * 20) / 792 would be 242 %.
     resize(&mut rt, 1000.0, 2000.0);
     click_on(&mut rt, "fitheight");
     settle(&mut rt);
-    assert_eq!(rt.state.zoom, 2.0);
+    // (2000 - 44 - 2 * 20) / 792
+    assert!((rt.state.zoom - 2.419).abs() < 0.001, "{}", rt.state.zoom);
     assert_eq!(pressed_fits(&rt), (false, true), "still on, so it follows the window");
+}
+
+/// A window so wide that Fit width zooms past `MAX_ZOOM`: (7000 - 2 * 20) / 792 = 879 %.
+fn fit_width_past_the_zoom_limit() -> Runtime<State> {
+    let mut rt = app();
+    resize(&mut rt, 7000.0, 1000.0);
+    assert!((rt.state.zoom - 8.788).abs() < 0.001, "Fit width isn't capped at MAX_ZOOM: {}", rt.state.zoom);
+    rt
+}
+
+#[test]
+fn past_the_zoom_limit_zooming_in_stays_where_it_is() {
+    let mut rt = fit_width_past_the_zoom_limit();
+    let zoom = rt.state.zoom;
+    let v = rect(&rt, "viewport");
+    ctrl_wheel(&mut rt, v[0] + 300.0, v[1] + 300.0, 120.0);
+    settle(&mut rt);
+    assert_eq!(rt.state.zoom, zoom, "Ctrl+wheel up doesn't pull the zoom back to MAX_ZOOM");
+    command(&mut rt, '=');
+    settle(&mut rt);
+    assert_eq!(rt.state.zoom, zoom, "Ctrl+plus has no step above");
+}
+
+#[test]
+fn past_the_zoom_limit_zooming_out_works() {
+    let mut rt = fit_width_past_the_zoom_limit();
+    let v = rect(&rt, "viewport");
+    ctrl_wheel(&mut rt, v[0] + 300.0, v[1] + 300.0, -120.0);
+    settle(&mut rt);
+    // 879 % / 1.2
+    assert!((rt.state.zoom - 7.32).abs() < 0.01, "{}", rt.state.zoom);
+
+    let mut rt = fit_width_past_the_zoom_limit();
+    command(&mut rt, '-');
+    settle(&mut rt);
+    assert_eq!(rt.state.zoom, MAX_ZOOM, "Ctrl+minus steps down to the highest step");
 }
 
 #[test]
@@ -1297,7 +1333,7 @@ fn leaving_single_page_turns_fit_page_into_fit_width_on_the_same_page() {
 fn leaving_single_page_with_gray_above_the_page_lands_at_the_pages_top() {
     let mut rt = app();
     // A wide, low window: Fit page (316 - 2 * 20) / 792 leaves PAD above the page, and Fit
-    // width (200 %) is almost six times that zoom.
+    // width (2000 - 2 * 20) / 792 is about seven times that zoom.
     resize(&mut rt, 2000.0, 360.0);
     key(&mut rt, Key::Right);
     settle(&mut rt);
@@ -1305,7 +1341,7 @@ fn leaving_single_page_with_gray_above_the_page_lands_at_the_pages_top() {
     settle(&mut rt);
     click_on(&mut rt, "continuous");
     settle(&mut rt);
-    assert_eq!(rt.state.zoom, MAX_FIT);
+    assert!((rt.state.zoom - 2.475).abs() < 0.001, "{}", rt.state.zoom);
     assert_eq!(shown_text(&rt, "pageno"), "2 / 3");
     let (top, v) = (drawn(&rt, 1)[1], rect(&rt, "viewport"));
     assert!((top - v[1]).abs() < 0.5, "page 2's top at the view's: {top} in {v:?}");
