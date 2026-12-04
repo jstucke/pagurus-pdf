@@ -6,7 +6,7 @@ use pdfcore::{Action, Comment, Link, Rect};
 #[cfg(target_os = "macos")]
 use rune::MagnifyEvent;
 use rune::{Color, Cursor, Drag, El, PointerButton, ScrollPos, Shape, Tx, WheelEvent, canvas, el};
-use rune_kit::Kit;
+use rune_kit::{Kit, ScrollBar, ScrollBarStyle};
 
 use super::comment_menu::comment_context_menu;
 use super::marks::mark_context_menu;
@@ -124,16 +124,24 @@ pub(super) fn document(s: &State, doc: &Doc, k: &Kit, layer: &mut Vec<El>) -> El
             s.viewport = [r[2], r[3]];
             s.refit();
         })
-        .on_scroll_offset(move |p: ScrollPos| scroll.set(p.offset))
+        .on_scroll_offset(move |p: ScrollPos| scroll.set(p.offset));
+    // Always shown, both ways (only while the pages overflow), over the viewport's edges: at
+    // the fits that's the gray margin, so the bars take no room from the pages. The wheel (and
+    // the pinch) go on the area holding the viewport and its bars, so a wheel over a bar zooms
+    // and turns pages as one over the pages does.
+    let bar = ScrollBarStyle::from_kit(k).thumb(k.c.icon_faint).thumb_hover(k.c.icon_muted).always_visible();
+    let area = viewport
+        .child(content)
+        .scroll_bars_xy_styled(bar, bar.horizontal())
         .on_wheel(|s: &mut State, e: WheelEvent, tx| s.on_wheel(e, tx));
     // Off macOS, Rune turns Ctrl+wheel into a pinch with the opposite sign of a mouse wheel and
     // 0.6x/1.6x per notch, so only real (macOS) trackpad pinches take this path.
     #[cfg(target_os = "macos")]
-    let viewport = viewport.on_magnify(|s: &mut State, e: MagnifyEvent, tx| {
+    let area = area.on_magnify(|s: &mut State, e: MagnifyEvent, tx| {
         s.set_zoom(s.zoom * (1.0 + e.delta), Some([e.x, e.y]), tx);
         true
     });
-    let area = mark_context_menu(s, viewport.child(content), k, layer);
+    let area = mark_context_menu(s, area, k, layer);
     comment_context_menu(s, area, k, layer)
 }
 

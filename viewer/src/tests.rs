@@ -32,6 +32,7 @@ mod print;
 mod read_only;
 mod reorder;
 mod save;
+mod scroll_bar;
 mod toolbar_overflow;
 
 /// The viewer on the test document, headless at 2x, settled.

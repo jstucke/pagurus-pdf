@@ -19,7 +19,7 @@ A fast, native PDF viewer for Linux, written purely in Rust: view, comment on an
 - **Navigation**: the document's outline, links (web links ask before opening), Back and Forward
   after a jump.
 - **Views**: continuous or single page, fit width, height or page, zoom with Ctrl+wheel or
-  pinch.
+  pinch, scroll bars that stay visible.
 - **Printing** through the desktop's print dialog.
 - **Password-protected PDFs** open with their user or owner password, which is never stored.
   They are read-only.
