@@ -1,5 +1,6 @@
-//! App tests for the document's scroll bars: always shown while the pages overflow, over the
-//! viewport's edges; the thumb drags, the track pages, and neither starts a selection.
+//! App tests for the document's scroll bars: shown, also at rest, while the pages don't fit the
+//! view, and not at all while they do; over the viewport's edges; the thumb drags, the track
+//! pages, and neither starts a selection.
 
 use super::*;
 
@@ -28,6 +29,20 @@ fn the_vertical_bar_shows_at_rest_in_the_gray_margin() {
     assert!(bar[3] < v[3] / 2.0 && (bar[1] - v[1]).abs() < 4.0, "{bar:?}");
     let widest = (0..3).map(|i| drawn(&rt, i)).map(|p| p[0] + p[2]).fold(0.0, f32::max);
     assert!(bar[0] >= widest, "at Fit width it covers no page: {bar:?}, pages end at {widest}");
+}
+
+#[test]
+fn no_bar_shows_while_the_page_fits_the_view() {
+    // Single page at Fit page: nothing to scroll either way.
+    let mut rt = single_page();
+    let (page, v) = (drawn(&rt, 0), rect(&rt, "viewport"));
+    assert!(page[3] < v[3] && page[2] < v[2], "the page fits: {page:?} in {v:?}");
+    assert_eq!((thumb(&rt, THUMB), thumb(&rt, THUMB_X)), (None, None));
+    // Zoomed in past the view's height: the vertical bar shows.
+    command(&mut rt, '=');
+    command(&mut rt, '=');
+    settle(&mut rt);
+    assert!(thumb(&rt, THUMB).is_some(), "{:?} in {:?}", drawn(&rt, 0), rect(&rt, "viewport"));
 }
 
 #[test]

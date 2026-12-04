@@ -125,10 +125,10 @@ pub(super) fn document(s: &State, doc: &Doc, k: &Kit, layer: &mut Vec<El>) -> El
             s.refit();
         })
         .on_scroll_offset(move |p: ScrollPos| scroll.set(p.offset));
-    // Always shown, both ways (only while the pages overflow), over the viewport's edges: at
-    // the fits that's the gray margin, so the bars take no room from the pages. The wheel (and
-    // the pinch) go on the area holding the viewport and its bars, so a wheel over a bar zooms
-    // and turns pages as one over the pages does.
+    // Shown, also at rest, while the pages don't fit the view (each bar on its own axis), over
+    // the viewport's edges: at the fits that's the gray margin, so the bars take no room from
+    // the pages. The wheel (and the pinch) go on the area holding the viewport and its bars, so
+    // a wheel over a bar zooms and turns pages as one over the pages does.
     let bar = ScrollBarStyle::from_kit(k).thumb(k.c.icon_faint).thumb_hover(k.c.icon_muted).always_visible();
     let area = viewport
         .child(content)
