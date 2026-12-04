@@ -395,13 +395,16 @@ impl Form {
                 return;
             }
             Binding::DataRef(path) => {
-                let group = self.path(scope, &path, true);
-                for _ in 0..occur.clamp(1) {
-                    self.instance(t, Some(parent), group);
+                let found = self.find_path(scope, &path, true);
+                let count = occur.clamp(if found.is_some() { 1 } else { occur.initial });
+                if count > 0 {
+                    let group = found.unwrap_or_else(|| self.path(scope, &path, true));
+                    for _ in 0..count {
+                        self.instance(t, Some(parent), group);
+                    }
                 }
                 return;
             }
-            Binding::None | Binding::Global(_) if occur.max == Some(1) => occur.clamp(1),
             Binding::None | Binding::Global(_) => {
                 let mut taken = 0;
                 while taken < occur.max_count() && self.would_take(t, scope) {
@@ -417,15 +420,22 @@ impl Form {
         }
     }
 
-    /// Would an instance of transparent subform `t` take some unbound data in `scope`?
+    /// Would an instance of transparent subform `t` take some unbound data in `scope`? (It
+    /// must, or adding instances while it would never ends.)
     fn would_take(&self, t: XmlId, scope: XmlId) -> bool {
-        self.template.children(t).any(|c| match self.template.name(c) {
-            "field" | "exclGroup" | "subform" => match self.binding(c) {
-                Binding::Once(name) => !self.unbound(scope, &name, self.template.name(c) == "subform").is_empty(),
-                Binding::None if self.template.name(c) == "subform" => self.would_take(c, scope),
+        self.template.children(t).any(|c| {
+            let subform = self.template.name(c) == "subform";
+            if !subform && !matches!(self.template.name(c), "field" | "exclGroup") {
+                return false;
+            }
+            if subform && Occur::of(&self.template, c).max == Some(0) {
+                return false;
+            }
+            match self.binding(c) {
+                Binding::Once(name) => !self.unbound(scope, &name, subform).is_empty(),
+                Binding::None | Binding::Global(_) if subform => self.would_take(c, scope),
                 _ => false,
-            },
-            _ => false,
+            }
         })
     }
 
@@ -436,15 +446,26 @@ impl Form {
             Binding::Once(name) => self.unbound(scope, &name, false).first().copied().ok_or(name),
             Binding::Global(name) => {
                 let in_scope = self.data.children(scope).find(|&d| self.data.name(d) == name && !self.is_group(d));
+                // Anywhere under `xfa:data`, not `xfa:data` itself.
                 let anywhere = || {
                     self.data
                         .descendants(self.data_root)
                         .into_iter()
+                        .skip(1)
                         .find(|&d| self.data.name(d) == name && !self.is_group(d))
                 };
                 in_scope.or_else(anywhere).ok_or(name)
             }
-            Binding::DataRef(path) => Ok(self.path(scope, &path, false)),
+            Binding::DataRef(path) => match self.find_path(scope, &path, false) {
+                Some(v) => Ok(v),
+                None => {
+                    let v = self.path(scope, &path, false);
+                    if let Some(default) = self.default_value(t) {
+                        self.data.set_text(v, &default);
+                    }
+                    Ok(v)
+                }
+            },
         };
         let value = found.unwrap_or_else(|name| {
             let v = self.data.append(scope, &name, None);
@@ -477,6 +498,9 @@ impl Form {
     /// The data element `path` (`A.B`, from a `$.A.B` reference) names from `scope`, added as
     /// needed; a group if `group`.
     fn path(&mut self, scope: XmlId, path: &str, group: bool) -> XmlId {
+        if let Some(found) = self.find_path(scope, path, group) {
+            return found;
+        }
         let names: Vec<&str> = path.split('.').collect();
         let mut at = scope;
         for (i, name) in names.iter().enumerate() {
@@ -491,6 +515,15 @@ impl Form {
             };
         }
         at
+    }
+
+    /// The data element `path` names from `scope`, if it's there.
+    fn find_path(&self, scope: XmlId, path: &str, group: bool) -> Option<XmlId> {
+        let names: Vec<&str> = path.split('.').collect();
+        names.iter().enumerate().try_fold(scope, |at, (i, name)| {
+            let want_group = i < names.len() - 1 || group;
+            self.data.children(at).find(|&d| self.data.name(d) == *name && self.is_group(d) == want_group)
+        })
     }
 
     /// A new data group `name` at the end of `scope`.
@@ -510,7 +543,8 @@ impl Form {
 
     /// Is data element `d` a group (it holds elements, or says so) rather than a value?
     fn is_group(&self, d: XmlId) -> bool {
-        if self.added_groups.contains(&d) {
+        // A record right under `xfa:data` is a group even when empty.
+        if self.added_groups.contains(&d) || self.data.parent(d) == Some(self.data_root) {
             return true;
         }
         match self.data.get(d).attributes.iter().find(|a| a.name == "dataNode") {
@@ -565,9 +599,9 @@ impl Form {
         if matches!(self.nodes[id.0].value, Value::Own(_))
             && let Some(value) = state.child(s, "value")
             && state.attr(value, "override") == Some("1")
-            && let Some(content) = state.children(value).next()
         {
-            let text = state.text(content);
+            // An empty `<value override="1"/>` clears the field.
+            let text = state.children(value).next().map(|content| state.text(content)).unwrap_or_default();
             self.nodes[id.0].value = Value::Own(Some(text).filter(|t| !t.is_empty()));
         }
         let entries: Vec<(Kind, Option<String>, XmlId)> = state
@@ -657,7 +691,8 @@ impl Form {
         for _ in instances.len()..count {
             let group = match self.binding(t) {
                 Binding::Once(name) => self.take_group(scope, &name),
-                _ => scope,
+                Binding::DataRef(path) => self.path(scope, &path, true),
+                Binding::None | Binding::Global(_) => scope,
             };
             self.instance(t, Some(parent), group);
         }
@@ -720,5 +755,104 @@ impl Occur {
 
     fn clamp(self, n: usize) -> usize {
         n.max(self.min).min(self.max_count())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The form of a template whose root subform `F` holds `body`, with data `data` (the
+    /// elements under `xfa:data`) and form state `state` (under the form packet's `F`, with a
+    /// matching checksum).
+    fn form(body: &str, data: &str, state: Option<&str>) -> Form {
+        let template = format!(
+            r#"<template xmlns="http://www.xfa.org/schema/xfa-template/2.8/"><subform name="F">{body}</subform></template>"#
+        );
+        let datasets =
+            format!(r#"<xfa:datasets xmlns:xfa="{DATA_NAMESPACE}"><xfa:data>{data}</xfa:data></xfa:datasets>"#);
+        let state = state.map(|s| {
+            let sum = checksum(template.as_bytes(), datasets.as_bytes());
+            format!(r#"<form checksum="{sum}" xmlns="http://www.xfa.org/schema/xfa-form/2.8/"><subform name="F">{s}</subform></form>"#)
+        });
+        let packets = Packets {
+            template: template.as_bytes(),
+            datasets: Some(datasets.as_bytes()),
+            form: state.as_deref().map(str::as_bytes),
+        };
+        let form = Form::read(&packets).unwrap();
+        assert_eq!(form.state_applied(), state.is_some());
+        form
+    }
+
+    fn count(form: &Form, parent: &str, name: &str) -> usize {
+        form.named_children(form.resolve(parent).unwrap(), name).len()
+    }
+
+    fn value(form: &Form, path: &str) -> Option<String> {
+        form.value(form.resolve(path).unwrap())
+    }
+
+    #[test]
+    fn transparent_rows_stop_when_an_instance_would_take_nothing() {
+        let body = r#"<subform name="Row"><bind match="none"/><occur max="-1"/><subform name="Inner"><occur min="0" max="0"/></subform></subform>"#;
+        let form = form(body, "<F><Inner><X>1</X></Inner></F>", None);
+        assert_eq!(count(&form, "F", "Row"), 1, "its initial instance, not one per loop");
+    }
+
+    #[test]
+    fn an_optional_transparent_subform_without_data_takes_its_initial_count() {
+        let body = r#"<subform name="Opt"><bind match="none"/><occur min="0"/><field name="A"/></subform>"#;
+        assert_eq!(count(&form(body, "<F/>", None), "F", "Opt"), 0);
+        assert_eq!(count(&form(body, "<F><A>x</A></F>", None), "F", "Opt"), 1, "data for it");
+    }
+
+    #[test]
+    fn an_empty_overriding_value_clears_an_unbound_field() {
+        let body = r#"<field name="Note"><bind match="none"/><value><text>Default</text></value></field>"#;
+        assert_eq!(value(&form(body, "<F/>", None), "F.Note").as_deref(), Some("Default"));
+        let cleared = form(body, "<F/>", Some(r#"<field name="Note"><value override="1"/></field>"#));
+        assert_eq!(value(&cleared, "F.Note"), None);
+    }
+
+    #[test]
+    fn a_reference_to_missing_data_adds_it_with_the_fields_default() {
+        let body =
+            r#"<field name="X"><bind match="dataRef" ref="$.Target"/><value><text>Default</text></value></field>"#;
+        assert_eq!(value(&form(body, "<F/>", None), "F.X").as_deref(), Some("Default"));
+        assert_eq!(value(&form(body, "<F><Target>Set</Target></F>", None), "F.X").as_deref(), Some("Set"));
+    }
+
+    #[test]
+    fn a_subform_bound_by_reference_keeps_its_occur() {
+        let body = r#"<subform name="S"><occur min="0" max="3"/><bind match="dataRef" ref="$.Items"/><field name="A"/></subform>"#;
+        let none = form(body, "<F/>", None);
+        assert_eq!(count(&none, "F", "S"), 0);
+        let data = none.data();
+        assert!(!data.descendants(data.root()).into_iter().any(|e| data.name(e) == "Items"), "no data added for it");
+        let found = form(body, "<F><Items><A>a</A></Items></F>", None);
+        assert_eq!(value(&found, "F.S.A").as_deref(), Some("a"));
+        let added = form(body, "<F><Items><A>a</A></Items></F>", Some(r#"<subform name="S"/><subform name="S"/>"#));
+        let data = added.data();
+        let items = data.descendants(data.root()).into_iter().find(|&e| data.name(e) == "Items").unwrap();
+        let names: Vec<&str> = data.children(items).map(|e| data.name(e)).collect();
+        assert_eq!(names, ["A", "A"], "an added instance binds in the referenced group too");
+    }
+
+    #[test]
+    fn a_global_field_never_binds_to_the_data_element_itself() {
+        let body = r#"<field name="data"><bind match="global"/><value><text>own</text></value></field>"#;
+        let form = form(body, "", None);
+        let field = form.resolve("F.data").unwrap();
+        assert_eq!(form.value(field).as_deref(), Some("own"));
+    }
+
+    #[test]
+    fn an_empty_record_is_the_root_subforms_data_group() {
+        let form = form(r#"<field name="A"/>"#, "<F/>", None);
+        let data = form.data();
+        let records: Vec<XmlId> = data.children(form.data_root).collect();
+        assert_eq!(records.len(), 1, "no second F");
+        assert_eq!(data.children(records[0]).map(|e| data.name(e)).collect::<Vec<_>>(), ["A"]);
     }
 }

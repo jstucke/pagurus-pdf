@@ -54,12 +54,12 @@ pub(crate) fn read(xref: &XRef) -> Option<Result<FormPackets, FormPacketsError>>
     if catalog.get::<bool>(b"NeedsRendering") != Some(true) {
         return None;
     }
-    let xfa = catalog.get::<Dict<'_>>(b"AcroForm").and_then(|f| f.get::<Object<'_>>(b"XFA"));
+    let xfa = catalog.get::<Dict<'_>>(b"AcroForm").map_or(Entry::Absent, |f| entry(&f, b"XFA", xref));
     Some(match xfa {
-        None => Err(FormPacketsError::Missing),
-        Some(Object::Stream(_)) => Err(FormPacketsError::NotAnArray),
-        Some(Object::Array(array)) => packets(&array, xref),
-        Some(_) => Err(FormPacketsError::Damaged),
+        Entry::Absent => Err(FormPacketsError::Missing),
+        Entry::Value(Object::Stream(_)) => Err(FormPacketsError::NotAnArray),
+        Entry::Value(Object::Array(array)) => packets(&array, xref),
+        Entry::Value(_) | Entry::Dangling => Err(FormPacketsError::Damaged),
     })
 }
 
@@ -75,19 +75,41 @@ fn packets(array: &Array<'_>, xref: &XRef) -> Result<FormPackets, FormPacketsErr
             let name = pair[0].take().and_then(|o| PdfString::try_from(o).ok());
             let stream = pair[1].take().and_then(|o| Stream::try_from(o).ok());
             let (Some(name), Some(stream)) = (name, stream) else { return Err(FormPacketsError::Damaged) };
-            let data = decoded(&stream).ok_or(FormPacketsError::Damaged)?;
+            let data = decoded(&stream, xref).ok_or(FormPacketsError::Damaged)?;
             Ok((text_string(name.as_bytes()), data))
         })
         .collect::<Result<_, _>>()?;
     Ok(FormPackets { packets })
 }
 
+/// A dictionary entry, its reference resolved.
+enum Entry<'a> {
+    /// Not there, or `null` (which ISO 32000 counts as not there).
+    Absent,
+    /// A reference to no object.
+    Dangling,
+    Value(Object<'a>),
+}
+
+/// The entry `key` of `dict`.
+fn entry<'a>(dict: &Dict<'a>, key: &[u8], xref: &'a XRef) -> Entry<'a> {
+    match dict.get_raw::<Object<'a>>(key) {
+        None => Entry::Absent,
+        Some(raw) => match resolve(raw, xref) {
+            None => Entry::Dangling,
+            Some(Object::Null(_)) => Entry::Absent,
+            Some(o) => Entry::Value(o),
+        },
+    }
+}
+
 /// `stream`'s decoded bytes; None if a filter isn't known (hayro skips those) or decoding fails.
-fn decoded(stream: &Stream<'_>) -> Option<Vec<u8>> {
-    let declared = match stream.dict().get::<Object<'_>>(b"Filter") {
-        None => 0,
-        Some(Object::Array(filters)) => filters.raw_iter().count(),
-        Some(_) => 1,
+fn decoded(stream: &Stream<'_>, xref: &XRef) -> Option<Vec<u8>> {
+    let declared = match entry(stream.dict(), b"Filter", xref) {
+        Entry::Absent => 0,
+        Entry::Dangling => return None,
+        Entry::Value(Object::Array(filters)) => filters.raw_iter().count(),
+        Entry::Value(_) => 1,
     };
     (declared == stream.filters().len()).then_some(())?;
     stream.decoded_data().ok().map(|d| d.into_owned())
@@ -140,6 +162,8 @@ mod tests {
     fn packets_that_are_missing_in_one_piece_or_damaged_are_an_error() {
         let t = stream("<xdp:xdp/>");
         assert_eq!(of("/NeedsRendering true", &[]), Some(Err(FormPacketsError::Missing)));
+        assert_eq!(of("/NeedsRendering true /AcroForm << /XFA null >>", &[]), Some(Err(FormPacketsError::Missing)));
+        assert_eq!(of("/NeedsRendering true /AcroForm << /XFA 99 0 R >>", &[]), Some(Err(FormPacketsError::Damaged)));
         assert_eq!(
             of("/NeedsRendering true /AcroForm << /XFA 7 0 R >>", &[&t]),
             Some(Err(FormPacketsError::NotAnArray))
@@ -151,5 +175,15 @@ mod tests {
         let unknown_filter = "<< /Length 4 /Filter /NoSuchDecode >>\nstream\n<a/>\nendstream";
         let got = of("/NeedsRendering true /AcroForm << /XFA [(template) 7 0 R] >>", &[unknown_filter]);
         assert_eq!(got, Some(Err(FormPacketsError::Damaged)));
+        let dangling_filter = "<< /Length 8 /Filter 99 0 R >>\nstream\n3c612f3e\nendstream";
+        let got = of("/NeedsRendering true /AcroForm << /XFA [(template) 7 0 R] >>", &[dangling_filter]);
+        assert_eq!(got, Some(Err(FormPacketsError::Damaged)));
+    }
+
+    #[test]
+    fn a_null_filter_is_no_filter() {
+        let plain = "<< /Length 4 /Filter null >>\nstream\n<a/>\nendstream";
+        let got = of("/NeedsRendering true /AcroForm << /XFA [(template) 7 0 R] >>", &[plain]);
+        assert_eq!(got.unwrap().unwrap().get("template"), Some(&b"<a/>"[..]));
     }
 }
