@@ -160,6 +160,33 @@ impl FormView {
         self.sync_texts();
     }
 
+    /// Field `id`'s typing cut to what it takes: at most its comb's cells or its `maxChars`, and
+    /// in a number field only what numbers are written with.
+    fn limit_text(&mut self, id: NodeId) {
+        let numeric = self.form.control(id) == Some(Control::Numeric);
+        let max = self.max_chars(id);
+        let Some(text) = self.texts.get_mut(&id) else { return };
+        let mut kept: String = if numeric {
+            text.text.chars().filter(|c| c.is_ascii_digit() || matches!(c, '.' | ',' | '-' | '+' | ' ')).collect()
+        } else {
+            text.text.clone()
+        };
+        if let Some(max) = max {
+            kept = kept.chars().take(max).collect();
+        }
+        if kept != text.text {
+            text.replace_text(kept);
+        }
+    }
+
+    /// Field `id`'s input shows its value again, its typing dropped.
+    fn revert_text(&mut self, id: NodeId) {
+        let shown = self.shown(id);
+        if let Some(text) = self.texts.get_mut(&id).filter(|t| t.text != shown) {
+            text.replace_text(shown);
+        }
+    }
+
     /// The most characters field `id` takes: a comb's cells, else its `maxChars`.
     fn max_chars(&self, id: NodeId) -> Option<usize> {
         match self.form.control(id) {
@@ -232,6 +259,16 @@ fn walk(
 }
 
 impl State {
+    /// The form view of the open document, if it shows in one.
+    fn form_view_ref(&self) -> Option<&FormView> {
+        self.doc.as_ref().and_then(|d| d.form.as_ref())
+    }
+
+    /// [`State::form_view_ref`], to change.
+    fn form_view_mut(&mut self) -> Option<&mut FormView> {
+        self.doc.as_mut().and_then(|d| d.form.as_mut())
+    }
+
     /// The text input of form field `id` (see [`FormView::texts`]).
     pub(crate) fn form_text(&mut self, id: NodeId) -> &mut TextEdit {
         match self.doc.as_mut().and_then(|d| d.form.as_mut()).and_then(|f| f.texts.get_mut(&id)) {
@@ -240,38 +277,24 @@ impl State {
         }
     }
 
-    /// After typing into field `id`: no more than it takes (see the module's doc).
+    /// After typing into field `id`: no more than it takes (see [`FormView::limit_text`]).
     pub(crate) fn limit_form_text(&mut self, id: NodeId) {
-        let Some(fv) = self.doc.as_mut().and_then(|d| d.form.as_mut()) else { return };
-        let numeric = fv.form.control(id) == Some(Control::Numeric);
-        let max = fv.max_chars(id);
-        let Some(text) = fv.texts.get_mut(&id) else { return };
-        let mut kept: String = if numeric {
-            text.text.chars().filter(|c| c.is_ascii_digit() || matches!(c, '.' | ',' | '-' | '+' | ' ')).collect()
-        } else {
-            text.text.clone()
-        };
-        if let Some(max) = max {
-            kept = kept.chars().take(max).collect();
-        }
-        if kept != text.text {
-            text.replace_text(kept);
+        if let Some(fv) = self.form_view_mut() {
+            fv.limit_text(id);
         }
     }
 
     /// Throws away the typing in field `id`: it shows its value again.
     pub(crate) fn revert_form_text(&mut self, id: NodeId) {
-        let Some(fv) = self.doc.as_mut().and_then(|d| d.form.as_mut()) else { return };
-        let shown = fv.shown(id);
-        if let Some(text) = fv.texts.get_mut(&id).filter(|t| t.text != shown) {
-            text.replace_text(shown);
+        if let Some(fv) = self.form_view_mut() {
+            fv.revert_text(id);
         }
     }
 
     /// Commits the typing in field `id`, if there is any, as one edit storing it through the
     /// field's picture; the field then shows the value stored.
     pub(crate) fn commit_form_text(&mut self, id: NodeId, tx: &mut Tx) {
-        let Some(fv) = self.doc.as_ref().and_then(|d| d.form.as_ref()) else { return };
+        let Some(fv) = self.form_view_ref() else { return };
         let Some(text) = fv.texts.get(&id).filter(|t| t.text != fv.shown(id)) else { return };
         let value = fv.form.input_value(id, &text.text);
         if !self.fill(|form| form.set_value(id, value), tx) {
@@ -281,7 +304,7 @@ impl State {
 
     /// Commits the typing in every form field (see [`State::commit_form_text`]).
     pub(crate) fn commit_form_texts(&mut self, tx: &mut Tx) {
-        let Some(fv) = self.doc.as_ref().and_then(|d| d.form.as_ref()) else { return };
+        let Some(fv) = self.form_view_ref() else { return };
         let mut typed: Vec<NodeId> =
             fv.texts.iter().filter(|&(&id, t)| t.text != fv.shown(id)).map(|(&id, _)| id).collect();
         typed.sort();
@@ -296,9 +319,11 @@ impl State {
         self.commit_form_texts(tx);
     }
 
-    /// Chooses the item of dropdown `id` saved as `saved`, as one edit; the list closes.
+    /// Chooses the item of dropdown `id` saved as `saved`, as one edit after any typing's; the
+    /// list closes.
     pub(crate) fn choose_form_item(&mut self, id: NodeId, saved: String, tx: &mut Tx) {
-        if let Some(fv) = self.doc.as_mut().and_then(|d| d.form.as_mut()) {
+        self.commit_form_texts(tx);
+        if let Some(fv) = self.form_view_mut() {
             fv.open_list = None;
         }
         self.fill(|form| form.set_value(id, Some(saved)), tx);
@@ -306,20 +331,21 @@ impl State {
 
     /// Opens dropdown `id`'s list, or closes it if it's open.
     pub(crate) fn toggle_form_list(&mut self, id: NodeId) {
-        if let Some(fv) = self.doc.as_mut().and_then(|d| d.form.as_mut()) {
+        if let Some(fv) = self.form_view_mut() {
             fv.open_list = if fv.open_list == Some(id) { None } else { Some(id) };
         }
     }
 
     /// Closes the open dropdown list.
     pub(crate) fn close_form_list(&mut self) {
-        if let Some(fv) = self.doc.as_mut().and_then(|d| d.form.as_mut()) {
+        if let Some(fv) = self.form_view_mut() {
             fv.open_list = None;
         }
     }
 
-    /// Toggles checkbox `id`, or turns radio button `id` on, as one edit.
+    /// Toggles checkbox `id`, or turns radio button `id` on, as one edit after any typing's.
     pub(crate) fn press_form_check(&mut self, id: NodeId, tx: &mut Tx) {
+        self.commit_form_texts(tx);
         self.fill(|form| form.check(id, !form.is_on(id)), tx);
     }
 
@@ -327,7 +353,7 @@ impl State {
     /// returns whether the edit was made. On a form that can't
     /// be filled in nothing changes.
     fn fill(&mut self, change: impl FnOnce(&mut Form) -> bool, tx: &mut Tx) -> bool {
-        let Some(fv) = self.doc.as_mut().and_then(|d| d.form.as_mut()) else { return false };
+        let Some(fv) = self.form_view_mut() else { return false };
         if !fv.fillable {
             return false;
         }
@@ -340,7 +366,7 @@ impl State {
         if self.form_edit(edit, after, tx) {
             return true;
         }
-        if let Some(fv) = self.doc.as_mut().and_then(|d| d.form.as_mut()) {
+        if let Some(fv) = self.form_view_mut() {
             fv.take_state(Some(&before));
         }
         false
@@ -360,7 +386,7 @@ impl State {
 
     /// The form view's zoom to `zoom`, keeping what's under viewport point `at` there.
     pub(crate) fn zoom_form(&mut self, zoom: f32, at: [f32; 2], tx: &mut Tx) {
-        let Some(sheet) = self.doc.as_ref().and_then(|d| d.form.as_ref()).map(|f| f.sheet_width()) else {
+        let Some(sheet) = self.form_view_ref().map(|f| f.sheet_width()) else {
             return;
         };
         let ratio = zoom / self.zoom;

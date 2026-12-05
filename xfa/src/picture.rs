@@ -441,6 +441,7 @@ fn categorized(picture: &str, category: Category) -> Option<(Category, &str)> {
 
 /// Reads typed text against a picture's tokens, a piece at a time.
 struct Reader<'a> {
+    /// What's left to read.
     rest: &'a str,
 }
 
@@ -501,6 +502,8 @@ fn days_in(y: i32, m: u32) -> u32 {
     }
 }
 
+/// Typed date `typed` read through date picture `tokens`, as `YYYY-MM-DD`; None if it doesn't
+/// fit or is no date.
 fn parse_date_typed(tokens: &[Token], typed: &str, locale: &Locale) -> Option<String> {
     let mut r = Reader { rest: typed };
     let (mut y, mut m, mut d) = (None, None, None);
@@ -529,6 +532,8 @@ fn parse_date_typed(tokens: &[Token], typed: &str, locale: &Locale) -> Option<St
     (r.done() && (1..=12).contains(&m) && (1..=days_in(y, m)).contains(&d)).then(|| format!("{y:04}-{m:02}-{d:02}"))
 }
 
+/// Typed time `typed` read through time picture `tokens`, as `HH:MM` (`HH:MM:SS` if the picture
+/// has seconds); None if it doesn't fit or is no time.
 fn parse_time_typed(tokens: &[Token], typed: &str, locale: &Locale) -> Option<String> {
     let mut r = Reader { rest: typed };
     let (mut h, mut m, mut s, mut pm, mut twelve) = (None, 0, None, None, false);
@@ -547,11 +552,12 @@ fn parse_time_typed(tokens: &[Token], typed: &str, locale: &Locale) -> Option<St
         }
     }
     let mut h = h?;
-    if twelve || pm.is_some() {
-        if !(1..=12).contains(&h) {
-            return None;
-        }
-        h = h % 12 + if pm == Some(true) { 12 } else { 0 };
+    if (twelve || pm.is_some()) && !(1..=12).contains(&h) {
+        return None;
+    }
+    // Without a meridiem, a twelve-hour time is taken as written (12 is noon).
+    if let Some(pm) = pm {
+        h = h % 12 + if pm { 12 } else { 0 };
     }
     if !r.done() || h > 23 || m > 59 || s.is_some_and(|s| s > 59) {
         return None;
@@ -562,17 +568,25 @@ fn parse_time_typed(tokens: &[Token], typed: &str, locale: &Locale) -> Option<St
     })
 }
 
+/// Typed number `typed` read through number picture `picture` (its characters, each with
+/// whether it was quoted): its digits with a point; None if it doesn't fit.
 fn parse_num(picture: &[(char, bool)], typed: &str, locale: &Locale) -> Option<String> {
-    // The picture's literals (`'EUR'`, the dashes of `99-99999`) and the locale's grouping go;
-    // its decimal becomes a point.
-    let literals: Vec<char> = picture
-        .iter()
-        .filter(|&&(c, q)| q || !matches!(c, '9' | 'z' | 'Z' | ',' | '.' | 'v' | 'V' | 's' | 'S' | 'E'))
-        .map(|&(c, _)| c)
-        .collect();
+    // The picture's literals (`'EUR'`, the dashes of `99-99999`) go, each run of them once and
+    // whole, so a digit or point in one doesn't take the number's; the locale's grouping goes
+    // too, and its decimal becomes a point.
+    let mut runs: Vec<String> = vec![String::new()];
+    for &(c, q) in picture {
+        if q || !matches!(c, '9' | 'z' | 'Z' | ',' | '.' | 'v' | 'V' | 's' | 'S' | 'E') {
+            runs.last_mut().unwrap().push(c);
+        } else if !runs.last().unwrap().is_empty() {
+            runs.push(String::new());
+        }
+    }
     let mut rest = typed.trim().to_string();
-    for literal in literals.iter().filter(|c| !c.is_whitespace()) {
-        rest = rest.replace(*literal, "");
+    for run in runs.iter().map(|r| r.trim()).filter(|r| !r.is_empty()) {
+        if let Some(at) = rest.find(run) {
+            rest.replace_range(at..at + run.len(), "");
+        }
     }
     let mut out = String::new();
     let decimal = locale.decimal.chars().next().unwrap_or('.');
@@ -586,7 +600,8 @@ fn parse_num(picture: &[(char, bool)], typed: &str, locale: &Locale) -> Option<S
             _ => return None,
         }
     }
-    let out = out.trim_start_matches('+').to_string();
+    // No point without a fraction after it.
+    let out = out.trim_start_matches('+').trim_end_matches('.').to_string();
     if !out.bytes().any(|b| b.is_ascii_digit()) {
         return None;
     }
@@ -595,6 +610,8 @@ fn parse_num(picture: &[(char, bool)], typed: &str, locale: &Locale) -> Option<S
     Some(out)
 }
 
+/// Typed text `typed` read through text pattern `picture` (as for [`parse_num`]): the characters
+/// that go in its places, typed with its literals or without; None if it doesn't fit.
 fn parse_text(picture: &[(char, bool)], typed: &str) -> Option<String> {
     let typed = typed.trim();
     let symbol = |c: char, q: bool| -> Option<fn(char) -> bool> {
