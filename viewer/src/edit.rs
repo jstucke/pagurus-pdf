@@ -235,20 +235,23 @@ impl State {
     /// Why the open document's pages can't change, to show on the page actions; `None` if they
     /// can.
     pub(crate) fn page_edits_blocked(&self) -> Option<&'static str> {
-        self.edits_blocked(EditRestrictions::can_edit_pages, ENCRYPTED, SIGNED)
+        self.edits_blocked(EditRestrictions::can_edit_pages, ENCRYPTED, SIGNED, crate::form::PAGES_BLOCKED)
     }
 
     /// Whether the open document takes the edits `can` allows: `None` if it does, else why
-    /// not, `encrypted` for an encrypted document and `signed` for one whose signature forbids
-    /// them.
+    /// not, `encrypted` for an encrypted document, `signed` for one whose signature forbids
+    /// them and `form` for one in the form view (where only the form can be filled in).
     pub(crate) fn edits_blocked(
         &self,
         can: fn(EditRestrictions) -> bool,
         encrypted: &'static str,
         signed: &'static str,
+        form: &'static str,
     ) -> Option<&'static str> {
-        let restrictions = self.doc.as_ref()?.restrictions;
+        let doc = self.doc.as_ref()?;
+        let restrictions = doc.restrictions;
         match restrictions {
+            _ if doc.form.is_some() => Some(form),
             _ if can(restrictions) => None,
             EditRestrictions::Encrypted => Some(encrypted),
             _ => Some(signed),
@@ -400,7 +403,7 @@ impl State {
     /// [`State::edit`] for an edit that brings in pages, which get ids `new_ids`, in order.
     pub(crate) fn edit_bringing(&mut self, edit: Edit, new_ids: Vec<PageId>, tx: &mut Tx) -> bool {
         let Some(doc) = self.doc.as_mut() else { return false };
-        if !edit.allowed_by(doc.restrictions) {
+        if !edit.allowed_by(doc.restrictions) || doc.form.is_some() {
             return false;
         }
         let changed = edit.changed_pages();

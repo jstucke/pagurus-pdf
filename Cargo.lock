@@ -2448,12 +2448,14 @@ dependencies = [
 name = "pagurus-pdf"
 version = "0.3.0"
 dependencies = [
+ "image",
  "jiff",
  "pdfcore",
  "png 0.18.1",
  "rune",
  "rune-kit",
  "whoami",
+ "xfa",
  "zeroize",
 ]
 

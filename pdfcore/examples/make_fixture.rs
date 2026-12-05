@@ -1676,6 +1676,7 @@ const FORM_TEMPLATE: &str = r#"<template xmlns="http://www.xfa.org/schema/xfa-te
   </draw>
   <draw name="Rule" w="190mm" h="2mm">
     <value><line/></value>
+    <margin bottomInset="2mm"/>
   </draw>
   <draw name="Rich" w="190mm" minH="7mm">
     <value><exData contentType="text/html"><body xmlns="http://www.w3.org/1999/xhtml"><p>Plain, <span style="font-weight:bold">bold</span> and <span style="font-style:italic">italic</span>.<br/>A second line.</p></body></exData></value>

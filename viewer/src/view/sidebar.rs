@@ -42,15 +42,20 @@ pub(super) fn sidebar(s: &State, window_w: f32, k: &Kit, t: &tok::Theme, layer: 
 
 /// The switcher between the tabs, Pages, Outline and Files; Outline is disabled without an
 /// outline.
+/// The form view has no Pages tab.
 fn switcher(s: &State, k: &Kit) -> El {
-    let tabs = [SidebarTab::Pages, SidebarTab::Outline, SidebarTab::Files];
+    let all = [(SidebarTab::Pages, "Pages"), (SidebarTab::Outline, "Outline"), (SidebarTab::Files, "Files")];
+    let shown: Vec<_> = all.into_iter().filter(|(t, _)| *t != SidebarTab::Pages || !s.form_view()).collect();
+    let tabs: Vec<SidebarTab> = shown.iter().map(|(t, _)| *t).collect();
+    let names: Vec<&str> = shown.iter().map(|(_, n)| *n).collect();
     let chosen = tabs.iter().position(|&t| t == s.sidebar_tab());
-    let mut control = SegmentedControl::new(&["Pages", "Outline", "Files"], chosen)
+    let outline = tabs.iter().position(|&t| t == SidebarTab::Outline);
+    let mut control = SegmentedControl::new(&names, chosen)
         .label("Sidebar")
         .width(None)
         .on_pick(move |s: &mut State, i, _| s.choose_sidebar_tab(tabs[i]));
-    if !s.has_outline() {
-        control = control.segment_state(1, rune_kit::State::Disabled);
+    if let (false, Some(outline)) = (s.has_outline(), outline) {
+        control = control.segment_state(outline, rune_kit::State::Disabled);
     }
     control.build(k).key("sidebar-tabs")
 }

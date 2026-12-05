@@ -148,6 +148,9 @@ impl State {
     }
 
     pub(crate) fn select_all(&mut self) {
+        if self.form_view() {
+            return;
+        }
         let Some(last) = self.doc.as_ref().map(|d| d.pages.len() - 1) else { return };
         // `usize::MAX` is the end of the page, whatever its length: no need to extract it now.
         self.sel = Some(Selection { anchor: Caret { page: 0, idx: 0 }, focus: Caret { page: last, idx: usize::MAX } });

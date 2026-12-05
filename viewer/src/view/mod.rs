@@ -8,6 +8,7 @@ mod dialog;
 mod document;
 mod failure_toast;
 mod files;
+mod form;
 mod icons;
 mod kit;
 mod logo;
@@ -60,7 +61,10 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
                 let window_w = cx.layout_size("main").map_or(f32::INFINITY, |[w, _]| w);
                 main = main.child(sidebar(s, window_w, &k, &t, &mut sidebar_layer));
             }
-            let document = document(s, doc, &k, &mut mark_layer);
+            let document = match &doc.form {
+                Some(fv) => form::form_document(s, fv, &k),
+                None => document(s, doc, &k, &mut mark_layer),
+            };
             main.child(col().key("docarea").grow(1.0).min_w(0.0).h_full().child(document))
         }
         None => empty(s, k.dark, &t),

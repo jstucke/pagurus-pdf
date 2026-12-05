@@ -138,7 +138,7 @@ pub(crate) fn now() -> LocalTime {
 impl State {
     /// Why the open document's comments can't change; `None` if they can.
     pub(crate) fn comment_edits_blocked(&self) -> Option<&'static str> {
-        self.edits_blocked(EditRestrictions::can_edit_comments, ENCRYPTED, SIGNED)
+        self.edits_blocked(EditRestrictions::can_edit_comments, ENCRYPTED, SIGNED, crate::form::COMMENTS_BLOCKED)
     }
 
     /// Can the selection be marked: is there one, on a document that takes comments?

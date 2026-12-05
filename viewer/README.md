@@ -110,7 +110,8 @@ cargo run --release -p pagurus-pdf              # then Open… or drop a file on
 | `src/position.rs` | Positions as page points: reading the one under a point, scrolling to one |
 | `src/schedule.rs` | Which pages to render and extract; releasing far pages |
 | `src/worker.rs` | Render/text threads; the UI replaces the queue as the view moves |
-| `src/view/` | Toolbar, document (pages, highlights, scrolling viewport, cursor), the Mark buttons and menu (`marks.rs`), empty state, the sidebar with its grip (`sidebar.rs`) and the outline's tree (`outline.rs`), the "Open link?" dialog and the toast about a link that didn't open (rune-kit, themed in `kit.rs`); the toolbar's icons (Phosphor) and its More menu for narrow windows; the file's name is in the window's title, not the toolbar |
+| `src/form.rs` | The form view of a dynamic form (ADR 0008): reading it from the document, its elements' keys and images, what it blocks (page, comment and file edits, printing, view modes, tools, page navigation), its zoom and keys |
+| `src/view/` | Toolbar, document (pages, highlights, scrolling viewport, cursor), the Mark buttons and menu (`marks.rs`), empty state, the form view (`form.rs`: the template's layouts as Rune's), the sidebar with its grip (`sidebar.rs`) and the outline's tree (`outline.rs`), the "Open link?" dialog and the toast about a link that didn't open (rune-kit, themed in `kit.rs`); the toolbar's icons (Phosphor) and its More menu for narrow windows; the file's name is in the window's title, not the toolbar |
 | `src/tests.rs` | App tests driving the whole viewer headlessly |
 | `../pdfcore` | The only crate that knows about hayro: open, page sizes, render, text layer, links, outline |
 
@@ -131,4 +132,4 @@ Headless runs render synchronously, so snapshots are deterministic.
 - One image per page, capped at 8192 px a side: very high zoom on a large page gets soft (needs
   tiles).
 - Editing encrypted PDFs, scanned PDFs without OCR text and
-  forms aren't supported yet. Web links open only on Linux; elsewhere the toast says so.
+  filling forms aren't supported yet; dynamic forms show read-only in the form view. Web links open only on Linux; elsewhere the toast says so.

@@ -11,6 +11,8 @@ path = "src/main.rs"
 
 [dependencies]
 pdfcore = { path = "../pdfcore" }
+# Dynamic forms (ADR 0008): the merged form the form view shows.
+xfa = { path = "../xfa" }
 # native-file-dialog: the Open dialog (the XDG portal on Linux). tooling: headless --snap/--script
 # in release builds too, for checking the app without a window.
 rune = { workspace = true, features = ["native-file-dialog", "tooling"] }
@@ -24,3 +26,5 @@ whoami = { version = "2", default-features = false, features = ["std"] }
 zeroize = "1.8"
 # The local time zone, for when new comments were made (pure Rust; reads the system's tzdb).
 jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+# Decodes the images dynamic forms embed (GIF, JPEG, PNG; pure Rust; already in the tree via rune).
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png"] }
