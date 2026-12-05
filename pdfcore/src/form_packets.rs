@@ -5,7 +5,7 @@
 
 use std::fmt;
 
-use hayro::hayro_syntax::object::{Array, Dict, Object, Stream, String as PdfString};
+use hayro::hayro_syntax::object::{Array, Dict, MaybeRef, Object, Stream, String as PdfString};
 use hayro::hayro_syntax::xref::XRef;
 
 use crate::EditError;
@@ -19,12 +19,21 @@ use crate::writer::{self, Dict as WDict, Obj, Update, Value};
 pub struct FormPackets {
     /// Each packet's name (`template`, `datasets`, …) and decoded bytes.
     pub packets: Vec<(String, Vec<u8>)>,
+    /// Can a packet be added without changing the catalog: `/AcroForm` or `/XFA` is an object
+    /// of its own, not written inline in the catalog (which is never changed, ADR 0008)?
+    pub can_add: bool,
 }
 
 impl FormPackets {
     /// The bytes of the first packet named `name` (`template`, `datasets`, `form`, `localeSet`).
     pub fn get(&self, name: &str) -> Option<&[u8]> {
         self.packets.iter().find(|(n, _)| n == name).map(|(_, b)| b.as_slice())
+    }
+
+    /// Can packets `names` be written: each is there already (a new version of its stream), or
+    /// a packet can be added?
+    pub fn can_write(&self, names: &[&str]) -> bool {
+        self.can_add || names.iter().all(|n| self.get(n).is_some())
     }
 }
 
@@ -56,17 +65,20 @@ pub(crate) fn read(xref: &XRef) -> Option<Result<FormPackets, FormPacketsError>>
     if catalog.get::<bool>(b"NeedsRendering") != Some(true) {
         return None;
     }
-    let xfa = catalog.get::<Dict<'_>>(b"AcroForm").map_or(Entry::Absent, |f| entry(&f, b"XFA", xref));
+    let acroform = catalog.get::<Dict<'_>>(b"AcroForm");
+    let xfa = acroform.as_ref().map_or(Entry::Absent, |f| entry(f, b"XFA", xref));
+    let is_ref = |d: &Dict<'_>, key: &[u8]| matches!(d.get_raw::<Object<'_>>(key), Some(MaybeRef::Ref(_)));
+    let can_add = is_ref(&catalog, b"AcroForm") || acroform.as_ref().is_some_and(|f| is_ref(f, b"XFA"));
     Some(match xfa {
         Entry::Absent => Err(FormPacketsError::Missing),
         Entry::Value(Object::Stream(_)) => Err(FormPacketsError::NotAnArray),
-        Entry::Value(Object::Array(array)) => packets(&array, xref),
+        Entry::Value(Object::Array(array)) => packets(&array, xref).map(|packets| FormPackets { packets, can_add }),
         Entry::Value(_) | Entry::Dangling => Err(FormPacketsError::Damaged),
     })
 }
 
 /// The packets in `/XFA` array `array`: pairs of a name and a stream.
-fn packets(array: &Array<'_>, xref: &XRef) -> Result<FormPackets, FormPacketsError> {
+fn packets(array: &Array<'_>, xref: &XRef) -> Result<Vec<(String, Vec<u8>)>, FormPacketsError> {
     let mut items: Vec<_> = array.raw_iter().map(|item| resolve(item, xref)).collect();
     if items.is_empty() || items.len() % 2 != 0 {
         return Err(FormPacketsError::Damaged);
@@ -81,22 +93,22 @@ fn packets(array: &Array<'_>, xref: &XRef) -> Result<FormPackets, FormPacketsErr
             Ok((text_string(name.as_bytes()), data))
         })
         .collect::<Result<_, _>>()?;
-    Ok(FormPackets { packets })
+    Ok(packets)
 }
 
 /// Writes `packets` (each a name and its new XML) into `update` as the dynamic form's: each
 /// as a new version of its packet's stream, Flate-compressed, or as a new stream added to
 /// `/XFA` (before `form` and `postamble`, as Designer orders them) if there's none of its name.
-/// The catalog, `/AcroForm` and `/XFA` are written anew only when `/XFA` changes, each as
-/// `update` has it so far.
+/// `/AcroForm` or `/XFA` is written anew (as `update` has it so far) only when `/XFA` changes;
+/// if both are inline in the catalog, that fails with [`EditError::FormInCatalog`], as the
+/// catalog is never changed (ADR 0008).
 pub(crate) fn write(
     xref: &XRef,
     packets: &[(&str, &[u8])],
     next: &mut u32,
     update: &mut Update,
 ) -> Result<(), EditError> {
-    let root = xref.root_id();
-    let mut catalog = writer::current_dict(update, xref, root).ok_or(EditError::Damaged)?;
+    let catalog = writer::current_dict(update, xref, xref.root_id()).ok_or(EditError::Damaged)?;
     let acroform_ref = match catalog.get(b"AcroForm") {
         Some(&Value::Ref(id)) => Some(id),
         _ => None,
@@ -172,13 +184,8 @@ pub(crate) fn write(
         Some(id) => update.set(id, Obj::Value(Value::Array(items))),
         None => {
             acroform.set(b"XFA", Value::Array(items));
-            match acroform_ref {
-                Some(id) => update.set(id, Obj::Value(Value::Dict(acroform))),
-                None => {
-                    catalog.set(b"AcroForm", Value::Dict(acroform));
-                    update.set(root, Obj::Value(Value::Dict(catalog)));
-                }
-            }
+            let id = acroform_ref.ok_or(EditError::FormInCatalog)?;
+            update.set(id, Obj::Value(Value::Dict(acroform)));
         }
     }
     Ok(())
@@ -285,18 +292,16 @@ mod tests {
     #[test]
     fn a_fill_adds_a_datasets_packet_before_the_form_where_there_is_none() {
         let (t, f, post) = (stream("<template/>"), stream("<form/>"), stream("</xdp:xdp>"));
+        let array = "[(template) 7 0 R (form) 8 0 R (postamble) 9 0 R]".to_string();
+        let acroform = format!("<< /XFA {array} >>");
         for (catalog, objects) in [
-            (
-                "/NeedsRendering true /AcroForm << /XFA [(template) 7 0 R (form) 8 0 R (postamble) 9 0 R] >>",
-                vec![&t, &f, &post],
-            ),
-            (
-                "/NeedsRendering true /AcroForm << /XFA 10 0 R >>",
-                vec![&t, &f, &post, &"[(template) 7 0 R (form) 8 0 R (postamble) 9 0 R]".to_string()],
-            ),
+            ("/NeedsRendering true /AcroForm << /XFA 10 0 R >>".to_string(), vec![&t, &f, &post, &array]),
+            ("/NeedsRendering true /AcroForm 10 0 R".to_string(), vec![&t, &f, &post, &acroform]),
         ] {
             let objects: Vec<&str> = objects.iter().map(|o| o.as_str()).collect();
-            let base = crate::links::tests::pdf_bytes_with(catalog, &objects, &[] as &[&str], 0);
+            let base = crate::links::tests::pdf_bytes_with(&catalog, &objects, &[] as &[&str], 0);
+            let before = crate::Document::open(base.clone()).unwrap();
+            assert!(before.form_packets().unwrap().unwrap().can_write(&["datasets"]), "{catalog}");
             let edit = crate::Edit::FillForm { datasets: std::sync::Arc::new(b"<data/>".to_vec()) };
             let out = crate::apply_edits(&base, &[edit]).unwrap();
             let packets = crate::Document::open(out).unwrap().form_packets().unwrap().unwrap();
@@ -304,6 +309,23 @@ mod tests {
             assert_eq!(names, ["template", "datasets", "form", "postamble"], "{catalog}");
             assert_eq!(packets.get("datasets"), Some(&b"<data/>"[..]));
         }
+    }
+
+    #[test]
+    fn a_fill_that_would_change_the_catalog_fails() {
+        let (t, d) = (stream("<template/>"), stream("<old/>"));
+        let catalog = "/NeedsRendering true /AcroForm << /XFA [(template) 7 0 R] >>";
+        let base = crate::links::tests::pdf_bytes_with(catalog, &[&t], &[] as &[&str], 0);
+        let packets = crate::Document::open(base.clone()).unwrap().form_packets().unwrap().unwrap();
+        assert!(!packets.can_write(&["datasets"]), "a packet to add to the inline array");
+        let edit = crate::Edit::FillForm { datasets: std::sync::Arc::new(b"<data/>".to_vec()) };
+        assert_eq!(crate::apply_edits(&base, &[edit]), Err(crate::EditError::FormInCatalog));
+        let catalog = "/NeedsRendering true /AcroForm << /XFA [(template) 7 0 R (datasets) 8 0 R] >>";
+        let base = crate::links::tests::pdf_bytes_with(catalog, &[&t, &d], &[] as &[&str], 0);
+        let packets = crate::Document::open(base.clone()).unwrap().form_packets().unwrap().unwrap();
+        assert!(packets.can_write(&["datasets"]), "one there already takes a new version");
+        let edit = crate::Edit::FillForm { datasets: std::sync::Arc::new(b"<new/>".to_vec()) };
+        assert!(crate::apply_edits(&base, &[edit]).is_ok());
     }
 
     #[test]

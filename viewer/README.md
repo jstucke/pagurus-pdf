@@ -133,5 +133,6 @@ Headless runs render synchronously, so snapshots are deterministic.
   tiles).
 - Editing encrypted PDFs, scanned PDFs without OCR text and filling forms drawn on the pages
   aren't supported yet; dynamic forms are filled in the form view, without their scripts, and a
-  save writes their data but not yet their form state. Web links open only on Linux; elsewhere
+  save writes their data but not yet their form state (one whose save would change the catalog
+  is read-only). Web links open only on Linux; elsewhere
   the toast says so.

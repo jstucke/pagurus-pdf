@@ -82,7 +82,9 @@ has the details, the tests, and how the code is laid out.
 - Dynamic forms show without borders or the form's own fonts, and can't be printed (print them
   from Adobe Reader). Their scripts don't run yet, so buttons do nothing and sections don't show
   or hide by themselves; a save keeps the data but not yet the form state (which sections and
-  rows show, values of fields without data). Forms drawn on the pages can't be filled.
+  rows show, values of fields without data). A dynamic form stored inline in the document's
+  catalog without data is read-only, as saving it would change the catalog. Forms drawn on the
+  pages can't be filled.
 - Signatures aren't checked yet.
 - Scanned pages without OCR text have nothing to select.
 

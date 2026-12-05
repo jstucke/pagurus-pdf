@@ -29,6 +29,10 @@ use crate::state::State;
 // Colors are in linear light.
 /// The form's text, on its white sheet whatever the theme.
 const INK: Color = Color { r: 0.012, g: 0.012, b: 0.015, a: 1.0 };
+/// Why a form the document lets be filled in is read-only: saving it would change the catalog.
+const CATALOG_BOUND: &str =
+    "This form is read-only: it is stored in a way that can't be saved without changing the document's structure.";
+
 /// What a placeholder says.
 const MUTED: Color = Color { r: 0.15, g: 0.16, b: 0.18, a: 1.0 };
 /// A field's box.
@@ -97,8 +101,15 @@ pub(super) fn form_document(s: &State, fv: &FormView, k: &Kit, layer: &mut Vec<E
         .w((fv.sheet_width() * z + 2.0 * PAD).max(s.viewport[0]))
         .min_h(s.viewport[1])
         .padding(PAD)
-        .items_center()
-        .child(sheet);
+        .gap(PAD)
+        .items_center();
+    let content = if fv.catalog_bound {
+        let why = text(CATALOG_BOUND).key("form-read-only").font(k.ty.body).color(k.c.text_muted);
+        content.child(why.wrap().max_w(width.max(320.0)))
+    } else {
+        content
+    };
+    let content = content.child(sheet);
     let scroll = s.scroll.clone();
     let bar = ScrollBarStyle::from_kit(k).thumb(k.c.icon_faint).thumb_hover(k.c.icon_muted).always_visible();
     el().key("viewport")

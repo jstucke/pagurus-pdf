@@ -66,6 +66,8 @@
 //! It covers the subset of dynamic forms the form view supports, and carries data, a form
 //! state whose checksum matches, and usage rights (signature contents are zeros).
 //! `fixtures/viewer-test-form-unsupported.pdf` is one with a barcode, which the subset lacks.
+//! `fixtures/viewer-test-form-inline.pdf` is the supported form with `/AcroForm` written inline
+//! in the catalog and no datasets packet, so filling it in would change the catalog.
 //!
 //! Pages 2 and 3 show exactly as if they were plain 612 x 792 and 792 x 612 pages: the lines and
 //! links below are given as they show (PDF points, origin bottom-left), and [`Placement`]
@@ -476,7 +478,9 @@ fn main() {
         ("form", &state),
         ("postamble", "</xdp:xdp>"),
     ];
-    write_pdf(&dynamic_form(&packets, true), "viewer-test-form.pdf");
+    write_pdf(&dynamic_form(&packets, true, false), "viewer-test-form.pdf");
+    let inline: Vec<_> = packets.iter().copied().filter(|(name, _)| !matches!(*name, "datasets" | "form")).collect();
+    write_pdf(&dynamic_form(&inline, false, true), "viewer-test-form-inline.pdf");
     let packets = [
         ("preamble", FORM_PREAMBLE),
         ("config", FORM_CONFIG),
@@ -484,7 +488,7 @@ fn main() {
         ("datasets", "<xfa:datasets xmlns:xfa=\"http://www.xfa.org/schema/xfa-data/1.0/\"><xfa:data/></xfa:datasets>"),
         ("postamble", "</xdp:xdp>"),
     ];
-    write_pdf(&dynamic_form(&packets, false), "viewer-test-form-unsupported.pdf");
+    write_pdf(&dynamic_form(&packets, false, false), "viewer-test-form-unsupported.pdf");
     write_pdf(&merge_source(), "viewer-test-merge-source.pdf");
     write_pdf(&attached_files(), "viewer-test-attached-files.pdf");
     write_pdf(&attached_files_open(), "viewer-test-attached-files-open.pdf");
@@ -1469,17 +1473,20 @@ fn usage_rights() -> Vec<String> {
 
 /// A dynamic form of XFA `packets` (name, XML), with usage rights if `usage_rights`: the
 /// catalog asks to lay it out from the packets (`/NeedsRendering true`, `/AcroForm` 6 holds
-/// the `/XFA` array), and the one stored page (3) says to wait, as Designer's placeholder does.
-/// Objects 7 on are the packets, then the usage rights' signature.
-fn dynamic_form(packets: &[(&str, &str)], usage_rights: bool) -> Vec<String> {
+/// the `/XFA` array, or the catalog itself if `inline`, 6 then being null), and the one stored
+/// page (3) says to wait, as Designer's placeholder does. Objects 7 on are the packets, then
+/// the usage rights' signature.
+fn dynamic_form(packets: &[(&str, &str)], usage_rights: bool, inline: bool) -> Vec<String> {
     let signature_ref = 7 + packets.len();
     let perms = if usage_rights { format!(" /Perms << /UR3 {signature_ref} 0 R >>") } else { String::new() };
+    let xfa: Vec<String> = packets.iter().enumerate().map(|(i, (name, _))| format!("({name}) {} 0 R", 7 + i)).collect();
+    let acroform = format!("<< /Fields [] /XFA [{}] >>", xfa.join(" "));
+    let (in_catalog, object_6) = if inline { (acroform, "null".to_string()) } else { ("6 0 R".to_string(), acroform) };
     let mut objects = vec![format!(
-        "<< /Type /Catalog /Pages 2 0 R /NeedsRendering true /AcroForm 6 0 R{perms} /Extensions << /ADBE << /BaseVersion /1.7 /ExtensionLevel 3 >> >> >>"
+        "<< /Type /Catalog /Pages 2 0 R /NeedsRendering true /AcroForm {in_catalog}{perms} /Extensions << /ADBE << /BaseVersion /1.7 /ExtensionLevel 3 >> >> >>"
     )];
     objects.extend(one_page("Please wait...", ""));
-    let xfa: Vec<String> = packets.iter().enumerate().map(|(i, (name, _))| format!("({name}) {} 0 R", 7 + i)).collect();
-    objects.push(format!("<< /Fields [] /XFA [{}] >>", xfa.join(" ")));
+    objects.push(object_6);
     for (_, xml) in packets {
         objects.push(format!("<< /Length {} >>\nstream\n{xml}\nendstream", xml.len()));
     }
