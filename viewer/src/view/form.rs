@@ -105,10 +105,10 @@ pub(super) fn form_document(s: &State, fv: &FormView, k: &Kit) -> El {
 fn node(c: &Ctx, id: NodeId, slot: Slot, columns: Option<&[Option<f32>]>) -> Option<El> {
     let form = &c.fv.form;
     let n = form.node(id);
-    if matches!(n.presence, Presence::Hidden | Presence::Inactive) {
+    if !n.presence.takes_room() {
         return None;
     }
-    let look = form.look(id);
+    let look = c.fv.look(id);
     let e = match n.kind {
         Kind::Subform | Kind::ExclGroup => container(c, id, &look, columns),
         Kind::Field => field(c, id, &look),
@@ -140,7 +140,10 @@ fn place(mut e: El, look: &Look, slot: Slot, z: f32, kind: Kind) -> El {
         e = e.min_h(min * z);
     }
     match slot {
-        Slot::Position => e.absolute(look.x.unwrap_or(0.0) * z, look.y.unwrap_or(0.0) * z),
+        Slot::Position => {
+            let [x, y] = look.start();
+            e.absolute(x * z, y * z)
+        }
         Slot::At([x, y]) => e.absolute(x * z, y * z),
         Slot::Flow | Slot::Cell(_) => e,
     }
@@ -184,7 +187,7 @@ fn container(c: &Ctx, id: NodeId, look: &Look, columns: Option<&[Option<f32>]>) 
                 t = t.w_full();
             }
             for &ch in &children {
-                let is_row = form.node(ch).kind == Kind::Subform && form.look(ch).layout == Layout::Row;
+                let is_row = form.node(ch).kind == Kind::Subform && c.fv.look(ch).layout == Layout::Row;
                 if let Some(e) = node(c, ch, Slot::Flow, is_row.then_some(columns.as_slice())) {
                     t = t.child(e);
                 }
@@ -197,10 +200,10 @@ fn container(c: &Ctx, id: NodeId, look: &Look, columns: Option<&[Option<f32>]>) 
                 // As tall as what it holds reaches.
                 let bottom = children
                     .iter()
-                    .filter(|&&ch| !matches!(form.node(ch).presence, Presence::Hidden | Presence::Inactive))
+                    .filter(|&&ch| form.node(ch).presence.takes_room())
                     .map(|&ch| {
-                        let l = form.look(ch);
-                        l.y.unwrap_or(0.0) + l.h.or(l.min_h).unwrap_or(0.0)
+                        let l = c.fv.look(ch);
+                        l.start()[1] + l.h.or(l.min_h).unwrap_or(0.0)
                     })
                     .fold(0.0, f32::max);
                 b = b.min_h(bottom * z);
@@ -252,7 +255,7 @@ fn field(c: &Ctx, id: NodeId, look: &Look) -> El {
     let z = c.zoom;
     let key = &c.fv.keys[&id];
     let control = form.control(id).unwrap_or(Control::Text { multi_line: false, comb: None });
-    let caption = look.caption.as_ref().filter(|cap| !matches!(cap.presence, Presence::Hidden | Presence::Inactive));
+    let caption = look.caption.as_ref().filter(|cap| cap.presence.takes_room());
     let name = caption.map(|cap| cap.text.text.clone()).or_else(|| form.node(id).name.clone()).unwrap_or_default();
     if control == Control::Button {
         let label = caption.map(|cap| rich_el(&cap.text, cap.font, z).key(format!("{key}/caption")));
@@ -376,6 +379,11 @@ fn value(c: &Ctx, id: NodeId, look: &Look, control: Control) -> El {
 fn draw(c: &Ctx, id: NodeId, look: &Look) -> El {
     let z = c.zoom;
     let key = &c.fv.keys[&id];
+    // Decoded once, when the form opened.
+    if let Some(pixels) = c.fv.images.get(&id) {
+        let image = el().grow(1.0).min_w(0.0).pixels_fit(pixels, SurfaceFit::Fit);
+        return padded(el().child(image), look, z);
+    }
     let e = match c.fv.form.content(id) {
         Content::Text(t) => el().child(
             rich_el(&t, look.font, z)
@@ -385,10 +393,8 @@ fn draw(c: &Ctx, id: NodeId, look: &Look) -> El {
                 .grow(1.0)
                 .min_w(0.0),
         ),
-        Content::Image(_) => match c.fv.images.get(&id) {
-            Some(pixels) => return el().pixels_fit(pixels, SurfaceFit::Fit),
-            None => el(),
-        },
+        // One that didn't decode.
+        Content::Image(_) => el(),
         Content::Line { rising } => {
             let m = look.margin;
             let (w, h) = (look.w.unwrap_or(0.0), look.h.unwrap_or(0.0));

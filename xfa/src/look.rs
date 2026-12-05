@@ -110,6 +110,9 @@ pub struct Look {
     pub h: Option<f32>,
     pub min_w: Option<f32>,
     pub min_h: Option<f32>,
+    /// Which point of its box `x`/`y` place (`anchorType`): fractions of its width and
+    /// height, `[0, 0]` for the top left.
+    pub anchor: [f32; 2],
     /// For a container.
     pub layout: Layout,
     pub margin: Margin,
@@ -181,6 +184,33 @@ pub(crate) fn points(value: &str) -> Option<f32> {
     Some(number * per).filter(|p| p.is_finite())
 }
 
+/// The anchor `anchorType` names, as fractions of a box's width and height.
+fn anchor(value: Option<&str>) -> [f32; 2] {
+    let Some(v) = value else { return [0.0, 0.0] };
+    let fraction = |s: &str, start: &str, middle: &str| {
+        if s.starts_with(start) {
+            0.0
+        } else if s.starts_with(middle) {
+            0.5
+        } else {
+            1.0
+        }
+    };
+    // `topLeft`, `middleCenter`, `bottomRight`…: the vertical part, then the horizontal one.
+    let split = v.find(|c: char| c.is_ascii_uppercase()).unwrap_or(v.len());
+    let (vertical, horizontal) = v.split_at(split);
+    [fraction(horizontal, "Left", "Center"), fraction(vertical, "top", "middle")]
+}
+
+impl Look {
+    /// Where its box's top left lies in a positioned container: its `x`/`y` less what its
+    /// anchor puts before them (a box without a size counts as empty).
+    pub fn start(&self) -> [f32; 2] {
+        let size = [self.w.or(self.min_w).unwrap_or(0.0), self.h.or(self.min_h).unwrap_or(0.0)];
+        [self.x.unwrap_or(0.0) - self.anchor[0] * size[0], self.y.unwrap_or(0.0) - self.anchor[1] * size[1]]
+    }
+}
+
 impl Form {
     /// How node `id` shows.
     pub fn look(&self, id: NodeId) -> Look {
@@ -210,6 +240,7 @@ impl Form {
             h: length("h"),
             min_w: length("minW"),
             min_h: length("minH"),
+            anchor: anchor(tpl.attr(t, "anchorType")),
             layout,
             margin: margin(tpl, tpl.child(t, "margin")),
             font,
@@ -322,12 +353,20 @@ impl Form {
         let [left, top] = ["x", "y"].map(|a| tpl.attr(area, a).and_then(points).unwrap_or(0.0));
         let mut items = Vec::new();
         self.positioned_items(page, [0.0, 0.0], top, &mut items);
-        let first = items.iter().map(|(_, [_, y])| *y).fold(f32::INFINITY, f32::min);
         if items.is_empty() {
             return None;
         }
+        let first = items.iter().map(|(_, [_, y])| *y).fold(f32::INFINITY, f32::min);
+        // Down to the content area, or further for what reaches below it.
+        let bottom = items
+            .iter()
+            .map(|&(id, [_, y])| {
+                let look = self.look(id);
+                y + look.h.or(look.min_h).unwrap_or(0.0)
+            })
+            .fold(top, f32::max);
         Some(Header {
-            height: top - first,
+            height: bottom - first,
             items: items.into_iter().map(|(id, [x, y])| (id, [x - left, y - first])).collect(),
         })
     }
@@ -337,11 +376,12 @@ impl Form {
     fn positioned_items(&self, id: NodeId, at: [f32; 2], bottom: f32, out: &mut Vec<(NodeId, [f32; 2])>) {
         for &c in &self.node(id).children {
             let node = self.node(c);
-            if matches!(node.presence, Presence::Hidden | Presence::Inactive) {
+            if !node.presence.takes_room() {
                 continue;
             }
             let look = self.look(c);
-            let start = [at[0] + look.x.unwrap_or(0.0), at[1] + look.y.unwrap_or(0.0)];
+            let [x, y] = look.start();
+            let start = [at[0] + x, at[1] + y];
             if node.kind == Kind::Subform && look.layout == Layout::Position {
                 self.positioned_items(c, start, bottom, out);
             } else if start[1] < bottom {
@@ -479,5 +519,46 @@ fn rich_text(tpl: &Xml, e: XmlId, style: Style, out: &mut RichText) {
     }
     if paragraph {
         out.text.push('\n');
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::form::Packets;
+
+    /// The form of a template whose root subform `F` holds `body`.
+    fn form(body: &str) -> Form {
+        let template = format!(
+            r#"<template xmlns="http://www.xfa.org/schema/xfa-template/2.8/"><subform name="F">{body}</subform></template>"#
+        );
+        Form::read(&Packets { template: template.as_bytes(), ..Packets::default() }).unwrap()
+    }
+
+    #[test]
+    fn a_positioned_box_starts_where_its_anchor_puts_it() {
+        let f = form(
+            r#"<subform w="100pt" h="50pt"><draw name="C" x="50pt" y="20pt" w="20pt" h="10pt" anchorType="middleCenter"/>
+               <draw name="L" x="10pt" y="20pt" w="20pt" h="10pt" anchorType="middleLeft"/>
+               <draw name="T" x="10pt" y="20pt" w="20pt" h="10pt"/>
+               <draw name="R" x="90pt" y="40pt" w="20pt" h="10pt" anchorType="bottomRight"/></subform>"#,
+        );
+        let start = |p: &str| f.look(f.resolve(p).unwrap()).start();
+        assert_eq!(start("F.C"), [40.0, 15.0]);
+        assert_eq!(start("F.L"), [10.0, 15.0]);
+        assert_eq!(start("F.T"), [10.0, 20.0], "top left by default");
+        assert_eq!(start("F.R"), [70.0, 30.0]);
+    }
+
+    #[test]
+    fn the_header_reaches_down_to_what_starts_above_the_content_area() {
+        let f = form(
+            r#"<pageSet><pageArea name="P"><contentArea x="10pt" y="40pt" w="200pt" h="400pt"/>
+               <draw name="Tall" x="10pt" y="20pt" w="50pt" h="30pt"/><draw name="Foot" x="10pt" y="500pt" w="50pt" h="10pt"/>
+               </pageArea></pageSet>"#,
+        );
+        let header = f.header().unwrap();
+        assert_eq!(header.height, 30.0, "to the tall draw's bottom, below the content area's top");
+        assert_eq!(header.items.len(), 1, "not the footer");
     }
 }

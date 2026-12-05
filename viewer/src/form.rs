@@ -6,11 +6,12 @@
 //! page), the view modes, the tools and page navigation. Zoom works; Fit width fits the form.
 //! A dynamic form outside the subset shows its pages, as before.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use pdfcore::Document;
 use rune::{Pixels, Tx};
-use xfa::{Content, Form, Kind, NodeId, Packets};
+use xfa::{Content, Form, Kind, Look, NodeId, Packets};
 
 use crate::layout::PAD;
 use crate::state::State;
@@ -37,6 +38,8 @@ pub(crate) struct FormView {
     pub(crate) keys: HashMap<NodeId, String>,
     /// The images of the draws that show one, decoded.
     pub(crate) images: HashMap<NodeId, Pixels>,
+    /// How each node looks, read once from the template (the view is built often).
+    looks: HashMap<NodeId, Look>,
 }
 
 impl FormView {
@@ -61,7 +64,16 @@ impl FormView {
                 _ => None,
             })
             .collect();
-        Some(FormView { form, keys, images })
+        let looks = keys.keys().map(|&id| (id, form.look(id))).collect();
+        Some(FormView { form, keys, images, looks })
+    }
+
+    /// How node `id` looks.
+    pub(crate) fn look(&self, id: NodeId) -> Cow<'_, Look> {
+        match self.looks.get(&id) {
+            Some(look) => Cow::Borrowed(look),
+            None => Cow::Owned(self.form.look(id)),
+        }
     }
 
     /// The width of the white sheet the form shows on, in form points.
@@ -155,7 +167,11 @@ impl State {
             Key::PageUp => self.scroll_by(-page, tx),
             Key::Home => tx.scroll_to("viewport", self.scroll.get()[0], 0.0),
             Key::End => tx.scroll_to("viewport", self.scroll.get()[0], f32::MAX / 4.0),
-            Key::Left | Key::Right => {}
+            Key::Left | Key::Right => {
+                let [sx, sy] = self.scroll.get();
+                let dx = if *key == Key::Left { -60.0 } else { 60.0 };
+                tx.scroll_to("viewport", (sx + dx).max(0.0), sy);
+            }
             _ => return false,
         }
         true

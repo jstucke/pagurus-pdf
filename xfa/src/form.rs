@@ -94,6 +94,11 @@ impl Presence {
         }
     }
 
+    /// Does it take part in the layout: shown, or invisible but taking its room?
+    pub fn takes_room(self) -> bool {
+        matches!(self, Presence::Visible | Presence::Invisible)
+    }
+
     /// The `presence` value, as the template and the form packet write it.
     pub fn as_str(self) -> &'static str {
         match self {
