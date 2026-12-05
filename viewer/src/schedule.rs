@@ -34,6 +34,10 @@ impl State {
     /// Ask the workers for what the visible pages need, nearest first, and release images far
     /// from view. True when the view must re-run (an image was released).
     pub(crate) fn schedule(&mut self) -> bool {
+        // The form view shows no pages: nothing to render or read.
+        if self.form_view() {
+            return false;
+        }
         let Some((first, last)) = self.visible() else { return false };
         let waiting = self.copy_pending || self.mark_pending.is_some();
         let copying = if waiting { self.missing_text() } else { Vec::new() };

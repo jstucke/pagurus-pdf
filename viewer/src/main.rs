@@ -207,7 +207,7 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     } else if let Some(tool) = Tool::for_key(e) {
         s.tool = tool;
     } else if s.form_view() {
-        return s.form_key(&e.key, tx);
+        return s.form_key(e, tx);
     } else if s.space_down(e) {
         // Held until its release reaches the root's key-up handler.
     } else {

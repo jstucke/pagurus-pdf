@@ -81,8 +81,10 @@ pub struct RichText {
 pub struct Run {
     pub start: usize,
     pub end: usize,
-    pub bold: bool,
-    pub italic: bool,
+    /// None for the box's weight; Some(false) unbolds a bold box.
+    pub bold: Option<bool>,
+    /// None for the box's style.
+    pub italic: Option<bool>,
     /// None for the box's size.
     pub size: Option<f32>,
 }
@@ -455,9 +457,11 @@ fn value_text(tpl: &Xml, value: XmlId) -> RichText {
 /// A stretch of rich text's style.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 struct Style {
-    bold: bool,
-    italic: bool,
+    bold: Option<bool>,
+    italic: Option<bool>,
     size: Option<f32>,
+    /// `xfa-spacerun:yes`: whitespace as written, not collapsed.
+    spacerun: bool,
 }
 
 impl Style {
@@ -467,8 +471,9 @@ impl Style {
             let Some((key, value)) = decl.split_once(':') else { continue };
             let value = value.trim();
             match key.trim() {
-                "font-weight" => self.bold = value == "bold" || value.parse::<u32>().is_ok_and(|w| w >= 600),
-                "font-style" => self.italic = value == "italic" || value == "oblique",
+                "font-weight" => self.bold = Some(value == "bold" || value.parse::<u32>().is_ok_and(|w| w >= 600)),
+                "font-style" => self.italic = Some(value == "italic" || value == "oblique"),
+                "xfa-spacerun" => self.spacerun = value == "yes",
                 "font-size" => self.size = points(value).or(self.size),
                 _ => {}
             }
@@ -487,6 +492,11 @@ fn rich_text(tpl: &Xml, e: XmlId, style: Style, out: &mut RichText) {
     }
     for content in &tpl.get(e).children {
         match content {
+            XmlContent::Text(text) if style.spacerun => {
+                let start = out.text.len();
+                out.text.extend(text.chars().map(|c| if c.is_whitespace() { ' ' } else { c }));
+                push_run(out, start, style);
+            }
             XmlContent::Text(text) => {
                 // Whitespace runs as HTML collapses them.
                 let mut collapsed = String::new();
@@ -499,26 +509,26 @@ fn rich_text(tpl: &Xml, e: XmlId, style: Style, out: &mut RichText) {
                 if text.starts_with(char::is_whitespace) && !out.text.is_empty() && !out.text.ends_with([' ', '\n']) {
                     collapsed.insert(0, ' ');
                 }
-                if text.ends_with(char::is_whitespace) && !collapsed.is_empty() {
+                if text.ends_with(char::is_whitespace) && !collapsed.is_empty() && !collapsed.ends_with(' ') {
                     collapsed.push(' ');
                 }
                 let start = out.text.len();
                 out.text.push_str(&collapsed);
-                if style != Style::default() && !collapsed.is_empty() {
-                    out.runs.push(Run {
-                        start,
-                        end: out.text.len(),
-                        bold: style.bold,
-                        italic: style.italic,
-                        size: style.size,
-                    });
-                }
+                push_run(out, start, style);
             }
             XmlContent::Element(child) => rich_text(tpl, *child, style, out),
         }
     }
     if paragraph {
         out.text.push('\n');
+    }
+}
+
+/// A run for `out`'s text from `start` on, unless it's empty or in the box's style.
+fn push_run(out: &mut RichText, start: usize, style: Style) {
+    let end = out.text.len();
+    if end > start && (style.bold, style.italic, style.size) != (None, None, None) {
+        out.runs.push(Run { start, end, bold: style.bold, italic: style.italic, size: style.size });
     }
 }
 
@@ -560,5 +570,16 @@ mod tests {
         let header = f.header().unwrap();
         assert_eq!(header.height, 30.0, "to the tall draw's bottom, below the content area's top");
         assert_eq!(header.items.len(), 1, "not the footer");
+    }
+
+    #[test]
+    fn rich_text_keeps_spaces_between_runs_and_can_unbold() {
+        let f = form(
+            r#"<draw name="D"><font weight="bold"/><value><exData contentType="text/html"><body xmlns="http://www.w3.org/1999/xhtml"><p><span>a</span> <span style="font-weight:normal">b</span><span style="xfa-spacerun:yes">  </span>c</p></body></exData></value></draw>"#,
+        );
+        let Content::Text(t) = f.content(f.resolve("F.D").unwrap()) else { panic!("text") };
+        assert_eq!(t.text, "a b  c", "one space between spans; a space run kept");
+        let b = t.runs.iter().find(|r| &t.text[r.start..r.end] == "b").unwrap();
+        assert_eq!(b.bold, Some(false), "font-weight:normal unbolds a bold box");
     }
 }

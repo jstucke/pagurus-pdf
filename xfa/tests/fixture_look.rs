@@ -95,7 +95,10 @@ fn draws_hold_text_rich_text_and_lines() {
     assert_eq!(rich.text, "Plain, bold and italic.\nA second line.");
     let styled = |word: &str| {
         let start = rich.text.find(word).unwrap();
-        rich.runs.iter().find(|r| r.start <= start && start < r.end).map(|r| (r.bold, r.italic))
+        rich.runs
+            .iter()
+            .find(|r| r.start <= start && start < r.end)
+            .map(|r| (r.bold == Some(true), r.italic == Some(true)))
     };
     assert_eq!(styled("bold"), Some((true, false)));
     assert_eq!(styled("italic"), Some((false, true)));

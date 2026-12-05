@@ -181,7 +181,7 @@ fn container(c: &Ctx, id: NodeId, look: &Look, columns: Option<&[Option<f32>]>) 
         },
         Layout::Table(columns) => {
             let mut t = col();
-            if look.w.is_none() && columns.iter().all(Option::is_some) {
+            if look.w.is_none() && !columns.is_empty() && columns.iter().all(Option::is_some) {
                 t = t.w(columns.iter().flatten().sum::<f32>() * z);
             } else if look.w.is_none() {
                 t = t.w_full();
@@ -211,6 +211,7 @@ fn container(c: &Ctx, id: NodeId, look: &Look, columns: Option<&[Option<f32>]>) 
             b
         }
     };
+    let e = if form.node(id).kind == Kind::ExclGroup { captioned(c, id, look, e) } else { e };
     padded(e, look, z)
 }
 
@@ -227,12 +228,11 @@ fn rich_el(t: &RichText, font: Font, z: f32) -> El {
         .iter()
         .map(|r| {
             let mut span = Span::new(r.start, r.end);
-            if r.bold {
-                span = span.bold();
+            if let Some(bold) = r.bold {
+                span.weight = Some(if bold { 600.0 } else { 400.0 });
             }
-            if r.italic {
-                span = span.italic();
-            }
+            // A span can't unset its text's italic: `font-style:normal` in an italic box stays italic.
+            span.italic = r.italic == Some(true);
             span.size = r.size.map(|s| s * z);
             span
         })
@@ -265,22 +265,31 @@ fn field(c: &Ctx, id: NodeId, look: &Look) -> El {
     // A hairline of the sheet between fields that abut.
     let value =
         value(c, id, look, control).grow(1.0).min_w(0.0).min_h(look.font.size * 1.4 * z).mr(0.75 * z).mb(0.75 * z);
-    let Some(cap) = caption else { return padded(row().child(value), look, z).label(name) };
-    let mut label = rich_el(&cap.text, cap.font, z).key(format!("{key}/caption")).wrap();
+    let e = if caption.is_some() { captioned(c, id, look, value) } else { row().child(value) };
+    padded(e, look, z).label(name)
+}
+
+/// `inner`, a field's value or a group's buttons, with node `id`'s caption beside (or above,
+/// or below) it.
+fn captioned(c: &Ctx, id: NodeId, look: &Look, inner: El) -> El {
+    let z = c.zoom;
+    let Some(cap) = look.caption.as_ref().filter(|cap| cap.presence.takes_room()) else { return inner };
+    let mut label = rich_el(&cap.text, cap.font, z).key(format!("{}/caption", c.fv.keys[&id])).wrap();
     if cap.presence == Presence::Invisible {
         label = label.opacity(0.0);
     }
-    let e = match cap.placement {
+    match cap.placement {
         Placement::Left | Placement::Right | Placement::Inline => {
             let label = el().center_y().child(label);
             let label = match cap.reserve {
                 Some(r) => label.w(r * z).min_w(0.0),
                 None => label.pr(3.0 * z),
             };
+            let inner = inner.grow(1.0).min_w(0.0);
             if cap.placement == Placement::Right {
-                row().child(value).child(label)
+                row().child(inner).child(label)
             } else {
-                row().child(label).child(value)
+                row().child(label).child(inner)
             }
         }
         Placement::Top | Placement::Bottom => {
@@ -289,13 +298,12 @@ fn field(c: &Ctx, id: NodeId, look: &Look) -> El {
                 None => el().child(label),
             };
             if cap.placement == Placement::Bottom {
-                col().child(value).child(label)
+                col().child(inner).child(label)
             } else {
-                col().child(label).child(value)
+                col().child(label).child(inner)
             }
         }
-    };
-    padded(e, look, z).label(name)
+    }
 }
 
 /// Field `id`'s value as its control shows it.
@@ -329,13 +337,13 @@ fn value(c: &Ctx, id: NodeId, look: &Look, control: Control) -> El {
             .radius(2.0 * z)
             .px(2.0 * z)
             .py(1.0 * z)
-            .child(value_text(shown).wrap().grow(1.0).min_w(0.0)),
+            .child(value_text(shown).wrap().align(text_align(look.align)).grow(1.0).min_w(0.0)),
         Control::Text { .. } | Control::DateTime | Control::Numeric => el()
             .fill(FIELD)
             .radius(2.0 * z)
             .px(2.0 * z)
             .center_y()
-            .child(value_text(shown).truncate().align(text_align(look.align))),
+            .child(value_text(shown).truncate().align(text_align(look.align)).grow(1.0).min_w(0.0)),
         Control::Choice => row()
             .fill(FIELD)
             .radius(2.0 * z)
@@ -379,10 +387,14 @@ fn value(c: &Ctx, id: NodeId, look: &Look, control: Control) -> El {
 fn draw(c: &Ctx, id: NodeId, look: &Look) -> El {
     let z = c.zoom;
     let key = &c.fv.keys[&id];
-    // Decoded once, when the form opened.
-    if let Some(pixels) = c.fv.images.get(&id) {
-        let image = el().grow(1.0).min_w(0.0).pixels_fit(pixels, SurfaceFit::Fit);
-        return padded(el().child(image), look, z);
+    // Decoded once, when the form opened; None for one that didn't decode.
+    match c.fv.images.get(&id) {
+        Some(Some(pixels)) => {
+            let image = el().grow(1.0).min_w(0.0).pixels_fit(pixels, SurfaceFit::Fit);
+            return padded(el().child(image), look, z);
+        }
+        Some(None) => return padded(el(), look, z),
+        None => {}
     }
     let e = match c.fv.form.content(id) {
         Content::Text(t) => el().child(
@@ -393,7 +405,6 @@ fn draw(c: &Ctx, id: NodeId, look: &Look) -> El {
                 .grow(1.0)
                 .min_w(0.0),
         ),
-        // One that didn't decode.
         Content::Image(_) => el(),
         Content::Line { rising } => {
             let m = look.margin;

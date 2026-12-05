@@ -23,6 +23,16 @@ fn shows(rt: &Runtime<State>, path: &str) -> String {
     shown_text(rt, &format!("xfa:{path}/value"))
 }
 
+/// The sidebar's tabs.
+fn tab_labels(rt: &Runtime<State>) -> Vec<String> {
+    let tree = rt.accessibility_tree();
+    tree.nodes
+        .iter()
+        .filter(|(_, n)| n.role() == Role::RadioButton || n.role() == Role::Tab)
+        .filter_map(|(_, n)| n.label().map(str::to_string))
+        .collect()
+}
+
 fn near(a: f32, b: f32) -> bool {
     (a - b).abs() < 1.5
 }
@@ -100,13 +110,7 @@ fn printing_view_modes_tools_and_page_navigation_are_disabled() {
 fn the_sidebar_has_no_pages_tab() {
     let mut rt = app_on(FORM);
     open_sidebar(&mut rt);
-    let tree = rt.accessibility_tree();
-    let tabs: Vec<String> = tree
-        .nodes
-        .iter()
-        .filter(|(_, n)| n.role() == Role::RadioButton || n.role() == Role::Tab)
-        .filter_map(|(_, n)| n.label().map(str::to_string))
-        .collect();
+    let tabs = tab_labels(&rt);
     assert!(!tabs.iter().any(|t| t == "Pages"), "{tabs:?}");
     assert!(tabs.iter().any(|t| t == "Files"), "{tabs:?}");
     assert!(rt.presented("thumb0").is_none());
@@ -137,4 +141,62 @@ fn a_dynamic_form_outside_the_subset_still_shows_its_pages() {
     let rt = app_on(UNSUPPORTED);
     assert!(rt.presented("page0").is_some());
     assert!(rt.presented("form-sheet").is_none());
+}
+
+#[test]
+fn ctrl_wheel_zooms_the_form_about_the_pointer() {
+    let mut rt = app_on(FORM);
+    // Out a step, so the sheet is narrower than the viewport and centered in it.
+    command(&mut rt, '-');
+    settle(&mut rt);
+    let sheet = rt.presented("form-sheet").unwrap().0;
+    let viewport = rect(&rt, "viewport");
+    assert!(sheet[0] > viewport[0] + 40.0, "centered: {sheet:?} in {viewport:?}");
+    // In again about a point right of the middle, past the viewport's width: what was under
+    // the pointer stays there.
+    let (x, y) = (sheet[0] + sheet[2] * 0.6, sheet[1] + 200.0);
+    let [dx, dy] = [x - sheet[0], y - sheet[1]];
+    ctrl_wheel(&mut rt, x, y, 240.0);
+    settle(&mut rt);
+    let zoomed = rt.presented("form-sheet").unwrap().0;
+    let ratio = zoomed[2] / sheet[2];
+    assert!(ratio > 1.3 && zoomed[2] > viewport[2], "zoomed in: {sheet:?} → {zoomed:?}");
+    assert!(near(zoomed[0] + dx * ratio, x) && near(zoomed[1] + dy * ratio, y), "{x},{y}: {zoomed:?}");
+}
+
+#[test]
+fn the_form_keys_leave_alt_arrows_alone() {
+    let mut rt = app_on(FORM);
+    command(&mut rt, '=');
+    command(&mut rt, '=');
+    settle(&mut rt);
+    let alt = Mods { alt: true, ..Mods::default() };
+    let x = rt.state.scroll.get()[0];
+    rt.key(KeyEvent { key: Key::Right, mods: alt });
+    settle(&mut rt);
+    assert_eq!(rt.state.scroll.get()[0], x, "Alt+Right isn't a scroll");
+    key(&mut rt, Key::Right);
+    settle(&mut rt);
+    assert!(rt.state.scroll.get()[0] > x, "Right scrolls sideways");
+}
+
+#[test]
+fn opening_a_document_after_a_form_shows_its_pages_again() {
+    let mut rt = app_on(FORM);
+    drop_sample(&mut rt);
+    assert!(!rt.state.form_view());
+    assert!(rt.presented("page0").is_some() && rt.presented("form-sheet").is_none());
+    for key in ["print", "continuous", "hand", "next", "fitheight"] {
+        assert!(!toolbar_button(&rt, key).2, "{key} enabled again");
+    }
+    let fresh = app_on(super::SAMPLE).state.zoom;
+    assert!((rt.state.zoom - fresh).abs() < 1e-3, "fit as when opened first: {} vs {fresh}", rt.state.zoom);
+    open_sidebar(&mut rt);
+    assert!(tab_labels(&rt).iter().any(|t| t == "Pages"), "the Pages tab back");
+}
+
+#[test]
+fn an_exclusion_group_shows_its_caption() {
+    let rt = app_on(FORM);
+    assert_eq!(shown_text(&rt, "xfa:Form1.Choice/caption"), "Choice");
 }

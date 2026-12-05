@@ -36,8 +36,8 @@ pub(crate) struct FormView {
     /// Each node's element key: `xfa:` and its path (`xfa:Form1.Trip[1].Place`; see
     /// [`keys`]).
     pub(crate) keys: HashMap<NodeId, String>,
-    /// The images of the draws that show one, decoded.
-    pub(crate) images: HashMap<NodeId, Pixels>,
+    /// The images of the draws that show one, decoded: None for one that doesn't decode.
+    pub(crate) images: HashMap<NodeId, Option<Pixels>>,
     /// How each node looks, read once from the template (the view is built often).
     looks: HashMap<NodeId, Look>,
 }
@@ -60,7 +60,7 @@ impl FormView {
             .keys()
             .filter(|&&id| form.node(id).kind == Kind::Draw)
             .filter_map(|&id| match form.content(id) {
-                Content::Image(data) => Some((id, decode(&data)?)),
+                Content::Image(data) => Some((id, decode(&data))),
                 _ => None,
             })
             .collect();
@@ -146,19 +146,31 @@ impl State {
 
     /// The form view's zoom to `zoom`, keeping what's under viewport point `at` there.
     pub(crate) fn zoom_form(&mut self, zoom: f32, at: [f32; 2], tx: &mut Tx) {
+        let Some(sheet) = self.doc.as_ref().and_then(|d| d.form.as_ref()).map(|f| f.sheet_width()) else {
+            return;
+        };
         let ratio = zoom / self.zoom;
+        let vw = self.viewport[0];
+        // The sheet is centered in content at least as wide as the viewport (`view::form`).
+        let content = |z: f32| (sheet * z + 2.0 * PAD).max(vw);
+        let left = |z: f32| (content(z) - sheet * z) / 2.0;
         let [sx, sy] = self.scroll.get();
-        // The sheet is centered: what's left of it scales about the margin.
-        let x = ((sx + at[0] - PAD) * ratio + PAD - at[0]).max(0.0);
+        let x = (sx + at[0] - left(self.zoom)) * ratio + left(zoom) - at[0];
+        let x = x.clamp(0.0, (content(zoom) - vw).max(0.0));
         let y = ((sy + at[1] - PAD) * ratio + PAD - at[1]).max(0.0);
         tx.scroll_to_instant("viewport", x, y);
         self.scroll.set([x, y]);
     }
 
     /// The form view's keys that move through it: up and down, a screen at a time, to the top
-    /// and the end. Returns whether `key` was one.
-    pub(crate) fn form_key(&mut self, key: &rune::Key, tx: &mut Tx) -> bool {
+    /// and the end, with no modifier held. Returns whether `e` was one.
+    pub(crate) fn form_key(&mut self, e: &rune::KeyEvent, tx: &mut Tx) -> bool {
         use rune::Key;
+        let m = e.mods;
+        if m.shift || m.cmd || m.alt || m.ctrl || m.logo {
+            return false;
+        }
+        let key = &e.key;
         let page = self.viewport[1] * 0.9;
         match key {
             Key::Down => self.scroll_by(60.0, tx),
