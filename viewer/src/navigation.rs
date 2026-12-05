@@ -138,11 +138,18 @@ impl State {
     /// of view, to put that at the viewport's left. Instant, with the zoom unchanged; remembered
     /// for Back.
     pub(crate) fn jump(&mut self, dest: Destination, tx: &mut Tx) {
+        // The form view has no pages to go to (an outline's are the placeholder's).
+        if self.form_view() {
+            return;
+        }
         self.remember_jump(tx, |s, tx| s.show_destination(dest, tx));
     }
 
     /// [`State::jump`]'s move, not remembered.
     pub(crate) fn show_destination(&mut self, dest: Destination, tx: &mut Tx) {
+        if self.form_view() {
+            return;
+        }
         let pos = Position { page: dest.page, point: Point::new(dest.left.unwrap_or(0.0), dest.top.unwrap_or(0.0)) };
         let Some([to_left, y]) = self.scroll_for(pos, [0.0, 0.0]) else { return };
         let left_in_view = self.viewport_point(pos).is_some_and(|[x, _]| (0.0..=self.viewport[0]).contains(&x));

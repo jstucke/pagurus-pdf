@@ -1660,6 +1660,7 @@ const FORM_TEMPLATE: &str = r#"<template xmlns="http://www.xfa.org/schema/xfa-te
     <bind match="none"/>
   </field>
   <exclGroup name="Choice" layout="lr-tb" w="190mm">
+    <caption placement="left" reserve="25mm"><value><text>Choice</text></value></caption>
     <field name="Yes" w="30mm" h="7mm">
       <ui><checkButton shape="round"/></ui>
       <caption placement="right" reserve="20mm"><value><text>Yes</text></value></caption>

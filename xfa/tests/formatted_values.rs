@@ -87,3 +87,14 @@ fn a_value_the_picture_doesnt_fit_or_without_a_picture_shows_as_stored() {
     assert_eq!(shown("dateTimeEdit", "date", None, "2026-12-04", Some(DE)).as_deref(), Some("2026-12-04"));
     assert_eq!(date("date{D. MMMM YYYY}", ""), None, "null shows nothing");
 }
+
+#[test]
+fn trailing_zeros_quoted_literals_and_whitespace_around_a_picture() {
+    let num = |p: &str, data: &str| shown("textEdit", "text", Some(p), data, Some(DE));
+    assert_eq!(num("num{9.zz}", "1.50").as_deref(), Some("1,5"), "a stored trailing zero is one too");
+    assert_eq!(num("num{9.zz}", "1").as_deref(), Some("1"), "no radix without fraction digits");
+    assert_eq!(num("num{'Nr. 'z,zz9}", "42").as_deref(), Some("Nr. 42"));
+    assert_eq!(num("num{'ID1 'z,zz9}", "42").as_deref(), Some("ID1 42"));
+    assert_eq!(date("\n date{DD.MM.YYYY}\n", "2026-12-04").as_deref(), Some("04.12.2026"));
+    assert_eq!(date("date{EEEE}", "2000000000-01-01").as_deref(), Some("2000000000-01-01"), "no such year");
+}

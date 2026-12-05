@@ -95,7 +95,7 @@ impl Locale {
 /// has (for a picture that doesn't say); None if the picture doesn't fit the value.
 pub(crate) fn format(picture: &str, value: &str, category: Category, locale: &Locale) -> Option<String> {
     // Of alternatives (`date{DD.MM.YY}|date{DD/MM/YY}`), the first formats.
-    let first = split_alternatives(picture).into_iter().next()?;
+    let first = split_alternatives(picture).into_iter().next()?.trim();
     let (category, body) = match first.find('{') {
         Some(open) if first.ends_with('}') => {
             // `date(de_DE){…}`: the locale named is the form's here.
@@ -192,7 +192,7 @@ fn parse_date(value: &str) -> Option<(i32, u32, u32)> {
         _ => return None,
     };
     let (y, m, d) = (y.parse().ok()?, m.parse().ok()?, d.parse().ok()?);
-    ((1..=12).contains(&m) && (1..=31).contains(&d)).then_some((y, m, d))
+    ((0..=9999).contains(&y) && (1..=12).contains(&m) && (1..=31).contains(&d)).then_some((y, m, d))
 }
 
 /// Day of the week of a date, 0 for Sunday.
@@ -302,7 +302,10 @@ fn format_num(picture: &[(char, bool)], value: &str, locale: &Locale) -> Option<
     let mut sign = false;
     for &(c, q) in int_pic.iter().rev() {
         let piece = match c {
-            _ if q => c.to_string(),
+            _ if q => {
+                placed.push((c.to_string(), true));
+                continue;
+            }
             '9' => digits.next().unwrap_or('0').to_string(),
             // `z` is nothing for a leading zero, `Z` a space.
             'z' => digits.next().map_or(String::new(), String::from),
@@ -321,19 +324,20 @@ fn format_num(picture: &[(char, bool)], value: &str, locale: &Locale) -> Option<
             }
             _ => c.to_string(),
         };
-        placed.push(piece);
+        placed.push((piece, false));
     }
     if digits.next().is_some() {
         return None;
     }
     placed.reverse();
     let mut out = String::new();
-    for (i, piece) in placed.iter().enumerate() {
-        if piece == "\0" {
-            let digit_left = placed[..i].iter().any(|p| p.chars().any(|c| c.is_ascii_digit()));
-            if digit_left {
+    // Quoted literals (`'ID1 '`) don't count as digits or padding.
+    let symbols = |i: usize| placed[..i].iter().filter(|(_, literal)| !literal).map(|(p, _)| p);
+    for (i, (piece, literal)) in placed.iter().enumerate() {
+        if !literal && piece == "\0" {
+            if symbols(i).clone().any(|p| p.chars().any(|c| c.is_ascii_digit())) {
                 out += &locale.grouping;
-            } else if placed[..i].iter().any(|p| p == " ") {
+            } else if symbols(i).clone().any(|p| p == " ") {
                 // Padded with `Z`: a space keeps the width.
                 out.push(' ');
             }
@@ -342,22 +346,35 @@ fn format_num(picture: &[(char, bool)], value: &str, locale: &Locale) -> Option<
         }
     }
     if let Some(r) = radix {
-        if picture[r].0 != 'v' {
-            out += &locale.decimal;
-        }
-        let mut digits = frac.chars();
+        // A trailing zero is shown only where the picture asks for a digit (`9`).
+        let mut digits = frac.trim_end_matches('0').chars();
+        let mut tail = String::new();
+        let mut shown = false;
         for &(c, q) in frac_pic {
             match c {
-                _ if q => out.push(c),
-                '9' => out.push(digits.next().unwrap_or('0')),
-                'z' => out.extend(digits.next()),
-                'Z' => out.push(digits.next().unwrap_or(' ')),
-                _ => out.push(c),
+                _ if q => tail.push(c),
+                '9' => {
+                    tail.push(digits.next().unwrap_or('0'));
+                    shown = true;
+                }
+                'z' => {
+                    if let Some(d) = digits.next() {
+                        tail.push(d);
+                        shown = true;
+                    }
+                }
+                'Z' => tail.push(digits.next().unwrap_or(' ')),
+                _ => tail.push(c),
             }
         }
-        if digits.any(|d| d != '0') {
+        if digits.next().is_some() {
             return None;
         }
+        // No radix without a fraction digit after it.
+        if shown && picture[r].0 != 'v' {
+            out += &locale.decimal;
+        }
+        out += &tail;
     } else if frac.chars().any(|d| d != '0') {
         return None;
     }
