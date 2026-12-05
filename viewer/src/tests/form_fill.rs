@@ -1,0 +1,189 @@
+//! App tests for filling in the form view (see `form`): typing committed by leaving a field and
+//! stored through its picture, Esc, the limits on what a field takes, checkboxes, dropdowns, Tab
+//! order, and undo and redo of each change.
+
+use super::*;
+
+const FORM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-form.pdf");
+
+/// Where element `key` is drawn: `[x, y, w, h]` in window points.
+fn drawn_at(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+    rt.presented(key).unwrap_or_else(|| panic!("{key} drawn")).0
+}
+
+/// A click in the middle of form node `path`'s value.
+fn click_value(rt: &mut Runtime<State>, path: &str) {
+    let [x, y, w, h] = drawn_at(rt, &format!("xfa:{path}/value"));
+    click(rt, (x + w / 2.0, y + h / 2.0), 1);
+}
+
+/// A click in the middle of element `key`.
+fn click_key(rt: &mut Runtime<State>, key: &str) {
+    let [x, y, w, h] = drawn_at(rt, key);
+    click(rt, (x + w / 2.0, y + h / 2.0), 1);
+    settle(rt);
+}
+
+/// What form node `path` holds, as the form view's model has it.
+fn value(rt: &Runtime<State>, path: &str) -> Option<String> {
+    let form = &rt.state.doc.as_ref().unwrap().form.as_ref().unwrap().form;
+    form.value(form.resolve(path).unwrap_or_else(|| panic!("no node {path}")))
+}
+
+/// The datasets packet of the document's bytes as they are now.
+fn saved_data(rt: &Runtime<State>) -> String {
+    let doc = pdfcore::Document::open(rt.state.doc.as_ref().unwrap().bytes.clone()).unwrap();
+    let packets = doc.form_packets().unwrap().unwrap();
+    String::from_utf8(packets.get("datasets").unwrap().to_vec()).unwrap()
+}
+
+/// What the text field at `path` shows.
+fn shows(rt: &Runtime<State>, path: &str) -> String {
+    shown_text(rt, &format!("xfa:{path}/value"))
+}
+
+/// Field `path` focused, its text selected to be typed over.
+fn typing_over(rt: &mut Runtime<State>, path: &str) {
+    click_value(rt, path);
+    command(rt, 'a');
+}
+
+fn type_text(rt: &mut Runtime<State>, text: &str) {
+    type_key(rt, text, Mods::default());
+}
+
+fn undo(rt: &mut Runtime<State>) {
+    rt.update(|s, tx| s.undo(tx));
+    settle(rt);
+}
+
+fn redo(rt: &mut Runtime<State>) {
+    rt.update(|s, tx| s.redo(tx));
+    settle(rt);
+}
+
+#[test]
+fn a_date_typed_in_the_forms_format_is_stored_as_iso_and_undo_restores_it() {
+    let mut rt = app_on(FORM);
+    typing_over(&mut rt, "Form1.Person.Born");
+    type_text(&mut rt, "4. Dezember 2026");
+    assert!(!rt.state.can_undo(), "typing alone is no edit");
+    key(&mut rt, Key::Tab);
+    settle(&mut rt);
+    assert_eq!(value(&rt, "Form1.Person.Born").as_deref(), Some("2026-12-04"));
+    assert!(saved_data(&rt).contains("<Born>2026-12-04</Born>"), "in the rebuilt document's data");
+    assert_eq!(shows(&rt, "Form1.Person.Born"), "4. Dezember 2026", "through its picture again");
+    assert!(rt.state.dirty());
+    assert!(rt.state.window_title().unwrap().starts_with("• "), "the title's dirty mark");
+    undo(&mut rt);
+    assert_eq!(value(&rt, "Form1.Person.Born").as_deref(), Some("1815-12-10"));
+    assert_eq!(shows(&rt, "Form1.Person.Born"), "10. Dezember 1815");
+    assert!(saved_data(&rt).contains("<Born>1815-12-10</Born>"));
+    assert!(!rt.state.dirty());
+    redo(&mut rt);
+    assert_eq!(shows(&rt, "Form1.Person.Born"), "4. Dezember 2026");
+}
+
+#[test]
+fn enter_commits_a_one_line_field_and_esc_throws_the_typing_away() {
+    let mut rt = app_on(FORM);
+    typing_over(&mut rt, "Form1.Person.Name");
+    type_text(&mut rt, "Grace Hopper");
+    key(&mut rt, Key::Escape);
+    settle(&mut rt);
+    assert_eq!(shows(&rt, "Form1.Person.Name"), "Ada Lovelace");
+    assert!(!rt.state.can_undo());
+    command(&mut rt, 'a');
+    type_text(&mut rt, "Grace Hopper");
+    key(&mut rt, Key::Enter);
+    settle(&mut rt);
+    assert_eq!(value(&rt, "Form1.Person.Name").as_deref(), Some("Grace Hopper"));
+    // A field bound globally to the same data shows it too.
+    typing_over(&mut rt, "Form1.Person.Title");
+    type_text(&mut rt, "Admiral");
+    key(&mut rt, Key::Tab);
+    settle(&mut rt);
+    assert_eq!(shows(&rt, "Form1.Page1.Title"), "Admiral");
+}
+
+#[test]
+fn typing_is_committed_before_a_save_or_an_undo() {
+    let mut rt = app_on(FORM);
+    typing_over(&mut rt, "Form1.Person.Name");
+    type_text(&mut rt, "Grace Hopper");
+    rt.update(|s, tx| s.commit_typing(tx));
+    assert_eq!(value(&rt, "Form1.Person.Name").as_deref(), Some("Grace Hopper"), "as Save commits it");
+    typing_over(&mut rt, "Form1.Person.Name");
+    type_text(&mut rt, "Someone else");
+    undo(&mut rt);
+    assert_eq!(value(&rt, "Form1.Person.Name").as_deref(), Some("Grace Hopper"), "the typing, then undone");
+}
+
+#[test]
+fn a_comb_field_takes_at_most_its_cells() {
+    let mut rt = app_on(FORM);
+    typing_over(&mut rt, "Form1.Person.Code");
+    type_text(&mut rt, "9876543");
+    key(&mut rt, Key::Tab);
+    settle(&mut rt);
+    assert_eq!(value(&rt, "Form1.Person.Code").as_deref(), Some("98765"));
+}
+
+#[test]
+fn a_checkbox_press_is_an_edit_and_undo_turns_it_back() {
+    let mut rt = app_on(FORM);
+    let lunch = "Form1.Meals.Row[1].Lunch";
+    assert_eq!(value(&rt, lunch).as_deref(), Some("0"));
+    click_key(&mut rt, &format!("xfa:{lunch}/box"));
+    assert_eq!(value(&rt, lunch).as_deref(), Some("1"));
+    assert!(rt.state.can_undo());
+    // A radio button turns its group to it.
+    click_key(&mut rt, "xfa:Form1.Choice.Yes/box");
+    assert_eq!(value(&rt, "Form1.Choice").as_deref(), Some("yes"));
+    undo(&mut rt);
+    assert_eq!(value(&rt, "Form1.Choice").as_deref(), Some("no"));
+    undo(&mut rt);
+    assert_eq!(value(&rt, lunch).as_deref(), Some("0"));
+}
+
+#[test]
+fn a_dropdown_choice_saves_its_saved_item() {
+    let mut rt = app_on(FORM);
+    click_key(&mut rt, "xfa:Form1.Travel.Mode/list-trigger");
+    let options: Vec<_> = rt.elements().into_iter().filter(|e| e.role == "option").filter_map(|e| e.label).collect();
+    assert_eq!(options, ["Train", "Car", "Other place"]);
+    let car = rt.elements().into_iter().find(|e| e.role == "option" && e.label.as_deref() == Some("Car")).unwrap();
+    let [x, y, w, h] = car.rect;
+    click(&mut rt, (x + w / 2.0, y + h / 2.0), 1);
+    settle(&mut rt);
+    assert_eq!(value(&rt, "Form1.Travel.Mode").as_deref(), Some("car"));
+    assert!(saved_data(&rt).contains("<Mode>car</Mode>"));
+    undo(&mut rt);
+    assert_eq!(value(&rt, "Form1.Travel.Mode").as_deref(), Some("other"));
+}
+
+/// Tab, and a frame for focus to move.
+fn tab(rt: &mut Runtime<State>) {
+    key(rt, Key::Tab);
+    rt.frame(1.0 / 60.0);
+}
+
+#[test]
+fn tab_goes_through_the_fields_in_the_templates_order_past_read_only_ones() {
+    let mut rt = app_on(FORM);
+    click_value(&mut rt, "Form1.Person.Name");
+    let focused = |rt: &Runtime<State>| rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
+    assert_eq!(focused(&rt).as_deref(), Some("xfa:Form1.Person.Name/value"));
+    for next in ["xfa:Form1.Person.Title/value", "xfa:Form1.Person.Born/value", "xfa:Form1.Person.Code/value"] {
+        tab(&mut rt);
+        assert_eq!(focused(&rt).as_deref(), Some(next));
+    }
+    // Documents is read-only: from the dropdown, Tab skips it.
+    click_value(&mut rt, "Form1.Person.Count");
+    tab(&mut rt);
+    assert_eq!(focused(&rt).as_deref(), Some("xfa:Form1.Travel.Mode/list-trigger"));
+    tab(&mut rt);
+    assert_eq!(focused(&rt).as_deref(), Some("xfa:Form1.Travel.Address.Street/value"));
+    tab(&mut rt);
+    assert_ne!(focused(&rt).as_deref(), Some("xfa:Form1.Travel.Documents/value"));
+}

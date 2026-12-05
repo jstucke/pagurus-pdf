@@ -64,6 +64,15 @@ impl EditRestrictions {
         }
     }
 
+    /// May a form be filled in? Not on an encrypted document, nor one certified at level 1.
+    pub fn can_fill_forms(self) -> bool {
+        match self {
+            EditRestrictions::None | EditRestrictions::HasApprovalSignature | EditRestrictions::UsageRights => true,
+            EditRestrictions::Encrypted => false,
+            EditRestrictions::CertifiedDocMdp { p } => p >= 2,
+        }
+    }
+
     /// Is it signed without certification, so a save should warn that readers will see the
     /// change came after signing? (A certified document reads as certified, whatever approval
     /// signatures it has too.)

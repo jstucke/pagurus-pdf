@@ -40,7 +40,7 @@ impl State {
             return;
         }
         // What prints is what the card shows.
-        self.commit_card_text(tx);
+        self.commit_typing(tx);
         if let Some(why) = self.print_blocked() {
             return self.show_print_error(COULDNT_PRINT, why.to_string());
         }

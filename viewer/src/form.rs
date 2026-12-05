@@ -1,5 +1,21 @@
 //! The form view (see the glossary, ADR 0008): a dynamic form within the subset shows its
-//! fields, text and sections in place of its pages (`view::form` draws it), read-only for now.
+//! fields, text and sections in place of its pages (`view::form` draws it), and takes input.
+//!
+//! Its text, date, time and number fields are text inputs showing their values through their
+//! pictures. Typing changes nothing until it's committed, as one edit: by leaving the field
+//! (Tab, a press elsewhere), by Enter in a one-line field, and before anything that saves,
+//! prints, closes or replaces the document. What's typed is stored through the field's picture
+//! ([`Form::input_value`]: a date as `YYYY-MM-DD`), and the field then shows the stored value
+//! through its picture again. Esc throws the typing away. A comb field takes at most its
+//! cells, a field with `maxChars` at most that many characters, and a number field only what a
+//! number is written with. A dropdown's choice, a checkbox's press and a radio button's are
+//! edits at once. Fields the template makes read-only (`access`), buttons (their scripts don't
+//! run yet), image and signature fields, and every field of a form that can't be filled in
+//! (an encrypted one) take no input. Tab goes through the fields in the template's order.
+//!
+//! Each form edit ([`Edit::FillForm`]) holds the new datasets packet and the form state it
+//! leaves; undo and redo take the form view's model back to the state before or after it,
+//! without merging the form again.
 //!
 //! A document in the form view can only have its form filled in: page edits, comments and
 //! attached files are blocked, saying why, and so are printing (it would print the placeholder
@@ -8,10 +24,11 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::sync::Arc;
 
-use pdfcore::Document;
-use rune::{Pixels, Tx};
-use xfa::{Content, Form, Kind, Look, NodeId, Packets};
+use pdfcore::{Document, Edit};
+use rune::{Pixels, TextEdit, Tx};
+use xfa::{Content, Control, Form, FormState, Kind, Look, NodeId, Packets};
 
 use crate::layout::PAD;
 use crate::state::State;
@@ -40,6 +57,15 @@ pub(crate) struct FormView {
     pub(crate) images: HashMap<NodeId, Option<Pixels>>,
     /// How each node looks, read once from the template (the view is built often).
     looks: HashMap<NodeId, Look>,
+    /// The text inputs of the text, date, time and number fields that take input, each showing
+    /// its field's value through its picture or what's typed into it.
+    pub(crate) texts: HashMap<NodeId, TextEdit>,
+    /// The dropdown whose list is open.
+    pub(crate) open_list: Option<NodeId>,
+    /// Can the form be filled in (the document allows it)?
+    fillable: bool,
+    /// The form state it opened with, which undoing every form edit takes it back to.
+    opened: FormState,
 }
 
 impl FormView {
@@ -65,7 +91,81 @@ impl FormView {
             })
             .collect();
         let looks = keys.keys().map(|&id| (id, form.look(id))).collect();
-        Some(FormView { form, keys, images, looks })
+        let opened = form.state();
+        let mut fv = FormView {
+            form,
+            keys,
+            images,
+            looks,
+            texts: HashMap::new(),
+            open_list: None,
+            fillable: doc.restrictions().can_fill_forms(),
+            opened,
+        };
+        fv.texts = fv
+            .keys
+            .keys()
+            .filter(|&&id| fv.takes_input(id) && fv.is_typed(id))
+            .map(|&id| (id, TextEdit::default()))
+            .collect();
+        fv.sync_texts();
+        Some(fv)
+    }
+
+    /// Does field `id` take input: the form can be filled in, the template doesn't make it (or
+    /// a container of it) read-only, and its control takes a value?
+    pub(crate) fn takes_input(&self, id: NodeId) -> bool {
+        let control = self.form.control(id);
+        self.fillable
+            && !self.form.is_read_only(id)
+            && matches!(
+                control,
+                Some(
+                    Control::Text { .. }
+                        | Control::DateTime
+                        | Control::Numeric
+                        | Control::Choice
+                        | Control::Check { .. }
+                )
+            )
+    }
+
+    /// Is field `id` one that's typed into (text, date, time, number)?
+    fn is_typed(&self, id: NodeId) -> bool {
+        matches!(self.form.control(id), Some(Control::Text { .. } | Control::DateTime | Control::Numeric))
+    }
+
+    /// What field `id`'s input shows while nothing is typed: its value through its picture.
+    fn shown(&self, id: NodeId) -> String {
+        self.form.formatted_value(id).unwrap_or_default()
+    }
+
+    /// Each text input takes its field's value again where it shows something else (an edit,
+    /// undo or redo changed it), dropping any typing there.
+    fn sync_texts(&mut self) {
+        let ids: Vec<NodeId> = self.texts.keys().copied().collect();
+        for id in ids {
+            let shown = self.shown(id);
+            let text = self.texts.get_mut(&id).unwrap();
+            if text.text != shown {
+                text.replace_text(shown);
+            }
+        }
+    }
+
+    /// Takes form state `state` (None: the one it opened with), its inputs showing its values.
+    pub(crate) fn take_state(&mut self, state: Option<&FormState>) {
+        self.form.restore(state.unwrap_or(&self.opened));
+        self.open_list = None;
+        self.sync_texts();
+    }
+
+    /// The most characters field `id` takes: a comb's cells, else its `maxChars`.
+    fn max_chars(&self, id: NodeId) -> Option<usize> {
+        match self.form.control(id) {
+            Some(Control::Text { comb: Some(cells), .. }) if cells > 0 => Some(cells),
+            _ => self.form.max_chars(id),
+        }
     }
 
     /// How node `id` looks.
@@ -132,6 +232,120 @@ fn walk(
 }
 
 impl State {
+    /// The text input of form field `id` (see [`FormView::texts`]).
+    pub(crate) fn form_text(&mut self, id: NodeId) -> &mut TextEdit {
+        match self.doc.as_mut().and_then(|d| d.form.as_mut()).and_then(|f| f.texts.get_mut(&id)) {
+            Some(text) => text,
+            None => &mut self.stray_text,
+        }
+    }
+
+    /// After typing into field `id`: no more than it takes (see the module's doc).
+    pub(crate) fn limit_form_text(&mut self, id: NodeId) {
+        let Some(fv) = self.doc.as_mut().and_then(|d| d.form.as_mut()) else { return };
+        let numeric = fv.form.control(id) == Some(Control::Numeric);
+        let max = fv.max_chars(id);
+        let Some(text) = fv.texts.get_mut(&id) else { return };
+        let mut kept: String = if numeric {
+            text.text.chars().filter(|c| c.is_ascii_digit() || matches!(c, '.' | ',' | '-' | '+' | ' ')).collect()
+        } else {
+            text.text.clone()
+        };
+        if let Some(max) = max {
+            kept = kept.chars().take(max).collect();
+        }
+        if kept != text.text {
+            text.replace_text(kept);
+        }
+    }
+
+    /// Throws away the typing in field `id`: it shows its value again.
+    pub(crate) fn revert_form_text(&mut self, id: NodeId) {
+        let Some(fv) = self.doc.as_mut().and_then(|d| d.form.as_mut()) else { return };
+        let shown = fv.shown(id);
+        if let Some(text) = fv.texts.get_mut(&id).filter(|t| t.text != shown) {
+            text.replace_text(shown);
+        }
+    }
+
+    /// Commits the typing in field `id`, if there is any, as one edit storing it through the
+    /// field's picture; the field then shows the value stored.
+    pub(crate) fn commit_form_text(&mut self, id: NodeId, tx: &mut Tx) {
+        let Some(fv) = self.doc.as_ref().and_then(|d| d.form.as_ref()) else { return };
+        let Some(text) = fv.texts.get(&id).filter(|t| t.text != fv.shown(id)) else { return };
+        let value = fv.form.input_value(id, &text.text);
+        if !self.fill(|form| form.set_value(id, value), tx) {
+            self.revert_form_text(id);
+        }
+    }
+
+    /// Commits the typing in every form field (see [`State::commit_form_text`]).
+    pub(crate) fn commit_form_texts(&mut self, tx: &mut Tx) {
+        let Some(fv) = self.doc.as_ref().and_then(|d| d.form.as_ref()) else { return };
+        let mut typed: Vec<NodeId> =
+            fv.texts.iter().filter(|&(&id, t)| t.text != fv.shown(id)).map(|(&id, _)| id).collect();
+        typed.sort();
+        for id in typed {
+            self.commit_form_text(id, tx);
+        }
+    }
+
+    /// Commits any typing: the comment card's (see `comments`) and the form's.
+    pub(crate) fn commit_typing(&mut self, tx: &mut Tx) {
+        self.commit_card_text(tx);
+        self.commit_form_texts(tx);
+    }
+
+    /// Chooses the item of dropdown `id` saved as `saved`, as one edit; the list closes.
+    pub(crate) fn choose_form_item(&mut self, id: NodeId, saved: String, tx: &mut Tx) {
+        if let Some(fv) = self.doc.as_mut().and_then(|d| d.form.as_mut()) {
+            fv.open_list = None;
+        }
+        self.fill(|form| form.set_value(id, Some(saved)), tx);
+    }
+
+    /// Opens dropdown `id`'s list, or closes it if it's open.
+    pub(crate) fn toggle_form_list(&mut self, id: NodeId) {
+        if let Some(fv) = self.doc.as_mut().and_then(|d| d.form.as_mut()) {
+            fv.open_list = if fv.open_list == Some(id) { None } else { Some(id) };
+        }
+    }
+
+    /// Closes the open dropdown list.
+    pub(crate) fn close_form_list(&mut self) {
+        if let Some(fv) = self.doc.as_mut().and_then(|d| d.form.as_mut()) {
+            fv.open_list = None;
+        }
+    }
+
+    /// Toggles checkbox `id`, or turns radio button `id` on, as one edit.
+    pub(crate) fn press_form_check(&mut self, id: NodeId, tx: &mut Tx) {
+        self.fill(|form| form.check(id, !form.is_on(id)), tx);
+    }
+
+    /// Changes the form by `change` (which says whether it changed anything) as one edit;
+    /// returns whether the edit was made. On a form that can't
+    /// be filled in nothing changes.
+    fn fill(&mut self, change: impl FnOnce(&mut Form) -> bool, tx: &mut Tx) -> bool {
+        let Some(fv) = self.doc.as_mut().and_then(|d| d.form.as_mut()) else { return false };
+        if !fv.fillable {
+            return false;
+        }
+        let before = fv.form.state();
+        if !change(&mut fv.form) {
+            return false;
+        }
+        let edit = Edit::FillForm { datasets: Arc::new(fv.form.datasets()) };
+        let after = fv.form.state();
+        if self.form_edit(edit, after, tx) {
+            return true;
+        }
+        if let Some(fv) = self.doc.as_mut().and_then(|d| d.form.as_mut()) {
+            fv.take_state(Some(&before));
+        }
+        false
+    }
+
     /// Does the open document show in the form view?
     pub(crate) fn form_view(&self) -> bool {
         self.doc.as_ref().is_some_and(|d| d.form.is_some())

@@ -23,6 +23,7 @@ mod card_text;
 mod comments;
 mod delete;
 mod edits;
+mod form_fill;
 mod form_view;
 mod insert;
 mod mark_control;

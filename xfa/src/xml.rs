@@ -199,6 +199,115 @@ impl Xml {
     }
 }
 
+impl Xml {
+    /// The tree as UTF-8 XML, without a declaration: the data packet's own namespace
+    /// with the prefix `xfa` (as Reader writes it), another element namespace as the default
+    /// one, declared where it changes, and other attribute namespaces with prefixes of their own.
+    pub fn write(&self) -> Vec<u8> {
+        let mut out = String::new();
+        self.write_element(self.root, &mut Vec::new(), &mut out);
+        out.into_bytes()
+    }
+
+    /// Writes element `id` and what it holds; `scope` holds the namespace declarations in
+    /// force (a prefix, None for the default namespace, and its URI, None for none).
+    fn write_element(&self, id: XmlId, scope: &mut Vec<(Option<String>, Option<String>)>, out: &mut String) {
+        let e = &self.elements[id.0];
+        let declared = scope.len();
+        let in_scope = |scope: &[(Option<String>, Option<String>)], prefix: Option<&str>| -> Option<Option<String>> {
+            scope.iter().rev().find(|(p, _)| p.as_deref() == prefix).map(|(_, uri)| uri.clone())
+        };
+        let mut declarations = Vec::new();
+        let mut declare = |scope: &mut Vec<_>, prefix: Option<&str>, uri: Option<&str>| {
+            let attr = prefix.map_or_else(|| "xmlns".to_string(), |p| format!("xmlns:{p}"));
+            declarations.push(format!(" {attr}=\"{}\"", escape(uri.unwrap_or_default(), true)));
+            scope.push((prefix.map(Into::into), uri.map(Into::into)));
+        };
+        let name = match e.namespace.as_deref() {
+            Some(DATA) => {
+                if in_scope(scope, Some("xfa")) != Some(Some(DATA.into())) {
+                    declare(scope, Some("xfa"), Some(DATA));
+                }
+                format!("xfa:{}", e.name)
+            }
+            ns => {
+                // The default namespace: none unless declared.
+                if in_scope(scope, None).flatten().as_deref() != ns {
+                    declare(scope, None, ns);
+                }
+                e.name.clone()
+            }
+        };
+        let mut attributes = String::new();
+        for a in &e.attributes {
+            let prefix = match a.namespace.as_deref() {
+                None => None,
+                Some(XML) => Some("xml".to_string()),
+                Some(DATA) => {
+                    if in_scope(scope, Some("xfa")) != Some(Some(DATA.into())) {
+                        declare(scope, Some("xfa"), Some(DATA));
+                    }
+                    Some("xfa".to_string())
+                }
+                Some(uri) => {
+                    let found = scope.iter().rev().find(|(p, u)| p.is_some() && u.as_deref() == Some(uri));
+                    match found {
+                        Some((p, _)) => p.clone(),
+                        None => {
+                            let p = format!("ns{}", scope.len());
+                            declare(scope, Some(&p), Some(uri));
+                            Some(p)
+                        }
+                    }
+                }
+            };
+            let qualified = prefix.map_or_else(|| a.name.clone(), |p| format!("{p}:{}", a.name));
+            attributes += &format!(" {qualified}=\"{}\"", escape(&a.value, true));
+        }
+        out.push('<');
+        out.push_str(&name);
+        declarations.iter().for_each(|d| out.push_str(d));
+        out.push_str(&attributes);
+        if e.children.is_empty() {
+            out.push_str("/>");
+        } else {
+            out.push('>');
+            for c in &e.children {
+                match c {
+                    Content::Text(t) => out.push_str(&escape(t, false)),
+                    Content::Element(child) => self.write_element(*child, scope, out),
+                }
+            }
+            out.push_str("</");
+            out.push_str(&name);
+            out.push('>');
+        }
+        scope.truncate(declared);
+    }
+}
+
+/// The data packet's namespace.
+const DATA: &str = crate::form::DATA_NAMESPACE;
+/// The namespace of `xml:` attributes, which needs no declaration.
+const XML: &str = "http://www.w3.org/XML/1998/namespace";
+
+/// `text` with the characters XML gives a meaning escaped, quotes too in an attribute.
+fn escape(text: &str, attribute: bool) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' if attribute => out.push_str("&quot;"),
+            '\r' => out.push_str("&#xD;"),
+            '\n' | '\t' if attribute => out.push_str(&format!("&#x{:X};", c as u32)),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
 /// `bytes` as text: UTF-16 with a byte order mark, else UTF-8 (with or without one).
 fn decode(bytes: &[u8]) -> Option<String> {
     let utf16 = |be: bool, rest: &[u8]| {

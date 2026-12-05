@@ -7,12 +7,19 @@
 //! times the zoom; what has no height grows with its content. Borders, fills and the form's
 //! typefaces aren't drawn: fields are the view's own boxes, text is in the app's font at the
 //! form's sizes.
+//!
+//! Fields that take input (see `crate::form`) are live: text inputs for text, dates, times and
+//! numbers (a comb's over its cells), the kit's select for dropdowns, and checkboxes and radio
+//! buttons that a press or Space toggles. The others show their values as text.
+
+use std::cell::RefCell;
 
 use rune::tok::type_;
 use rune::{
-    Align as TextAlign, Color, El, ScrollPos, Shape, Span, SurfaceFit, TextStyle, WheelEvent, col, el, rich, row, text,
+    Align as TextAlign, Color, El, Key, KeyEvent, ScrollPos, Shape, Span, SurfaceFit, TextEdit, TextStyle, Tx,
+    WheelEvent, col, el, rich, row, text, text_input,
 };
-use rune_kit::{Kit, ScrollBar, ScrollBarStyle};
+use rune_kit::{Kit, ScrollBar, ScrollBarStyle, Select, SelectAppearance};
 use xfa::{Align, Content, Control, Font, Kind, Layout, Look, NodeId, Placement, Presence, RichText};
 
 use crate::form::{FormView, SHEET_MARGIN};
@@ -30,6 +37,10 @@ const FIELD: Color = Color { r: 0.91, g: 0.93, b: 0.97, a: 1.0 };
 const EDGE: Color = Color { r: 0.35, g: 0.38, b: 0.45, a: 1.0 };
 /// A button.
 const BUTTON: Color = Color { r: 0.84, g: 0.87, b: 0.93, a: 1.0 };
+/// Selected text in a field.
+const SELECTION: Color = Color { r: 0.55, g: 0.68, b: 0.93, a: 0.6 };
+/// The ring around the focused checkbox or radio button.
+const FOCUS: Color = Color { r: 0.1, g: 0.35, b: 0.85, a: 1.0 };
 
 /// How a node's container places it.
 #[derive(Clone, Copy)]
@@ -47,11 +58,17 @@ enum Slot {
 struct Ctx<'a> {
     fv: &'a FormView,
     zoom: f32,
+    /// The kit of the controls drawn by the kit (dropdowns): its light one.
+    k: &'a Kit,
+    /// The overlay layer, for an open dropdown's list.
+    layer: RefCell<&'a mut Vec<El>>,
 }
 
-/// The form view's viewport, holding the sheet.
-pub(super) fn form_document(s: &State, fv: &FormView, k: &Kit) -> El {
-    let c = Ctx { fv, zoom: s.zoom };
+/// The form view's viewport, holding the sheet; an open dropdown's list goes in `layer`.
+pub(super) fn form_document(s: &State, fv: &FormView, k: &Kit, layer: &mut Vec<El>) -> El {
+    // The form's own controls are light, on its white sheet, whatever the theme.
+    let light = super::kit::kit(false);
+    let c = Ctx { fv, zoom: s.zoom, k: &light, layer: RefCell::new(layer) };
     let z = s.zoom;
     let form = &fv.form;
     let width = form.width() * z;
@@ -314,6 +331,28 @@ fn value(c: &Ctx, id: NodeId, look: &Look, control: Control) -> El {
     let shown = form.formatted_value(id).unwrap_or_default();
     let font = style(look.font, z);
     let value_text = |s: String| text(s).key(format!("{key}/value")).font(font).color(INK);
+    if c.fv.takes_input(id) {
+        match control {
+            Control::Text { comb: Some(cells), .. } if cells > 0 => {
+                // The input takes the keys and presses over the cells, which show what it holds.
+                let input = input(c, id, look, control)
+                    .color(Color::TRANSPARENT)
+                    .caret(Color::TRANSPARENT, Color::TRANSPARENT)
+                    .absolute(0.0, 0.0)
+                    .w_full()
+                    .h_full();
+                return comb_cells(&c.fv.texts[&id], cells, font, z).child(input);
+            }
+            Control::Text { .. } | Control::DateTime | Control::Numeric => {
+                let multi = matches!(control, Control::Text { multi_line: true, .. });
+                let b = el().fill(FIELD).radius(2.0 * z).px(2.0 * z);
+                let b = if multi { b.py(1.0 * z) } else { b.center_y() };
+                return b.child(input(c, id, look, control));
+            }
+            Control::Choice => return choice(c, id, look),
+            _ => {}
+        }
+    }
     match control {
         Control::Text { comb: Some(cells), .. } if cells > 0 => {
             let chars: Vec<char> = shown.chars().collect();
@@ -363,6 +402,13 @@ fn value(c: &Ctx, id: NodeId, look: &Look, control: Control) -> El {
                 .radius(if round { size / 2.0 } else { 1.5 * z })
                 .role(if round { "radio" } else { "checkbox" })
                 .checked(on);
+            if c.fv.takes_input(id) {
+                mark = mark
+                    .focusable(true)
+                    .focus_ring(1.5 * z, 1.0 * z, FOCUS)
+                    .label(form.node(id).name.clone().unwrap_or_default())
+                    .on_press_tx(move |s: &mut State, tx| s.press_form_check(id, tx));
+            }
             if on {
                 mark = mark.child(if round {
                     el().size(size * 0.5, size * 0.5).radius(size * 0.25).fill(INK)
@@ -381,6 +427,96 @@ fn value(c: &Ctx, id: NodeId, look: &Look, control: Control) -> El {
         }
         Control::Button => el(),
     }
+}
+
+/// Field `id`'s text input (see `crate::form`): what's typed, or its value through its picture.
+fn input(c: &Ctx, id: NodeId, look: &Look, control: Control) -> El {
+    let z = c.zoom;
+    let key = &c.fv.keys[&id];
+    let multi = matches!(control, Control::Text { multi_line: true, .. });
+    let e = text_input(&c.fv.texts[&id], style(look.font, z))
+        .key(format!("{key}/value"))
+        .label(field_name(c, id, look))
+        .color(INK)
+        .caret(INK, SELECTION)
+        .align(text_align(look.align))
+        .grow(1.0)
+        .min_w(0.0)
+        .on_edit(move |s: &mut State| s.form_text(id))
+        .on_input_change(move |s: &mut State, _| s.limit_form_text(id))
+        .on_focus_lost(move |s: &mut State, tx| s.commit_form_text(id, tx))
+        .on_input_key(move |s: &mut State, e: &KeyEvent, _| {
+            let esc = e.key == Key::Escape;
+            if esc {
+                s.revert_form_text(id);
+            }
+            esc
+        });
+    if multi {
+        // Enter breaks the line, as in Reader.
+        e.on_submit(move |s: &mut State, _| s.form_text(id).insert("\n"))
+    } else {
+        e.single_line().on_submit(move |s: &mut State, tx| s.commit_form_text(id, tx))
+    }
+}
+
+/// What a screen reader calls field `id`: its caption's text, else its name.
+fn field_name(c: &Ctx, id: NodeId, look: &Look) -> String {
+    let caption = look.caption.as_ref().map(|cap| cap.text.text.clone()).filter(|t| !t.trim().is_empty());
+    caption.or_else(|| c.fv.form.node(id).name.clone()).unwrap_or_default()
+}
+
+/// A comb's cells, under its input `edit`: a character of it in each, a line between each two,
+/// and while it has focus the selected cells tinted and the caret a line before its cell.
+fn comb_cells(edit: &TextEdit, cells: usize, font: TextStyle, z: f32) -> El {
+    let chars: Vec<char> = edit.text.chars().collect();
+    let at = |byte: usize| edit.text.get(..byte).map_or(chars.len(), |t| t.chars().count());
+    let (a, b) = (at(edit.anchor), at(edit.focus));
+    let (from, to) = (a.min(b), a.max(b));
+    let mut r = row().fill(FIELD).a11y_hidden();
+    for i in 0..cells {
+        let caret = edit.focused && from == to && (from == i || (i == cells - 1 && from >= cells));
+        let caret_after = caret && from >= cells;
+        let mut edges = [0.0, 0.0, 0.0, if i > 0 { 1.0 } else { 0.0 }];
+        let mut edge = EDGE;
+        if caret {
+            edge = INK;
+            edges = if caret_after { [0.0, 1.5 * z, 0.0, edges[3]] } else { [0.0, 0.0, 0.0, 1.5 * z] };
+        }
+        let mut cell = el().grow(1.0).min_w(0.0).h_full().center().border_sides(edges, edge);
+        if edit.focused && (from..to).contains(&i) {
+            cell = cell.fill(SELECTION);
+        }
+        if let Some(ch) = chars.get(i) {
+            cell = cell.child(text(ch.to_string()).font(font).color(INK));
+        }
+        r = r.child(cell);
+    }
+    r
+}
+
+/// Dropdown `id`: the kit's select, showing the display items and saving the saved one.
+fn choice(c: &Ctx, id: NodeId, look: &Look) -> El {
+    let form = &c.fv.form;
+    let key = &c.fv.keys[&id];
+    let items = form.items(id);
+    let shown: Vec<String> = items.iter().map(|(display, _)| display.clone()).collect();
+    let name = field_name(c, id, look);
+    let select = Select::new(format!("{key}/list"), &shown)
+        .appearance(SelectAppearance::Field)
+        .fill()
+        .label(name)
+        .current(form.formatted_value(id).as_deref())
+        .open(c.fv.open_list == Some(id))
+        .on_toggle(move |s: &mut State| s.toggle_form_list(id))
+        .on_close(move |s: &mut State| s.close_form_list())
+        .on_choose(move |s: &mut State, display: &str, tx: &mut Tx| {
+            if let Some((_, saved)) = items.iter().find(|(d, _)| d == display) {
+                s.choose_form_item(id, saved.clone(), tx);
+            }
+        });
+    let mut layer = c.layer.borrow_mut();
+    el().center_y().child(select.build(c.k, &mut layer))
 }
 
 /// A draw: its text, image or line.

@@ -8,8 +8,10 @@ use std::fmt;
 use hayro::hayro_syntax::object::{Array, Dict, Object, Stream, String as PdfString};
 use hayro::hayro_syntax::xref::XRef;
 
+use crate::EditError;
 use crate::objects::resolve;
 use crate::text_string::text_string;
+use crate::writer::{self, Dict as WDict, Obj, Update, Value};
 
 /// The packets of a dynamic form, in the order of its `/XFA` array: each one's name and its
 /// decoded stream bytes.
@@ -80,6 +82,100 @@ fn packets(array: &Array<'_>, xref: &XRef) -> Result<FormPackets, FormPacketsErr
         })
         .collect::<Result<_, _>>()?;
     Ok(FormPackets { packets })
+}
+
+/// Writes `packets` (each a name and its new XML) into `update` as the dynamic form's: each
+/// as a new version of its packet's stream, Flate-compressed, or as a new stream added to
+/// `/XFA` (before `form` and `postamble`, as Designer orders them) if there's none of its name.
+/// The catalog, `/AcroForm` and `/XFA` are written anew only when `/XFA` changes, each as
+/// `update` has it so far.
+pub(crate) fn write(
+    xref: &XRef,
+    packets: &[(&str, &[u8])],
+    next: &mut u32,
+    update: &mut Update,
+) -> Result<(), EditError> {
+    let root = xref.root_id();
+    let mut catalog = writer::current_dict(update, xref, root).ok_or(EditError::Damaged)?;
+    let acroform_ref = match catalog.get(b"AcroForm") {
+        Some(&Value::Ref(id)) => Some(id),
+        _ => None,
+    };
+    let mut acroform = match (acroform_ref, catalog.get(b"AcroForm")) {
+        (Some(id), _) => writer::current_dict(update, xref, id).ok_or(EditError::NoForm)?,
+        (None, Some(Value::Dict(d))) => d.clone(),
+        _ => return Err(EditError::NoForm),
+    };
+    let xfa_ref = match acroform.get(b"XFA") {
+        Some(&Value::Ref(id)) => Some(id),
+        _ => None,
+    };
+    let mut items = match (xfa_ref, acroform.get(b"XFA")) {
+        (Some(id), _) => match update.get(id) {
+            Some(Obj::Value(Value::Array(items))) => items.clone(),
+            Some(_) => return Err(EditError::NoForm),
+            None => match xref.get::<Array<'_>>(id) {
+                Some(a) => a.raw_iter().map(|v| Value::from_hayro(&v)).collect(),
+                None => return Err(EditError::NoForm),
+            },
+        },
+        (None, Some(Value::Array(items))) => items.clone(),
+        _ => return Err(EditError::NoForm),
+    };
+    let name_at = |items: &[Value], i: usize| match items.get(i) {
+        Some(Value::String(s)) => Some(text_string(s)),
+        _ => None,
+    };
+    let mut changed = false;
+    for &(name, data) in packets {
+        let mut dict = WDict::default();
+        dict.set(b"Filter", Value::Name(b"FlateDecode".to_vec()));
+        let stream = Obj::Stream { dict, data: miniz_oxide::deflate::compress_to_vec_zlib(data, 6) };
+        let found = (0..items.len()).step_by(2).find(|&i| name_at(&items, i).as_deref() == Some(name));
+        match found.and_then(|i| match items.get(i + 1) {
+            Some(&Value::Ref(id)) => Some(id),
+            _ => None,
+        }) {
+            Some(id) => update.set(id, stream),
+            None => {
+                let id = writer::alloc(next);
+                update.set(id, stream);
+                let before = |n: &str| match name {
+                    "datasets" => n == "form" || n == "postamble",
+                    _ => n == "postamble",
+                };
+                let at = (0..items.len())
+                    .step_by(2)
+                    .find(|&i| name_at(&items, i).is_some_and(|n| before(&n)))
+                    .unwrap_or(items.len() - items.len() % 2);
+                match found {
+                    // A name whose packet isn't a stream reference: the new stream in its place.
+                    Some(i) => items[i + 1] = Value::Ref(id),
+                    None => {
+                        items.splice(at..at, [Value::String(name.as_bytes().to_vec()), Value::Ref(id)]);
+                    }
+                }
+                changed = true;
+            }
+        }
+    }
+    if !changed {
+        return Ok(());
+    }
+    match xfa_ref {
+        Some(id) => update.set(id, Obj::Value(Value::Array(items))),
+        None => {
+            acroform.set(b"XFA", Value::Array(items));
+            match acroform_ref {
+                Some(id) => update.set(id, Obj::Value(Value::Dict(acroform))),
+                None => {
+                    catalog.set(b"AcroForm", Value::Dict(acroform));
+                    update.set(root, Obj::Value(Value::Dict(catalog)));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A dictionary entry, its reference resolved.
@@ -178,6 +274,37 @@ mod tests {
         let dangling_filter = "<< /Length 8 /Filter 99 0 R >>\nstream\n3c612f3e\nendstream";
         let got = of("/NeedsRendering true /AcroForm << /XFA [(template) 7 0 R] >>", &[dangling_filter]);
         assert_eq!(got, Some(Err(FormPacketsError::Damaged)));
+    }
+
+    #[test]
+    fn a_fill_adds_a_datasets_packet_before_the_form_where_there_is_none() {
+        let (t, f, post) = (stream("<template/>"), stream("<form/>"), stream("</xdp:xdp>"));
+        for (catalog, objects) in [
+            (
+                "/NeedsRendering true /AcroForm << /XFA [(template) 7 0 R (form) 8 0 R (postamble) 9 0 R] >>",
+                vec![&t, &f, &post],
+            ),
+            (
+                "/NeedsRendering true /AcroForm << /XFA 10 0 R >>",
+                vec![&t, &f, &post, &"[(template) 7 0 R (form) 8 0 R (postamble) 9 0 R]".to_string()],
+            ),
+        ] {
+            let objects: Vec<&str> = objects.iter().map(|o| o.as_str()).collect();
+            let base = crate::links::tests::pdf_bytes_with(catalog, &objects, &[] as &[&str], 0);
+            let edit = crate::Edit::FillForm { datasets: std::sync::Arc::new(b"<data/>".to_vec()) };
+            let out = crate::apply_edits(&base, &[edit]).unwrap();
+            let packets = crate::Document::open(out).unwrap().form_packets().unwrap().unwrap();
+            let names: Vec<&str> = packets.packets.iter().map(|(n, _)| n.as_str()).collect();
+            assert_eq!(names, ["template", "datasets", "form", "postamble"], "{catalog}");
+            assert_eq!(packets.get("datasets"), Some(&b"<data/>"[..]));
+        }
+    }
+
+    #[test]
+    fn a_fill_on_a_document_without_a_form_fails() {
+        let base = crate::links::tests::pdf_bytes_with("", &[], &[] as &[&str], 0);
+        let edit = crate::Edit::FillForm { datasets: std::sync::Arc::new(b"<data/>".to_vec()) };
+        assert_eq!(crate::apply_edits(&base, &[edit]), Err(crate::EditError::NoForm));
     }
 
     #[test]
