@@ -203,3 +203,55 @@ fn a_press_or_choice_elsewhere_keeps_the_typing_in_a_field() {
     undo(&mut rt);
     assert_eq!(value(&rt, "Form1.Person.Name").as_deref(), Some("Grace Hopper"), "two edits");
 }
+
+#[test]
+fn an_edit_and_its_undo_keep_the_form_scrolled_where_it_was() {
+    let mut rt = app_on(FORM);
+    for _ in 0..4 {
+        command(&mut rt, '=');
+    }
+    settle(&mut rt);
+    // To the end of the form. (The fixture's form is shorter than its placeholder page, so this
+    // doesn't reach past it, where the page's own scroll limit would have cut it short.)
+    key(&mut rt, Key::End);
+    settle(&mut rt);
+    let before = rt.state.scroll.get();
+    assert!(before[1] > 0.0, "scrolled down: {before:?}");
+    let form = &rt.state.doc.as_ref().unwrap().form.as_ref().unwrap().form;
+    let yes = form.resolve("Form1.Choice.Yes").unwrap();
+    rt.update(|s, tx| s.press_form_check(yes, tx));
+    settle(&mut rt);
+    assert_eq!(value(&rt, "Form1.Choice").as_deref(), Some("yes"));
+    let after = rt.state.scroll.get();
+    assert!((after[1] - before[1]).abs() < 1.0, "{before:?} → {after:?}");
+    undo(&mut rt);
+    let undone = rt.state.scroll.get();
+    assert!((undone[1] - before[1]).abs() < 1.0, "{before:?} → {undone:?}");
+}
+
+#[test]
+fn a_comb_field_is_a_named_text_box() {
+    let rt = app_on(FORM);
+    let tree = rt.accessibility_tree();
+    let named =
+        tree.nodes.iter().any(|(_, n)| n.role() == rune::accesskit::Role::TextInput && n.label() == Some("Code"));
+    assert!(named, "a text box named Code");
+}
+
+#[test]
+fn a_number_field_takes_what_numbers_are_written_with_and_a_multi_line_field_breaks_lines() {
+    let mut rt = app_on(FORM);
+    typing_over(&mut rt, "Form1.Person.Count");
+    type_text(&mut rt, "1x2");
+    key(&mut rt, Key::Tab);
+    settle(&mut rt);
+    assert_eq!(value(&rt, "Form1.Person.Count").as_deref(), Some("12"));
+    typing_over(&mut rt, "Form1.Note");
+    type_text(&mut rt, "One");
+    key(&mut rt, Key::Enter);
+    type_text(&mut rt, "Two");
+    assert_ne!(value(&rt, "Form1.Note").as_deref(), Some("One"), "Enter commits nothing");
+    key(&mut rt, Key::Tab);
+    settle(&mut rt);
+    assert_eq!(value(&rt, "Form1.Note").as_deref(), Some("One\nTwo"));
+}

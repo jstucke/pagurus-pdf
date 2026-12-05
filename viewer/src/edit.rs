@@ -489,7 +489,8 @@ impl State {
             return false;
         }
         // Where the page the reader is on shows, to keep it there.
-        let here = self.position_on(self.page, [0.0, 0.0]);
+        // The form view has no pages to keep in place: its scroll offset stays as it is.
+        let here = if self.form_view() { None } else { self.position_on(self.page, [0.0, 0.0]) };
         let Some(doc) = self.doc.as_mut() else { return false };
         let old_ids: Vec<PageId> = doc.pages.iter().map(|p| p.id).collect();
         let old_sizes: Vec<[f32; 2]> = doc.pages.iter().map(|p| p.size).collect();

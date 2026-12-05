@@ -28,7 +28,7 @@ use std::sync::Arc;
 
 use pdfcore::{Document, Edit};
 use rune::{Pixels, TextEdit, Tx};
-use xfa::{Content, Control, Form, FormState, Kind, Look, NodeId, Packets};
+use xfa::{Content, Control, Form, FormState, Kind, Look, NodeId, Packets, Presence};
 
 use crate::layout::PAD;
 use crate::state::State;
@@ -118,6 +118,7 @@ impl FormView {
         let control = self.form.control(id);
         self.fillable
             && !self.form.is_read_only(id)
+            && self.shows(id)
             && matches!(
                 control,
                 Some(
@@ -128,6 +129,19 @@ impl FormView {
                         | Control::Check { .. }
                 )
             )
+    }
+
+    /// Does node `id` show: it and every container of it visible (not invisible, which takes its
+    /// room unseen)?
+    fn shows(&self, id: NodeId) -> bool {
+        let mut at = Some(id);
+        while let Some(n) = at {
+            if self.form.node(n).presence != Presence::Visible {
+                return false;
+            }
+            at = self.form.node(n).parent;
+        }
+        true
     }
 
     /// Is field `id` one that's typed into (text, date, time, number)?
@@ -160,23 +174,34 @@ impl FormView {
         self.sync_texts();
     }
 
-    /// Field `id`'s typing cut to what it takes: at most its comb's cells or its `maxChars`, and
-    /// in a number field only what numbers are written with.
+    /// Field `id`'s typing cut to what it takes: at most its comb's cells (or, without a display
+    /// picture whose literals would count, its `maxChars`), and in a number field only what
+    /// numbers are written with and its picture's literals. The caret keeps its place.
     fn limit_text(&mut self, id: NodeId) {
         let numeric = self.form.control(id) == Some(Control::Numeric);
-        let max = self.max_chars(id);
-        let Some(text) = self.texts.get_mut(&id) else { return };
-        let mut kept: String = if numeric {
-            text.text.chars().filter(|c| c.is_ascii_digit() || matches!(c, '.' | ',' | '-' | '+' | ' ')).collect()
-        } else {
-            text.text.clone()
+        let picture = self.form.display_picture(id).unwrap_or_default();
+        let max = match self.form.control(id) {
+            Some(Control::Text { comb: Some(cells), .. }) if cells > 0 => Some(cells),
+            _ if picture.is_empty() => self.form.max_chars(id),
+            _ => None,
         };
+        let Some(text) = self.texts.get_mut(&id) else { return };
+        let takes =
+            |c: char| !numeric || c.is_ascii_digit() || c.is_whitespace() || ".,-+".contains(c) || picture.contains(c);
+        // Kept characters, each with its byte offset in the typing.
+        let mut kept: Vec<(usize, char)> = text.text.char_indices().filter(|&(_, c)| takes(c)).collect();
         if let Some(max) = max {
-            kept = kept.chars().take(max).collect();
+            kept.truncate(max);
         }
-        if kept != text.text {
-            text.replace_text(kept);
+        if kept.len() == text.text.chars().count() {
+            return;
         }
+        // Where an offset of the typing lands in what's kept.
+        let moved = |offset: usize| kept.iter().take_while(|&&(at, _)| at < offset).map(|(_, c)| c.len_utf8()).sum();
+        let (anchor, focus) = (moved(text.anchor), moved(text.focus));
+        text.replace_text(kept.into_iter().map(|(_, c)| c).collect::<String>());
+        text.anchor = anchor;
+        text.focus = focus;
     }
 
     /// Field `id`'s input shows its value again, its typing dropped.
@@ -184,14 +209,6 @@ impl FormView {
         let shown = self.shown(id);
         if let Some(text) = self.texts.get_mut(&id).filter(|t| t.text != shown) {
             text.replace_text(shown);
-        }
-    }
-
-    /// The most characters field `id` takes: a comb's cells, else its `maxChars`.
-    fn max_chars(&self, id: NodeId) -> Option<usize> {
-        match self.form.control(id) {
-            Some(Control::Text { comb: Some(cells), .. }) if cells > 0 => Some(cells),
-            _ => self.form.max_chars(id),
         }
     }
 

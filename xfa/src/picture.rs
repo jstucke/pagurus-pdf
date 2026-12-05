@@ -584,10 +584,15 @@ fn parse_num(picture: &[(char, bool)], typed: &str, locale: &Locale) -> Option<S
     }
     let mut rest = typed.trim().to_string();
     for run in runs.iter().map(|r| r.trim()).filter(|r| !r.is_empty()) {
-        if let Some(at) = rest.find(run) {
+        rest = rest.trim_start().to_string();
+        // A leading sign is the number's, not a literal dash's.
+        let signs = ['-', '+'];
+        let from = if rest.starts_with(signs) && run.starts_with(signs) { 1 } else { 0 };
+        if let Some(at) = rest[from..].find(run).map(|at| at + from) {
             rest.replace_range(at..at + run.len(), "");
         }
     }
+    let rest = rest.trim();
     let mut out = String::new();
     let decimal = locale.decimal.chars().next().unwrap_or('.');
     let grouping = locale.grouping.chars().next().unwrap_or(',');

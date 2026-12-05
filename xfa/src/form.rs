@@ -273,6 +273,7 @@ impl Form {
     /// saved one. Typing that fits no picture is stored as typed, but for spaces around it;
     /// None for nothing typed.
     pub fn input_value(&self, id: NodeId, typed: &str) -> Option<String> {
+        let untrimmed = typed;
         let typed = typed.trim();
         if typed.is_empty() {
             return None;
@@ -280,9 +281,12 @@ impl Form {
         let t = self.nodes[id.0].template;
         if self.ui(t) == Some("choiceList") {
             let items = self.items(id);
-            return Some(
-                items.into_iter().find(|(display, _)| display == typed).map_or(typed.into(), |(_, save)| save),
-            );
+            // As typed first: an item may end in a space.
+            let found = items
+                .iter()
+                .find(|(display, _)| display == untrimmed)
+                .or_else(|| items.iter().find(|(display, _)| display == typed));
+            return Some(found.map_or_else(|| typed.into(), |(_, save)| save.clone()));
         }
         let category = self.category(t);
         let edit = self.template.child(t, "ui").and_then(|u| self.template.child(u, "picture"));
@@ -326,14 +330,20 @@ impl Form {
         self.template.children(ui).map(|c| self.template.name(c)).find(|n| *n != "picture")
     }
 
-    /// What field `t`'s value is, as its `<value>` element says.
+    /// What field `t`'s value is, as its `<value>` element says, else as its control does (a
+    /// number field holds a number, a date field a date).
     fn category(&self, t: XmlId) -> Category {
         let kind = self.template.child(t, "value").and_then(|v| self.template.children(v).next());
         match kind.map(|k| self.template.name(k)) {
             Some("date" | "dateTime") => Category::Date,
             Some("time") => Category::Time,
             Some("integer" | "decimal" | "float") => Category::Num,
-            _ => Category::Text,
+            Some(_) => Category::Text,
+            None => match self.ui(t) {
+                Some("numericEdit") => Category::Num,
+                Some("dateTimeEdit") => Category::Date,
+                _ => Category::Text,
+            },
         }
     }
 
@@ -404,6 +414,13 @@ impl Form {
             at = self.nodes[n.0].parent;
         }
         false
+    }
+
+    /// Field `id`'s display picture (`<format><picture>`), if it has one.
+    pub fn display_picture(&self, id: NodeId) -> Option<String> {
+        let t = self.nodes[id.0].template;
+        let picture = self.template.child(t, "format").and_then(|f| self.template.child(f, "picture"))?;
+        Some(self.template.text(picture)).filter(|p| !p.trim().is_empty())
     }
 
     /// The most characters field `id` takes, as its value's `maxChars` says; None for no limit.
