@@ -25,6 +25,10 @@ use crate::checksum::checksum;
 use crate::picture::{Category, Locale};
 use crate::xml::{Xml, XmlId};
 
+/// A number picture that fits any number a reader types (up to 19 digits before the point and
+/// 10 after it), for a number field without a picture.
+const ANY_NUMBER: &str = "zzzzzzzzzzzzzzzzzz9.zzzzzzzzzz";
+
 /// The namespace of the data packet's own elements and attributes (`xfa:data`,
 /// `xfa:dataNode`).
 pub const DATA_NAMESPACE: &str = "http://www.xfa.org/schema/xfa-data/1.0/";
@@ -295,9 +299,7 @@ impl Form {
         let fallback = match category {
             Category::Date => crate::picture::parse("YYYY-MM-DD", typed, Category::Date, &self.locale),
             Category::Time => crate::picture::parse("HH:MM", typed, Category::Time, &self.locale),
-            Category::Num => {
-                crate::picture::parse("zzzzzzzzzzzzzzzzzz9.zzzzzzzzzz", typed, Category::Num, &self.locale)
-            }
+            Category::Num => crate::picture::parse(ANY_NUMBER, typed, Category::Num, &self.locale),
             Category::Text => None,
         };
         Some(fallback.unwrap_or_else(|| typed.into()))

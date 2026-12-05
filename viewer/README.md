@@ -110,7 +110,7 @@ cargo run --release -p pagurus-pdf              # then Open… or drop a file on
 | `src/position.rs` | Positions as page points: reading the one under a point, scrolling to one |
 | `src/schedule.rs` | Which pages to render and extract; releasing far pages |
 | `src/worker.rs` | Render/text threads; the UI replaces the queue as the view moves |
-| `src/form.rs` | The form view of a dynamic form (ADR 0008): reading it from the document, its elements' keys and images, what it blocks (page, comment and file edits, printing, view modes, tools, page navigation), its zoom and keys |
+| `src/form.rs` | The form view of a dynamic form (ADR 0008): reading it from the document, its elements' keys and images, its inputs and the form edits they commit (undone by the form state each edit leaves), what it blocks (page, comment and file edits, printing, view modes, tools, page navigation), its zoom and keys |
 | `src/view/` | Toolbar, document (pages, highlights, scrolling viewport, cursor), the Mark buttons and menu (`marks.rs`), empty state, the form view (`form.rs`: the template's layouts as Rune's), the sidebar with its grip (`sidebar.rs`) and the outline's tree (`outline.rs`), the "Open link?" dialog and the toast about a link that didn't open (rune-kit, themed in `kit.rs`); the toolbar's icons (Phosphor) and its More menu for narrow windows; the file's name is in the window's title, not the toolbar |
 | `src/tests.rs` | App tests driving the whole viewer headlessly |
 | `../pdfcore` | The only crate that knows about hayro: open, page sizes, render, text layer, links, outline |
@@ -131,5 +131,7 @@ Headless runs render synchronously, so snapshots are deterministic.
   Rune's virtual rows if so).
 - One image per page, capped at 8192 px a side: very high zoom on a large page gets soft (needs
   tiles).
-- Editing encrypted PDFs, scanned PDFs without OCR text and
-  filling forms aren't supported yet; dynamic forms show read-only in the form view. Web links open only on Linux; elsewhere the toast says so.
+- Editing encrypted PDFs, scanned PDFs without OCR text and filling forms drawn on the pages
+  aren't supported yet; dynamic forms are filled in the form view, without their scripts, and a
+  save writes their data but not yet their form state. Web links open only on Linux; elsewhere
+  the toast says so.

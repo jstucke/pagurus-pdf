@@ -187,3 +187,19 @@ fn tab_goes_through_the_fields_in_the_templates_order_past_read_only_ones() {
     tab(&mut rt);
     assert_ne!(focused(&rt).as_deref(), Some("xfa:Form1.Travel.Documents/value"));
 }
+
+#[test]
+fn a_press_or_choice_elsewhere_keeps_the_typing_in_a_field() {
+    let mut rt = app_on(FORM);
+    typing_over(&mut rt, "Form1.Person.Name");
+    type_text(&mut rt, "Grace Hopper");
+    // As if the press reached the checkbox before the field's focus left.
+    let form = &rt.state.doc.as_ref().unwrap().form.as_ref().unwrap().form;
+    let lunch = form.resolve("Form1.Meals.Row[1].Lunch").unwrap();
+    rt.update(|s, tx| s.press_form_check(lunch, tx));
+    settle(&mut rt);
+    assert_eq!(value(&rt, "Form1.Person.Name").as_deref(), Some("Grace Hopper"), "committed first");
+    assert_eq!(value(&rt, "Form1.Meals.Row[1].Lunch").as_deref(), Some("1"));
+    undo(&mut rt);
+    assert_eq!(value(&rt, "Form1.Person.Name").as_deref(), Some("Grace Hopper"), "two edits");
+}

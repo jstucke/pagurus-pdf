@@ -90,3 +90,18 @@ fn a_text_pattern_is_stored_without_its_literals() {
     assert_eq!(text("12-345").as_deref(), Some("12-345"), "too few: as typed");
     assert_eq!(stored("<textEdit/>", "text", None, " plain ").as_deref(), Some("plain"));
 }
+
+#[test]
+fn a_numbers_quoted_literals_go_whole_and_leave_its_digits() {
+    let num = |picture, typed| stored("<numericEdit/>", "decimal", Some(picture), typed);
+    assert_eq!(num("num{'Nr 1 '9999}", "Nr 1 1215").as_deref(), Some("1215"));
+    assert_eq!(num("num{'.'9999}", ".12").as_deref(), Some("12"));
+    assert_eq!(num("num{zzz9.99}", "12,").as_deref(), Some("12"), "no point without a fraction");
+}
+
+#[test]
+fn twelve_in_a_twelve_hour_picture_without_a_meridiem_is_noon() {
+    let time = |picture, typed| stored("<dateTimeEdit/>", "time", Some(picture), typed);
+    assert_eq!(time("time{h:MM}", "12:30").as_deref(), Some("12:30"));
+    assert_eq!(time("time{h:MM A}", "12:30 AM").as_deref(), Some("00:30"));
+}
