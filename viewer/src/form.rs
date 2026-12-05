@@ -62,8 +62,11 @@ pub(crate) struct FormView {
     pub(crate) texts: HashMap<NodeId, TextEdit>,
     /// The dropdown whose list is open.
     pub(crate) open_list: Option<NodeId>,
-    /// Can the form be filled in (the document allows it)?
+    /// Can the form be filled in (the document allows it, and a filled-in form can be saved)?
     fillable: bool,
+    /// Does the document allow filling in a form that can't be saved without changing the
+    /// catalog (see [`pdfcore::FormPackets::can_write`])? The form view says why it's read-only.
+    pub(crate) catalog_bound: bool,
     /// The form state it opened with, which undoing every form edit takes it back to.
     opened: FormState,
 }
@@ -92,6 +95,8 @@ impl FormView {
             .collect();
         let looks = keys.keys().map(|&id| (id, form.look(id))).collect();
         let opened = form.state();
+        let allowed = doc.restrictions().can_fill_forms();
+        let saves = packets.can_write(&["datasets"]);
         let mut fv = FormView {
             form,
             keys,
@@ -99,7 +104,8 @@ impl FormView {
             looks,
             texts: HashMap::new(),
             open_list: None,
-            fillable: doc.restrictions().can_fill_forms(),
+            fillable: allowed && saves,
+            catalog_bound: allowed && !saves,
             opened,
         };
         fv.texts = fv

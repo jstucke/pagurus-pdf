@@ -1,6 +1,7 @@
 //! App tests for filling in the form view (see `form`): typing committed by leaving a field and
 //! stored through its picture, Esc, the limits on what a field takes, checkboxes, dropdowns, Tab
-//! order, and undo and redo of each change.
+//! order, undo and redo of each change, and a form that is read-only because saving it would
+//! change the catalog.
 
 use super::*;
 
@@ -254,4 +255,20 @@ fn a_number_field_takes_what_numbers_are_written_with_and_a_multi_line_field_bre
     key(&mut rt, Key::Tab);
     settle(&mut rt);
     assert_eq!(value(&rt, "Form1.Note").as_deref(), Some("One\nTwo"));
+}
+
+#[test]
+fn a_form_that_cant_be_saved_without_changing_the_catalog_opens_read_only_saying_why() {
+    let mut rt = app_on(concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-form-inline.pdf"));
+    assert!(rt.presented("form-read-only").is_some(), "the reason shown above the form");
+    let fv = rt.state.doc.as_ref().unwrap().form.as_ref().unwrap();
+    assert!(fv.texts.is_empty(), "no field takes typing");
+    let before = shows(&rt, "Form1.Person.Name");
+    click_value(&mut rt, "Form1.Person.Name");
+    type_text(&mut rt, "Grace");
+    key(&mut rt, Key::Tab);
+    settle(&mut rt);
+    assert_eq!(shows(&rt, "Form1.Person.Name"), before);
+    assert!(!rt.state.can_undo() && !rt.state.dirty());
+    assert!(app_on(FORM).presented("form-read-only").is_none(), "not on a form that saves");
 }

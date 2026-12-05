@@ -26,7 +26,8 @@
   (passwords `user` and `owner`), `-certified.pdf`, `-certified-comments.pdf`, `-signed.pdf`.
   Editable but saved incrementally: `viewer-test-usage-rights.pdf` (usage rights, `/Perms /UR3`).
   Dynamic forms: `viewer-test-form.pdf` (the form view's subset, data, a form state with a matching
-  checksum, usage rights) and `viewer-test-form-unsupported.pdf` (a barcode).
+  checksum, usage rights), `viewer-test-form-unsupported.pdf` (a barcode) and
+  `viewer-test-form-inline.pdf` (`/AcroForm` inline in the catalog, no data: read-only).
   `sample-PDFs/` is local and untracked.
 - README.md's "Features" and "Known limitations" describe what the app does today: a change that
   adds, removes or limits a user-visible feature updates them in the same commit.

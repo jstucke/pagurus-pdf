@@ -184,6 +184,9 @@ pub enum EditError {
     NotATextMark { page: usize, order: usize },
     /// A form edit on a document without a dynamic form's packets (`/AcroForm /XFA`).
     NoForm,
+    /// A form edit that would add a packet to an `/XFA` array written inline in the catalog:
+    /// the catalog is never changed (ADR 0008).
+    FormInCatalog,
 }
 
 impl fmt::Display for EditError {
@@ -208,6 +211,9 @@ impl fmt::Display for EditError {
                 write!(f, "The comment at place {} of page {}'s annotations isn't a text mark.", order + 1, page + 1)
             }
             EditError::NoForm => f.write_str("The document has no dynamic form to fill in."),
+            EditError::FormInCatalog => {
+                f.write_str("The form can't be saved without changing the document's catalog, which isn't supported.")
+            }
         }
     }
 }
