@@ -341,7 +341,7 @@ fn value(c: &Ctx, id: NodeId, look: &Look, control: Control) -> El {
                     .absolute(0.0, 0.0)
                     .w_full()
                     .h_full();
-                return comb_cells(&c.fv.texts[&id], cells, font, z).child(input);
+                return el().child(comb_cells(&c.fv.texts[&id], cells, font, z)).child(input);
             }
             Control::Text { .. } | Control::DateTime | Control::Numeric => {
                 let multi = matches!(control, Control::Text { multi_line: true, .. });

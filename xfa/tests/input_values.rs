@@ -9,11 +9,18 @@ use xfa::{DATA_NAMESPACE, Form, Packets};
 const DE: &str = r#"<localeSet xmlns="http://www.xfa.org/schema/xfa-locale-set/2.7/"><locale name="de_DE"><calendarSymbols name="gregorian"><monthNames><month>Januar</month><month>Februar</month><month>März</month><month>April</month><month>Mai</month><month>Juni</month><month>Juli</month><month>August</month><month>September</month><month>Oktober</month><month>November</month><month>Dezember</month></monthNames><monthNames abbr="1"><month>Jan</month><month>Feb</month><month>Mrz</month><month>Apr</month><month>Mai</month><month>Jun</month><month>Jul</month><month>Aug</month><month>Sep</month><month>Okt</month><month>Nov</month><month>Dez</month></monthNames></calendarSymbols><numberSymbols><numberSymbol name="decimal">,</numberSymbol><numberSymbol name="grouping">.</numberSymbol></numberSymbols></locale></localeSet>"#;
 
 /// The form of one field `F.X` with `ui` control `ui` (its content: `<dateTimeEdit/>`, maybe
-/// an edit picture), value element `value` and display picture `picture`, in German.
+/// an edit picture), value element `value` (none if empty) and display picture `picture`, in
+/// German.
 fn form(ui: &str, value: &str, picture: Option<&str>) -> Form {
     let format = picture.map_or(String::new(), |p| format!("<format><picture>{p}</picture></format>"));
+    let value = if value.is_empty() { String::new() } else { format!("<value><{value}/></value>") };
+    form_of(&format!("<ui>{ui}</ui>{format}{value}"))
+}
+
+/// The form of one field `F.X` holding `field` (its `ui`, `items`…), in German.
+fn form_of(field: &str) -> Form {
     let template = format!(
-        r#"<template xmlns="http://www.xfa.org/schema/xfa-template/2.8/"><subform name="F" locale="de_DE"><field name="X"><ui>{ui}</ui>{format}<value><{value}/></value></field></subform></template>"#
+        r#"<template xmlns="http://www.xfa.org/schema/xfa-template/2.8/"><subform name="F" locale="de_DE"><field name="X">{field}</field></subform></template>"#
     );
     let datasets =
         format!(r#"<xfa:datasets xmlns:xfa="{DATA_NAMESPACE}"><xfa:data><F><X/></F></xfa:data></xfa:datasets>"#);
@@ -104,4 +111,27 @@ fn twelve_in_a_twelve_hour_picture_without_a_meridiem_is_noon() {
     let time = |picture, typed| stored("<dateTimeEdit/>", "time", Some(picture), typed);
     assert_eq!(time("time{h:MM}", "12:30").as_deref(), Some("12:30"));
     assert_eq!(time("time{h:MM A}", "12:30 AM").as_deref(), Some("00:30"));
+}
+
+#[test]
+fn a_field_without_a_value_element_reads_as_its_control_says() {
+    assert_eq!(stored("<numericEdit/>", "", None, "3,5").as_deref(), Some("3.5"));
+    assert_eq!(stored("<dateTimeEdit/>", "", Some("date{DD.MM.YYYY}"), "04.12.2026").as_deref(), Some("2026-12-04"));
+}
+
+#[test]
+fn a_number_keeps_its_sign_beside_literals() {
+    let num = |picture, typed| stored("<numericEdit/>", "decimal", Some(picture), typed);
+    assert_eq!(num("num{'EUR 'z,zz9.99}", "EUR -12,50").as_deref(), Some("-12.50"));
+    assert_eq!(num("num{99-99999}", "-12-34567").as_deref(), Some("-1234567"));
+}
+
+#[test]
+fn a_dropdowns_item_matches_with_its_spaces() {
+    let form = form_of(
+        "<ui><choiceList/></ui><items><text>Anderer Ort </text><text>Zuhause</text></items><items save=\"1\"><text>3</text><text>1</text></items>",
+    );
+    let x = form.resolve("F.X").unwrap();
+    assert_eq!(form.input_value(x, "Anderer Ort ").as_deref(), Some("3"));
+    assert_eq!(form.input_value(x, "Zuhause").as_deref(), Some("1"));
 }

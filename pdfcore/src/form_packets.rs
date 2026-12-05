@@ -122,8 +122,14 @@ pub(crate) fn write(
         (None, Some(Value::Array(items))) => items.clone(),
         _ => return Err(EditError::NoForm),
     };
+    // Pairs of a name and a stream, as `read` takes them.
+    if items.is_empty() || items.len() % 2 != 0 {
+        return Err(EditError::NoForm);
+    }
+    // A name written inline or as a reference to a string, as `read` resolves it.
     let name_at = |items: &[Value], i: usize| match items.get(i) {
         Some(Value::String(s)) => Some(text_string(s)),
+        Some(&Value::Ref(id)) => xref.get::<PdfString<'_>>(id).map(|s| text_string(s.as_bytes())),
         _ => None,
     };
     let mut changed = false;
@@ -147,7 +153,7 @@ pub(crate) fn write(
                 let at = (0..items.len())
                     .step_by(2)
                     .find(|&i| name_at(&items, i).is_some_and(|n| before(&n)))
-                    .unwrap_or(items.len() - items.len() % 2);
+                    .unwrap_or(items.len());
                 match found {
                     // A name whose packet isn't a stream reference: the new stream in its place.
                     Some(i) => items[i + 1] = Value::Ref(id),
@@ -298,6 +304,35 @@ mod tests {
             assert_eq!(names, ["template", "datasets", "form", "postamble"], "{catalog}");
             assert_eq!(packets.get("datasets"), Some(&b"<data/>"[..]));
         }
+    }
+
+    #[test]
+    fn a_fill_replaces_a_packet_whose_name_is_an_indirect_string() {
+        let (t, d) = (stream("<template/>"), stream("<old/>"));
+        let base = crate::links::tests::pdf_bytes_with(
+            "/NeedsRendering true /AcroForm << /XFA [(template) 7 0 R 9 0 R 8 0 R] >>",
+            &[&t, &d, "(datasets)"],
+            &[] as &[&str],
+            0,
+        );
+        let edit = crate::Edit::FillForm { datasets: std::sync::Arc::new(b"<new/>".to_vec()) };
+        let out = crate::apply_edits(&base, &[edit]).unwrap();
+        let packets = crate::Document::open(out).unwrap().form_packets().unwrap().unwrap();
+        assert_eq!(packets.packets.len(), 2, "no second datasets packet");
+        assert_eq!(packets.get("datasets"), Some(&b"<new/>"[..]));
+    }
+
+    #[test]
+    fn a_fill_on_a_damaged_xfa_array_fails_without_a_panic() {
+        let t = stream("<template/>");
+        let base = crate::links::tests::pdf_bytes_with(
+            "/NeedsRendering true /AcroForm << /XFA [(template) 7 0 R (datasets)] >>",
+            &[&t],
+            &[] as &[&str],
+            0,
+        );
+        let edit = crate::Edit::FillForm { datasets: std::sync::Arc::new(b"<new/>".to_vec()) };
+        assert_eq!(crate::apply_edits(&base, &[edit]), Err(crate::EditError::NoForm));
     }
 
     #[test]
