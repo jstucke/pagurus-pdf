@@ -304,7 +304,9 @@ fn format_num(picture: &[(char, bool)], value: &str, locale: &Locale) -> Option<
         let piece = match c {
             _ if q => c.to_string(),
             '9' => digits.next().unwrap_or('0').to_string(),
-            'z' | 'Z' => digits.next().map_or(" ".to_string(), String::from),
+            // `z` is nothing for a leading zero, `Z` a space.
+            'z' => digits.next().map_or(String::new(), String::from),
+            'Z' => digits.next().map_or(" ".to_string(), String::from),
             // Where grouping goes; settled below, once it's known whether digits are left of it.
             ',' => "\0".into(),
             's' | 'S' => {
@@ -329,7 +331,12 @@ fn format_num(picture: &[(char, bool)], value: &str, locale: &Locale) -> Option<
     for (i, piece) in placed.iter().enumerate() {
         if piece == "\0" {
             let digit_left = placed[..i].iter().any(|p| p.chars().any(|c| c.is_ascii_digit()));
-            out += if digit_left { &locale.grouping } else { " " };
+            if digit_left {
+                out += &locale.grouping;
+            } else if placed[..i].iter().any(|p| p == " ") {
+                // Padded with `Z`: a space keeps the width.
+                out.push(' ');
+            }
         } else {
             out += piece;
         }
@@ -343,7 +350,8 @@ fn format_num(picture: &[(char, bool)], value: &str, locale: &Locale) -> Option<
             match c {
                 _ if q => out.push(c),
                 '9' => out.push(digits.next().unwrap_or('0')),
-                'z' | 'Z' => out.push(digits.next().unwrap_or(' ')),
+                'z' => out.extend(digits.next()),
+                'Z' => out.push(digits.next().unwrap_or(' ')),
                 _ => out.push(c),
             }
         }

@@ -49,7 +49,10 @@ fn a_time_shows_through_its_picture() {
 fn a_number_pattern_shows_its_literals_between_the_digits() {
     let num = |p: &str, data: &str| shown("textEdit", "text", Some(p), data, Some(DE));
     assert_eq!(num("num{99-99999-9999-99999}", "1234567890123456").as_deref(), Some("12-34567-8901-23456"));
-    assert_eq!(num("num{zzz9}", "42").as_deref(), Some("  42"));
+    assert_eq!(num("num{zzz9}", "42").as_deref(), Some("42"), "z: nothing for a leading zero");
+    assert_eq!(num("num{ZZZ9}", "42").as_deref(), Some("  42"), "Z: a space");
+    assert_eq!(num("num{z,zz9}", "42").as_deref(), Some("42"), "no grouping before the first digit");
+    assert_eq!(num("num{9.zz}", "1.5").as_deref(), Some("1,5"), "nor for a trailing zero");
     assert_eq!(num("num{z,zz9.99}", "1234.5").as_deref(), Some("1.234,50"), "the locale's symbols");
     assert_eq!(num("num{99}", "12345").as_deref(), Some("12345"), "too many digits: as stored");
 }

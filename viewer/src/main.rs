@@ -186,7 +186,9 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         } else {
             s.undo(tx);
         }
-    } else if s.form_view() && (e.is_command('c') || e.is_command('a') || e.is_command('h')) {
+    } else if s.form_view()
+        && (e.is_command('c') || e.is_command('a') || (e.is_command('h') && !e.mods.alt && !e.mods.shift))
+    {
         // Nothing to select in the form view: the placeholder page's text isn't shown.
     } else if e.is_command('c') {
         s.copy(tx);
