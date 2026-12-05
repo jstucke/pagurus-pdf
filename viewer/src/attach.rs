@@ -62,7 +62,7 @@ impl State {
     /// Why the open document's attached files can't change, to show on Add file…; `None` if
     /// they can (see [`EditRestrictions::can_edit_attached_files`]).
     pub(crate) fn files_blocked(&self) -> Option<&'static str> {
-        self.edits_blocked(EditRestrictions::can_edit_attached_files, ENCRYPTED, SIGNED)
+        self.edits_blocked(EditRestrictions::can_edit_attached_files, ENCRYPTED, SIGNED, crate::form::FILES_BLOCKED)
     }
 
     /// Add file…: asks for a file and attaches it, if the document it was asked for is still

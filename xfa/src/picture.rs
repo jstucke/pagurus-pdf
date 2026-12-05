@@ -1,0 +1,380 @@
+//! Picture clauses, the display side (ADR 0008): how a field shows its value, as its
+//! `<format><picture>` says: `date{D. MMMM YYYY}`, `time{HH:MM}`, `num{99-99999}` or a text
+//! pattern, with the month and day names and number symbols of the form's locale.
+//!
+//! A value the picture doesn't fit (a date that isn't `YYYY-MM-DD`, more digits than the
+//! picture has places for) shows as stored, as Reader shows it.
+
+use crate::xml::Xml;
+
+/// What a picture formats: the category of a picture without one (`DD.MM.YYYY` on a date
+/// field), from the field's value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Category {
+    Date,
+    Time,
+    Num,
+    Text,
+}
+
+/// A locale's names and symbols, as far as pictures use them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Locale {
+    months: Vec<String>,
+    months_abbr: Vec<String>,
+    /// Sunday first.
+    days: Vec<String>,
+    days_abbr: Vec<String>,
+    meridiems: [String; 2],
+    decimal: String,
+    grouping: String,
+}
+
+impl Default for Locale {
+    /// US English, Reader's built-in default.
+    fn default() -> Locale {
+        let strings = |s: &str| s.split(' ').map(str::to_string).collect::<Vec<_>>();
+        Locale {
+            months: strings("January February March April May June July August September October November December"),
+            months_abbr: strings("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec"),
+            days: strings("Sunday Monday Tuesday Wednesday Thursday Friday Saturday"),
+            days_abbr: strings("Sun Mon Tue Wed Thu Fri Sat"),
+            meridiems: ["AM".into(), "PM".into()],
+            decimal: ".".into(),
+            grouping: ",".into(),
+        }
+    }
+}
+
+impl Locale {
+    /// Locale `name` from `localeSet` packet `xml` (the first one if none has that name),
+    /// what it leaves out taken from [`Locale::default`]; the default if it has none.
+    pub(crate) fn read(xml: &Xml, name: Option<&str>) -> Locale {
+        let root = xml.root();
+        let locales: Vec<_> = xml.children(root).filter(|&l| xml.name(l) == "locale").collect();
+        let Some(&locale) =
+            locales.iter().find(|&&l| name.is_some() && xml.attr(l, "name") == name).or(locales.first())
+        else {
+            return Locale::default();
+        };
+        let mut out = Locale::default();
+        let descendants = xml.descendants(locale);
+        let names = |list: &str, item: &str, abbr: bool| {
+            descendants
+                .iter()
+                .find(|&&e| xml.name(e) == list && (xml.attr(e, "abbr") == Some("1")) == abbr)
+                .map(|&e| xml.children(e).filter(|&c| xml.name(c) == item).map(|c| xml.text(c)).collect::<Vec<_>>())
+        };
+        let take = |slot: &mut Vec<String>, found: Option<Vec<String>>, n: usize| {
+            if let Some(found) = found.filter(|f| f.len() == n) {
+                *slot = found;
+            }
+        };
+        take(&mut out.months, names("monthNames", "month", false), 12);
+        take(&mut out.months_abbr, names("monthNames", "month", true), 12);
+        take(&mut out.days, names("dayNames", "day", false), 7);
+        take(&mut out.days_abbr, names("dayNames", "day", true), 7);
+        if let Some([am, pm]) = names("meridiemNames", "meridiem", false).and_then(|m| <[String; 2]>::try_from(m).ok())
+        {
+            out.meridiems = [am, pm];
+        }
+        for &e in &descendants {
+            if xml.name(e) == "numberSymbol" {
+                match xml.attr(e, "name") {
+                    Some("decimal") => out.decimal = xml.text(e),
+                    Some("grouping") => out.grouping = xml.text(e),
+                    _ => {}
+                }
+            }
+        }
+        out
+    }
+}
+
+/// `value` shown through `picture`, a field's display picture, `category` the one its value
+/// has (for a picture that doesn't say); None if the picture doesn't fit the value.
+pub(crate) fn format(picture: &str, value: &str, category: Category, locale: &Locale) -> Option<String> {
+    // Of alternatives (`date{DD.MM.YY}|date{DD/MM/YY}`), the first formats.
+    let first = split_alternatives(picture).into_iter().next()?;
+    let (category, body) = match first.find('{') {
+        Some(open) if first.ends_with('}') => {
+            // `date(de_DE){…}`: the locale named is the form's here.
+            let head = first[..open].split('(').next().unwrap_or_default().trim();
+            let category = match head {
+                "date" => Category::Date,
+                "time" => Category::Time,
+                "num" => Category::Num,
+                "text" => Category::Text,
+                _ => return None,
+            };
+            (category, &first[open + 1..first.len() - 1])
+        }
+        _ => (category, first),
+    };
+    match category {
+        Category::Date => format_date(&tokens(body), value, locale),
+        Category::Time => format_time(&tokens(body), value, locale),
+        Category::Num => format_num(&unquoted(body), value, locale),
+        Category::Text => format_text(&unquoted(body), value),
+    }
+}
+
+/// `picture`'s alternatives, split at `|` outside quotes and braces.
+fn split_alternatives(picture: &str) -> Vec<&str> {
+    let (mut out, mut start, mut quoted, mut depth) = (Vec::new(), 0, false, 0);
+    for (i, c) in picture.char_indices() {
+        match c {
+            '\'' => quoted = !quoted,
+            '{' if !quoted => depth += 1,
+            '}' if !quoted => depth -= 1,
+            '|' if !quoted && depth == 0 => {
+                out.push(&picture[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(&picture[start..]);
+    out
+}
+
+/// A piece of a picture: a run of one symbol letter, or literal text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Token {
+    Symbol(char, usize),
+    Literal(String),
+}
+
+/// `body` as tokens: runs of a letter are symbols, quoted text (`''` for a quote) and
+/// everything else literal.
+fn tokens(body: &str) -> Vec<Token> {
+    let mut out: Vec<Token> = Vec::new();
+    let literal = |out: &mut Vec<Token>, c: char| match out.last_mut() {
+        Some(Token::Literal(s)) => s.push(c),
+        _ => out.push(Token::Literal(c.to_string())),
+    };
+    let mut chars = body.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\'' {
+            if chars.peek() == Some(&'\'') {
+                chars.next();
+                literal(&mut out, '\'');
+                continue;
+            }
+            while let Some(q) = chars.next() {
+                if q == '\'' {
+                    if chars.peek() == Some(&'\'') {
+                        chars.next();
+                    } else {
+                        break;
+                    }
+                }
+                literal(&mut out, q);
+            }
+        } else if c.is_ascii_alphabetic() {
+            match out.last_mut() {
+                Some(Token::Symbol(s, n)) if *s == c => *n += 1,
+                _ => out.push(Token::Symbol(c, 1)),
+            }
+        } else {
+            literal(&mut out, c);
+        }
+    }
+    out
+}
+
+/// A stored date, `YYYY-MM-DD` (or `YYYYMMDD`).
+fn parse_date(value: &str) -> Option<(i32, u32, u32)> {
+    let v = value.trim();
+    let (y, m, d) = match v.split('-').collect::<Vec<_>>()[..] {
+        [y, m, d] => (y, m, d),
+        _ if v.len() == 8 && v.bytes().all(|b| b.is_ascii_digit()) => (&v[..4], &v[4..6], &v[6..]),
+        _ => return None,
+    };
+    let (y, m, d) = (y.parse().ok()?, m.parse().ok()?, d.parse().ok()?);
+    ((1..=12).contains(&m) && (1..=31).contains(&d)).then_some((y, m, d))
+}
+
+/// Day of the week of a date, 0 for Sunday.
+fn weekday(y: i32, m: u32, d: u32) -> usize {
+    // Sakamoto's method.
+    const T: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+    let y = if m < 3 { y - 1 } else { y };
+    (y + y / 4 - y / 100 + y / 400 + T[m as usize - 1] + d as i32).rem_euclid(7) as usize
+}
+
+fn format_date(tokens: &[Token], value: &str, locale: &Locale) -> Option<String> {
+    let (y, m, d) = parse_date(value)?;
+    let mut out = String::new();
+    for t in tokens {
+        match t {
+            Token::Literal(s) => out.push_str(s),
+            Token::Symbol('D', 1) => out += &d.to_string(),
+            Token::Symbol('D', 2) => out += &format!("{d:02}"),
+            Token::Symbol('M', 1) => out += &m.to_string(),
+            Token::Symbol('M', 2) => out += &format!("{m:02}"),
+            Token::Symbol('M', 3) => out += &locale.months_abbr[m as usize - 1],
+            Token::Symbol('M', 4) => out += &locale.months[m as usize - 1],
+            Token::Symbol('Y', 2) => out += &format!("{:02}", y.rem_euclid(100)),
+            Token::Symbol('Y', 4) => out += &format!("{y:04}"),
+            Token::Symbol('E', 1) => out += &(weekday(y, m, d) + 1).to_string(),
+            Token::Symbol('E', 3) => out += &locale.days_abbr[weekday(y, m, d)],
+            Token::Symbol('E', 4) => out += &locale.days[weekday(y, m, d)],
+            Token::Symbol(_, _) => return None,
+        }
+    }
+    Some(out)
+}
+
+/// A stored time, `HH:MM`, `HH:MM:SS` (or with fractions of a second after it).
+fn parse_time(value: &str) -> Option<(u32, u32, u32)> {
+    let mut parts = value.trim().split(':');
+    let h: u32 = parts.next()?.parse().ok()?;
+    let m: u32 = parts.next()?.parse().ok()?;
+    let s: u32 = match parts.next() {
+        Some(s) => s.split(['.', '+', '-', 'Z']).next()?.parse().ok()?,
+        None => 0,
+    };
+    (h < 24 && m < 60 && s < 61 && parts.next().is_none()).then_some((h, m, s))
+}
+
+fn format_time(tokens: &[Token], value: &str, locale: &Locale) -> Option<String> {
+    let (h, m, s) = parse_time(value)?;
+    let twelve = if h % 12 == 0 { 12 } else { h % 12 };
+    let mut out = String::new();
+    for t in tokens {
+        match t {
+            Token::Literal(l) => out.push_str(l),
+            Token::Symbol('H', 1) => out += &h.to_string(),
+            Token::Symbol('H', 2) => out += &format!("{h:02}"),
+            Token::Symbol('h', 1) => out += &twelve.to_string(),
+            Token::Symbol('h', 2) => out += &format!("{twelve:02}"),
+            Token::Symbol('M', 1) => out += &m.to_string(),
+            Token::Symbol('M', 2) => out += &format!("{m:02}"),
+            Token::Symbol('S', 1) => out += &s.to_string(),
+            Token::Symbol('S', 2) => out += &format!("{s:02}"),
+            Token::Symbol('A', 1) => out += &locale.meridiems[usize::from(h >= 12)],
+            Token::Symbol(_, _) => return None,
+        }
+    }
+    Some(out)
+}
+
+/// `body`'s characters, each with whether it was quoted (so it's literal); `''` is a quote.
+fn unquoted(body: &str) -> Vec<(char, bool)> {
+    let mut out = Vec::new();
+    let mut chars = body.chars().peekable();
+    let mut quoted = false;
+    while let Some(c) = chars.next() {
+        if c == '\'' {
+            if chars.peek() == Some(&'\'') {
+                chars.next();
+                out.push(('\'', true));
+            } else {
+                quoted = !quoted;
+            }
+        } else {
+            out.push((c, quoted));
+        }
+    }
+    out
+}
+
+fn format_num(picture: &[(char, bool)], value: &str, locale: &Locale) -> Option<String> {
+    let v = value.trim();
+    let (negative, v) = match v.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, v.strip_prefix('+').unwrap_or(v)),
+    };
+    let (int, frac) = v.split_once('.').unwrap_or((v, ""));
+    if int.is_empty() && frac.is_empty() || !int.bytes().chain(frac.bytes()).all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let int = int.trim_start_matches('0');
+    let radix = picture.iter().position(|&(c, q)| !q && matches!(c, '.' | 'v' | 'V'));
+    let (int_pic, frac_pic) = match radix {
+        Some(r) => (&picture[..r], &picture[r + 1..]),
+        None => (picture, &[][..]),
+    };
+    // The integer part, right to left: digits from the right, then padding.
+    let mut digits = int.chars().rev();
+    let mut placed = Vec::new();
+    let mut sign = false;
+    for &(c, q) in int_pic.iter().rev() {
+        let piece = match c {
+            _ if q => c.to_string(),
+            '9' => digits.next().unwrap_or('0').to_string(),
+            'z' | 'Z' => digits.next().map_or(" ".to_string(), String::from),
+            // Where grouping goes; settled below, once it's known whether digits are left of it.
+            ',' => "\0".into(),
+            's' | 'S' => {
+                sign = true;
+                if negative {
+                    "-".into()
+                } else if c == 'S' {
+                    "+".into()
+                } else {
+                    " ".into()
+                }
+            }
+            _ => c.to_string(),
+        };
+        placed.push(piece);
+    }
+    if digits.next().is_some() {
+        return None;
+    }
+    placed.reverse();
+    let mut out = String::new();
+    for (i, piece) in placed.iter().enumerate() {
+        if piece == "\0" {
+            let digit_left = placed[..i].iter().any(|p| p.chars().any(|c| c.is_ascii_digit()));
+            out += if digit_left { &locale.grouping } else { " " };
+        } else {
+            out += piece;
+        }
+    }
+    if let Some(r) = radix {
+        if picture[r].0 != 'v' {
+            out += &locale.decimal;
+        }
+        let mut digits = frac.chars();
+        for &(c, q) in frac_pic {
+            match c {
+                _ if q => out.push(c),
+                '9' => out.push(digits.next().unwrap_or('0')),
+                'z' | 'Z' => out.push(digits.next().unwrap_or(' ')),
+                _ => out.push(c),
+            }
+        }
+        if digits.any(|d| d != '0') {
+            return None;
+        }
+    } else if frac.chars().any(|d| d != '0') {
+        return None;
+    }
+    if negative && !sign {
+        out.insert(0, '-');
+    }
+    Some(out)
+}
+
+fn format_text(picture: &[(char, bool)], value: &str) -> Option<String> {
+    let mut chars = value.chars();
+    let mut out = String::new();
+    for &(c, q) in picture {
+        let fits: Option<fn(char) -> bool> = match c {
+            _ if q => None,
+            '9' => Some(|c: char| c.is_ascii_digit()),
+            'A' => Some(char::is_alphabetic),
+            'O' | '0' => Some(char::is_alphanumeric),
+            'X' => Some(|_| true),
+            _ => None,
+        };
+        match fits {
+            Some(fits) => out.push(chars.next().filter(|&v| fits(v))?),
+            None => out.push(c),
+        }
+    }
+    chars.next().is_none().then_some(out)
+}

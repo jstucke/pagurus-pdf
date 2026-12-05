@@ -10,8 +10,13 @@
 
 mod checksum;
 mod form;
+mod look;
+mod picture;
 mod subset;
 pub mod xml;
 
 pub use checksum::checksum;
 pub use form::{DATA_NAMESPACE, Form, Kind, Node, NodeId, Packets, Presence, ReadError};
+pub use look::{
+    Align, Caption, Content, Control, DEFAULT_FONT_SIZE, Font, Header, Layout, Look, Margin, Placement, RichText, Run,
+};

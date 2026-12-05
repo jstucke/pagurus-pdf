@@ -68,12 +68,14 @@ impl State {
 
     /// Recompute the automatic zoom that's on, if any, for the viewport's size.
     pub(crate) fn refit(&mut self) {
-        let (Some(fit), Some(doc)) = (self.fit, &self.doc) else { return };
+        let (Some(fit), Some(doc), Some(fit_w)) = (self.fit, &self.doc, self.fit_width()) else { return };
         let [vw, vh] = self.viewport;
         if vw <= 0.0 || vh <= 0.0 {
             return;
         }
-        let width = (vw - 2.0 * PAD) / doc.max_w;
+        // The form view has no page height to fit: it fits its width.
+        let fit = if doc.form.is_some() { Fit::Width } else { fit };
+        let width = (vw - 2.0 * PAD) / fit_w;
         let height = (vh - 2.0 * PAD) / doc.max_h;
         let z = match fit {
             Fit::Width => width,
@@ -95,6 +97,13 @@ impl State {
             return;
         }
         let at = at.unwrap_or([self.viewport[0] / 2.0, self.viewport[1] / 2.0]);
+        if self.form_view() {
+            self.zoom_form(zoom, at, tx);
+            self.zoom = zoom;
+            self.fit = None;
+            self.zoom_at = self.now;
+            return;
+        }
         let anchor = self.position_at(at);
         self.zoom = zoom;
         self.fit = None;

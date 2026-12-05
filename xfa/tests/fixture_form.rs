@@ -21,6 +21,7 @@ fn read_with_data(change: impl Fn(&str) -> String) -> Form {
         template: p.get("template").unwrap(),
         datasets: Some(datasets.as_bytes()),
         form: p.get("form"),
+        locale_set: p.get("localeSet"),
     })
     .unwrap()
 }
@@ -170,7 +171,8 @@ fn the_form_state_is_ignored_without_a_checksum_or_packet() {
     let p = packets_of("viewer-test-form.pdf");
     let state = String::from_utf8(p.get("form").unwrap().to_vec()).unwrap();
     let without = without_checksum(&state);
-    let packets = |form| Packets { template: p.get("template").unwrap(), datasets: p.get("datasets"), form };
+    let packets =
+        |form| Packets { template: p.get("template").unwrap(), datasets: p.get("datasets"), form, locale_set: None };
     for form in [Some(without.as_bytes()), None] {
         let read = Form::read(&packets(form)).unwrap();
         assert!(!read.state_applied());
@@ -215,7 +217,12 @@ fn every_node_keeps_the_template_order() {
 #[test]
 fn a_form_outside_the_subset_names_what_it_lacks() {
     let p = packets_of("viewer-test-form-unsupported.pdf");
-    let read = Form::read(&Packets { template: p.get("template").unwrap(), datasets: p.get("datasets"), form: None });
+    let read = Form::read(&Packets {
+        template: p.get("template").unwrap(),
+        datasets: p.get("datasets"),
+        form: None,
+        locale_set: None,
+    });
     assert_eq!(read.err(), Some(ReadError::Unsupported(vec!["barcode fields".into()])));
 }
 
@@ -223,9 +230,9 @@ fn a_form_outside_the_subset_names_what_it_lacks() {
 fn a_packet_that_isnt_xml_is_unreadable() {
     let p = packets_of("viewer-test-form.pdf");
     let template = p.get("template").unwrap();
-    let broken = Packets { template: b"<template><subform>", datasets: None, form: None };
+    let broken = Packets { template: b"<template><subform>", datasets: None, form: None, locale_set: None };
     assert_eq!(Form::read(&broken).err(), Some(ReadError::Unreadable("template")));
-    let broken = Packets { template, datasets: Some(b"<xfa:datasets"), form: None };
+    let broken = Packets { template, datasets: Some(b"<xfa:datasets"), form: None, locale_set: None };
     assert_eq!(Form::read(&broken).err(), Some(ReadError::Unreadable("datasets")));
 }
 
@@ -239,7 +246,12 @@ fn read_changed(data: impl Fn(&str) -> String, state: impl Fn(&str) -> String) -
     let old_state = std::str::from_utf8(p.get("form").unwrap()).unwrap();
     let state = state(old_state)
         .replace(&xfa::checksum(template, old_data.as_bytes()), &xfa::checksum(template, datasets.as_bytes()));
-    let form = Form::read(&Packets { template, datasets: Some(datasets.as_bytes()), form: Some(state.as_bytes()) });
+    let form = Form::read(&Packets {
+        template,
+        datasets: Some(datasets.as_bytes()),
+        form: Some(state.as_bytes()),
+        locale_set: None,
+    });
     let form = form.unwrap();
     assert!(form.state_applied());
     form
@@ -269,4 +281,18 @@ fn only_values_the_form_state_overrides_are_applied() {
         s.replace(r#"<field name="Note"><value override="1">"#, r#"<field name="Note"><value>"#)
     });
     assert_eq!(value(&form, "Form1.Note"), None);
+}
+
+/// What the field at `path` shows.
+fn shown(form: &Form, path: &str) -> Option<String> {
+    form.formatted_value(form.resolve(path).unwrap_or_else(|| panic!("no node {path}")))
+}
+
+#[test]
+fn fields_show_dates_in_the_forms_locale_and_lists_their_display_items() {
+    let form = read();
+    assert_eq!(shown(&form, "Form1.Person.Born").as_deref(), Some("10. Dezember 1815"));
+    assert_eq!(shown(&form, "Form1.Meals.Row.Day").as_deref(), Some("01.12.2026"));
+    assert_eq!(shown(&form, "Form1.Travel.Mode").as_deref(), Some("Other place"), "the item saved as other");
+    assert_eq!(shown(&form, "Form1.Costs.Cost.Kind").as_deref(), Some("Hotel"), "one list: shown as saved");
 }

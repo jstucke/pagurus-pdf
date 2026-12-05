@@ -20,6 +20,7 @@ fn main() {
         template: packets.get("template").unwrap_or_default(),
         datasets: packets.get("datasets"),
         form: packets.get("form"),
+        locale_set: packets.get("localeSet"),
     });
     match read {
         Err(e) => println!("{e:?}"),

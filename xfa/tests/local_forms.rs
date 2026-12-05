@@ -41,7 +41,12 @@ fn collect_pdfs(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 fn packets(p: &FormPackets) -> Packets<'_> {
-    Packets { template: p.get("template").unwrap_or_default(), datasets: p.get("datasets"), form: p.get("form") }
+    Packets {
+        template: p.get("template").unwrap_or_default(),
+        datasets: p.get("datasets"),
+        form: p.get("form"),
+        locale_set: p.get("localeSet"),
+    }
 }
 
 /// The checksum a form packet stores.

@@ -16,6 +16,7 @@ use crate::attached_files::AttachedFiles;
 use crate::comments::{CommentId, CommentMenu};
 use crate::edit::{EditList, PageId};
 use crate::failure_toast::FailureToast;
+use crate::form::FormView;
 use crate::history::History;
 use crate::layout::{Layout, LayoutKey};
 use crate::marks::{MarkMenu, PendingMark, Swatch};
@@ -118,6 +119,8 @@ pub(crate) struct Doc {
     pub(crate) max_w: f32,
     /// Tallest page, in points.
     pub(crate) max_h: f32,
+    /// The form the form view shows instead of the pages, for a dynamic form (see `form`).
+    pub(crate) form: Option<Rc<FormView>>,
 }
 
 /// The widest and tallest of page sizes `sizes`, in points (at least 1).
@@ -366,9 +369,11 @@ impl State {
     ) -> Result<(), OpenError> {
         let opened = Document::open_with_password(bytes.clone(), password.as_str()).map(|d| {
             let files = (d.attached_files(), d.opens_with_attached_files());
-            (d.page_sizes(), d.outline(), d.opens_with_outline(), files, (d.restrictions(), d.allows_printing()))
+            let form = FormView::of(&d);
+            (d.page_sizes(), d.outline(), d.opens_with_outline(), files, (d.restrictions(), d.allows_printing(), form))
         });
-        let (sizes, entries, asks_for_outline, (files, asks_for_files), (restrictions, allows_printing)) = opened?;
+        let (sizes, entries, asks_for_outline, (files, asks_for_files), (restrictions, allows_printing, form)) =
+            opened?;
         let id = self.next_id;
         self.next_id += 1;
         let opened_id = self.next_opened_id;
@@ -399,6 +404,7 @@ impl State {
             warned_signed_removals: false,
             max_w,
             max_h,
+            form: form.map(Rc::new),
         });
         self.error = None;
         self.sel = None;
@@ -429,7 +435,9 @@ impl State {
         // The grid reports the new document's rows once it's laid out.
         self.thumbs_in_view = ThumbsInView::default();
         self.submitted.clear();
-        self.set_fit(self.view_mode.fit());
+        // The form view has no view modes: it fits its width.
+        let fit = if self.form_view() { Fit::Width } else { self.view_mode.fit() };
+        self.set_fit(fit);
         self.title = self.window_title();
         if let Some(tx) = tx {
             tx.scroll_to_instant("viewport", 0.0, 0.0);

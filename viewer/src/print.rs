@@ -22,9 +22,13 @@ pub(crate) struct PrintMemory {
 }
 
 impl State {
-    /// Why nothing can be printed, if so: on a system that can't print. A document whose
-    /// permissions forbid printing doesn't block it, as Print… asks for its owner password.
+    /// Why nothing can be printed, if so: on a system that can't print, or for a form in the
+    /// form view (it would print the placeholder page). A document whose permissions forbid
+    /// printing doesn't block it, as Print… asks for its owner password.
     pub(crate) fn print_blocked(&self) -> Option<&'static str> {
+        if self.form_view() {
+            return Some(crate::form::PRINT_BLOCKED);
+        }
         (!self.print_supported).then_some(UNSUPPORTED)
     }
 

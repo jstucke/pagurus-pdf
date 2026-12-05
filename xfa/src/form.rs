@@ -22,6 +22,7 @@
 use std::collections::HashSet;
 
 use crate::checksum::checksum;
+use crate::picture::{Category, Locale};
 use crate::xml::{Xml, XmlId};
 
 /// The namespace of the data packet's own elements and attributes (`xfa:data`,
@@ -84,7 +85,7 @@ pub enum Presence {
 }
 
 impl Presence {
-    fn parse(value: Option<&str>) -> Presence {
+    pub(crate) fn parse(value: Option<&str>) -> Presence {
         match value {
             Some("invisible") => Presence::Invisible,
             Some("hidden") => Presence::Hidden,
@@ -138,6 +139,8 @@ pub struct Packets<'a> {
     pub template: &'a [u8],
     pub datasets: Option<&'a [u8]>,
     pub form: Option<&'a [u8]>,
+    /// The locales the form's pictures use (month names, number symbols).
+    pub locale_set: Option<&'a [u8]>,
 }
 
 /// Why a form can't show in the form view.
@@ -164,6 +167,8 @@ pub struct Form {
     /// Data groups the merge added (empty ones would look like values).
     added_groups: HashSet<XmlId>,
     state_applied: bool,
+    /// The locale the form's pictures format in.
+    locale: Locale,
 }
 
 impl Form {
@@ -179,11 +184,20 @@ impl Form {
             Some(bytes) => Some(Xml::parse(bytes).ok_or(ReadError::Unreadable("datasets"))?),
             None => None,
         };
+        let locales = match packets.locale_set {
+            Some(bytes) => Some(Xml::parse(bytes).ok_or(ReadError::Unreadable("localeSet"))?),
+            None => None,
+        };
         let state = match packets.form {
             Some(bytes) => Some(Xml::parse(bytes).ok_or(ReadError::Unreadable("form"))?),
             None => None,
         };
         let mut form = Form::merge(template, data);
+        if let Some(locales) = &locales {
+            let root = form.template.child(form.template.root(), "subform");
+            let name = root.and_then(|r| form.template.attr(r, "locale"));
+            form.locale = Locale::read(locales, name);
+        }
         if let Some(state) = state {
             let stored = state.attr(state.root(), "checksum");
             if stored.is_some_and(|s| s == checksum(packets.template, packets.datasets.unwrap_or_default())) {
@@ -224,6 +238,55 @@ impl Form {
             Value::None => None,
             Value::Data(d) => Some(self.data.text(*d)).filter(|t| !t.is_empty()),
             Value::Own(v) => v.clone(),
+        }
+    }
+
+    /// What field `id` shows for its value: through its display picture (`<format><picture>`),
+    /// or the display item of a list's saved one; None if it's null. A value its picture
+    /// doesn't fit shows as it is.
+    pub fn formatted_value(&self, id: NodeId) -> Option<String> {
+        let value = self.value(id)?;
+        let t = self.nodes[id.0].template;
+        if self.ui(t) == Some("choiceList") {
+            let items = self.items(id);
+            return Some(items.into_iter().find(|(_, save)| *save == value).map_or(value, |(display, _)| display));
+        }
+        let picture = self.template.child(t, "format").and_then(|f| self.template.child(f, "picture"));
+        if let Some(picture) = picture.map(|p| self.template.text(p)).filter(|p| !p.trim().is_empty()) {
+            return Some(crate::picture::format(&picture, &value, self.category(t), &self.locale).unwrap_or(value));
+        }
+        Some(value)
+    }
+
+    /// Field `id`'s items (a list's choices, a checkbox's on and off values), each as shown and
+    /// as saved: from its `<items>`, the saved ones from the list with `save="1"` where there
+    /// are two.
+    pub fn items(&self, id: NodeId) -> Vec<(String, String)> {
+        let t = self.nodes[id.0].template;
+        let lists: Vec<XmlId> = self.template.children(t).filter(|&c| self.template.name(c) == "items").collect();
+        let texts = |l: XmlId| self.template.children(l).map(|c| self.template.text(c)).collect::<Vec<_>>();
+        let saved = lists.iter().copied().find(|&l| self.template.attr(l, "save") == Some("1"));
+        let shown = lists.iter().copied().find(|&l| Some(l) != saved).or(saved);
+        let Some(shown) = shown else { return Vec::new() };
+        let shown = texts(shown);
+        let saved = saved.map_or_else(|| shown.clone(), texts);
+        shown.into_iter().zip(saved).collect()
+    }
+
+    /// The name of field `t`'s control (`textEdit`, `choiceList`…), if it says.
+    fn ui(&self, t: XmlId) -> Option<&str> {
+        let ui = self.template.child(t, "ui")?;
+        self.template.children(ui).map(|c| self.template.name(c)).find(|n| *n != "picture")
+    }
+
+    /// What field `t`'s value is, as its `<value>` element says.
+    fn category(&self, t: XmlId) -> Category {
+        let kind = self.template.child(t, "value").and_then(|v| self.template.children(v).next());
+        match kind.map(|k| self.template.name(k)) {
+            Some("date" | "dateTime") => Category::Date,
+            Some("time") => Category::Time,
+            Some("integer" | "decimal" | "float") => Category::Num,
+            _ => Category::Text,
         }
     }
 
@@ -290,6 +353,7 @@ impl Form {
             bound: HashSet::new(),
             added_groups: HashSet::new(),
             state_applied: false,
+            locale: Locale::default(),
         };
         let root_subform = form.template.child(form.template.root(), "subform");
         let root = match root_subform {
@@ -779,6 +843,7 @@ mod tests {
             template: template.as_bytes(),
             datasets: Some(datasets.as_bytes()),
             form: state.as_deref().map(str::as_bytes),
+            locale_set: None,
         };
         let form = Form::read(&packets).unwrap();
         assert_eq!(form.state_applied(), state.is_some());
