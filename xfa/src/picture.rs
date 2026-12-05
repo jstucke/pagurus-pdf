@@ -403,3 +403,223 @@ fn format_text(picture: &[(char, bool)], value: &str) -> Option<String> {
     }
     chars.next().is_none().then_some(out)
 }
+
+/// What `typed` stores, read back through `picture` (the inverse of [`format`]): a date as
+/// `YYYY-MM-DD`, a time as `HH:MM` (`HH:MM:SS` if the picture has seconds), a number or a text
+/// pattern as its digits and characters without the picture's literals; None if it doesn't
+/// fit. Of alternatives (`date{DD.MM.YY}|date{DD/MM/YY}`), the first that fits reads it.
+pub(crate) fn parse(picture: &str, typed: &str, category: Category, locale: &Locale) -> Option<String> {
+    split_alternatives(picture).into_iter().find_map(|alternative| {
+        let (category, body) = categorized(alternative.trim(), category)?;
+        match category {
+            Category::Date => parse_date_typed(&tokens(body), typed, locale),
+            Category::Time => parse_time_typed(&tokens(body), typed, locale),
+            Category::Num => parse_num(&unquoted(body), typed, locale),
+            Category::Text => parse_text(&unquoted(body), typed),
+        }
+    })
+}
+
+/// A picture's category and body: `date{…}`'s, or `category` and the picture itself for one
+/// that doesn't say; None for a category pictures here don't have.
+fn categorized(picture: &str, category: Category) -> Option<(Category, &str)> {
+    match picture.find('{') {
+        Some(open) if picture.ends_with('}') => {
+            let head = picture[..open].split('(').next().unwrap_or_default().trim();
+            let category = match head {
+                "date" => Category::Date,
+                "time" => Category::Time,
+                "num" => Category::Num,
+                "text" => Category::Text,
+                _ => return None,
+            };
+            Some((category, &picture[open + 1..picture.len() - 1]))
+        }
+        _ => Some((category, picture)),
+    }
+}
+
+/// Reads typed text against a picture's tokens, a piece at a time.
+struct Reader<'a> {
+    rest: &'a str,
+}
+
+impl<'a> Reader<'a> {
+    /// Takes literal `literal`, ignoring case and spaces around and inside it.
+    fn literal(&mut self, literal: &str) -> Option<()> {
+        for c in literal.chars().filter(|c| !c.is_whitespace()) {
+            self.rest = self.rest.trim_start();
+            let next = self.rest.chars().next()?;
+            if !next.to_lowercase().eq(c.to_lowercase()) {
+                return None;
+            }
+            self.rest = &self.rest[next.len_utf8()..];
+        }
+        Some(())
+    }
+
+    /// Takes `min` to `max` digits.
+    fn digits(&mut self, min: usize, max: usize) -> Option<u32> {
+        self.rest = self.rest.trim_start();
+        let n = self.rest.bytes().take(max).take_while(u8::is_ascii_digit).count();
+        if n < min {
+            return None;
+        }
+        let (digits, rest) = self.rest.split_at(n);
+        self.rest = rest;
+        digits.parse().ok()
+    }
+
+    /// Takes the longest of `names` that the text starts with, ignoring case; its index.
+    fn name(&mut self, names: &[&[String]]) -> Option<usize> {
+        self.rest = self.rest.trim_start();
+        let lower = self.rest.to_lowercase();
+        let (index, len) = names
+            .iter()
+            .flat_map(|list| list.iter().enumerate())
+            .filter(|(_, n)| !n.is_empty() && lower.starts_with(&n.to_lowercase()))
+            .map(|(i, n)| (i, n.to_lowercase().len()))
+            .max_by_key(|&(_, len)| len)?;
+        // Lowercasing keeps these names' lengths (German and English month names do).
+        self.rest = self.rest.get(len..)?;
+        Some(index)
+    }
+
+    /// Is everything read but spaces?
+    fn done(&self) -> bool {
+        self.rest.trim().is_empty()
+    }
+}
+
+/// How many days month `m` of year `y` has.
+fn days_in(y: i32, m: u32) -> u32 {
+    match m {
+        2 if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+fn parse_date_typed(tokens: &[Token], typed: &str, locale: &Locale) -> Option<String> {
+    let mut r = Reader { rest: typed };
+    let (mut y, mut m, mut d) = (None, None, None);
+    for t in tokens {
+        match t {
+            Token::Literal(s) => r.literal(s)?,
+            Token::Symbol('D', 1 | 2) => d = Some(r.digits(1, 2)?),
+            Token::Symbol('M', 1 | 2) => m = Some(r.digits(1, 2)?),
+            Token::Symbol('M', 3 | 4) => m = Some(r.name(&[&locale.months, &locale.months_abbr])? as u32 + 1),
+            Token::Symbol('Y', 2) => {
+                // Two-digit years fall in 1930–2029.
+                let yy = r.digits(2, 2)? as i32;
+                y = Some(if yy < 30 { 2000 + yy } else { 1900 + yy });
+            }
+            Token::Symbol('Y', 4) => y = Some(r.digits(4, 4)? as i32),
+            Token::Symbol('E', 1) => {
+                r.digits(1, 1)?;
+            }
+            Token::Symbol('E', 3 | 4) => {
+                r.name(&[&locale.days, &locale.days_abbr])?;
+            }
+            Token::Symbol(_, _) => return None,
+        }
+    }
+    let (y, m, d) = (y?, m?, d?);
+    (r.done() && (1..=12).contains(&m) && (1..=days_in(y, m)).contains(&d)).then(|| format!("{y:04}-{m:02}-{d:02}"))
+}
+
+fn parse_time_typed(tokens: &[Token], typed: &str, locale: &Locale) -> Option<String> {
+    let mut r = Reader { rest: typed };
+    let (mut h, mut m, mut s, mut pm, mut twelve) = (None, 0, None, None, false);
+    for t in tokens {
+        match t {
+            Token::Literal(l) => r.literal(l)?,
+            Token::Symbol('H', 1 | 2) => h = Some(r.digits(1, 2)?),
+            Token::Symbol('h', 1 | 2) => {
+                h = Some(r.digits(1, 2)?);
+                twelve = true;
+            }
+            Token::Symbol('M', 1 | 2) => m = r.digits(1, 2)?,
+            Token::Symbol('S', 1 | 2) => s = Some(r.digits(1, 2)?),
+            Token::Symbol('A', 1) => pm = Some(r.name(&[&locale.meridiems])? == 1),
+            Token::Symbol(_, _) => return None,
+        }
+    }
+    let mut h = h?;
+    if twelve || pm.is_some() {
+        if !(1..=12).contains(&h) {
+            return None;
+        }
+        h = h % 12 + if pm == Some(true) { 12 } else { 0 };
+    }
+    if !r.done() || h > 23 || m > 59 || s.is_some_and(|s| s > 59) {
+        return None;
+    }
+    Some(match s {
+        Some(s) => format!("{h:02}:{m:02}:{s:02}"),
+        None => format!("{h:02}:{m:02}"),
+    })
+}
+
+fn parse_num(picture: &[(char, bool)], typed: &str, locale: &Locale) -> Option<String> {
+    // The picture's literals (`'EUR'`, the dashes of `99-99999`) and the locale's grouping go;
+    // its decimal becomes a point.
+    let literals: Vec<char> = picture
+        .iter()
+        .filter(|&&(c, q)| q || !matches!(c, '9' | 'z' | 'Z' | ',' | '.' | 'v' | 'V' | 's' | 'S' | 'E'))
+        .map(|&(c, _)| c)
+        .collect();
+    let mut rest = typed.trim().to_string();
+    for literal in literals.iter().filter(|c| !c.is_whitespace()) {
+        rest = rest.replace(*literal, "");
+    }
+    let mut out = String::new();
+    let decimal = locale.decimal.chars().next().unwrap_or('.');
+    let grouping = locale.grouping.chars().next().unwrap_or(',');
+    for (i, c) in rest.chars().enumerate() {
+        match c {
+            '0'..='9' => out.push(c),
+            '-' | '+' if i == 0 => out.push(c),
+            _ if c == decimal && !out.contains('.') => out.push('.'),
+            _ if c == grouping || c.is_whitespace() => {}
+            _ => return None,
+        }
+    }
+    let out = out.trim_start_matches('+').to_string();
+    if !out.bytes().any(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    // It must fit the picture's places.
+    format_num(picture, &out, locale)?;
+    Some(out)
+}
+
+fn parse_text(picture: &[(char, bool)], typed: &str) -> Option<String> {
+    let typed = typed.trim();
+    let symbol = |c: char, q: bool| -> Option<fn(char) -> bool> {
+        match c {
+            _ if q => None,
+            '9' => Some(|c: char| c.is_ascii_digit()),
+            'A' => Some(char::is_alphabetic),
+            'O' | '0' => Some(char::is_alphanumeric),
+            'X' => Some(|_| true),
+            _ => None,
+        }
+    };
+    // As the picture shows it, literals and all.
+    let mut chars = typed.chars();
+    let mut out = String::new();
+    let full = picture.iter().all(|&(c, q)| match symbol(c, q) {
+        Some(fits) => chars.next().filter(|&v| fits(v)).map(|v| out.push(v)).is_some(),
+        None => chars.next() == Some(c),
+    }) && chars.next().is_none();
+    if full {
+        return Some(out);
+    }
+    // Or only the characters that go in its places.
+    let places: Vec<fn(char) -> bool> = picture.iter().filter_map(|&(c, q)| symbol(c, q)).collect();
+    let bare: Vec<char> = typed.chars().filter(|c| !c.is_whitespace()).collect();
+    (bare.len() == places.len() && bare.iter().zip(&places).all(|(&c, fits)| fits(c)))
+        .then(|| bare.into_iter().collect())
+}

@@ -64,6 +64,10 @@ pub enum Edit {
     /// took. Their objects stay in the earlier revision, unreferenced; one an edit before it
     /// made isn't written at all. Changes no other page.
     DeleteComment { page: usize, order: usize },
+    /// Fill in the document's dynamic form (ADR 0008): `datasets` is the new datasets packet,
+    /// written as a new version of the packet's stream (added to `/XFA` if it has none). Of
+    /// several, the last counts. Changes no page.
+    FillForm { datasets: Bytes },
 }
 
 /// What each kind of edit is, for the code that keeps the edit list: everything that differs
@@ -78,7 +82,7 @@ impl Edit {
             Edit::AttachFiles { files } => files.is_empty(),
             Edit::RemoveAttachedFile { .. } => false,
             Edit::AddTextMark(mark) => mark.marked_pages().next().is_none(),
-            Edit::SetText { .. } | Edit::SetColor { .. } | Edit::DeleteComment { .. } => false,
+            Edit::SetText { .. } | Edit::SetColor { .. } | Edit::DeleteComment { .. } | Edit::FillForm { .. } => false,
         }
     }
 
@@ -93,6 +97,7 @@ impl Edit {
             Edit::AddTextMark(_) | Edit::SetText { .. } | Edit::SetColor { .. } | Edit::DeleteComment { .. } => {
                 restrictions.can_edit_comments()
             }
+            Edit::FillForm { .. } => restrictions.can_fill_forms(),
         }
     }
 
@@ -110,7 +115,8 @@ impl Edit {
             | Edit::ReorderPages { .. }
             | Edit::InsertPages { .. }
             | Edit::AttachFiles { .. }
-            | Edit::RemoveAttachedFile { .. } => Vec::new(),
+            | Edit::RemoveAttachedFile { .. }
+            | Edit::FillForm { .. } => Vec::new(),
         }
     }
 
@@ -141,7 +147,8 @@ impl Edit {
             | Edit::AddTextMark(_)
             | Edit::SetText { .. }
             | Edit::SetColor { .. }
-            | Edit::DeleteComment { .. } => {}
+            | Edit::DeleteComment { .. }
+            | Edit::FillForm { .. } => {}
         }
     }
 }
@@ -175,6 +182,8 @@ pub enum EditError {
     /// An edit that changes a text mark names a comment on page `page`, at place `order` of its
     /// annotations, that isn't one.
     NotATextMark { page: usize, order: usize },
+    /// A form edit on a document without a dynamic form's packets (`/AcroForm /XFA`).
+    NoForm,
 }
 
 impl fmt::Display for EditError {
@@ -198,6 +207,7 @@ impl fmt::Display for EditError {
             EditError::NotATextMark { page, order } => {
                 write!(f, "The comment at place {} of page {}'s annotations isn't a text mark.", order + 1, page + 1)
             }
+            EditError::NoForm => f.write_str("The document has no dynamic form to fill in."),
         }
     }
 }
@@ -274,6 +284,8 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
     // The changes to the pages' comments, a page at a time, in edit order: a comment's place in
     // its page's annotations counts the marks the edits before it added.
     let mut comments: Vec<CommentChange<'_>> = Vec::new();
+    // The datasets packet the last form edit leaves.
+    let mut datasets: Option<&Bytes> = None;
     for edit in edits {
         match edit {
             Edit::RotatePages { pages: which, delta_deg } => {
@@ -350,6 +362,7 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
                 let page = *order.get(p).ok_or(EditError::NoSuchPage(p))?;
                 comments.push(CommentChange { page, change: Change::Delete { page_number: p, order: place } });
             }
+            Edit::FillForm { datasets: d } => datasets = Some(d),
         }
     }
     let structural = !order.iter().copied().eq((0..pages.len()).map(PageKey::Base));
@@ -465,6 +478,10 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
     // After the outline, which may have changed the catalog.
     if let Some(files) = files {
         files.write(pdf.xref(), &mut next, &mut update)?;
+    }
+    // After the outline and the files, which may have changed the catalog.
+    if let Some(datasets) = datasets {
+        crate::form_packets::write(pdf.xref(), &[("datasets", datasets)], &mut next, &mut update)?;
     }
     update.drop_unreferenced(first);
     Ok(Arc::new(writer::append(base, &update)?))

@@ -1,6 +1,6 @@
 //! App tests for the form view (see the glossary): a dynamic form shows its fields, text and
-//! sections instead of its pages, read-only for now; its pages, comments and attached files
-//! can't change, and printing, view modes, the tools and page navigation are disabled.
+//! sections instead of its pages (filling it in: `form_fill`); its pages, comments and attached
+//! files can't change, and printing, view modes, the tools and page navigation are disabled.
 
 use rune::accesskit::Role;
 
@@ -21,6 +21,18 @@ fn at(rt: &Runtime<State>, path: &str) -> [f32; 4] {
 /// The text field or draw `path` shows.
 fn shows(rt: &Runtime<State>, path: &str) -> String {
     shown_text(rt, &format!("xfa:{path}/value"))
+}
+
+/// What dropdown `path` shows chosen.
+fn chosen(rt: &Runtime<State>, path: &str) -> String {
+    let elements = rt.elements();
+    let key = format!("xfa:{path}/list-trigger");
+    let trigger = elements.iter().find(|e| e.key.as_deref() == Some(key.as_str())).expect("the dropdown");
+    elements
+        .iter()
+        .filter(|e| e.path.starts_with(&trigger.path))
+        .find_map(|e| e.text.clone())
+        .unwrap_or_else(|| panic!("no value in dropdown {path}"))
 }
 
 /// The sidebar's tabs.
@@ -44,7 +56,7 @@ fn a_dynamic_form_shows_its_fields_with_their_values_instead_of_its_pages() {
     assert!(rt.presented("form-sheet").is_some());
     assert_eq!(shows(&rt, "Form1.Person.Name"), "Ada Lovelace");
     assert_eq!(shows(&rt, "Form1.Person.Born"), "10. Dezember 1815", "through its picture");
-    assert_eq!(shows(&rt, "Form1.Travel.Mode"), "Other place", "the display item");
+    assert_eq!(chosen(&rt, "Form1.Travel.Mode"), "Other place", "the display item");
     assert_eq!(shows(&rt, "Form1.Trip[1].Place"), "Paris");
     assert_eq!(shows(&rt, "Form1.Costs.Cost[1].Amount"), "45,50 EUR", "from the form state");
     assert_eq!(shows(&rt, "Form1.Hint"), "Shown by the form state.");

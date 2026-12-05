@@ -62,7 +62,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
                 main = main.child(sidebar(s, window_w, &k, &t, &mut sidebar_layer));
             }
             let document = match &doc.form {
-                Some(fv) => form::form_document(s, fv, &k),
+                Some(fv) => form::form_document(s, fv, &k, &mut mark_layer),
                 None => document(s, doc, &k, &mut mark_layer),
             };
             main.child(col().key("docarea").grow(1.0).min_w(0.0).h_full().child(document))

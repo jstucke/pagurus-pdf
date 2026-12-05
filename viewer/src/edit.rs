@@ -33,9 +33,11 @@
 //! anyway is ignored.
 
 use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
 
 use pdfcore::{Document, Edit, EditRestrictions, Point};
 use rune::Tx;
+use xfa::FormState;
 
 use crate::pages::{SCROLL, SelectedPages, row_key};
 use crate::position::Position;
@@ -70,19 +72,30 @@ impl Rotation {
 /// ids of the pages it brings in (`new_ids`, one list per edit: an insert's pages, in order), so
 /// they keep their ids however often it's undone and redone; and the places in its page's
 /// annotations that it takes out (`gone`, one list per edit: a comment delete's, see
-/// [`Document::deleted_with`]), so the open card moves with the comments after them.
+/// [`Document::deleted_with`]), so the open card moves with the comments after them. A form
+/// edit has the form state it leaves (`forms`; see `form`), which the form view takes again as
+/// it's undone past or redone; the state before it is the previous form edit's, or the one the
+/// form opened with.
 #[derive(Debug)]
 pub(crate) struct EditList {
     edits: Vec<Edit>,
     new_ids: Vec<Vec<PageId>>,
     gone: Vec<Vec<usize>>,
+    forms: Vec<Option<Rc<FormState>>>,
     applied: usize,
     saved_at: Option<usize>,
 }
 
 impl Default for EditList {
     fn default() -> Self {
-        Self { edits: Vec::new(), new_ids: Vec::new(), gone: Vec::new(), applied: 0, saved_at: Some(0) }
+        Self {
+            edits: Vec::new(),
+            new_ids: Vec::new(),
+            gone: Vec::new(),
+            forms: Vec::new(),
+            applied: 0,
+            saved_at: Some(0),
+        }
     }
 }
 
@@ -127,6 +140,12 @@ impl EditList {
         }
     }
 
+    /// The form state the first `applied` edits leave: the last form edit's; None if none of
+    /// them is one.
+    pub(crate) fn form_state(&self, applied: usize) -> Option<&Rc<FormState>> {
+        self.forms[..applied].iter().rev().find_map(Option::as_ref)
+    }
+
     /// The ids of the pages the first `applied` edits bring in, one list per edit.
     fn prefix_ids(&self, applied: usize) -> &[Vec<PageId>] {
         &self.new_ids[..applied]
@@ -147,9 +166,15 @@ impl EditList {
     }
 
     /// Drops any undone edits, appends `edit` (bringing in pages `new_ids`, taking out places
-    /// `gone` of its page's annotations), and returns what a failed rebuild needs to restore
-    /// the list as it was.
-    fn push(&mut self, edit: Edit, new_ids: Vec<PageId>, gone: Vec<usize>) -> (usize, Undone) {
+    /// `gone` of its page's annotations, leaving form state `form`), and returns what a failed
+    /// rebuild needs to restore the list as it was.
+    fn push(
+        &mut self,
+        edit: Edit,
+        new_ids: Vec<PageId>,
+        gone: Vec<usize>,
+        form: Option<Rc<FormState>>,
+    ) -> (usize, Undone) {
         let prev_saved = self.saved_at;
         if self.saved_at.is_some_and(|s| s > self.applied) {
             self.saved_at = None;
@@ -158,11 +183,13 @@ impl EditList {
             edits: self.edits.split_off(self.applied),
             new_ids: self.new_ids.split_off(self.applied),
             gone: self.gone.split_off(self.applied),
+            forms: self.forms.split_off(self.applied),
             prev_saved,
         };
         self.edits.push(edit);
         self.new_ids.push(new_ids);
         self.gone.push(gone);
+        self.forms.push(form);
         (self.edits.len(), undone)
     }
 
@@ -171,9 +198,11 @@ impl EditList {
         self.edits.pop();
         self.new_ids.pop();
         self.gone.pop();
+        self.forms.pop();
         self.edits.extend(undone.edits);
         self.new_ids.extend(undone.new_ids);
         self.gone.extend(undone.gone);
+        self.forms.extend(undone.forms);
         self.saved_at = undone.prev_saved;
     }
 
@@ -189,6 +218,7 @@ struct Undone {
     edits: Vec<Edit>,
     new_ids: Vec<Vec<PageId>>,
     gone: Vec<Vec<usize>>,
+    forms: Vec<Option<Rc<FormState>>>,
     prev_saved: Option<usize>,
 }
 
@@ -384,6 +414,8 @@ impl State {
     }
 
     fn step_edit(&mut self, forward: bool, tx: &mut Tx) {
+        // The form's typing is an edit of its own, which an undo then takes back.
+        self.commit_form_texts(tx);
         let Some((target, changed)) = self.doc.as_ref().and_then(|d| {
             let (target, edit) = d.edits.step(forward)?;
             Some((target, edit.changed_pages()))
@@ -402,8 +434,21 @@ impl State {
 
     /// [`State::edit`] for an edit that brings in pages, which get ids `new_ids`, in order.
     pub(crate) fn edit_bringing(&mut self, edit: Edit, new_ids: Vec<PageId>, tx: &mut Tx) -> bool {
+        self.push_edit(edit, new_ids, None, tx)
+    }
+
+    /// [`State::edit`] for a form edit, which leaves the form in state `form` (see `form`).
+    pub(crate) fn form_edit(&mut self, edit: Edit, form: FormState, tx: &mut Tx) -> bool {
+        self.push_edit(edit, Vec::new(), Some(Rc::new(form)), tx)
+    }
+
+    /// Adds `edit` (bringing in pages `new_ids`, leaving form state `form`) and shows the
+    /// result; see [`State::edit`]. A document in the form view takes form edits only, and only
+    /// such a document takes them.
+    fn push_edit(&mut self, edit: Edit, new_ids: Vec<PageId>, form: Option<Rc<FormState>>, tx: &mut Tx) -> bool {
         let Some(doc) = self.doc.as_mut() else { return false };
-        if !edit.allowed_by(doc.restrictions) || doc.form.is_some() {
+        let is_form_edit = matches!(edit, Edit::FillForm { .. });
+        if !edit.allowed_by(doc.restrictions) || doc.form.is_some() != is_form_edit {
             return false;
         }
         let changed = edit.changed_pages();
@@ -413,7 +458,7 @@ impl State {
             }
             _ => Vec::new(),
         };
-        let (target, undone) = doc.edits.push(edit, new_ids, gone);
+        let (target, undone) = doc.edits.push(edit, new_ids, gone, form);
         if !self.rebuild(target, &changed, tx) {
             if let Some(doc) = self.doc.as_mut() {
                 doc.edits.rollback(undone);
@@ -457,6 +502,11 @@ impl State {
         doc.id = id;
         doc.edits.set_applied(applied);
         doc.bytes = bytes.clone();
+        // The form view's model in step, without merging again.
+        let form_state = doc.edits.form_state(applied).cloned();
+        if let Some(fv) = doc.form.as_mut() {
+            fv.take_state(form_state.as_deref());
+        }
         if let Some(w) = &self.workers {
             w.set_document(id, bytes, doc.password.clone());
         }
@@ -559,7 +609,7 @@ mod tests {
         let mut list = EditList::default();
         assert!(!list.dirty(), "fresh list is clean");
 
-        let (t, _) = list.push(rot(0), Vec::new(), Vec::new());
+        let (t, _) = list.push(rot(0), Vec::new(), Vec::new(), None);
         list.set_applied(t);
         assert!(list.dirty());
 
@@ -578,7 +628,7 @@ mod tests {
         // Undoing past saved_at and pushing a new edit invalidates saved_at (never falsely clean).
         let (back, _) = list.step(false).unwrap();
         list.set_applied(back);
-        let (t2, _) = list.push(rot(1), Vec::new(), Vec::new());
+        let (t2, _) = list.push(rot(1), Vec::new(), Vec::new(), None);
         list.set_applied(t2);
         assert!(list.dirty(), "new branch at same index as discarded save is dirty");
 

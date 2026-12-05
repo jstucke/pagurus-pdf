@@ -120,7 +120,7 @@ pub(crate) struct Doc {
     /// Tallest page, in points.
     pub(crate) max_h: f32,
     /// The form the form view shows instead of the pages, for a dynamic form (see `form`).
-    pub(crate) form: Option<Rc<FormView>>,
+    pub(crate) form: Option<FormView>,
 }
 
 /// The widest and tallest of page sizes `sizes`, in points (at least 1).
@@ -213,6 +213,9 @@ pub(crate) struct State {
     /// The comment's text as the field last took it from the document; the field's text differs
     /// from it while there's typing to commit.
     pub(crate) card_text_from: String,
+    /// What a form field's text input edits when its field is gone (the document closed under
+    /// it); never shown.
+    pub(crate) stray_text: TextEdit,
     /// The web address the "Open link?" dialog asks about; None while it's closed.
     pub(crate) asking_to_open: Option<WebAddress>,
     /// True once the reader confirmed an in-place overwrite warning in this session.
@@ -294,6 +297,7 @@ pub(crate) fn new_state(headless: bool) -> State {
         card_showed: false,
         card_text: TextEdit::default(),
         card_text_from: String::new(),
+        stray_text: TextEdit::default(),
         annotation_gesture: None,
         history: History::default(),
         sidebar_open: false,
@@ -404,7 +408,7 @@ impl State {
             warned_signed_removals: false,
             max_w,
             max_h,
-            form: form.map(Rc::new),
+            form,
         });
         self.error = None;
         self.sel = None;

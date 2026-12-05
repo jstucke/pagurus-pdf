@@ -209,11 +209,11 @@ impl State {
         self.close_password_prompt();
     }
 
-    /// Saves the open document in place (Ctrl+S or toolbar Save), its card's typing committed
+    /// Saves the open document in place (Ctrl+S or toolbar Save), any typing committed
     /// first, warning on the first in-place save in a session or on the first in-place save of
     /// an approval-signed document.
     pub(crate) fn request_save(&mut self, tx: &mut Tx) {
-        self.commit_card_text(tx);
+        self.commit_typing(tx);
         if !self.dirty() {
             return;
         }
@@ -228,9 +228,9 @@ impl State {
     }
 
     /// Opens the native Save As… file dialog for the open document (Ctrl+Shift+S or toolbar
-    /// Save As…), its card's typing committed first.
+    /// Save As…), any typing committed first.
     pub(crate) fn ask_save_as(&mut self, tx: &mut Tx) {
-        self.commit_card_text(tx);
+        self.commit_typing(tx);
         let Some(doc) = &self.doc else { return };
         let opened_id = doc.opened_id;
         let options = FileDialogOptions {
@@ -318,11 +318,11 @@ impl State {
         self.guard_dirty(PendingAction::Quit, tx);
     }
 
-    /// OS close button (`App::on_close_request`): commits the card's typing, then returns `true`
+    /// OS close button (`App::on_close_request`): commits any typing, then returns `true`
     /// to close immediately when clean, or opens the Save / Discard / Cancel modal and returns
     /// `false` when dirty.
     pub(crate) fn on_close_request(&mut self, tx: &mut Tx) -> bool {
-        self.commit_card_text(tx);
+        self.commit_typing(tx);
         if !self.dirty() {
             return true;
         }
@@ -330,9 +330,9 @@ impl State {
         false
     }
 
-    /// Runs `action`, prompting first if the document is dirty, its card's typing committed.
+    /// Runs `action`, prompting first if the document is dirty, any typing committed (see `State::commit_typing`).
     fn guard_dirty(&mut self, action: PendingAction, tx: &mut Tx) {
-        self.commit_card_text(tx);
+        self.commit_typing(tx);
         if !self.dirty() {
             self.run_pending_action(action, None, tx);
         } else {

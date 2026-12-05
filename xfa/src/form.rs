@@ -263,6 +263,46 @@ impl Form {
         Some(value)
     }
 
+    /// What field `id` stores for text `typed`, read back through its edit picture
+    /// (`<ui><picture>`), then its display picture: a date as `YYYY-MM-DD` (also typed so), a
+    /// time as `HH:MM`, a number as its digits with a point; a list's displayed item as its
+    /// saved one. Typing that fits no picture is stored as typed, but for spaces around it;
+    /// None for nothing typed.
+    pub fn input_value(&self, id: NodeId, typed: &str) -> Option<String> {
+        let typed = typed.trim();
+        if typed.is_empty() {
+            return None;
+        }
+        let t = self.nodes[id.0].template;
+        if self.ui(t) == Some("choiceList") {
+            let items = self.items(id);
+            return Some(
+                items.into_iter().find(|(display, _)| display == typed).map_or(typed.into(), |(_, save)| save),
+            );
+        }
+        let category = self.category(t);
+        let edit = self.template.child(t, "ui").and_then(|u| self.template.child(u, "picture"));
+        let display = self.template.child(t, "format").and_then(|f| self.template.child(f, "picture"));
+        let parsed = [edit, display]
+            .into_iter()
+            .flatten()
+            .map(|p| self.template.text(p))
+            .filter(|p| !p.trim().is_empty())
+            .find_map(|p| crate::picture::parse(&p, typed, category, &self.locale));
+        if let Some(parsed) = parsed {
+            return Some(parsed);
+        }
+        let fallback = match category {
+            Category::Date => crate::picture::parse("YYYY-MM-DD", typed, Category::Date, &self.locale),
+            Category::Time => crate::picture::parse("HH:MM", typed, Category::Time, &self.locale),
+            Category::Num => {
+                crate::picture::parse("zzzzzzzzzzzzzzzzzz9.zzzzzzzzzz", typed, Category::Num, &self.locale)
+            }
+            Category::Text => None,
+        };
+        Some(fallback.unwrap_or_else(|| typed.into()))
+    }
+
     /// Field `id`'s items (a list's choices, a checkbox's on and off values), each as shown and
     /// as saved: from its `<items>`, the saved ones from the list with `save="1"` where there
     /// are two.
@@ -293,6 +333,82 @@ impl Form {
             Some("integer" | "decimal" | "float") => Category::Num,
             _ => Category::Text,
         }
+    }
+
+    /// Sets the value of field or exclusion group `id` (None: null), in the data it's bound to
+    /// (so every field bound to the same data shows it) or in itself. Returns whether it
+    /// changed.
+    pub fn set_value(&mut self, id: NodeId, value: Option<String>) -> bool {
+        if self.value(id) == value.clone().filter(|v| !v.is_empty()) {
+            return false;
+        }
+        match &mut self.nodes[id.0].value {
+            Value::None => return false,
+            &mut Value::Data(d) => self.data.set_text(d, value.as_deref().unwrap_or_default()),
+            Value::Own(own) => *own = value.filter(|v| !v.is_empty()),
+        }
+        true
+    }
+
+    /// Turns checkbox or radio button `id` on or off: a checkbox takes its first item's value
+    /// or its second's (`1` and `0` if it has none); a radio button turned on gives its group
+    /// its value, and turns off only by another being turned on. Returns whether it changed.
+    pub fn check(&mut self, id: NodeId, on: bool) -> bool {
+        let items = self.items(id);
+        let item = |i: usize, default: &str| items.get(i).map_or_else(|| default.to_string(), |(_, s)| s.clone());
+        match self.nodes[id.0].parent {
+            Some(group) if self.nodes[group.0].kind == Kind::ExclGroup => {
+                on && self.set_value(group, Some(item(0, "1")))
+            }
+            _ => self.set_value(id, Some(if on { item(0, "1") } else { item(1, "0") })),
+        }
+    }
+
+    /// What the form holds now (its data, values, sections and their presence), to come back
+    /// to with [`Form::restore`].
+    pub fn state(&self) -> FormState {
+        FormState {
+            data: self.data.clone(),
+            nodes: self.nodes.clone(),
+            root: self.root,
+            bound: self.bound.clone(),
+            added_groups: self.added_groups.clone(),
+        }
+    }
+
+    /// Makes the form hold what it held when `state` was taken (of this form).
+    pub fn restore(&mut self, state: &FormState) {
+        self.data = state.data.clone();
+        self.nodes = state.nodes.clone();
+        self.root = state.root;
+        self.bound = state.bound.clone();
+        self.added_groups = state.added_groups.clone();
+    }
+
+    /// The datasets packet holding the form's data as it is now.
+    pub fn datasets(&self) -> Vec<u8> {
+        self.data.write()
+    }
+
+    /// Does the template keep the reader from changing field `id`: its `access`, or a
+    /// container's, is `readOnly`, `protected` or `nonInteractive`?
+    pub fn is_read_only(&self, id: NodeId) -> bool {
+        let mut at = Some(id);
+        while let Some(n) = at {
+            let t = self.nodes[n.0].template;
+            if matches!(self.template.attr(t, "access"), Some("readOnly" | "protected" | "nonInteractive")) {
+                return true;
+            }
+            at = self.nodes[n.0].parent;
+        }
+        false
+    }
+
+    /// The most characters field `id` takes, as its value's `maxChars` says; None for no limit.
+    pub fn max_chars(&self, id: NodeId) -> Option<usize> {
+        let t = self.nodes[id.0].template;
+        let content = self.template.child(t, "value").and_then(|v| self.template.children(v).next())?;
+        self.template.attr(content, "maxChars")?.trim().parse().ok().filter(|&n| n > 0)
     }
 
     /// Is `id` bound to data (its value is saved in the data, not the form state)?
@@ -773,6 +889,17 @@ impl Form {
         let added: Vec<NodeId> = self.nodes[parent.0].children.drain(before..).collect();
         self.nodes[parent.0].children.splice(at..at, added);
     }
+}
+
+/// What a [`Form`] holds at one time, taken by [`Form::state`]: its data, its nodes with their
+/// values and presence, and what of the data is bound.
+#[derive(Debug, Clone)]
+pub struct FormState {
+    data: Xml,
+    nodes: Vec<Node>,
+    root: NodeId,
+    bound: HashSet<XmlId>,
+    added_groups: HashSet<XmlId>,
 }
 
 /// One step of a path: a name and an index.
