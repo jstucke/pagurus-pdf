@@ -15,9 +15,8 @@ fn packets() -> FormPackets {
     doc.form_packets().expect("a dynamic form").expect("readable packets")
 }
 
-/// The test form as it opens.
-fn read() -> Form {
-    let p = packets();
+/// The form `p` holds.
+fn read_from(p: &FormPackets) -> Form {
     Form::read(&Packets {
         template: p.get("template").unwrap(),
         datasets: p.get("datasets"),
@@ -25,6 +24,11 @@ fn read() -> Form {
         locale_set: p.get("localeSet"),
     })
     .unwrap()
+}
+
+/// The test form as it opens.
+fn read() -> Form {
+    read_from(&packets())
 }
 
 /// The test form read from what `form` saves (its template and locales as they were).
@@ -137,13 +141,7 @@ fn a_saved_document_reopens_with_the_form_state_whose_checksum_matches_its_packe
     let state = xfa::xml::Xml::parse(p.get("form").unwrap()).unwrap();
     let stored = state.attr(state.root(), "checksum").unwrap();
     assert_eq!(stored, xfa::checksum(p.get("template").unwrap(), p.get("datasets").unwrap()));
-    let again = Form::read(&Packets {
-        template: p.get("template").unwrap(),
-        datasets: p.get("datasets"),
-        form: p.get("form"),
-        locale_set: p.get("localeSet"),
-    })
-    .unwrap();
+    let again = read_from(&p);
     assert!(again.state_applied());
     assert_eq!(presence(&again, "Form1.Hint"), Presence::Hidden);
     assert_eq!(value(&again, "Form1.Note").as_deref(), Some("Saved"));
