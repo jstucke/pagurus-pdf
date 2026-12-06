@@ -137,6 +137,8 @@ impl FormView {
             self.made_from.remove(&id);
             self.looks.remove(&id);
             self.images.remove(&id);
+            // Another node now, or none: its input goes, and a typed field gets a new one.
+            self.texts.remove(&id);
         }
         let new: Vec<NodeId> = self.keys.keys().copied().filter(|id| !self.made_from.contains_key(id)).collect();
         for id in new {
@@ -180,10 +182,12 @@ impl FormView {
             )
     }
 
-    /// Does button `id` take presses: the form can be filled in, it shows, and it has a script
-    /// to run?
+    /// Does button `id` take presses: the form can be filled in, the button is in it, not
+    /// read-only, shows, and has a script to run?
     pub(crate) fn presses(&self, id: NodeId) -> bool {
         self.fillable
+            && self.form.is_attached(id)
+            && !self.form.is_read_only(id)
             && self.shows(id)
             && ["click", "mouseDown", "mouseUp"].iter().any(|a| self.scripts.has_event(&self.form, id, a))
     }
@@ -235,6 +239,9 @@ impl FormView {
     /// picture whose literals would count, its `maxChars`), and in a number field only what
     /// numbers are written with and its picture's literals. The caret keeps its place.
     fn limit_text(&mut self, id: NodeId) {
+        if !self.form.is_attached(id) {
+            return;
+        }
         let numeric = self.form.control(id) == Some(Control::Numeric);
         let picture = self.form.display_picture(id).unwrap_or_default();
         let max = match self.form.control(id) {
@@ -263,6 +270,9 @@ impl FormView {
 
     /// Field `id`'s input shows its value again, its typing dropped.
     fn revert_text(&mut self, id: NodeId) {
+        if !self.form.is_attached(id) {
+            return;
+        }
         let shown = self.shown(id);
         if let Some(text) = self.texts.get_mut(&id).filter(|t| t.text != shown) {
             text.replace_text(shown);
@@ -369,7 +379,7 @@ impl State {
     /// picture (the field then shows the value stored), and runs its scripts (`change` if it
     /// changed, `exit`); one edit if anything changed.
     pub(crate) fn commit_form_text(&mut self, id: NodeId, tx: &mut Tx) {
-        let Some(fv) = self.form_view_ref() else { return };
+        let Some(fv) = self.form_view_ref().filter(|fv| fv.form.is_attached(id)) else { return };
         let typed = fv.texts.get(&id).filter(|t| t.text != fv.shown(id));
         let value = match typed {
             Some(text) => fv.form.input_value(id, &text.text),
@@ -382,7 +392,7 @@ impl State {
 
     /// Enters field `id`: its `enter` scripts run (an edit if they changed anything).
     pub(crate) fn enter_form_field(&mut self, id: NodeId, tx: &mut Tx) {
-        let Some(fv) = self.form_view_ref() else { return };
+        let Some(fv) = self.form_view_ref().filter(|fv| fv.form.is_attached(id)) else { return };
         if fv.scripts.has_event(&fv.form, id, "enter") {
             self.fill(|form, scripts| scripts.enter(form, id), tx);
         }
@@ -427,6 +437,7 @@ impl State {
         if let Some(fv) = self.form_view_mut() {
             fv.open_list = None;
         }
+        // An edit before may have removed it (`Scripts::choose` then does nothing).
         self.fill(|form, scripts| scripts.choose(form, id, Some(saved)), tx);
     }
 
@@ -449,6 +460,10 @@ impl State {
         self.commit_form_texts(tx);
         self.fill(
             |form, scripts| {
+                // An edit before may have removed it.
+                if !form.is_attached(id) {
+                    return;
+                }
                 let on = !form.is_on(id);
                 scripts.check(form, id, on)
             },

@@ -28,7 +28,8 @@
 //! ([`Scripts::open`]); `change`, `exit`, `enter`, `click`, `mouseDown`/`mouseUp` as the view
 //! sends them ([`Scripts::choose`], [`Scripts::commit`], [`Scripts::check`],
 //! [`Scripts::press`], [`Scripts::enter`]), each followed by the calculations, run in template
-//! order until nothing changes. Nothing runs on an inactive node.
+//! order until nothing changes (whatever their `override`, which is about the reader's typing).
+//! Nothing runs on an inactive node, nor on one removed (with its instance, or by an undo).
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -38,8 +39,11 @@ use std::rc::Rc;
 use std::task::{Context as TaskContext, Poll, Waker};
 use std::time::{Duration, Instant};
 
+use boa_engine::ast::operations::{lexically_declared_names, var_declared_names};
+use boa_engine::ast::scope::Scope as ScopeTree;
 use boa_engine::object::builtins::{JsArray, JsProxyBuilder};
 use boa_engine::object::{FunctionObjectBuilder, ObjectInitializer};
+use boa_engine::parser::Parser;
 use boa_engine::property::Attribute;
 use boa_engine::{
     Context, Finalize, JsData, JsNativeError, JsObject, JsResult, JsValue, NativeFunction, Script, Source, Trace,
@@ -106,6 +110,17 @@ struct Host {
     pending: Vec<(NodeId, &'static str)>,
     /// Each node's proxy, made once.
     nodes: HashMap<NodeId, JsObject>,
+    /// What `xfa.event` holds for the scripts run next.
+    event: Event,
+}
+
+/// An event's `xfa.event`.
+#[derive(Default, Clone)]
+struct Event {
+    /// None: the node of each script run.
+    target: Option<NodeId>,
+    new_text: String,
+    prev_text: String,
 }
 
 /// The host, as the context's data.
@@ -185,12 +200,14 @@ impl Scripts {
     /// calculations, then every node's `docReady`.
     pub fn open(&mut self, form: &mut Form) {
         self.with_form(form, |s| {
-            let nodes = s.walk();
-            for &n in &nodes {
+            s.host.borrow_mut().event = Event::default();
+            for n in s.walk() {
                 s.event(n, "initialize");
             }
             s.calculate();
-            for &n in &nodes {
+            s.host.borrow_mut().event = Event::default();
+            // Initialize scripts may have added, removed or hidden some.
+            for n in s.walk() {
                 s.event(n, "docReady");
             }
         });
@@ -200,12 +217,16 @@ impl Scripts {
     /// another), with the value still the old one and `xfa.event.newText` the new display item;
     /// then the value, and the calculations.
     pub fn choose(&mut self, form: &mut Form, id: NodeId, saved: Option<String>) {
+        if !form.is_attached(id) {
+            return;
+        }
+        let saved = saved.filter(|v| !v.is_empty());
         self.with_form(form, |s| {
             let (old, prev, new) = s.read(|f| {
                 let old = f.value(id);
                 let new =
                     saved.as_ref().map(|v| f.items(id).into_iter().find(|(_, s)| s == v).map_or(v.clone(), |i| i.0));
-                (old, f.formatted_value(id), new)
+                (old, shown(f, id), new)
             });
             if old != saved {
                 s.set_event(id, new.as_deref(), prev.as_deref());
@@ -219,11 +240,15 @@ impl Scripts {
     /// Typed field `id` left with `value` (as stored): the value, its `change` if it changed
     /// (`xfa.event.newText` its new text), its `exit`, and the calculations.
     pub fn commit(&mut self, form: &mut Form, id: NodeId, value: Option<String>) {
+        if !form.is_attached(id) {
+            return;
+        }
         self.with_form(form, |s| {
-            let prev = s.read(|f| f.formatted_value(id));
-            if s.write(|f| f.set_value(id, value)) {
-                let new = s.read(|f| f.formatted_value(id));
-                s.set_event(id, new.as_deref(), prev.as_deref());
+            let prev = s.read(|f| shown(f, id));
+            let changed = s.write(|f| f.set_value(id, value));
+            let new = s.read(|f| shown(f, id));
+            s.set_event(id, new.as_deref(), prev.as_deref());
+            if changed {
                 s.event(id, "change");
             }
             s.event(id, "exit");
@@ -234,10 +259,13 @@ impl Scripts {
     /// Checkbox `id` turned on or off, or radio button `id` on: the value, its `change` (and its
     /// group's) if it changed, its `click`, and the calculations.
     pub fn check(&mut self, form: &mut Form, id: NodeId, on: bool) {
+        if !form.is_attached(id) {
+            return;
+        }
         self.with_form(form, |s| {
-            let prev = s.read(|f| f.formatted_value(id));
+            let prev = s.read(|f| shown(f, id));
             if s.write(|f| f.check(id, on)) {
-                let new = s.read(|f| f.formatted_value(id));
+                let new = s.read(|f| shown(f, id));
                 s.set_event(id, new.as_deref(), prev.as_deref());
                 s.event(id, "change");
                 let group = s.read(|f| f.node(id).parent.filter(|&p| f.node(p).kind == Kind::ExclGroup));
@@ -245,7 +273,8 @@ impl Scripts {
                     s.event(group, "change");
                 }
             }
-            s.set_event(id, None, None);
+            let now = s.read(|f| shown(f, id));
+            s.set_event(id, now.as_deref(), now.as_deref());
             s.event(id, "click");
             s.calculate();
         });
@@ -253,6 +282,9 @@ impl Scripts {
 
     /// Button `id` pressed: its `mouseDown`, `mouseUp` and `click`, and the calculations.
     pub fn press(&mut self, form: &mut Form, id: NodeId) {
+        if !form.is_attached(id) {
+            return;
+        }
         self.with_form(form, |s| {
             s.set_event(id, None, None);
             for activity in ["mouseDown", "mouseUp", "click"] {
@@ -264,6 +296,9 @@ impl Scripts {
 
     /// Field `id` entered: its `enter`, and the calculations.
     pub fn enter(&mut self, form: &mut Form, id: NodeId) {
+        if !form.is_attached(id) {
+            return;
+        }
         self.with_form(form, |s| {
             s.set_event(id, None, None);
             s.event(id, "enter");
@@ -273,7 +308,7 @@ impl Scripts {
 
     /// Does node `id` have a script for `activity` (`click`…)?
     pub fn has_event(&self, form: &Form, id: NodeId, activity: &str) -> bool {
-        !self.scripts_for(form.node(id).template, activity).is_empty()
+        form.is_attached(id) && !self.scripts_for(form.node(id).template, activity).is_empty()
     }
 
     // --- Running ---
@@ -312,7 +347,7 @@ impl Scripts {
             .collect();
         for (s, name, source) in objects {
             let path = template_path(&self.template, s);
-            let members: Vec<String> = declared(&source)
+            let members: Vec<String> = declared(&source, &mut self.context)
                 .into_iter()
                 .map(|d| format!("{d}: typeof {d} === \"undefined\" ? undefined : {d}"))
                 .collect();
@@ -367,9 +402,12 @@ impl Scripts {
         })
     }
 
-    /// Is node `id` or a container of it inactive?
+    /// Is node `id` gone (removed with an instance) or it or a container of it inactive?
     fn inactive(&self, id: NodeId) -> bool {
         self.read(|f| {
+            if !f.is_attached(id) {
+                return true;
+            }
             let mut at = Some(id);
             while let Some(n) = at {
                 if f.node(n).presence == Presence::Inactive {
@@ -412,7 +450,9 @@ impl Scripts {
                 self.host.borrow_mut().pending.clear();
                 break;
             }
+            let event = std::mem::take(&mut self.host.borrow_mut().event);
             self.run_event(node, activity);
+            self.host.borrow_mut().event = event;
         }
     }
 
@@ -429,15 +469,18 @@ impl Scripts {
     /// The calculations, in template order, until nothing changes: each field's calculate
     /// script, its value the script's when it gives one.
     fn calculate(&mut self) {
+        self.host.borrow_mut().event = Event::default();
         for _ in 0..CALCULATE_PASSES {
             let before = self.read(Form::revision);
             for n in self.walk() {
-                let t = self.read(|f| f.node(n).template);
-                let x = &self.template;
-                let Some(calculate) = x.child(t, "calculate") else { continue };
-                if x.attr(calculate, "override") == Some("disabled") {
+                // An earlier calculation may have removed it.
+                if self.inactive(n) {
                     continue;
                 }
+                let t = self.read(|f| f.node(n).template);
+                let x = &self.template;
+                // `override` is about what the reader may type over the value: it runs anyway.
+                let Some(calculate) = x.child(t, "calculate") else { continue };
                 let Some(script) =
                     x.child(calculate, "script").filter(|&s| x.attr(s, "contentType") == Some(JAVASCRIPT))
                 else {
@@ -446,12 +489,14 @@ impl Scripts {
                 let result = self.run(n, script, true);
                 self.run_pending();
                 let Some(result) = result else { continue };
-                if result.is_undefined() || !self.read(|f| matches!(f.node(n).kind, Kind::Field | Kind::ExclGroup)) {
+                let settable =
+                    self.read(|f| f.is_attached(n) && matches!(f.node(n).kind, Kind::Field | Kind::ExclGroup));
+                if result.is_undefined() || !settable {
                     continue;
                 }
                 match value_of(&result, &mut self.context) {
                     Ok(v) => {
-                        self.write(|f| f.set_value(n, v));
+                        self.write(|f| set_raw_value(f, n, v));
                     }
                     Err(e) => self.log(&template_path(&self.template, script), &e.to_string()),
                 }
@@ -477,7 +522,7 @@ impl Scripts {
                 };
                 match parsed {
                     Ok(c) => {
-                        let entry = (c, declared(&source));
+                        let entry = (c, declared(&source, &mut self.context));
                         self.compiled.insert((script, calculation), entry.clone());
                         entry
                     }
@@ -499,6 +544,7 @@ impl Scripts {
             self.log(&path, &e.to_string());
             return None;
         }
+        self.apply_event(id);
         let result = self.evaluate(&compiled, &path);
         if self.stopped {
             self.reset();
@@ -536,14 +582,24 @@ impl Scripts {
         self.host.borrow_mut().errors.push(format!("{path}: {message}"));
     }
 
-    /// Sets `xfa.event` for an event on node `id`.
+    /// Sets what `xfa.event` holds for an event on node `id`.
     fn set_event(&mut self, id: NodeId, new_text: Option<&str>, prev_text: Option<&str>) {
-        let target = node_value(id, &mut self.context);
-        let text = |t: Option<&str>| JsValue::from(js_string!(t.unwrap_or_default()));
+        self.host.borrow_mut().event = Event {
+            target: Some(id),
+            new_text: new_text.unwrap_or_default().into(),
+            prev_text: prev_text.unwrap_or_default().into(),
+        };
+    }
+
+    /// Fills `xfa.event` (which a new context makes anew) for a script on node `id`.
+    fn apply_event(&mut self, id: NodeId) {
+        let event = self.host.borrow().event.clone();
+        let target = node_value(event.target.unwrap_or(id), &mut self.context);
+        let text = |t: &str| JsValue::from(js_string!(t));
         let entries = [
-            ("newText", text(new_text)),
-            ("prevText", text(prev_text)),
-            ("change", text(new_text)),
+            ("newText", text(&event.new_text)),
+            ("prevText", text(&event.prev_text)),
+            ("change", text(&event.new_text)),
             ("target", target),
         ];
         for (name, value) in entries {
@@ -582,18 +638,17 @@ fn expression_wrapper(source: &str) -> String {
     )
 }
 
-/// The names a script declares (`function f`, `var v`).
-fn declared(source: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for pair in source.split_whitespace().collect::<Vec<_>>().windows(2) {
-        let [keyword, rest] = pair else { continue };
-        if matches!(*keyword, "function" | "var") {
-            let name: String = rest.chars().take_while(|&c| c.is_alphanumeric() || c == '_' || c == '$').collect();
-            if !name.is_empty() && !name.starts_with(|c: char| c.is_ascii_digit()) && !out.contains(&name) {
-                out.push(name);
-            }
-        }
-    }
+/// The names a script declares at its top level (`function f`, `var v`, `let`, `const`), as
+/// the parser reads them; none if it doesn't parse.
+fn declared(source: &str, ctx: &mut Context) -> Vec<String> {
+    let mut parser = Parser::new(Source::from_bytes(source.as_bytes()));
+    let Ok(script) = parser.parse_script(&ScopeTree::new_global(), ctx.interner_mut()) else { return Vec::new() };
+    let mut names: Vec<_> = var_declared_names(&script).into_iter().collect();
+    names.extend(lexically_declared_names(&script));
+    let interner = ctx.interner();
+    let mut out: Vec<String> = names.into_iter().map(|n| interner.resolve_expect(n).to_string()).collect();
+    out.sort();
+    out.dedup();
     out
 }
 
@@ -628,6 +683,13 @@ fn with_form<R>(ctx: &Context, f: impl FnOnce(&mut Form, Option<NodeId>) -> R) -
         Some(form) => Ok(f(form, current)),
         None => Err(JsNativeError::typ().with_message("no form").into()),
     }
+}
+
+/// Runs `f` on the host's form if node `id` is in it; a TypeError if it's gone (removed, or
+/// undone) or there's no form.
+fn with_node<R>(ctx: &Context, id: NodeId, f: impl FnOnce(&mut Form) -> R) -> JsResult<R> {
+    with_form(ctx, |form, _| form.is_attached(id).then(|| f(form)))?
+        .ok_or_else(|| JsNativeError::typ().with_message("the node is gone").into())
 }
 
 /// Queues `activity` on `nodes`, to run after the script.
@@ -716,10 +778,15 @@ fn text_arg(args: &[JsValue], i: usize, ctx: &mut Context) -> JsResult<String> {
     }
 }
 
-/// Argument `i` as a count or index (0 if it's not there or below 0).
+/// Argument `i` as a count (0 if it's not there or below 0).
 fn count_arg(args: &[JsValue], i: usize, ctx: &mut Context) -> JsResult<usize> {
+    Ok(index_arg(args, i, ctx)?.unwrap_or(0))
+}
+
+/// Argument `i` as an index (0 if it's not there); None if it's below 0 or no number.
+fn index_arg(args: &[JsValue], i: usize, ctx: &mut Context) -> JsResult<Option<usize>> {
     let n = args.get(i).map(|v| v.to_number(ctx)).transpose()?.unwrap_or(0.0);
-    Ok(if n.is_finite() && n > 0.0 { n as usize } else { 0 })
+    Ok((n.is_finite() && n >= 0.0).then_some(n as usize))
 }
 
 fn message_box(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -775,8 +842,9 @@ fn som_value(som: Som, ctx: &mut Context) -> JsValue {
 fn resolve_value(from: Option<NodeId>, args: &[JsValue], all: bool, ctx: &mut Context) -> JsResult<JsValue> {
     let reference = text_arg(args, 0, ctx)?;
     let found = with_form(ctx, |form, current| {
-        from.or(current).map(|n| som::resolve(form, n, &reference)).unwrap_or_default()
-    })?;
+        from.or(current).filter(|&n| form.is_attached(n)).map(|n| som::resolve(form, n, &reference))
+    })?
+    .ok_or_else(|| JsNativeError::typ().with_message("the node is gone"))?;
     if !all {
         return Ok(found.into_iter().next().map_or_else(JsValue::null, |s| som_value(s, ctx)));
     }
@@ -789,10 +857,9 @@ fn resolve_value(from: Option<NodeId>, args: &[JsValue], all: bool, ctx: &mut Co
 
 /// `list.item(i)`.
 fn item(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
-    let i = count_arg(args, 0, ctx)?;
-    match this.as_object() {
-        Some(o) => o.get(i, ctx),
-        None => Ok(JsValue::undefined()),
+    match (index_arg(args, 0, ctx)?, this.as_object()) {
+        (Some(i), Some(o)) => o.get(i, ctx),
+        _ => Ok(JsValue::undefined()),
     }
 }
 
@@ -822,16 +889,18 @@ fn trap_get(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValu
     if target.has_own_property(js_string!(key.as_str()), ctx)? {
         return target.get(js_string!(key.as_str()), ctx);
     }
-    match handle {
-        Handle::Node(id) => node_get(id, &key, ctx),
-        Handle::Manager(parent, ref name) => manager_get(parent, name.clone(), &key, ctx),
+    let found = match handle {
+        Handle::Node(id) => node_get(id, &key, ctx)?,
+        Handle::Manager(parent, ref name) => manager_get(parent, name.clone(), &key, ctx)?,
         Handle::Scope => {
             let found = with_form(ctx, |form, current| current.and_then(|c| som::name(form, c, &key)))?;
-            Ok(found.map_or_else(JsValue::undefined, |s| som_value(s, ctx)))
+            return Ok(found.map_or_else(JsValue::undefined, |s| som_value(s, ctx)));
         }
         // The proxy itself, for chains (`font.fill.color.value`).
-        Handle::Sink => Ok(args.get(2).cloned().unwrap_or_default()),
-    }
+        Handle::Sink => return Ok(args.get(2).cloned().unwrap_or_default()),
+    };
+    // What objects have (`toString`, `valueOf`…).
+    if found.is_undefined() { target.get(js_string!(key.as_str()), ctx) } else { Ok(found) }
 }
 
 fn trap_set(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -842,18 +911,18 @@ fn trap_set(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValu
         Handle::Node(id) => match key.as_str() {
             "rawValue" => {
                 let value = value_of(&value, ctx)?;
-                with_form(ctx, |form, _| form.set_value(id, value))?;
+                with_node(ctx, id, |form| set_raw_value(form, id, value))?;
             }
             "presence" => {
                 let presence = value.to_string(ctx)?.to_std_string_escaped();
                 if matches!(presence.as_str(), "visible" | "invisible" | "hidden" | "inactive") {
-                    with_form(ctx, |form, _| form.set_presence(id, Presence::parse(Some(&presence))))?;
+                    with_node(ctx, id, |form| form.set_presence(id, Presence::parse(Some(&presence))))?;
                 }
             }
             "mandatory" => {
                 let mandatory = value.to_string(ctx)?.to_std_string_escaped();
                 if matches!(mandatory.as_str(), "disabled" | "warning" | "error") {
-                    with_form(ctx, |form, _| form.set_mandatory(id, &mandatory))?;
+                    with_node(ctx, id, |form| form.set_mandatory(id, &mandatory))?;
                 }
             }
             k if LOOKS.contains(&k) => {}
@@ -891,6 +960,38 @@ fn value_of(value: &JsValue, ctx: &mut Context) -> JsResult<Option<String>> {
     Ok(Some(value.to_string(ctx)?.to_std_string_escaped()).filter(|v| !v.is_empty()))
 }
 
+/// The exclusion group radio button `id` is in, with the value it stands for there.
+fn radio(form: &Form, id: NodeId) -> Option<(NodeId, String)> {
+    let group = form.node(id).parent.filter(|&p| form.node(p).kind == Kind::ExclGroup)?;
+    let on = form.items(id).into_iter().next().map_or_else(|| "1".into(), |(_, saved)| saved);
+    Some((group, on))
+}
+
+/// Node `id`'s value as scripts see it: a radio button's is its group's when that's the one it
+/// stands for, else null.
+fn raw_value(form: &Form, id: NodeId) -> Option<String> {
+    match radio(form, id) {
+        Some((group, on)) => form.value(group).filter(|v| *v == on),
+        None => form.value(id),
+    }
+}
+
+/// What node `id` shows for its value, a radio button's as [`raw_value`].
+fn shown(form: &Form, id: NodeId) -> Option<String> {
+    if radio(form, id).is_some() { raw_value(form, id) } else { form.formatted_value(id) }
+}
+
+/// Sets node `id`'s value as a script does: a radio button's sets its group's to the value it
+/// stands for (if it's that), or empties it (if it was).
+fn set_raw_value(form: &mut Form, id: NodeId, value: Option<String>) -> bool {
+    match radio(form, id) {
+        Some((group, on)) if value.as_deref() == Some(on.as_str()) => form.set_value(group, value),
+        Some((group, on)) if form.value(group).as_deref() == Some(on.as_str()) => form.set_value(group, None),
+        Some(_) => false,
+        None => form.set_value(id, value),
+    }
+}
+
 /// What a node property gives, read under the form's borrow.
 enum Read {
     Value(JsValue),
@@ -902,18 +1003,18 @@ enum Read {
 }
 
 fn node_get(id: NodeId, key: &str, ctx: &mut Context) -> JsResult<JsValue> {
-    let read = with_form(ctx, |form, _| {
+    let read = with_node(ctx, id, |form| {
         let node = form.node(id);
         Some(match key {
-            "rawValue" => match form.value(id) {
+            "rawValue" => match raw_value(form, id) {
                 None => Read::Value(JsValue::null()),
                 Some(v) => match v.trim().parse::<f64>() {
                     Ok(n) if form.is_numeric(id) => Read::Value(JsValue::from(n)),
                     _ => Read::Text(v),
                 },
             },
-            "formattedValue" => Read::Text(form.formatted_value(id).unwrap_or_default()),
-            "isNull" => Read::Value(JsValue::from(form.value(id).is_none())),
+            "formattedValue" => Read::Text(shown(form, id).unwrap_or_default()),
+            "isNull" => Read::Value(JsValue::from(raw_value(form, id).is_none())),
             "presence" => Read::Text(node.presence.as_str().into()),
             "mandatory" => Read::Text(form.mandatory(id).into()),
             "name" => Read::Text(node.name.clone().unwrap_or_default()),
@@ -962,7 +1063,7 @@ struct NodeRef(#[unsafe_ignore_trace] NodeId);
 /// there's none).
 fn bound_item(id: NodeId, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let display = text_arg(args, 0, ctx)?;
-    let saved = with_form(ctx, |form, _| {
+    let saved = with_node(ctx, id, |form| {
         form.items(id).into_iter().find(|(d, _)| *d == display).map_or(display.clone(), |(_, s)| s)
     })?;
     Ok(JsValue::from(js_string!(saved)))
@@ -983,7 +1084,7 @@ fn som_expression(form: &Form, id: NodeId) -> String {
 }
 
 fn manager_get(parent: NodeId, name: String, key: &str, ctx: &mut Context) -> JsResult<JsValue> {
-    let (count, min, max) = with_form(ctx, |form, _| {
+    let (count, min, max) = with_node(ctx, parent, |form| {
         let (min, max) = form.occur(parent, &name).unwrap_or((0, None));
         (form.instances(parent, &name).len(), min, max)
     })?;
@@ -1017,7 +1118,7 @@ fn manager_get(parent: NodeId, name: String, key: &str, ctx: &mut Context) -> Js
 
 /// `_Name.addInstance()`: the new instance (null at the limit), whose nodes then initialize.
 fn add_instance(m: &ManagerRef, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
-    let added = with_form(ctx, |form, _| {
+    let added = with_node(ctx, m.0, |form| {
         let added = form.add_instance(m.0, &m.1)?;
         Some((added, descendants(form, added)))
     })?;
@@ -1028,8 +1129,8 @@ fn add_instance(m: &ManagerRef, _: &[JsValue], ctx: &mut Context) -> JsResult<Js
 
 /// `_Name.removeInstance(i)`; the instances after it change their index.
 fn remove_instance(m: &ManagerRef, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
-    let index = count_arg(args, 0, ctx)?;
-    let moved = with_form(ctx, |form, _| {
+    let Some(index) = index_arg(args, 0, ctx)? else { return Ok(JsValue::undefined()) };
+    let moved = with_node(ctx, m.0, |form| {
         if form.remove_instance(m.0, &m.1, index) { form.instances(m.0, &m.1).split_off(index) } else { Vec::new() }
     })?;
     queue(ctx, moved, "indexChange");
@@ -1038,8 +1139,10 @@ fn remove_instance(m: &ManagerRef, args: &[JsValue], ctx: &mut Context) -> JsRes
 
 /// `_Name.moveInstance(from, to)`; the instances between change their index.
 fn move_instance(m: &ManagerRef, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
-    let (from, to) = (count_arg(args, 0, ctx)?, count_arg(args, 1, ctx)?);
-    let moved = with_form(ctx, |form, _| {
+    let (Some(from), Some(to)) = (index_arg(args, 0, ctx)?, index_arg(args, 1, ctx)?) else {
+        return Ok(JsValue::undefined());
+    };
+    let moved = with_node(ctx, m.0, |form| {
         if !form.move_instance(m.0, &m.1, from, to) {
             return Vec::new();
         }
@@ -1053,7 +1156,7 @@ fn move_instance(m: &ManagerRef, args: &[JsValue], ctx: &mut Context) -> JsResul
 /// `_Name.setInstances(n)`; new instances initialize.
 fn set_instances(m: &ManagerRef, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let count = count_arg(args, 0, ctx)?;
-    let added = with_form(ctx, |form, _| {
+    let added = with_node(ctx, m.0, |form| {
         let before = form.instances(m.0, &m.1);
         form.set_instance_count(m.0, &m.1, count);
         let after = form.instances(m.0, &m.1);

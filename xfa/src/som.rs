@@ -9,7 +9,7 @@
 //!
 //! The first step of a reference that doesn't start so is searched for as Reader does: among
 //! the children of the script's node, then of its parent and so on up, also matching each such
-//! ancestor's own name. Names look through unnamed subforms ([`Form::named_children`]).
+//! ancestor's own name when the step has no index. Names look through unnamed subforms ([`Form::named_children`]).
 
 use crate::form::{Form, NodeId};
 
@@ -24,6 +24,8 @@ pub(crate) enum Som {
 /// What a step picks of the matches.
 #[derive(Clone, Copy)]
 enum Index {
+    /// No index written: the first, and only then an ancestor's own name matches too.
+    Bare,
     Nth(usize),
     All,
 }
@@ -54,7 +56,11 @@ pub(crate) fn resolve(form: &Form, current: NodeId, reference: &str) -> Vec<Som>
         Start::Root => {
             let root = form.root();
             match first.0 {
-                Selector::Name(n) if form.node(root).name.as_deref() == Some(n) => vec![Som::Node(root)],
+                Selector::Name(n)
+                    if form.node(root).name.as_deref() == Some(n) && matches!(first.1, Index::Bare | Index::Nth(0)) =>
+                {
+                    vec![Som::Node(root)]
+                }
                 _ => Vec::new(),
             }
         }
@@ -94,7 +100,7 @@ fn parse(step: &str) -> Option<(Selector<'_>, Index)> {
     let (body, index) = match step.strip_suffix(']').and_then(|s| s.split_once('[')) {
         Some((body, "*")) => (body, Index::All),
         Some((body, n)) => (body, Index::Nth(n.trim().parse().ok()?)),
-        None => (step, Index::Nth(0)),
+        None => (step, Index::Bare),
     };
     let selector = if let Some(class) = body.strip_prefix('#') {
         Selector::Class(class)
@@ -119,7 +125,7 @@ fn search(form: &Form, current: NodeId, selector: &Selector, index: Index) -> Ve
         }
         if let Selector::Name(name) = selector
             && form.node(n).name.as_deref() == Some(*name)
-            && matches!(index, Index::Nth(0) | Index::All)
+            && matches!(index, Index::Bare)
         {
             return vec![Som::Node(n)];
         }
@@ -147,6 +153,7 @@ fn pick(form: &Form, n: NodeId, selector: &Selector, index: Index) -> Vec<Som> {
     };
     match index {
         Index::All => matches,
+        Index::Bare => matches.into_iter().take(1).collect(),
         Index::Nth(i) => matches.into_iter().nth(i).into_iter().collect(),
     }
 }
