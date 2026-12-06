@@ -12,6 +12,11 @@ roxmltree = "0.21"
 # The form state's checksum: Base64(SHA-1(...)) (RustCrypto, pure Rust).
 sha1 = "0.11"
 base64 = "0.22"
+# The form's scripts (pure Rust). Without the default features: no Temporal and its time zone
+# data, which the forms' scripts don't use.
+boa_engine = { version = "0.22", default-features = false, features = ["annex-b"] }
+# The derives of `Trace` and `Finalize` (for the object model's handles) name it.
+boa_gc = "0.22"
 
 [dev-dependencies]
 # Reads the fixtures' and the local sample forms' packets.

@@ -30,7 +30,7 @@ const OPEN_AT_ONCE: &str = "Ctrl+click to open";
 /// fainter.
 const SELECTED: Color = Color { r: 0.22, g: 0.47, b: 1.0, a: 0.22 };
 use comment_card::comment_card;
-use dialog::{attach_dialog, link_dialog, password_dialog, save_dialog};
+use dialog::{attach_dialog, form_message_dialog, link_dialog, password_dialog, save_dialog};
 use document::document;
 use failure_toast::failure_toast;
 use kit::kit;
@@ -81,6 +81,9 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
     // Over the toast: the dialogs are modal.
     if let Some(address) = &s.asking_to_open {
         link_dialog(address, &k, &mut layer);
+    }
+    if let Some(message) = s.form_messages.first() {
+        form_message_dialog(message, &k, &mut layer);
     }
     if let Some(prompt) = &s.attach_prompt {
         attach_dialog(prompt, &k, &mut layer);

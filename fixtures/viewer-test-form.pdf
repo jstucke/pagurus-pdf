@@ -37,7 +37,7 @@ stream
 endstream
 endobj
 9 0 obj
-<< /Length 7742 >>
+<< /Length 7804 >>
 stream
 <template xmlns="http://www.xfa.org/schema/xfa-template/2.8/"><?templateDesigner DefaultLanguage JavaScript?>
 <subform name="Form1" layout="tb" locale="de_DE" restoreState="auto" w="190mm">
@@ -126,7 +126,7 @@ stream
       <caption><value><text>+</text></value></caption>
       <bind match="none"/>
       <event activity="click" name="event__click">
-        <script contentType="application/x-javascript">if (_Trip.count &lt; _Trip.occur.max) _Trip.addInstance(1);</script>
+        <script contentType="application/x-javascript">if (_Trip.count &lt; _Trip.occur.max) _Trip.addInstance(1); else xfa.host.messageBox("Three trips at most.", "Add trip");</script>
       </event>
     </field>
     <field name="RemoveTrip" x="25mm" y="0mm" w="20mm" h="8mm">
@@ -253,7 +253,7 @@ endobj
 12 0 obj
 << /Length 1311 >>
 stream
-<form checksum="qWGTgPeO8WxNIMxZrnMlFA+1ryY=" xmlns="http://www.xfa.org/schema/xfa-form/2.8/">
+<form checksum="9D/CTNE5/+lB6UlPriLPI2EnlFk=" xmlns="http://www.xfa.org/schema/xfa-form/2.8/">
 <subform name="Form1">
 <instanceManager name="_Person"/><subform name="Person"/>
 <instanceManager name="_Travel"/><subform name="Travel"><instanceManager name="_Address"/><subform name="Address" presence="visible"/></subform>
@@ -293,13 +293,13 @@ xref
 0000000732 00000 n 
 0000000906 00000 n 
 0000001461 00000 n 
-0000009255 00000 n 
-0000010555 00000 n 
-0000011258 00000 n 
-0000012622 00000 n 
-0000012683 00000 n 
+0000009317 00000 n 
+0000010617 00000 n 
+0000011320 00000 n 
+0000012684 00000 n 
+0000012745 00000 n 
 trailer
 << /Size 15 /Root 1 0 R >>
 startxref
-13044
+13106
 %%EOF

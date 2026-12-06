@@ -6,12 +6,15 @@
 //!   with the data, and the form state is applied if its checksum matches;
 //! - [`checksum`] is the checksum a form state must carry for the template and data it goes
 //!   with;
+//! - [`Scripts`] runs the form's scripts on it, on the events the form view sends;
 //! - [`xml`] is the owned XML tree the packets are read into.
 
 mod checksum;
 mod form;
 mod look;
 mod picture;
+mod scripts;
+mod som;
 mod subset;
 pub mod xml;
 
@@ -20,3 +23,4 @@ pub use form::{DATA_NAMESPACE, Form, FormState, Kind, Node, NodeId, Packets, Pre
 pub use look::{
     Align, Caption, Content, Control, DEFAULT_FONT_SIZE, Font, Header, Layout, Look, Margin, Placement, RichText, Run,
 };
+pub use scripts::{Message, Scripts};

@@ -1,0 +1,262 @@
+//! The form's scripts (spec "Scripts"): run in Boa on the merged form, through the minimal
+//! object model, on the events the form view sends.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use pdfcore::Document;
+use xfa::{DATA_NAMESPACE, Form, Packets, Presence, Scripts};
+
+/// The test form (`fixtures/viewer-test-form.pdf`) with its scripts, opened.
+fn fixture() -> (Form, Scripts) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/viewer-test-form.pdf");
+    let doc = Document::open(Arc::new(std::fs::read(path).unwrap())).unwrap();
+    let p = doc.form_packets().unwrap().unwrap();
+    let mut form = Form::read(&Packets {
+        template: p.get("template").unwrap(),
+        datasets: p.get("datasets"),
+        form: p.get("form"),
+        locale_set: p.get("localeSet"),
+    })
+    .unwrap();
+    let mut scripts = Scripts::new(&form);
+    scripts.open(&mut form);
+    (form, scripts)
+}
+
+/// The form of a template whose root subform `F` holds `body`, with data `data` (under
+/// `xfa:data`), and its scripts, opened.
+fn inline(body: &str, data: &str) -> (Form, Scripts) {
+    let template = format!(
+        r#"<template xmlns="http://www.xfa.org/schema/xfa-template/2.8/"><subform name="F" layout="tb">{body}</subform></template>"#
+    );
+    let datasets = format!(r#"<xfa:datasets xmlns:xfa="{DATA_NAMESPACE}"><xfa:data>{data}</xfa:data></xfa:datasets>"#);
+    let mut form = Form::read(&Packets {
+        template: template.as_bytes(),
+        datasets: Some(datasets.as_bytes()),
+        ..Packets::default()
+    })
+    .unwrap();
+    let mut scripts = Scripts::new(&form).time_limit(Duration::from_millis(300));
+    scripts.open(&mut form);
+    (form, scripts)
+}
+
+fn at(form: &Form, path: &str) -> xfa::NodeId {
+    form.resolve(path).unwrap_or_else(|| panic!("no node {path}"))
+}
+
+fn presence(form: &Form, path: &str) -> Presence {
+    form.node(at(form, path)).presence
+}
+
+fn value(form: &Form, path: &str) -> Option<String> {
+    form.value(at(form, path))
+}
+
+#[test]
+fn choosing_an_item_runs_the_change_script_that_shows_a_section() {
+    let (mut form, mut scripts) = fixture();
+    let mode = at(&form, "Form1.Travel.Mode");
+    scripts.choose(&mut form, mode, Some("train".into()));
+    assert_eq!(value(&form, "Form1.Travel.Mode").as_deref(), Some("train"));
+    assert_eq!(presence(&form, "Form1.Travel.Address"), Presence::Hidden);
+    scripts.choose(&mut form, mode, Some("other".into()));
+    assert_eq!(presence(&form, "Form1.Travel.Address"), Presence::Visible);
+    assert!(scripts.take_errors().is_empty());
+}
+
+fn trips(form: &Form) -> usize {
+    form.named_children(form.root(), "Trip").len()
+}
+
+#[test]
+fn the_plus_and_minus_buttons_add_and_remove_instances_within_occur() {
+    let (mut form, mut scripts) = fixture();
+    let (add, remove) = (at(&form, "Form1.AddTrip"), at(&form, "Form1.RemoveTrip"));
+    for _ in 0..5 {
+        scripts.press(&mut form, add);
+    }
+    assert_eq!(trips(&form), 3, "max 3");
+    let last = at(&form, "Form1.Trip[2].Place");
+    scripts.commit(&mut form, last, Some("Paris".into()));
+    let data = String::from_utf8(form.datasets()).unwrap();
+    assert_eq!(data.matches("<Trip>").count() + data.matches("<Trip/>").count(), 3, "a data group each: {data}");
+    for _ in 0..5 {
+        scripts.press(&mut form, remove);
+    }
+    assert_eq!(trips(&form), 0, "min 0");
+    let data = String::from_utf8(form.datasets()).unwrap();
+    assert!(!data.contains("Trip"), "their data gone too: {data}");
+    assert!(scripts.take_errors().is_empty());
+}
+
+/// A table of transparent rows (their fields flat in `F`'s data, as the travel-expense form's
+/// meals) with the designer's insert button in each row: it adds a row below its own, up to 3.
+const ROWS: &str = r#"<subform name="Table" layout="table"><bind match="none"/>
+  <subform name="Row" layout="row"><bind match="none"/><occur max="3"/>
+    <field name="Day"><ui><textEdit/></ui></field>
+    <subform><subform>
+      <field name="Insert"><ui><button/></ui><bind match="none"/>
+        <event activity="click"><script contentType="application/x-javascript">
+          var oWrapper = this.parent.parent;
+          var oTargetSubform = oWrapper.parent;
+          var oManager = oTargetSubform.instanceManager;
+          var nMaxCount = oManager.occur.max;
+          var nSubCount = oManager.count;
+          if ((nMaxCount == "-1") || (nSubCount &lt; nMaxCount)) {
+            var oNewInstance = oManager.addInstance(1);
+            xfa.form.recalculate(1);
+            oManager.moveInstance(oNewInstance.index, oTargetSubform.index + 1);
+          } else {
+            xfa.host.messageBox("Maximum reached", "Insert Item", 3);
+          }
+        </script></event>
+      </field>
+    </subform></subform>
+  </subform>
+</subform>"#;
+
+#[test]
+fn a_row_inserted_below_its_own_takes_its_place_in_the_data_too() {
+    let (mut form, mut scripts) = inline(ROWS, "<F><Day>mon</Day><Day>tue</Day></F>");
+    let days = |form: &Form| -> Vec<Option<String>> {
+        let table = at(form, "F.Table");
+        form.named_children(table, "Row").into_iter().map(|r| form.value(form.named_children(r, "Day")[0])).collect()
+    };
+    assert_eq!(days(&form), [Some("mon".into()), Some("tue".into())]);
+    let insert = at(&form, "F.Table.Row[0].Insert");
+    scripts.press(&mut form, insert);
+    assert_eq!(days(&form), [Some("mon".into()), None, Some("tue".into())], "below the first");
+    let data = String::from_utf8(form.datasets()).unwrap();
+    assert!(data.contains("<Day>mon</Day><Day/><Day>tue</Day>"), "{data}");
+    let insert = at(&form, "F.Table.Row[0].Insert");
+    scripts.press(&mut form, insert);
+    assert_eq!(days(&form).len(), 3, "max 3");
+    let messages = scripts.take_messages();
+    assert_eq!(messages.len(), 1);
+    assert_eq!((messages[0].title.as_str(), messages[0].text.as_str()), ("Insert Item", "Maximum reached"));
+    assert!(scripts.take_errors().is_empty());
+}
+
+#[test]
+fn calculations_fill_fields_after_a_change() {
+    let (mut form, mut scripts) = fixture();
+    assert_eq!(value(&form, "Form1.Travel.Documents").as_deref(), Some("Ticket"));
+    let mode = at(&form, "Form1.Travel.Mode");
+    scripts.choose(&mut form, mode, Some("car".into()));
+    assert_eq!(value(&form, "Form1.Travel.Documents").as_deref(), Some("Logbook"));
+
+    // A calculation that's one expression gives the value; one on another calculated field
+    // follows it in the same change, whatever their order.
+    let body = r#"
+      <field name="Total"><ui><numericEdit/></ui><value><integer/></value>
+        <calculate><script contentType="application/x-javascript">Twice.rawValue + 1</script></calculate></field>
+      <field name="Twice"><ui><numericEdit/></ui><value><integer/></value>
+        <calculate><script contentType="application/x-javascript">A.rawValue * 2;</script></calculate></field>
+      <field name="A"><ui><numericEdit/></ui><value><integer/></value></field>
+      <field name="Off"><ui><textEdit/></ui>
+        <calculate override="disabled"><script contentType="application/x-javascript">"never"</script></calculate></field>"#;
+    let (mut form, mut scripts) = inline(body, "<F><A>1</A></F>");
+    assert_eq!(value(&form, "F.Total").as_deref(), Some("3"), "calculated when the form opens");
+    let a = at(&form, "F.A");
+    scripts.commit(&mut form, a, Some("5".into()));
+    assert_eq!(value(&form, "F.Twice").as_deref(), Some("10"));
+    assert_eq!(value(&form, "F.Total").as_deref(), Some("11"));
+    assert_eq!(value(&form, "F.Off"), None, "a disabled calculation doesn't run");
+    assert!(scripts.take_errors().is_empty());
+}
+
+/// Buttons whose scripts set `Out`, then fail: by throwing, by calling what isn't there, or by
+/// never ending; and one that works.
+const FAILING: &str = r#"
+  <field name="Out"><ui><textEdit/></ui></field>
+  <field name="Throws"><ui><button/></ui><bind match="none"/>
+    <event activity="click"><script contentType="application/x-javascript">Out.rawValue = "thrown"; throw new Error("broken");</script></event></field>
+  <field name="Missing"><ui><button/></ui><bind match="none"/>
+    <event activity="click"><script contentType="application/x-javascript">Out.rawValue = "missing"; xfa.host.gotoURL("x");</script></event></field>
+  <field name="Endless"><ui><button/></ui><bind match="none"/>
+    <event activity="click"><script contentType="application/x-javascript">Out.rawValue = "endless"; while (true) {}</script></event></field>
+  <field name="Slow"><ui><button/></ui><bind match="none"/>
+    <event activity="click"><script contentType="application/x-javascript">Out.rawValue = "slow";
+      function f() { for (var i = 0; i &lt; 100000; i++) {} }
+      for (var j = 0; j &lt; 100000; j++) f();</script></event></field>
+  <field name="Works"><ui><button/></ui><bind match="none"/>
+    <event activity="click"><script contentType="application/x-javascript">Out.rawValue = "works";</script></event></field>"#;
+
+#[test]
+fn a_failing_script_is_stopped_and_logged_and_the_form_stays_usable() {
+    let (mut form, mut scripts) = inline(FAILING, "<F/>");
+    let buttons = [("Throws", "thrown"), ("Missing", "missing"), ("Endless", "endless"), ("Slow", "slow")];
+    for (button, set) in buttons {
+        let id = at(&form, &format!("F.{button}"));
+        scripts.press(&mut form, id);
+        assert_eq!(value(&form, "F.Out").as_deref(), Some(set), "what it did before it failed stays");
+        let errors = scripts.take_errors();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].starts_with(&format!("F.{button}.#event.#script: ")), "its place: {errors:?}");
+        if button == "Slow" {
+            assert!(errors[0].ends_with("stopped after 300 ms"), "by the time limit: {errors:?}");
+        }
+    }
+    let works = at(&form, "F.Works");
+    scripts.press(&mut form, works);
+    assert_eq!(value(&form, "F.Out").as_deref(), Some("works"), "scripts still run after an endless one");
+    assert!(scripts.take_errors().is_empty());
+}
+
+/// What the two target forms' scripts do, in small.
+const IDIOMS: &str = r#"
+  <event activity="docReady" ref="$host"><script contentType="application/x-javascript">event.target.zoom = 100; app.runtimeHighlight = false; xfa.form.execValidate();</script></event>
+  <subform name="Goals" layout="tb">
+    <subform><field name="_1"><ui><textEdit/></ui><bind match="none"/><value><text>Goals</text></value></field></subform>
+    <subform name="Table1" layout="table"><subform name="Row1" layout="row"><occur max="-1"/>
+      <field name="Goal"><ui><textEdit/></ui>
+        <event activity="enter"><script contentType="application/x-javascript">this.font.posture = "normal"; this.font.fill.color.value = "0,0,0";</script></event>
+      </field>
+    </subform></subform>
+    <subform name="More"><field name="Add"><ui><button/></ui><bind match="none"/>
+      <event activity="mouseDown"><script contentType="application/x-javascript">Table1._Row1.addInstance(1)</script></event>
+    </field></subform>
+  </subform>
+  <subform name="Contents"><field name="_1"><ui><textEdit/></ui><bind match="none"/>
+    <calculate><script contentType="application/x-javascript">this.rawValue = xfa.resolveNode("Goals.#subform._1").rawValue + " " + xfa.layout.page(this) + "/" + xfa.layout.pageCount()</script></calculate>
+  </field></subform>
+  <subform name="Trip">
+    <field name="Start"><ui><dateTimeEdit/></ui><value><date/></value>
+      <event activity="exit"><script contentType="application/x-javascript">if (this.resolveNode("$").rawValue != null) { this.resolveNode("Meals.Day").rawValue = this.resolveNode("$").rawValue; }</script></event>
+    </field>
+    <field name="Car"><ui><checkButton/></ui><items><integer>1</integer><integer>0</integer></items><value><integer>0</integer></value>
+      <event activity="change"><script contentType="application/x-javascript">
+        if (this.rawValue == "0") { this.resolveNode("Driver").presence = "hidden"; }
+        if (this.rawValue == "1" &amp;&amp; xfa.host.version >= 8 &amp;&amp; xfa.host.name == "Acrobat") { this.resolveNode("Driver").presence = "visible"; }
+      </script></event>
+    </field>
+    <field name="Driver" presence="hidden"><ui><textEdit/></ui></field>
+  </subform>
+  <subform name="Meals"><field name="Day"><ui><dateTimeEdit/></ui><value><date/></value></field></subform>"#;
+
+#[test]
+fn the_target_forms_idioms_work() {
+    let (mut form, mut scripts) = inline(IDIOMS, "<F/>");
+    assert_eq!(
+        value(&form, "F.Contents._1").as_deref(),
+        Some("Goals 1/1"),
+        "#subform (the first subform), layout no-ops"
+    );
+    let goal = at(&form, "F.Goals.Table1.Row1.Goal");
+    scripts.enter(&mut form, goal);
+    let add = at(&form, "F.Goals.More.Add");
+    scripts.press(&mut form, add);
+    assert_eq!(form.named_children(at(&form, "F.Goals.Table1"), "Row1").len(), 2, "a bare name and _Row1");
+    let start = at(&form, "F.Trip.Start");
+    scripts.commit(&mut form, start, Some("2026-12-04".into()));
+    assert_eq!(value(&form, "F.Meals.Day").as_deref(), Some("2026-12-04"), "exit, $ and a name found up the tree");
+    let car = at(&form, "F.Trip.Car");
+    scripts.check(&mut form, car, true);
+    assert_eq!(presence(&form, "F.Trip.Driver"), Presence::Visible, "change sees the new value");
+    scripts.check(&mut form, car, false);
+    assert_eq!(presence(&form, "F.Trip.Driver"), Presence::Hidden);
+    assert!(scripts.take_errors().is_empty());
+}

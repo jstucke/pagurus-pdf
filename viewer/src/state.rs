@@ -218,6 +218,9 @@ pub(crate) struct State {
     pub(crate) stray_text: TextEdit,
     /// The web address the "Open link?" dialog asks about; None while it's closed.
     pub(crate) asking_to_open: Option<WebAddress>,
+    /// The messages the form's scripts showed (see `form`), the first in a dialog; empty while
+    /// it's closed.
+    pub(crate) form_messages: Vec<xfa::Message>,
     /// True once the reader confirmed an in-place overwrite warning in this session.
     pub(crate) warned_overwrite_session: bool,
     /// The save / unsaved-changes modal showing over the window; None while closed.
@@ -315,6 +318,7 @@ pub(crate) fn new_state(headless: bool) -> State {
         outline_released: None,
         attached_files: AttachedFiles::default(),
         asking_to_open: None,
+        form_messages: Vec::new(),
         warned_overwrite_session: false,
         save_prompt: None,
         attach_prompt: None,
@@ -424,6 +428,9 @@ impl State {
             self.sidebar_tab = SidebarTab::Files;
         }
         self.asking_to_open = None;
+        // What the scripts said as the form opened.
+        let opening = self.doc.as_mut().and_then(|d| d.form.as_mut()).map(|f| f.scripts.take_messages());
+        self.form_messages = opening.unwrap_or_default();
         self.save_prompt = None;
         self.attach_prompt = None;
         self.close_password_prompt();
@@ -455,6 +462,7 @@ impl State {
     /// dialog)? Nothing behind it takes keys or dropped files meanwhile.
     pub(crate) fn dialog_open(&self) -> bool {
         self.asking_to_open.is_some()
+            || !self.form_messages.is_empty()
             || self.save_prompt.is_some()
             || self.attach_prompt.is_some()
             || self.password_prompt.is_some()

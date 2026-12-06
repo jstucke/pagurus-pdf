@@ -10,7 +10,8 @@
 //!
 //! Fields that take input (see `crate::form`) are live: text inputs for text, dates, times and
 //! numbers (a comb's over its cells), the kit's select for dropdowns, and checkboxes and radio
-//! buttons that a press or Space toggles. The others show their values as text.
+//! buttons that a press or Space toggles, and buttons with scripts. The others show their values
+//! as text.
 
 use std::cell::RefCell;
 
@@ -287,7 +288,14 @@ fn field(c: &Ctx, id: NodeId, look: &Look) -> El {
     let name = caption.map(|cap| cap.text.text.clone()).or_else(|| form.node(id).name.clone()).unwrap_or_default();
     if control == Control::Button {
         let label = caption.map(|cap| rich_el(&cap.text, cap.font, z).key(format!("{key}/caption")));
-        let b = el().center().fill(BUTTON).radius(3.0 * z).role("button").label(name).disabled(true);
+        let b = el().center().fill(BUTTON).radius(3.0 * z).role("button").label(name);
+        let b = if c.fv.presses(id) {
+            b.focusable(true)
+                .focus_ring(1.5 * z, 1.0 * z, FOCUS)
+                .on_press_tx(move |s: &mut State, tx| s.press_form_button(id, tx))
+        } else {
+            b.disabled(true)
+        };
         return padded(label.into_iter().fold(b, El::child), look, z);
     }
     // A hairline of the sheet between fields that abut.
@@ -456,6 +464,11 @@ fn input(c: &Ctx, id: NodeId, look: &Look, control: Control) -> El {
         .on_edit(move |s: &mut State| s.form_text(id))
         .on_input_change(move |s: &mut State, _| s.limit_form_text(id))
         .on_focus_lost(move |s: &mut State, tx| s.commit_form_text(id, tx))
+        .on_focus_change(move |s: &mut State, focused, tx| {
+            if focused {
+                s.enter_form_field(id, tx);
+            }
+        })
         .on_input_key(move |s: &mut State, e: &KeyEvent, _| {
             let esc = e.key == Key::Escape;
             if esc {
