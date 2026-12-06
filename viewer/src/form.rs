@@ -22,9 +22,10 @@
 //! if something changed. Their messages (`app.alert`, `xfa.host.messageBox`) show in a dialog,
 //! one after the other.
 //!
-//! Each form edit ([`Edit::FillForm`]) holds the new datasets packet and the form state it
-//! leaves; undo and redo take the form view's model back to the state before or after it,
-//! without merging the form again or running scripts.
+//! Each form edit ([`Edit::FillForm`]) holds the new datasets and form packets (the form state
+//! with its checksum, [`Form::saved_packets`]), and the viewer keeps the form state it leaves;
+//! undo and redo take the form view's model back to the state before or after it, without
+//! merging the form again or running scripts.
 //!
 //! A document in the form view can only have its form filled in: page edits, comments and
 //! attached files are blocked, saying why, and so are printing (it would print the placeholder
@@ -104,7 +105,7 @@ impl FormView {
         scripts.open(&mut form);
         let opened = form.state();
         let allowed = doc.restrictions().can_fill_forms();
-        let saves = packets.can_write(&["datasets"]);
+        let saves = packets.can_write(&["datasets", "form"]);
         let mut fv = FormView {
             form,
             keys: HashMap::new(),
@@ -489,7 +490,8 @@ impl State {
         if !changed {
             return false;
         }
-        let edit = Edit::FillForm { datasets: Arc::new(fv.form.datasets()) };
+        let saved = fv.form.saved_packets();
+        let edit = Edit::FillForm { datasets: Arc::new(saved.datasets), form: Arc::new(saved.form) };
         let after = fv.form.state();
         if self.form_edit(edit, after, tx) {
             return true;

@@ -5,7 +5,7 @@
 //!   subset the form view supports ([`ReadError::Unsupported`] names what's beyond it), merged
 //!   with the data, and the form state is applied if its checksum matches;
 //! - [`checksum`] is the checksum a form state must carry for the template and data it goes
-//!   with;
+//!   with; [`Form::saved_packets`] writes the data and the form state that save a form;
 //! - [`Scripts`] runs the form's scripts on it, on the events the form view sends;
 //! - [`xml`] is the owned XML tree the packets are read into.
 
@@ -19,7 +19,7 @@ mod subset;
 pub mod xml;
 
 pub use checksum::checksum;
-pub use form::{DATA_NAMESPACE, Form, FormState, Kind, Node, NodeId, Packets, Presence, ReadError};
+pub use form::{DATA_NAMESPACE, Form, FormState, Kind, Node, NodeId, Packets, Presence, ReadError, SavedPackets};
 pub use look::{
     Align, Caption, Content, Control, DEFAULT_FONT_SIZE, Font, Header, Layout, Look, Margin, Placement, RichText, Run,
 };

@@ -1029,3 +1029,42 @@ fn a_removal_after_the_signed_warning_warns_again_once_with_the_sentence() {
     assert!(!save_prompt_open(&rt), "warned once about removals");
     assert!(!rt.state.dirty());
 }
+
+const FORM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-form.pdf");
+
+#[test]
+fn a_filled_form_saved_and_reopened_shows_the_sections_it_was_left_with() {
+    let dir = TempDir::new("form-saved");
+    let file = dir.copy_fixture(FORM, "form.pdf");
+    let original = fs::read(&file).unwrap();
+    let mut rt = app_on_path(&file);
+    let presence = |rt: &Runtime<State>, path: &str| {
+        let form = &rt.state.doc.as_ref().unwrap().form.as_ref().unwrap().form;
+        form.node(form.resolve(path).unwrap()).presence
+    };
+    assert_eq!(presence(&rt, "Form1.Travel.Address"), xfa::Presence::Visible, "shown by the form state");
+
+    // Choosing "Car" hides the address (the dropdown's `change` script).
+    let [x, y, w, h] = rt.presented("xfa:Form1.Travel.Mode/list-trigger").unwrap().0;
+    click(&mut rt, (x + w / 2.0, y + h / 2.0), 1);
+    settle(&mut rt);
+    let car = rt.elements().into_iter().find(|e| e.role == "option" && e.label.as_deref() == Some("Car")).unwrap();
+    let [x, y, w, h] = car.rect;
+    click(&mut rt, (x + w / 2.0, y + h / 2.0), 1);
+    settle(&mut rt);
+    assert_eq!(presence(&rt, "Form1.Travel.Address"), xfa::Presence::Hidden);
+    ctrl_s(&mut rt);
+    if save_prompt_open(&rt) {
+        press(&mut rt, "saveprompt-save");
+    }
+    assert!(!rt.state.dirty());
+    let saved = fs::read(&file).unwrap();
+    assert!(saved.starts_with(&original), "incremental: the usage rights' bytes stay as they were");
+    qpdf_check(&file);
+
+    let rt = app_on_path(&file);
+    let form = &rt.state.doc.as_ref().unwrap().form.as_ref().unwrap().form;
+    assert!(form.state_applied(), "the saved form state's checksum matches");
+    assert_eq!(form.value(form.resolve("Form1.Travel.Mode").unwrap()).as_deref(), Some("car"));
+    assert_eq!(presence(&rt, "Form1.Travel.Address"), xfa::Presence::Hidden, "hidden as it was left");
+}

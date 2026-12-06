@@ -40,6 +40,23 @@ fn collect_pdfs(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Runs `qpdf --check` on `pdf`: no errors or warnings. Skipped where `qpdf` isn't installed.
+fn qpdf_check(pdf: &[u8], name: &str) {
+    let dir = std::env::temp_dir().join(format!("xfa-qpdf-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(name);
+    std::fs::write(&path, pdf).unwrap();
+    let out = std::process::Command::new("qpdf").arg("--check").arg("--").arg(&path).output();
+    std::fs::remove_dir_all(&dir).ok();
+    let out = match out {
+        Ok(out) => out,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return eprintln!("qpdf isn't installed: not checked"),
+        Err(e) => panic!("running qpdf: {e}"),
+    };
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success() && !text.lines().any(|l| l.starts_with("WARNING:")), "qpdf --check {name}:\n{text}");
+}
+
 fn packets(p: &FormPackets) -> Packets<'_> {
     Packets {
         template: p.get("template").unwrap_or_default(),
@@ -256,4 +273,67 @@ fn the_second_target_forms_rules_work() {
     assert_eq!(form.value(until).as_deref(), Some("2026-12-24"));
     assert!(scripts.take_messages().is_empty());
     assert_eq!(scripts.take_errors(), Vec::<String>::new());
+}
+
+#[test]
+fn the_first_target_form_saved_reopens_as_it_was_left() {
+    let Some((path, p)) = sample_forms().into_iter().find(|(_, p)| stored_checksum(p).as_deref() == Some(FIRST_TARGET))
+    else {
+        return eprintln!("skipped: the first target form isn't under sample-PDFs/");
+    };
+    let base = Arc::new(std::fs::read(&path).unwrap());
+    let (mut form, mut scripts) = open_target(&p);
+    let from = find(&form, "AnreiseAbfahrtsort");
+    let other = saved(&form, from, "Anderer Ort");
+    scripts.choose(&mut form, from, Some(other));
+    let id = find(&form, "DGhinzu");
+    scripts.press(&mut form, id);
+    let start = find(&form, "Reisebeginn");
+    scripts.commit(&mut form, start, Some("2026-12-04".into()));
+    let means = find(&form, "DropdownBefoerderungsmittel");
+    let car = saved(&form, means, "Privat-PKW");
+    scripts.choose(&mut form, means, Some(car.clone()));
+    let id = find(&form, "Mietwagen");
+    scripts.check(&mut form, id, true);
+    assert_eq!(scripts.take_errors(), Vec::<String>::new());
+
+    let saved = form.saved_packets();
+    let edit = pdfcore::Edit::FillForm { datasets: Arc::new(saved.datasets), form: Arc::new(saved.form) };
+    let out = pdfcore::apply_edits(&base, &[edit]).unwrap();
+    assert!(out.starts_with(&base), "the usage rights' bytes stay as they were");
+    qpdf_check(&out, "first-target-filled.pdf");
+    let doc = Document::open(out).unwrap();
+    assert_eq!(doc.restrictions(), pdfcore::EditRestrictions::UsageRights);
+    let again = Form::read(&packets(&doc.form_packets().unwrap().unwrap())).unwrap();
+    assert!(again.state_applied(), "the checksum matches");
+    let presence = |form: &Form, name: &str| form.node(find(form, name)).presence;
+    assert_eq!(presence(&again, "Anreise_AbfahrtrandererOrt_AUS"), Presence::Visible);
+    assert_eq!(presence(&again, "GefahreneKM_AUS"), Presence::Visible);
+    assert_eq!(presence(&again, "HinweisMietwagen_AUS"), Presence::Visible, "a draw shown");
+    let trips = |form: &Form| find_all(form, "subZwischenueberschriftsbereich_WeitersDG").len();
+    assert_eq!(trips(&again), trips(&form));
+    assert_eq!(again.value(find(&again, "Reisebeginn")).as_deref(), Some("2026-12-04"));
+    assert_eq!(again.value(find(&again, "DropdownBefoerderungsmittel")), Some(car), "unbound: from the form state");
+    assert_eq!(again.value(find(&again, "EinzureichendeDokumente")).as_deref(), Some("Begründung"));
+}
+
+#[test]
+fn the_second_target_forms_saved_packets_read_back_as_it_was_left() {
+    // Encrypted: its packets are checked here, saving the document is the encrypted forms' work.
+    let Some((_, p)) = sample_forms().into_iter().find(|(path, _)| path.ends_with("Beispiel_Projekt_2018.pdf")) else {
+        return eprintln!("skipped: Beispiel_Projekt_2018.pdf isn't under sample-PDFs/");
+    };
+    let (mut form, mut scripts) = open_target(&p);
+    let id = find(&form, "Hinzu");
+    scripts.press(&mut form, id);
+    let until = find(&form, "Bis");
+    scripts.commit(&mut form, until, Some("2026-12-24".into()));
+    assert_eq!(scripts.take_errors(), Vec::<String>::new());
+    let saved = form.saved_packets();
+    let again =
+        Form::read(&Packets { datasets: Some(&saved.datasets), form: Some(&saved.form), ..packets(&p) }).unwrap();
+    assert!(again.state_applied(), "a form packet added where there was none");
+    let goals = find_all(&again, "Tabelle1")[0];
+    assert_eq!(again.named_children(goals, "Zeile1").len(), 2);
+    assert_eq!(again.value(find(&again, "Bis")).as_deref(), Some("2026-12-24"));
 }

@@ -67,7 +67,7 @@
 //! state whose checksum matches, and usage rights (signature contents are zeros).
 //! `fixtures/viewer-test-form-unsupported.pdf` is one with a barcode, which the subset lacks.
 //! `fixtures/viewer-test-form-inline.pdf` is the supported form with `/AcroForm` written inline
-//! in the catalog and no datasets packet, so filling it in would change the catalog.
+//! in the catalog and no datasets or form packet, so filling it in would change the catalog.
 //!
 //! Pages 2 and 3 show exactly as if they were plain 612 x 792 and 792 x 612 pages: the lines and
 //! links below are given as they show (PDF points, origin bottom-left), and [`Placement`]
