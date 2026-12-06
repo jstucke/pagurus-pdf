@@ -1,7 +1,7 @@
 //! Toasts at the window's bottom right: a web link that didn't open (with Copy link), a save that
-//! failed or wasn't compacted, a form saved with fields flagged, pages that couldn't be inserted, a file that couldn't be attached,
-//! a copy of an attached file that couldn't be saved, or a print: sent, or why not. Each goes on
-//! its own after `failure_toast::TOAST_SECS`.
+//! failed or wasn't compacted, a form saved with fields flagged, pages that couldn't be inserted,
+//! a file that couldn't be attached, a copy of an attached file that couldn't be saved, or a
+//! print: sent, or why not. Each goes on its own after `failure_toast::TOAST_SECS`.
 
 use rune::El;
 use rune_kit::{Kit, Toast, ToastRegion};

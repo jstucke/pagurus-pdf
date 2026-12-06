@@ -277,7 +277,7 @@ impl Scripts {
                 let new = s.read(|f| shown(f, id));
                 s.set_event(id, new.as_deref(), prev.as_deref());
                 s.event(id, "change");
-                let group = s.read(|f| f.node(id).parent.filter(|&p| f.node(p).kind == Kind::ExclGroup));
+                let group = s.read(|f| f.exclusion_group(id));
                 if let Some(group) = group {
                     s.event(group, "change");
                 }
@@ -975,7 +975,7 @@ fn value_of(value: &JsValue, ctx: &mut Context) -> JsResult<Option<String>> {
 
 /// The exclusion group radio button `id` is in, with the value it stands for there.
 fn radio(form: &Form, id: NodeId) -> Option<(NodeId, String)> {
-    let group = form.node(id).parent.filter(|&p| form.node(p).kind == Kind::ExclGroup)?;
+    let group = form.exclusion_group(id)?;
     let on = form.items(id).into_iter().next().map_or_else(|| "1".into(), |(_, saved)| saved);
     Some((group, on))
 }

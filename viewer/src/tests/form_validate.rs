@@ -2,7 +2,7 @@
 //! fields carry a mark, a field's problem is flagged once it's left and every problem after a
 //! save, a note counts the flags, and saving still writes the half-filled form.
 
-use super::form_fill::{saved_data, type_text, typing_over, undo, value};
+use super::form_fill::{click_key, click_value, saved_data, type_text, typing_over, undo, value};
 use super::save::{TempDir, ctrl_s};
 use super::*;
 use crate::form::{INVALID_HELP, MISSING_HELP, REQUIRED_HELP};
@@ -107,4 +107,30 @@ fn a_value_that_doesnt_fit_its_picture_is_flagged_when_left_and_undo_takes_the_f
     undo(&mut rt);
     assert_eq!(help(&rt, "Form1.Person.Born"), None);
     assert_eq!(note(&rt), None);
+}
+
+#[test]
+fn a_flag_coming_or_going_doesnt_move_the_form() {
+    let mut rt = app_on(FORM);
+    let sheet = |rt: &Runtime<State>| rt.presented("form-sheet").expect("the sheet drawn").0;
+    let before = sheet(&rt);
+    typing_over(&mut rt, "Form1.Person.Name");
+    key(&mut rt, Key::Backspace);
+    leave(&mut rt);
+    assert!(note(&rt).is_some(), "flagged");
+    assert_eq!(sheet(&rt), before);
+}
+
+#[test]
+fn a_row_removed_and_brought_back_by_undo_keeps_its_flag() {
+    let mut rt = app_on(FORM);
+    click_key(&mut rt, "xfa:Form1.AddTrip");
+    click_value(&mut rt, "Form1.Trip[2].Place");
+    leave(&mut rt);
+    assert_eq!(help(&rt, "Form1.Trip[2].Place").as_deref(), Some(MISSING_HELP), "left empty");
+    click_key(&mut rt, "xfa:Form1.RemoveTrip");
+    assert!(rt.presented("xfa:Form1.Trip[2].Place/value").is_none(), "removed");
+    assert_eq!(note(&rt), None);
+    undo(&mut rt);
+    assert_eq!(help(&rt, "Form1.Trip[2].Place").as_deref(), Some(MISSING_HELP), "flagged as it was");
 }

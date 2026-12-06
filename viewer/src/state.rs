@@ -145,6 +145,8 @@ pub(crate) struct State {
     /// Scroll offset, written by the viewport as it scrolls.
     pub(crate) scroll: Rc<Cell<[f32; 2]>>,
     pub(crate) viewport: [f32; 2],
+    /// The height of what the form view shows above its sheet (notes), in points, as laid out.
+    pub(crate) form_above: f32,
     /// Device pixels per point, read from the environment by the view.
     pub(crate) scale: Cell<f32>,
     pub(crate) now: f64,
@@ -282,6 +284,7 @@ pub(crate) fn new_state(headless: bool) -> State {
         scroll: Rc::new(Cell::new([0.0, 0.0])),
         // The window's opening size less the toolbar, until the first layout reports the real one.
         viewport: [WINDOW.0, WINDOW.1 - TOOLBAR_H],
+        form_above: 0.0,
         scale: Cell::new(1.0),
         now: 0.0,
         zoom_at: 0.0,

@@ -37,7 +37,7 @@ stream
 endstream
 endobj
 9 0 obj
-<< /Length 7841 >>
+<< /Length 7876 >>
 stream
 <template xmlns="http://www.xfa.org/schema/xfa-template/2.8/"><?templateDesigner DefaultLanguage JavaScript?>
 <subform name="Form1" layout="tb" locale="de_DE" restoreState="auto" w="190mm">
@@ -118,6 +118,7 @@ stream
     <field name="Place" w="90mm" h="9mm">
       <ui><textEdit/></ui>
       <caption placement="left" reserve="20mm"><value><text>Place</text></value></caption>
+      <validate nullTest="error"/>
     </field>
   </subform>
   <subform w="50mm" h="9mm">
@@ -254,7 +255,7 @@ endobj
 12 0 obj
 << /Length 1311 >>
 stream
-<form checksum="OLWOMFIWU+RiAMK3uMYakVPkYyo=" xmlns="http://www.xfa.org/schema/xfa-form/2.8/">
+<form checksum="DOARG32mhw2zyCLRlCgJlUymtNo=" xmlns="http://www.xfa.org/schema/xfa-form/2.8/">
 <subform name="Form1">
 <instanceManager name="_Person"/><subform name="Person"/>
 <instanceManager name="_Travel"/><subform name="Travel"><instanceManager name="_Address"/><subform name="Address" presence="visible"/></subform>
@@ -294,13 +295,13 @@ xref
 0000000732 00000 n 
 0000000906 00000 n 
 0000001461 00000 n 
-0000009354 00000 n 
-0000010654 00000 n 
-0000011357 00000 n 
-0000012721 00000 n 
-0000012782 00000 n 
+0000009389 00000 n 
+0000010689 00000 n 
+0000011392 00000 n 
+0000012756 00000 n 
+0000012817 00000 n 
 trailer
 << /Size 15 /Root 1 0 R >>
 startxref
-13143
+13178
 %%EOF
