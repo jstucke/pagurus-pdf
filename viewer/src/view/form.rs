@@ -401,7 +401,8 @@ fn value(c: &Ctx, id: NodeId, look: &Look, control: Control) -> El {
                     .absolute(0.0, 0.0)
                     .w_full()
                     .h_full();
-                return el().child(comb_cells(&c.fv.texts[&id], cells, font, z)).child(input);
+                let fill = if c.fv.flag(id).is_some() { FLAGGED } else { FIELD };
+                return el().child(comb_cells(&c.fv.texts[&id], cells, font, fill, z)).child(input);
             }
             Control::Text { .. } | Control::DateTime | Control::Numeric => {
                 let multi = matches!(control, Control::Text { multi_line: true, .. });
@@ -531,14 +532,15 @@ fn field_name(c: &Ctx, id: NodeId, look: &Look) -> String {
     caption.or_else(|| c.fv.form.node(id).name.clone()).unwrap_or_default()
 }
 
-/// A comb's cells, under its input `edit`: a character of it in each, a line between each two,
-/// and while it has focus the selected cells tinted and the caret a line before its cell.
-fn comb_cells(edit: &TextEdit, cells: usize, font: TextStyle, z: f32) -> El {
+/// A comb's cells on `fill`, under its input `edit`: a character of it in each, a line between
+/// each two, and while it has focus the selected cells tinted and the caret a line before its
+/// cell.
+fn comb_cells(edit: &TextEdit, cells: usize, font: TextStyle, fill: Color, z: f32) -> El {
     let chars: Vec<char> = edit.text.chars().collect();
     let at = |byte: usize| edit.text.get(..byte).map_or(chars.len(), |t| t.chars().count());
     let (a, b) = (at(edit.anchor), at(edit.focus));
     let (from, to) = (a.min(b), a.max(b));
-    let mut r = row().fill(FIELD).a11y_hidden();
+    let mut r = row().fill(fill).a11y_hidden();
     for i in 0..cells {
         let caret = edit.focused && from == to && (from == i || (i == cells - 1 && from >= cells));
         let caret_after = caret && from >= cells;

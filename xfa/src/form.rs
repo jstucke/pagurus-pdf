@@ -146,6 +146,9 @@ pub struct Node {
     /// Whether a value is required: the `validate`'s `nullTest` (`disabled`, `warning` or
     /// `error`), as scripts may change it.
     mandatory: String,
+    /// Tells this node from every other the form has made, also one with its id: ids index the
+    /// nodes, which a [`Form::restore`] takes back, so a node made after it may reuse one.
+    uid: u64,
 }
 
 /// What's wrong with a field's value, for the form view to flag (see [`Form::problems`]).
@@ -200,6 +203,8 @@ pub struct Form {
     /// Counts the changes to values, presence and instances, to tell whether something (a
     /// script) changed the form.
     revision: u64,
+    /// The uid of the next node made ([`Form::uid`]); a restore doesn't take it back.
+    next_uid: u64,
 }
 
 impl Form {
@@ -612,6 +617,11 @@ impl Form {
         self.template.attr(content, "maxChars")?.trim().parse().ok().filter(|&n| n > 0)
     }
 
+    /// Node `id`'s uid: unlike its id, never another node's, whatever was undone (restored).
+    pub fn uid(&self, id: NodeId) -> u64 {
+        self.nodes[id.0].uid
+    }
+
     /// Is `id` bound to data (its value is saved in the data, not the form state)?
     pub fn is_bound(&self, id: NodeId) -> bool {
         matches!(self.nodes[id.0].value, Value::Data(_))
@@ -711,24 +721,34 @@ impl Form {
     }
 
     /// Does node `id` require a value: is its `nullTest` (or what a script set) `error`?
+    /// A radio button's requirement is its group's: it's never required itself.
     pub fn is_required(&self, id: NodeId) -> bool {
-        self.mandatory(id) == "error"
+        self.mandatory(id) == "error" && self.exclusion_group(id).is_none()
     }
 
     /// What's wrong with the value of each field and exclusion group the reader can change (it
     /// shows, and [`Form::takes_value`]), in the template's order (see [`Form::problem`]).
+    ///
+    /// Of the page areas, only what the form view shows counts: the first one's header
+    /// ([`Form::header`]), which comes first.
     pub fn problems(&self) -> Vec<(NodeId, Problem)> {
         let mut out = Vec::new();
-        let mut stack = vec![self.root];
-        while let Some(n) = stack.pop() {
-            // What doesn't show (also invisible: it takes its room unseen) can't be filled in.
-            if self.nodes[n.0].presence != Presence::Visible {
-                continue;
+        let header: Vec<NodeId> =
+            self.header().map(|h| h.items.into_iter().map(|(id, _)| id).collect()).unwrap_or_default();
+        for top in header.into_iter().chain([self.root]) {
+            let mut stack = vec![top];
+            while let Some(n) = stack.pop() {
+                let node = &self.nodes[n.0];
+                // What doesn't show (also invisible: it takes its room unseen) can't be filled
+                // in, nor can the page areas but for the header.
+                if node.presence != Presence::Visible || matches!(node.kind, Kind::PageSet | Kind::PageArea) {
+                    continue;
+                }
+                if let Some(p) = self.problem(n).filter(|_| self.takes_value(n)) {
+                    out.push((n, p));
+                }
+                stack.extend(node.children.iter().rev());
             }
-            if let Some(p) = self.problem(n).filter(|_| self.takes_value(n)) {
-                out.push((n, p));
-            }
-            stack.extend(self.nodes[n.0].children.iter().rev());
         }
         out
     }
@@ -954,6 +974,7 @@ impl Form {
             state_namespace: FORM_NAMESPACE.into(),
             locale: Locale::default(),
             revision: 0,
+            next_uid: 0,
         };
         let root_subform = form.template.child(form.template.root(), "subform");
         let root = match root_subform {
@@ -984,7 +1005,9 @@ impl Form {
             scope,
             value,
             mandatory,
+            uid: self.next_uid,
         });
+        self.next_uid += 1;
         let id = NodeId(self.nodes.len() - 1);
         if let Some(p) = parent {
             self.nodes[p.0].children.push(id);

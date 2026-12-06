@@ -82,8 +82,10 @@ fn a_value_its_validate_picture_does_not_fit_is_invalid() {
         r#"<ui><dateTimeEdit/></ui><value><date/></value><validate><picture>date{DD.MM.YYYY}</picture></validate>"#;
     assert_eq!(of_field(field, "2026-02-01"), []);
     assert_eq!(of_field(field, "31.02.2026"), invalid(), "stored as typed: no such day");
-    let either = field.replace("date{DD.MM.YYYY}", "date{DD.MM.YYYY}|date{YYYY}");
-    assert_eq!(of_field(&either, "2026-02-01"), [], "an alternative fits");
+    assert_eq!(of_field(field, "2026-02-31"), invalid(), "no such day, even as ISO");
+    let either = r#"<ui><textEdit/></ui><validate><picture>text{999}|text{AAA}</picture></validate>"#;
+    assert_eq!(of_field(either, "abc"), [], "the second alternative fits");
+    assert_eq!(of_field(either, "ab1"), invalid(), "neither fits");
 }
 
 #[test]
@@ -167,4 +169,33 @@ fn a_required_field_the_reader_cant_fill_in_is_left_out() {
         let body = format!(r#"<field name="A"><ui>{ui}</ui><validate nullTest="error"/></field>"#);
         assert_eq!(problems(&form(&body, "<F><A/></F>")), [], "{ui}");
     }
+}
+
+#[test]
+fn a_radio_buttons_own_null_test_is_its_groups_business() {
+    let group = r#"<exclGroup name="G">
+        <field name="Y"><ui><checkButton shape="round"/></ui><items><text>y</text></items><validate nullTest="error"/></field>
+        <field name="N"><ui><checkButton shape="round"/></ui><items><text>n</text></items></field></exclGroup>"#;
+    let mut f = form(group, "<F><G/></F>");
+    let yes = f.resolve("F.G.Y").unwrap();
+    assert!(!f.is_required(yes));
+    assert_eq!(problems(&f), []);
+    f.check(yes, true);
+    assert_eq!(problems(&f), []);
+}
+
+#[test]
+fn fields_on_page_areas_are_left_out_but_for_the_first_ones_header() {
+    let pages = format!(
+        r#"<pageSet>
+        <pageArea name="First"><contentArea x="0mm" y="20mm" w="190mm" h="250mm"/>
+          <field name="Top" x="0mm" y="5mm" w="50mm" h="8mm"><ui><textEdit/></ui><validate nullTest="error"/></field>
+          <field name="Foot" x="0mm" y="280mm" w="50mm" h="8mm"><ui><textEdit/></ui><validate nullTest="error"/></field></pageArea>
+        <pageArea name="Next"><contentArea x="0mm" y="20mm" w="190mm" h="250mm"/>
+          <field name="Again" x="0mm" y="5mm" w="50mm" h="8mm"><ui><textEdit/></ui><validate nullTest="error"/></field></pageArea>
+        </pageSet>{REQUIRED}"#
+    );
+    let f = form(&pages, "<F><A/><Top/><Foot/><Again/></F>");
+    let found: Vec<String> = problems(&f).into_iter().map(|(p, _)| p).collect();
+    assert_eq!(found, ["F.First.Top", "F.A"], "the header shows on top; the footer and later pages don't show");
 }

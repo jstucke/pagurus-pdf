@@ -134,3 +134,16 @@ fn a_row_removed_and_brought_back_by_undo_keeps_its_flag() {
     undo(&mut rt);
     assert_eq!(help(&rt, "Form1.Trip[2].Place").as_deref(), Some(MISSING_HELP), "flagged as it was");
 }
+
+#[test]
+fn a_row_added_after_an_undo_is_not_flagged_as_the_one_undone() {
+    let mut rt = app_on(FORM);
+    click_key(&mut rt, "xfa:Form1.AddTrip");
+    click_value(&mut rt, "Form1.Trip[2].Place");
+    leave(&mut rt);
+    assert_eq!(help(&rt, "Form1.Trip[2].Place").as_deref(), Some(MISSING_HELP));
+    undo(&mut rt);
+    assert!(rt.presented("xfa:Form1.Trip[2].Place/value").is_none(), "the row undone");
+    click_key(&mut rt, "xfa:Form1.AddTrip");
+    assert_eq!(help(&rt, "Form1.Trip[2].Place").as_deref(), Some(REQUIRED_HELP), "a new row, not left yet");
+}

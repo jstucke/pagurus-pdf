@@ -39,7 +39,7 @@
 //! A dynamic form outside the subset shows its pages, as before.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use pdfcore::{Document, Edit};
@@ -103,10 +103,10 @@ pub(crate) struct FormView {
     opened: FormState,
     /// What's wrong with each field's value now (none on a form that can't be filled in).
     problems: HashMap<NodeId, Problem>,
-    /// The fields left since the form opened, whose problems are flagged, each with the
-    /// template element it was made from. One taken away (with its instance, or by an undo)
-    /// stays, for an undo or redo to bring back flagged.
-    left: HashMap<NodeId, XmlId>,
+    /// The fields left since the form opened, whose problems are flagged, by their uids
+    /// ([`Form::uid`]): one taken away (with its instance, or by an undo) and brought back by
+    /// an undo or redo is flagged again, and a new one that takes its id isn't.
+    left: HashSet<u64>,
     /// Are all problems flagged (after a save, or a script's `execValidate`)?
     flag_all: bool,
 }
@@ -142,7 +142,7 @@ impl FormView {
             catalog_bound: allowed && !saves,
             opened,
             problems: HashMap::new(),
-            left: HashMap::new(),
+            left: HashSet::new(),
             flag_all: false,
         };
         fv.flag_all = fv.scripts.take_validated();
@@ -161,8 +161,6 @@ impl FormView {
             .filter(|&(id, &t)| !self.keys.contains_key(id) || form.node(*id).template != t)
             .map(|(&id, _)| id)
             .collect();
-        // An id the form now uses for another field's node was left as that one.
-        self.left.retain(|&id, &mut t| !form.is_attached(id) || form.node(id).template == t);
         for id in stale {
             self.made_from.remove(&id);
             self.looks.remove(&id);
@@ -208,7 +206,7 @@ impl FormView {
     /// The problem flagged on field or exclusion group `id`, if any: it has one, and it's been
     /// left or all are flagged.
     pub(crate) fn flag(&self, id: NodeId) -> Option<Problem> {
-        self.problems.get(&id).copied().filter(|_| self.flag_all || self.left.contains_key(&id))
+        self.problems.get(&id).copied().filter(|_| self.flag_all || self.left.contains(&self.form.uid(id)))
     }
 
     /// What the flags say, as a sentence: how many required fields are empty and how many
@@ -235,7 +233,9 @@ impl FormView {
 
     /// Field or exclusion group `id` was left: its problem, if it has one, is flagged.
     fn leave(&mut self, id: NodeId) {
-        self.left.insert(id, self.form.node(id).template);
+        if self.form.is_attached(id) {
+            self.left.insert(self.form.uid(id));
+        }
     }
 
     /// Flags every problem (after a save).
@@ -523,17 +523,21 @@ impl State {
         self.fill(|form, scripts| scripts.choose(form, id, Some(saved)), tx);
     }
 
-    /// Opens dropdown `id`'s list, or closes it if it's open.
+    /// Opens dropdown `id`'s list, or closes it if it's open (see [`State::close_form_list`]).
     pub(crate) fn toggle_form_list(&mut self, id: NodeId) {
-        if let Some(fv) = self.form_view_mut() {
-            fv.open_list = if fv.open_list == Some(id) { None } else { Some(id) };
+        match self.form_view_mut() {
+            Some(fv) if fv.open_list == Some(id) => self.close_form_list(),
+            Some(fv) => fv.open_list = Some(id),
+            None => {}
         }
     }
 
-    /// Closes the open dropdown list.
+    /// Closes the open dropdown list: the dropdown is left (its problem, if any, flagged).
     pub(crate) fn close_form_list(&mut self) {
-        if let Some(fv) = self.form_view_mut() {
-            fv.open_list = None;
+        if let Some(fv) = self.form_view_mut()
+            && let Some(id) = fv.open_list.take()
+        {
+            fv.leave(id);
         }
     }
 
