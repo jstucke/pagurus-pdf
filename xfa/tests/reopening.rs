@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 mod common;
 
-use common::snapshot;
+use common::{opened, snapshot};
 use pdfcore::{Bytes, Document, Edit, apply_edits};
 use xfa::{Form, NodeId, Packets, Presence, Scripts};
 
@@ -20,17 +20,14 @@ fn fixture() -> Bytes {
 /// The form of document `pdf` as the form view opens it: read, then its scripts opened.
 fn open(pdf: &Bytes) -> (Form, Scripts) {
     let p = Document::open(pdf.clone()).unwrap().form_packets().unwrap().unwrap();
-    let mut form = Form::read(&Packets {
+    let form = Form::read(&Packets {
         template: p.get("template").unwrap(),
         datasets: p.get("datasets"),
         form: p.get("form"),
         locale_set: p.get("localeSet"),
     })
     .unwrap();
-    let mut scripts = Scripts::new(&form);
-    scripts.open(&mut form);
-    assert_eq!(scripts.take_errors(), Vec::<String>::new(), "opening");
-    (form, scripts)
+    opened(form)
 }
 
 /// `pdf` with `form` saved into it, as the viewer saves a filled-in form.
@@ -58,9 +55,10 @@ fn count(form: &Form, parent: &str, name: &str) -> usize {
     form.instances(at(form, parent), name).len()
 }
 
-/// The test form filled in through its scripts, as a reader would: a bound field typed, the
-/// address hidden by the travel mode, a trip added, a cost row added and its unbound kind set,
-/// the unbound note changed and the hint hidden.
+/// The test form filled in as a reader would, through its scripts where it has them: a bound
+/// field typed, the address hidden by the travel mode, a trip added with its button; a cost row
+/// added (the fixture has no button for it) and its unbound kind typed, the unbound note typed
+/// and the hint hidden (as a script could).
 fn filled() -> (Bytes, Form) {
     let base = fixture();
     let (mut form, mut scripts) = open(&base);
@@ -137,7 +135,8 @@ fn with_wrong_checksum(pdf: &[u8]) -> Bytes {
     let wrong: String = stored.chars().rev().collect();
     assert_ne!(wrong, stored);
     let mut out = pdf.to_vec();
-    out[at + 10..at + 10 + stored.len()].copy_from_slice(wrong.as_bytes());
+    let at = at + "checksum=\"".len();
+    out[at..at + stored.len()].copy_from_slice(wrong.as_bytes());
     Arc::new(out)
 }
 

@@ -1444,6 +1444,20 @@ mod tests {
     }
 
     #[test]
+    fn form_state_entries_the_template_lacks_are_left_out() {
+        // As Reader writes them too: page numbers in the page set, and entries for nodes the
+        // template doesn't have (another form's, or more than it has).
+        let body = r#"<pageSet><pageArea name="P"><field name="Page"><bind match="none"/></field></pageArea></pageSet><field name="Note"><bind match="none"/></field>"#;
+        let state = r#"<pageSet><pageArea name="P"><field name="Page"><value override="1"><text>1</text></value></field></pageArea><pageArea name="Q"/></pageSet><instanceManager name="_Gone"/><subform name="Gone"><field name="Note"><value override="1"><text>Lost</text></value></field></subform><field name="Note"><value override="1"><text>Kept</text></value></field><field name="Note"><value override="1"><text>Extra</text></value></field><draw name="Nothing" presence="visible"/>"#;
+        let form = form(body, "<F/>", Some(state));
+        assert_eq!(value(&form, "F.Note").as_deref(), Some("Kept"));
+        assert_eq!(count(&form, "F", "Gone"), 0);
+        let root = form.node(form.root());
+        let kinds: Vec<Kind> = root.children.iter().map(|&c| form.node(c).kind).collect();
+        assert_eq!(kinds, [Kind::PageSet, Kind::Field]);
+    }
+
+    #[test]
     fn a_reference_to_missing_data_adds_it_with_the_fields_default() {
         let body =
             r#"<field name="X"><bind match="dataRef" ref="$.Target"/><value><text>Default</text></value></field>"#;
