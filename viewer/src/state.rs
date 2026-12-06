@@ -472,6 +472,8 @@ impl State {
         let fit = if self.no_pages() { Fit::Width } else { self.view_mode.fit() };
         self.set_fit(fit);
         self.title = self.window_title();
+        // Also without a viewport to report it (a dynamic form that isn't supported).
+        self.scroll.set([0.0, 0.0]);
         if let Some(tx) = tx {
             tx.scroll_to_instant("viewport", 0.0, 0.0);
             tx.scroll_to_instant(crate::pages::SCROLL, 0.0, 0.0);

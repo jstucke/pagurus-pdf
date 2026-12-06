@@ -3,9 +3,12 @@
 //! files can't change, and printing, view modes, the tools and page navigation are disabled.
 
 use rune::accesskit::Role;
+use rune::{FileDialogKind, ScriptedFileDialog};
 
-use super::edits::{press, sizes, toolbar_button};
+use super::attached_files::names;
+use super::edits::{press, redo_key, sizes, toolbar_button, undo_key};
 use super::read_only::description;
+use super::save::{TempDir, answer_file_dialog, ctrl_shift_s};
 use super::*;
 
 const FORM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-form.pdf");
@@ -158,12 +161,12 @@ fn a_dynamic_form_outside_the_subset_says_what_it_uses_instead_of_showing_its_pa
     assert!(rt.presented("form-unsupported-hint").is_some());
     // Nothing of the pages: no Pages tab, printing and page navigation disabled, pages and
     // comments can't change.
-    for key in ["print", "continuous", "singlepage", "hand", "select", "prev", "next"] {
+    for key in ["print", "continuous", "singlepage", "hand", "select", "prev", "next", "fitheight"] {
         assert!(toolbar_button(&rt, key).2, "{key} disabled");
     }
     assert_eq!(description(&rt, "print").as_deref(), Some("Print this form from Adobe Reader"));
     let before = sizes(&rt);
-    rt.update(|s, tx| s.delete_pages(vec![0], tx));
+    rt.update(|s, tx| s.rotate_pages(vec![0], crate::edit::Rotation::Right, tx));
     settle(&mut rt);
     assert_eq!(sizes(&rt), before);
     assert!(!rt.state.dirty());
@@ -177,6 +180,42 @@ fn a_dynamic_form_outside_the_subset_says_what_it_uses_instead_of_showing_its_pa
     assert_eq!(rt.state.files_blocked(), None);
     press(&mut rt, "add-file");
     assert!(rt.file_dialog().is_some(), "the Add file dialog");
+}
+
+#[test]
+fn a_file_attached_to_a_dynamic_form_outside_the_subset_undoes_and_saves() {
+    let dir = TempDir::new("unsupported-attach");
+    let notes = dir.path("notes.txt");
+    std::fs::write(&notes, "n").unwrap();
+    let mut rt = app_on(UNSUPPORTED);
+    open_sidebar(&mut rt);
+    press(&mut rt, "add-file");
+    answer_file_dialog(&mut rt, ScriptedFileDialog { kind: FileDialogKind::Open, path: Some(notes) });
+    assert_eq!(names(&rt), ["notes.txt, 1 B"]);
+    undo_key(&mut rt);
+    settle(&mut rt);
+    assert!(names(&rt).is_empty() && !rt.state.dirty());
+    redo_key(&mut rt);
+    settle(&mut rt);
+    ctrl_shift_s(&mut rt);
+    let saved = dir.path("saved.pdf");
+    answer_file_dialog(&mut rt, ScriptedFileDialog { kind: FileDialogKind::Save, path: Some(saved.clone()) });
+    let mut rt = app_on(saved.to_str().unwrap());
+    open_sidebar(&mut rt);
+    assert_eq!(names(&rt), ["notes.txt, 1 B"]);
+    assert_eq!(shown_text(&rt, "form-unsupported-why"), "It uses barcode fields.", "still the message");
+}
+
+#[test]
+fn a_dynamic_form_outside_the_subset_opens_scrolled_to_the_top() {
+    let mut rt = app_on(SAMPLE);
+    rt.update(|s, tx| s.go_to_page(2, tx));
+    settle(&mut rt);
+    assert!(rt.state.scroll.get()[1] > 0.0);
+    open_document(&mut rt, std::path::Path::new(UNSUPPORTED));
+    settle(&mut rt);
+    assert_eq!(rt.state.scroll.get(), [0.0, 0.0]);
+    assert_eq!(rt.state.page, 0);
 }
 
 #[test]

@@ -447,11 +447,16 @@ impl State {
 
     /// Adds `edit` (bringing in pages `new_ids`, leaving form state `form`) and shows the
     /// result; see [`State::edit`]. A document in the form view takes form edits only, and only
-    /// such a document takes them.
+    /// such a document takes them; a dynamic form that isn't supported takes attached file edits
+    /// only (its pages don't show).
     fn push_edit(&mut self, edit: Edit, new_ids: Vec<PageId>, form: Option<Rc<FormState>>, tx: &mut Tx) -> bool {
         let Some(doc) = self.doc.as_mut() else { return false };
         let is_form_edit = matches!(edit, Edit::FillForm { .. });
-        if !edit.allowed_by(doc.restrictions) || doc.form.is_some() != is_form_edit {
+        let is_file_edit = matches!(edit, Edit::AttachFiles { .. } | Edit::RemoveAttachedFile { .. });
+        if !edit.allowed_by(doc.restrictions)
+            || doc.form.is_some() != is_form_edit
+            || (doc.unsupported_form.is_some() && !is_file_edit)
+        {
             return false;
         }
         let changed = edit.changed_pages();
