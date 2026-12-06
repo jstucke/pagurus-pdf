@@ -4,6 +4,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+mod common;
+
+use common::snapshot;
 use pdfcore::{Document, FormPackets};
 use xfa::{Form, NodeId, Packets, Presence, ReadError, Scripts};
 
@@ -14,6 +17,10 @@ const FIRST_TARGET: &str = "SKdwt0KARszumNXDSu1Yi763kVk=";
 /// The checksums known to be reproduced (spec "Testing Decisions"): the first target form's,
 /// `Formatix_Beispiel_2D_Barcode_RE.pdf`'s and `Formular_Versicherungsrechner_neu_2018_RE.pdf`'s.
 const KNOWN_CHECKSUMS: [&str; 3] = [FIRST_TARGET, "SbNyY4cqyaIq2/a/U0hIUR0Ec40=", "yPLdhWvQ8TDoPsO55x5LJ92B/bE="];
+
+/// The stored checksum of the first target form filled in and saved by Adobe Reader (test file C
+/// of the analysis).
+const SAVED_BY_READER: &str = "/JfjW08lIGX07iIcL7VF6AfyasQ=";
 
 /// Every PDF under `sample-PDFs/` with packets of a dynamic form, with its path.
 fn sample_forms() -> Vec<(PathBuf, FormPackets)> {
@@ -304,8 +311,9 @@ fn the_first_target_form_saved_reopens_as_it_was_left() {
     qpdf_check(&out, "first-target-filled.pdf");
     let doc = Document::open(out).unwrap();
     assert_eq!(doc.restrictions(), pdfcore::EditRestrictions::UsageRights);
-    let again = Form::read(&packets(&doc.form_packets().unwrap().unwrap())).unwrap();
+    let (again, _) = open_target(&doc.form_packets().unwrap().unwrap());
     assert!(again.state_applied(), "the checksum matches");
+    assert_eq!(snapshot(&again), snapshot(&form), "every node as it was left, its scripts opened again");
     let presence = |form: &Form, name: &str| form.node(find(form, name)).presence;
     assert_eq!(presence(&again, "Anreise_AbfahrtrandererOrt_AUS"), Presence::Visible);
     assert_eq!(presence(&again, "GefahreneKM_AUS"), Presence::Visible);
@@ -330,10 +338,43 @@ fn the_second_target_forms_saved_packets_read_back_as_it_was_left() {
     scripts.commit(&mut form, until, Some("2026-12-24".into()));
     assert_eq!(scripts.take_errors(), Vec::<String>::new());
     let saved = form.saved_packets();
-    let again =
+    let mut again =
         Form::read(&Packets { datasets: Some(&saved.datasets), form: Some(&saved.form), ..packets(&p) }).unwrap();
     assert!(again.state_applied(), "a form packet added where there was none");
+    let mut scripts = Scripts::new(&again);
+    scripts.open(&mut again);
+    assert_eq!(snapshot(&again), snapshot(&form), "every node as it was left, its scripts opened again");
     let goals = find_all(&again, "Tabelle1")[0];
     assert_eq!(again.named_children(goals, "Zeile1").len(), 2);
     assert_eq!(again.value(find(&again, "Bis")).as_deref(), Some("2026-12-24"));
+}
+
+#[test]
+fn forms_with_a_matching_form_state_reopen_as_they_were_saved() {
+    // Also those Adobe Reader saved (test file C of the analysis): read with their form state,
+    // their scripts opened, saved by us without a change and read again, they are the same.
+    let forms: Vec<_> = sample_forms()
+        .into_iter()
+        .filter(|(_, p)| stored_checksum(p).is_some() && Form::read(&packets(p)).is_ok_and(|f| f.state_applied()))
+        .collect();
+    if forms.is_empty() {
+        return eprintln!("skipped: no form with a matching form state under sample-PDFs/");
+    }
+    if !forms.iter().any(|(_, p)| stored_checksum(p).as_deref() == Some(SAVED_BY_READER)) {
+        eprintln!("not under sample-PDFs/, so not checked: the first target form saved by Adobe Reader");
+    }
+    for (path, p) in &forms {
+        let name = path.file_name().unwrap().to_string_lossy();
+        let (form, _) = open_target(p);
+        let saved = form.saved_packets();
+        let again = Form::read(&Packets { datasets: Some(&saved.datasets), form: Some(&saved.form), ..packets(p) });
+        let mut again = again.unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert!(again.state_applied(), "{name}");
+        let mut scripts = Scripts::new(&again);
+        scripts.open(&mut again);
+        assert_eq!(scripts.take_errors(), Vec::<String>::new(), "{name}: opening again");
+        assert_eq!(snapshot(&again), snapshot(&form), "{name}");
+        assert_eq!(again.datasets(), form.datasets(), "{name}");
+        eprintln!("{name}: reopens as it was saved");
+    }
 }

@@ -1068,3 +1068,23 @@ fn a_filled_form_saved_and_reopened_shows_the_sections_it_was_left_with() {
     assert_eq!(form.value(form.resolve("Form1.Travel.Mode").unwrap()).as_deref(), Some("car"));
     assert_eq!(presence(&rt, "Form1.Travel.Address"), xfa::Presence::Hidden, "hidden as it was left");
 }
+
+#[test]
+fn a_form_whose_form_state_doesnt_match_its_checksum_opens_with_hidden_sections_hidden() {
+    let dir = TempDir::new("form-wrong-checksum");
+    let mut bytes = fs::read(FORM).unwrap();
+    // The fixture stores its form packet uncompressed: a checksum of the same length, changed in
+    // place, keeps the cross-reference right.
+    let attr = b"<form checksum=\"";
+    let at = bytes.windows(attr.len()).position(|w| w == attr).unwrap() + attr.len();
+    bytes[at..at + 4].reverse();
+    let file = dir.path("form.pdf");
+    fs::write(&file, &bytes).unwrap();
+    let rt = app_on_path(&file);
+    let form = &rt.state.doc.as_ref().unwrap().form.as_ref().unwrap().form;
+    assert!(!form.state_applied());
+    assert!(rt.presented("xfa:Form1.Person.Name").is_some(), "in the form view");
+    assert!(rt.presented("xfa:Form1.Travel.Address").is_none(), "hidden until a change shows it");
+    assert!(rt.presented("xfa:Form1.Hint").is_none());
+    assert!(rt.presented("xfa:Form1.Costs.Cost[1]").is_none(), "one row per receipt in the data");
+}

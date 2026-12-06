@@ -28,7 +28,8 @@ A fast, native PDF viewer for Linux, written purely in Rust: view, comment on an
   sections and table rows, sections show and hide, fields fill themselves in, and its messages
   show. Each change, with what the scripts did because of it, can be undone. A save writes the
   data and the form state (which sections and rows show, values of fields without data), so
-  Adobe Reader opens the form filled in as it was left; its usage rights stay valid.
+  the form reopens filled in as it was left, here and in Adobe Reader; its usage rights stay
+  valid. A form state that no longer matches the form's data is ignored, as Adobe Reader does.
 - **Printing** through the desktop's print dialog.
 - **Password-protected PDFs** open with their user or owner password, which is never stored.
   They are read-only.

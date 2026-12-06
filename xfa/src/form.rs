@@ -1434,6 +1434,16 @@ mod tests {
     }
 
     #[test]
+    fn a_bound_fields_empty_overriding_value_leaves_its_data() {
+        // Adobe Reader writes bound fields as `<value override="1"/>` too (analysis 7.3).
+        let body = r#"<field name="Name"/><field name="Note"><bind match="none"/></field>"#;
+        let state = r#"<field name="Name"><value override="1"/></field><field name="Note"><value override="1"><text>Kept</text></value></field>"#;
+        let form = form(body, "<F><Name>Ada</Name></F>", Some(state));
+        assert_eq!(value(&form, "F.Name").as_deref(), Some("Ada"), "from the data");
+        assert_eq!(value(&form, "F.Note").as_deref(), Some("Kept"));
+    }
+
+    #[test]
     fn a_reference_to_missing_data_adds_it_with_the_fields_default() {
         let body =
             r#"<field name="X"><bind match="dataRef" ref="$.Target"/><value><text>Default</text></value></field>"#;
