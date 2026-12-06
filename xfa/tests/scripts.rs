@@ -164,7 +164,7 @@ fn calculations_fill_fields_after_a_change() {
     scripts.commit(&mut form, a, Some("5".into()));
     assert_eq!(value(&form, "F.Twice").as_deref(), Some("10"));
     assert_eq!(value(&form, "F.Total").as_deref(), Some("11"));
-    assert_eq!(value(&form, "F.Off"), None, "a disabled calculation doesn't run");
+    assert_eq!(value(&form, "F.Off").as_deref(), Some("never"), "override is about the reader's typing");
     assert!(scripts.take_errors().is_empty());
 }
 
@@ -315,4 +315,126 @@ fn a_scripts_own_variable_hides_a_field_of_its_name() {
     scripts.press(&mut form, go);
     assert_eq!(value(&form, "F.Out").as_deref(), Some("local"));
     assert_eq!(value(&form, "F.Total"), None);
+}
+
+#[test]
+fn a_node_gone_with_an_undo_fails_its_script_without_a_panic() {
+    let body = r#"
+      <subform name="Row"><occur min="0" max="-1"/><field name="Cell"><ui><textEdit/></ui></field></subform>
+      <field name="Keep"><ui><button/></ui><bind match="none"/>
+        <event activity="click"><script contentType="application/x-javascript">kept = _Row.addInstance(1).Cell;</script></event></field>
+      <field name="Use"><ui><button/></ui><bind match="none"/>
+        <event activity="click"><script contentType="application/x-javascript">kept.rawValue = "x"; Out.rawValue = "after";</script></event></field>
+      <field name="Out"><ui><textEdit/></ui></field>"#;
+    let (mut form, mut scripts) = inline(body, "<F/>");
+    let before = form.state();
+    let keep = at(&form, "F.Keep");
+    scripts.press(&mut form, keep);
+    form.restore(&before);
+    let use_ = at(&form, "F.Use");
+    scripts.press(&mut form, use_);
+    let errors = scripts.take_errors();
+    assert_eq!(errors.len(), 1, "the node is gone: {errors:?}");
+    assert_eq!(value(&form, "F.Out"), None, "stopped there");
+}
+
+#[test]
+fn an_indexed_name_is_looked_for_among_the_instances_not_the_enclosing_one() {
+    let body = r#"
+      <subform name="Row"><occur max="-1"/>
+        <field name="Cell"><ui><textEdit/></ui></field>
+        <field name="Copy"><ui><button/></ui><bind match="none"/>
+          <event activity="click"><script contentType="application/x-javascript">
+            Cell.rawValue = this.resolveNode("Row[0].Cell").rawValue + this.resolveNodes("Row[*]").length;
+          </script></event></field>
+      </subform>"#;
+    let (mut form, mut scripts) = inline(body, "<F><Row><Cell>a</Cell></Row><Row><Cell>b</Cell></Row></F>");
+    let copy = at(&form, "F.Row[1].Copy");
+    scripts.press(&mut form, copy);
+    assert_eq!(value(&form, "F.Row[1].Cell").as_deref(), Some("a2"));
+}
+
+#[test]
+fn a_script_objects_names_are_read_by_the_parser() {
+    let body = r#"
+      <variables><script name="Rules" contentType="application/x-javascript">
+        // a helper function for dates; var for
+        var a = 1, b = "two";
+        function three() { return "3"; }
+      </script></variables>
+      <field name="Out"><ui><textEdit/></ui></field>
+      <field name="Go"><ui><button/></ui><bind match="none"/>
+        <event activity="click"><script contentType="application/x-javascript">// var Out
+          var x = 0, Total = "t"; Out.rawValue = Rules.a + Rules.b + Rules.three() + Total;</script></event></field>
+      <field name="Total"><ui><textEdit/></ui></field>"#;
+    let (mut form, mut scripts) = inline(body, "<F/>");
+    assert!(scripts.take_errors().is_empty());
+    let go = at(&form, "F.Go");
+    scripts.press(&mut form, go);
+    assert_eq!(value(&form, "F.Out").as_deref(), Some("1two3t"));
+    assert!(scripts.take_errors().is_empty());
+}
+
+#[test]
+fn radio_buttons_read_and_write_their_groups_value_and_events_see_it() {
+    let body = r#"
+      <exclGroup name="Choice">
+        <field name="Yes"><ui><checkButton shape="round"/></ui><items><text>yes</text></items>
+          <event activity="click"><script contentType="application/x-javascript">Out.rawValue = xfa.event.newText + "/" + this.rawValue + "/" + No.rawValue;</script></event></field>
+        <field name="No"><ui><checkButton shape="round"/></ui><items><text>no</text></items></field>
+      </exclGroup>
+      <field name="Out"><ui><textEdit/></ui></field>
+      <field name="Go"><ui><button/></ui><bind match="none"/>
+        <event activity="click"><script contentType="application/x-javascript">Choice.No.rawValue = "no";</script></event></field>"#;
+    let (mut form, mut scripts) = inline(body, "<F/>");
+    let yes = at(&form, "F.Choice.Yes");
+    scripts.check(&mut form, yes, true);
+    assert_eq!(value(&form, "F.Out").as_deref(), Some("yes/yes/null"));
+    let go = at(&form, "F.Go");
+    scripts.press(&mut form, go);
+    assert_eq!(value(&form, "F.Choice").as_deref(), Some("no"), "written through the group");
+}
+
+#[test]
+fn a_negative_index_removes_nothing() {
+    let body = r#"
+      <subform name="Row"><occur min="0" max="-1"/><field name="Cell"><ui><textEdit/></ui></field></subform>
+      <field name="Go"><ui><button/></ui><bind match="none"/>
+        <event activity="click"><script contentType="application/x-javascript">_Row.removeInstance(-1); _Row.moveInstance(1, -1);</script></event></field>"#;
+    let (mut form, mut scripts) = inline(body, "<F><Row><Cell>a</Cell></Row><Row><Cell>b</Cell></Row></F>");
+    let go = at(&form, "F.Go");
+    scripts.press(&mut form, go);
+    assert_eq!(value(&form, "F.Row[0].Cell").as_deref(), Some("a"));
+    assert_eq!(value(&form, "F.Row[1].Cell").as_deref(), Some("b"));
+}
+
+#[test]
+fn a_row_that_removes_itself_runs_no_more_scripts() {
+    let body = r#"
+      <subform name="Row"><occur min="0" initial="2" max="-1"/>
+        <field name="Remove"><ui><button/></ui><bind match="none"/>
+          <event activity="mouseDown"><script contentType="application/x-javascript">_Row.removeInstance(this.parent.index);</script></event>
+          <event activity="click"><script contentType="application/x-javascript">Out.rawValue = "clicked";</script></event></field>
+      </subform>
+      <field name="Out"><ui><textEdit/></ui></field>"#;
+    let (mut form, mut scripts) = inline(body, "<F/>");
+    let remove = at(&form, "F.Row[1].Remove");
+    scripts.press(&mut form, remove);
+    assert_eq!(form.named_children(form.root(), "Row").len(), 1);
+    assert_eq!(value(&form, "F.Out"), None, "its click doesn't run");
+}
+
+#[test]
+fn xfa_event_holds_through_a_timeout_and_names_the_target_when_the_form_opens() {
+    let body = r#"
+      <event activity="initialize"><script contentType="application/x-javascript">Out.rawValue = xfa.event.target.className;</script></event>
+      <field name="Out"><ui><textEdit/></ui></field>
+      <field name="Go"><ui><button/></ui><bind match="none"/>
+        <event activity="mouseDown"><script contentType="application/x-javascript">while (true) { for (var i = 0; i &lt; 1000; i++) {} }</script></event>
+        <event activity="click"><script contentType="application/x-javascript">Out.rawValue = xfa.event.target.name;</script></event></field>"#;
+    let (mut form, mut scripts) = inline(body, "<F/>");
+    assert_eq!(value(&form, "F.Out").as_deref(), Some("subform"));
+    let go = at(&form, "F.Go");
+    scripts.press(&mut form, go);
+    assert_eq!(value(&form, "F.Out").as_deref(), Some("Go"));
 }

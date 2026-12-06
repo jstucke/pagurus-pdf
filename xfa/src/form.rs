@@ -480,6 +480,20 @@ impl Form {
         out
     }
 
+    /// Is `id` a node of the form as it is now: in its tree (not removed with an instance, nor
+    /// made by an edit that a [`Form::restore`] undid)?
+    pub fn is_attached(&self, id: NodeId) -> bool {
+        let mut at = id;
+        loop {
+            let Some(node) = self.nodes.get(at.0) else { return false };
+            match node.parent {
+                None => return at == self.root,
+                Some(p) if self.nodes.get(p.0).is_some_and(|p| p.children.contains(&at)) => at = p,
+                Some(_) => return false,
+            }
+        }
+    }
+
     /// Counts the changes to the form's values, presence, required marks and instances (and
     /// [`Form::restore`]s): it differs after anything changed.
     pub fn revision(&self) -> u64 {
@@ -646,8 +660,10 @@ impl Form {
         match node.kind {
             Kind::Subform => match self.binding(node.template) {
                 Binding::Once(_) => vec![node.scope],
-                Binding::DataRef(_) => Vec::new(),
-                Binding::None | Binding::Global(_) => node.children.iter().flat_map(|&c| self.own_data(c)).collect(),
+                // Its group is every instance's; what its fields bind to in it is theirs.
+                Binding::DataRef(_) | Binding::None | Binding::Global(_) => {
+                    node.children.iter().flat_map(|&c| self.own_data(c)).collect()
+                }
             },
             Kind::Field | Kind::ExclGroup => match (&node.value, self.binding(node.template)) {
                 (&Value::Data(d), Binding::Once(_)) => vec![d],
