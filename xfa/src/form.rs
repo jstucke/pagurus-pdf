@@ -148,6 +148,15 @@ pub struct Node {
     mandatory: String,
 }
 
+/// What's wrong with a field's value, for the form view to flag (see [`Form::problems`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Problem {
+    /// It's required (`nullTest="error"`) and has no value.
+    Missing,
+    /// Its value doesn't fit its picture, or isn't the date, time or number it should be.
+    Invalid,
+}
+
 /// The packets a form is read from (decoded stream bytes).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Packets<'a> {
@@ -681,6 +690,72 @@ impl Form {
         if self.nodes[id.0].mandatory != mandatory {
             self.nodes[id.0].mandatory = mandatory.into();
             self.revision += 1;
+        }
+    }
+
+    /// Does node `id` require a value: is its `nullTest` (or what a script set) `error`?
+    pub fn is_required(&self, id: NodeId) -> bool {
+        self.mandatory(id) == "error"
+    }
+
+    /// What's wrong with the value of each field and exclusion group the reader can change (it
+    /// shows, and the template doesn't make it read-only), in the template's order (see
+    /// [`Form::problem`]).
+    pub fn problems(&self) -> Vec<(NodeId, Problem)> {
+        let mut out = Vec::new();
+        let mut stack = vec![self.root];
+        while let Some(n) = stack.pop() {
+            // What doesn't show (also invisible: it takes its room unseen) can't be filled in.
+            if self.nodes[n.0].presence != Presence::Visible {
+                continue;
+            }
+            if let Some(p) = self.problem(n).filter(|_| !self.is_read_only(n)) {
+                out.push((n, p));
+            }
+            stack.extend(self.nodes[n.0].children.iter().rev());
+        }
+        out
+    }
+
+    /// What's wrong with the value of field or exclusion group `id`, if anything: it's
+    /// required and has none, or it has one that doesn't fit (see [`Form::fits`]).
+    pub fn problem(&self, id: NodeId) -> Option<Problem> {
+        let node = &self.nodes[id.0];
+        if !matches!(node.kind, Kind::Field | Kind::ExclGroup) {
+            return None;
+        }
+        match self.value(id) {
+            None if self.is_required(id) => Some(Problem::Missing),
+            Some(value) if node.kind == Kind::Field && !self.fits(node.template, &value) => Some(Problem::Invalid),
+            _ => None,
+        }
+    }
+
+    /// Does `value` fit field `t`: every picture it has (its `validate`'s, display and edit
+    /// pictures), or without any, is it the date, time or number the field holds? A list's or
+    /// a checkbox's value always fits.
+    fn fits(&self, t: XmlId, value: &str) -> bool {
+        if matches!(self.ui(t), Some("choiceList" | "checkButton" | "button")) {
+            return true;
+        }
+        let x = &self.template;
+        let category = self.category(t);
+        let pictures: Vec<String> = [("validate", "picture"), ("format", "picture"), ("ui", "picture")]
+            .into_iter()
+            .filter_map(|(holder, picture)| x.child(x.child(t, holder)?, picture))
+            .map(|p| x.text(p))
+            .filter(|p| !p.trim().is_empty())
+            .collect();
+        if !pictures.is_empty() {
+            return pictures.iter().all(|p| crate::picture::fits(p, value, category, &self.locale));
+        }
+        match category {
+            Category::Date => crate::picture::fits("YYYY-MM-DD", value, category, &self.locale),
+            Category::Time => {
+                ["HH:MM", "HH:MM:SS"].iter().any(|p| crate::picture::fits(p, value, category, &self.locale))
+            }
+            Category::Num => value.trim().parse::<f64>().is_ok_and(f64::is_finite),
+            Category::Text => true,
         }
     }
 

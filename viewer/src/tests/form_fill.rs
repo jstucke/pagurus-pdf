@@ -13,7 +13,7 @@ fn drawn_at(rt: &Runtime<State>, key: &str) -> [f32; 4] {
 }
 
 /// A click in the middle of form node `path`'s value.
-fn click_value(rt: &mut Runtime<State>, path: &str) {
+pub(super) fn click_value(rt: &mut Runtime<State>, path: &str) {
     let [x, y, w, h] = drawn_at(rt, &format!("xfa:{path}/value"));
     click(rt, (x + w / 2.0, y + h / 2.0), 1);
 }
@@ -26,13 +26,13 @@ fn click_key(rt: &mut Runtime<State>, key: &str) {
 }
 
 /// What form node `path` holds, as the form view's model has it.
-fn value(rt: &Runtime<State>, path: &str) -> Option<String> {
+pub(super) fn value(rt: &Runtime<State>, path: &str) -> Option<String> {
     let form = &rt.state.doc.as_ref().unwrap().form.as_ref().unwrap().form;
     form.value(form.resolve(path).unwrap_or_else(|| panic!("no node {path}")))
 }
 
 /// The datasets packet of the document's bytes as they are now.
-fn saved_data(rt: &Runtime<State>) -> String {
+pub(super) fn saved_data(rt: &Runtime<State>) -> String {
     let doc = pdfcore::Document::open(rt.state.doc.as_ref().unwrap().bytes.clone()).unwrap();
     let packets = doc.form_packets().unwrap().unwrap();
     String::from_utf8(packets.get("datasets").unwrap().to_vec()).unwrap()
@@ -44,16 +44,16 @@ fn shows(rt: &Runtime<State>, path: &str) -> String {
 }
 
 /// Field `path` focused, its text selected to be typed over.
-fn typing_over(rt: &mut Runtime<State>, path: &str) {
+pub(super) fn typing_over(rt: &mut Runtime<State>, path: &str) {
     click_value(rt, path);
     command(rt, 'a');
 }
 
-fn type_text(rt: &mut Runtime<State>, text: &str) {
+pub(super) fn type_text(rt: &mut Runtime<State>, text: &str) {
     type_key(rt, text, Mods::default());
 }
 
-fn undo(rt: &mut Runtime<State>) {
+pub(super) fn undo(rt: &mut Runtime<State>) {
     rt.update(|s, tx| s.undo(tx));
     settle(rt);
 }

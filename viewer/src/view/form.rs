@@ -12,6 +12,10 @@
 //! numbers (a comb's over its cells), the kit's select for dropdowns, and checkboxes and radio
 //! buttons that a press or Space toggles, and buttons with scripts. The others show their values
 //! as text.
+//!
+//! A required field (or radio group) has a red line around its box; a flagged one a darker,
+//! thicker line and a red box, and a tooltip saying what's wrong. The lines are outlines, so
+//! flags come and go without moving anything. A note above the sheet counts the flags.
 
 use std::cell::RefCell;
 
@@ -21,9 +25,9 @@ use rune::{
     WheelEvent, col, el, rich, row, text, text_input,
 };
 use rune_kit::{Kit, ScrollBar, ScrollBarStyle, Select, SelectAppearance};
-use xfa::{Align, Content, Control, Font, Kind, Layout, Look, NodeId, Placement, Presence, RichText};
+use xfa::{Align, Content, Control, Font, Kind, Layout, Look, NodeId, Placement, Presence, Problem, RichText};
 
-use crate::form::{FormView, SHEET_MARGIN};
+use crate::form::{FormView, INVALID_HELP, MISSING_HELP, REQUIRED_HELP, SHEET_MARGIN};
 use crate::layout::PAD;
 use crate::state::State;
 
@@ -46,6 +50,13 @@ const BUTTON: Color = Color { r: 0.84, g: 0.87, b: 0.93, a: 1.0 };
 const SELECTION: Color = Color { r: 0.55, g: 0.68, b: 0.93, a: 0.6 };
 /// The ring around the focused checkbox or radio button.
 const FOCUS: Color = Color { r: 0.1, g: 0.35, b: 0.85, a: 1.0 };
+/// The line around a required field.
+const REQUIRED: Color = Color { r: 0.75, g: 0.18, b: 0.15, a: 1.0 };
+/// A flagged field's box, and the line around it.
+const FLAGGED: Color = Color { r: 1.0, g: 0.82, b: 0.8, a: 1.0 };
+const FLAG_EDGE: Color = Color { r: 0.6, g: 0.02, b: 0.01, a: 1.0 };
+/// After the flags' note: saving still works.
+const FLAGS_SAVE: &str = "The form can still be saved.";
 
 /// How a node's container places it.
 #[derive(Clone, Copy)]
@@ -109,6 +120,13 @@ pub(super) fn form_document(s: &State, fv: &FormView, k: &Kit, layer: &mut Vec<E
         content.child(why.wrap().max_w(width.max(320.0)))
     } else {
         content
+    };
+    let content = match fv.flags_note() {
+        Some(note) => {
+            let note = text(format!("{note} {FLAGS_SAVE}")).key("form-flags").font(k.ty.body).color(k.c.text_muted);
+            content.child(note.wrap().max_w(width.max(320.0)))
+        }
+        None => content,
     };
     let content = content.child(sheet);
     let scroll = s.scroll.clone();
@@ -240,7 +258,7 @@ fn container(c: &Ctx, id: NodeId, look: &Look, columns: Option<&[Option<f32>]>) 
             b
         }
     };
-    let e = if form.node(id).kind == Kind::ExclGroup { captioned(c, id, look, e) } else { e };
+    let e = if form.node(id).kind == Kind::ExclGroup { captioned(c, id, look, marked(c, id, e)) } else { e };
     padded(e, look, z)
 }
 
@@ -301,8 +319,24 @@ fn field(c: &Ctx, id: NodeId, look: &Look) -> El {
     // A hairline of the sheet between fields that abut.
     let value =
         value(c, id, look, control).grow(1.0).min_w(0.0).min_h(look.font.size * 1.4 * z).mr(0.75 * z).mb(0.75 * z);
+    let value = marked(c, id, value);
     let e = if caption.is_some() { captioned(c, id, look, value) } else { row().child(value) };
     padded(e, look, z).label(name)
+}
+
+/// `e`, field `id`'s value box or radio group `id`'s buttons, marked if it's required and
+/// flagged if it has a problem flagged (see `crate::form`).
+fn marked(c: &Ctx, id: NodeId, e: El) -> El {
+    let z = c.zoom;
+    let e = e.key(format!("{}/field", c.fv.keys[&id]));
+    match c.fv.flag(id) {
+        Some(problem) => {
+            let help = if problem == Problem::Missing { MISSING_HELP } else { INVALID_HELP };
+            e.fill(FLAGGED).outline((1.5 * z).max(1.5), 0.0, FLAG_EDGE).help(help)
+        }
+        None if c.fv.required(id) => e.outline((0.75 * z).max(1.0), 0.0, REQUIRED).help(REQUIRED_HELP),
+        None => e,
+    }
 }
 
 /// `inner`, a field's value or a group's buttons, with node `id`'s caption beside (or above,

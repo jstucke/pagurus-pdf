@@ -288,13 +288,23 @@ impl State {
         self.save_prompt = None;
         self.title = self.window_title();
         self.clear_save_error();
+        // A form saved half-filled: every problem is flagged now, and a toast counts them.
+        let flags = self.doc.as_mut().and_then(|d| d.form.as_mut()).and_then(|fv| {
+            fv.flag_all();
+            fv.flags_note()
+        });
         match not_compacted {
             Some(why) => {
                 eprintln!("Saved {} without compacting it: {why}", path.display());
                 self.show_saved_uncompacted(file_name(path));
                 Saved::NotCompacted
             }
-            None => Saved::Written,
+            None => {
+                if let Some(note) = flags {
+                    self.show_saved_with_flags(file_name(path), note);
+                }
+                Saved::Written
+            }
         }
     }
 

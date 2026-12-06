@@ -1,5 +1,6 @@
 //! Error toasts at the bottom right of the window: a web address that didn't open (with Copy
-//! link), a document that couldn't be saved or was saved without compacting it, pages that
+//! link), a document that couldn't be saved or was saved without compacting it (or a form saved
+//! with fields flagged), pages that
 //! couldn't be inserted, a file that couldn't be attached, a copy of an attached file that
 //! couldn't be saved, or a print: sent, or why not. Each stays for [`TOAST_SECS`] unless closed
 //! first. Drawn by `view::failure_toast`.
@@ -24,6 +25,12 @@ pub(crate) enum ToastContent {
     /// The document `name` was saved, but with its incremental bytes: the compacted rewrite
     /// didn't hold the same content.
     SavedUncompacted(String),
+    /// The form `name` was saved with fields flagged (required ones empty, values that don't
+    /// fit): what the flags say.
+    SavedWithFlags {
+        name: String,
+        note: String,
+    },
     /// Pages couldn't be inserted: why, naming the file if it's one of them.
     Insert(String),
     /// A file couldn't be attached: why, naming the file if it's the reason.
@@ -62,6 +69,11 @@ impl State {
     /// it.
     pub(crate) fn show_saved_uncompacted(&mut self, name: String) {
         self.show_toast(ToastContent::SavedUncompacted(name));
+    }
+
+    /// Shows a toast saying form `name` was saved with fields flagged, as `note` says.
+    pub(crate) fn show_saved_with_flags(&mut self, name: String, note: String) {
+        self.show_toast(ToastContent::SavedWithFlags { name, note });
     }
 
     /// Shows the toast reporting `content`, for [`TOAST_SECS`].
@@ -119,7 +131,12 @@ impl State {
     pub(crate) fn clear_save_error(&mut self) {
         if matches!(
             &self.failure_toast,
-            Some(FailureToast { content: ToastContent::Save { .. } | ToastContent::SavedUncompacted(_), .. })
+            Some(FailureToast {
+                content: ToastContent::Save { .. }
+                    | ToastContent::SavedUncompacted(_)
+                    | ToastContent::SavedWithFlags { .. },
+                ..
+            })
         ) {
             self.failure_toast = None;
         }
