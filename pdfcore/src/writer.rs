@@ -238,9 +238,9 @@ pub(crate) enum WriteError {
     /// The base file's last xref section or trailer can't be read: it's damaged (hayro may
     /// still open it by rebuilding its xref, but an update can't point back to it).
     NoXref,
-    /// The base file is encrypted and the update isn't written encrypted ([`append_encrypted`])
-    /// nor needs no encrypting, or it isn't encrypted and the update is, or an object can't be
-    /// encrypted (a stream with a `/Crypt` filter of its own).
+    /// The base file is encrypted, and the update holds strings or streams but isn't written
+    /// through [`append_encrypted`]; or the base isn't encrypted and the update is; or an object
+    /// can't be encrypted (a stream with a `/Crypt` filter of its own).
     Encrypted,
 }
 

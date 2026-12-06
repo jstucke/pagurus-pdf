@@ -291,7 +291,7 @@ pub fn apply_edits_with_password(base: &Bytes, password: &str, edits: &[Edit]) -
         if !edits.iter().all(|e| e.is_empty() || e.allowed_by(restrictions)) {
             return Err(EditError::Encrypted);
         }
-        Some(crate::encrypt::of(base, doc.pdf.xref(), password).ok_or(EditError::Encrypted)?)
+        Some(crate::encrypt::Encryption::of(&doc.pdf, password).ok_or(EditError::Encrypted)?)
     } else {
         None
     };

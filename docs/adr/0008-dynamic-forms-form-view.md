@@ -43,6 +43,10 @@ don't fill it partly, because that could save wrong data or a form state Reader 
   this, a compacted rewrite broke its usage rights.
 - A form shown in the form view can only be filled in. Its pages, comments and attached files
   are read-only, and printing is disabled, because it would print only the placeholder page.
+- An encrypted form (as `Beispiel_Projekt_2018.pdf`, with an empty user password) can be filled
+  in where its permissions allow it (`/P` bit 6, or bit 9 from revision 3) or its owner password
+  opened it. The packets are encrypted as the rest of the file, with the key from the password
+  that opened it (ADR 0003), and it is never compacted.
 - The checksum normalization isn't documented by Adobe. If Reader rejects a checksum, it
   silently drops the form state (visibility, table rows, fields without a data binding), but
   the data is kept.

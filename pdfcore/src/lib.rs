@@ -267,7 +267,7 @@ impl Document {
     /// approval signatures only (flagged).
     pub fn restrictions(&self) -> EditRestrictions {
         let fill_forms = restrictions::is_encrypted(&self.pdf)
-            .then(|| encrypt::allows_filling(self.pdf.data().as_ref(), self.pdf.xref(), self.owner_password_given));
+            .then(|| encrypt::allows_filling(&self.pdf, self.owner_password_given));
         restrictions::read(fill_forms, self.pdf.xref())
     }
 

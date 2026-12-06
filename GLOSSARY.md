@@ -197,7 +197,7 @@ _Avoid_: Miniature, page preview, tile
 ### Encryption
 
 **Password-protected**:
-An encrypted document that asks for a password before it opens; an encrypted document without one opens as usual. Either kind is read-only, but for filling in a dynamic form where its permissions allow it.
+An encrypted document that asks for a password before it opens; an encrypted document without one opens as usual. Either kind is read-only, except for filling in a dynamic form where its permissions allow it.
 _Avoid_: Locked, secured
 
 **User password**:

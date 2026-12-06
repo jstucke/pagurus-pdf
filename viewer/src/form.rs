@@ -11,8 +11,8 @@
 //! number is written with. A dropdown's choice, a checkbox's press and a radio button's are
 //! edits at once, and so is a press on a button that has a script. Fields the template makes
 //! read-only (`access`), buttons without scripts, image and signature fields, and every field of
-//! a form that can't be filled in (an encrypted one whose permissions forbid it) take no input. Tab goes through the fields
-//! in the template's order.
+//! a form that can't be filled in (an encrypted one whose permissions forbid it) take no input.
+//! Tab goes through the fields in the template's order.
 //!
 //! The form's scripts ([`Scripts`]) run when it opens and on each of these: a field entered
 //! (`enter`) or left (`change` if it changed, `exit`), a choice made (`change`), a checkbox or
