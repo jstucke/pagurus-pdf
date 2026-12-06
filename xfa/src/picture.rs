@@ -204,7 +204,7 @@ fn parse_date(value: &str) -> Option<(i32, u32, u32)> {
         _ => return None,
     };
     let (y, m, d) = (y.parse().ok()?, m.parse().ok()?, d.parse().ok()?);
-    ((0..=9999).contains(&y) && (1..=12).contains(&m) && (1..=31).contains(&d)).then_some((y, m, d))
+    ((0..=9999).contains(&y) && (1..=12).contains(&m) && (1..=days_in(y, m)).contains(&d)).then_some((y, m, d))
 }
 
 /// Day of the week of a date, 0 for Sunday.
