@@ -140,6 +140,9 @@ pub struct Node {
     /// For a subform, the data group its children bind in.
     scope: XmlId,
     value: Value,
+    /// Whether a value is required: the `validate`'s `nullTest` (`disabled`, `warning` or
+    /// `error`), as scripts may change it.
+    mandatory: String,
 }
 
 /// The packets a form is read from (decoded stream bytes).
@@ -178,6 +181,9 @@ pub struct Form {
     state_applied: bool,
     /// The locale the form's pictures format in.
     locale: Locale,
+    /// Counts the changes to values, presence and instances, to tell whether something (a
+    /// script) changed the form.
+    revision: u64,
 }
 
 impl Form {
@@ -215,6 +221,11 @@ impl Form {
             }
         }
         Ok(form)
+    }
+
+    /// An empty form, to stand in for one taken out for a while.
+    pub(crate) fn placeholder() -> Form {
+        Form::merge(Xml::new("template", None), None)
     }
 
     /// The root subform.
@@ -359,6 +370,7 @@ impl Form {
             &mut Value::Data(d) => self.data.set_text(d, value.as_deref().unwrap_or_default()),
             Value::Own(own) => *own = value.filter(|v| !v.is_empty()),
         }
+        self.revision += 1;
         true
     }
 
@@ -395,6 +407,7 @@ impl Form {
         self.root = state.root;
         self.bound = state.bound.clone();
         self.added_groups = state.added_groups.clone();
+        self.revision += 1;
     }
 
     /// The datasets packet holding the form's data as it is now.
@@ -467,6 +480,183 @@ impl Form {
         out
     }
 
+    /// Counts the changes to the form's values, presence, required marks and instances (and
+    /// [`Form::restore`]s): it differs after anything changed.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Shows or hides node `id`. Returns whether it changed.
+    pub fn set_presence(&mut self, id: NodeId, presence: Presence) -> bool {
+        if self.nodes[id.0].presence == presence {
+            return false;
+        }
+        self.nodes[id.0].presence = presence;
+        self.revision += 1;
+        true
+    }
+
+    /// Whether node `id` requires a value: `disabled`, `warning` or `error` (its `validate`'s
+    /// `nullTest`, or what a script set).
+    pub fn mandatory(&self, id: NodeId) -> &str {
+        &self.nodes[id.0].mandatory
+    }
+
+    /// Sets whether node `id` requires a value (see [`Form::mandatory`]).
+    pub fn set_mandatory(&mut self, id: NodeId, mandatory: &str) {
+        if self.nodes[id.0].mandatory != mandatory {
+            self.nodes[id.0].mandatory = mandatory.into();
+            self.revision += 1;
+        }
+    }
+
+    /// Does field `id` hold a number (its value or its control says so)?
+    pub fn is_numeric(&self, id: NodeId) -> bool {
+        self.category(self.nodes[id.0].template) == Category::Num
+    }
+
+    /// Node `id`'s place among its parent's children of its kind and name, from 0 (an
+    /// instance's number).
+    pub fn index(&self, id: NodeId) -> usize {
+        let node = &self.nodes[id.0];
+        let Some(parent) = node.parent else { return 0 };
+        let same = |&&c: &&NodeId| self.nodes[c.0].kind == node.kind && self.nodes[c.0].name == node.name;
+        self.nodes[parent.0].children.iter().filter(same).position(|&c| c == id).unwrap_or(0)
+    }
+
+    /// The node holding the instances of the subform named `name` that `parent` holds: `parent`
+    /// if its template holds such a subform, else the first unnamed subform in it that does
+    /// (looking through unnamed subforms); None if there's none.
+    pub fn instance_parent(&self, parent: NodeId, name: &str) -> Option<NodeId> {
+        if self.repeating_template(parent, name).is_some() {
+            return Some(parent);
+        }
+        self.nodes[parent.0]
+            .children
+            .iter()
+            .filter(|&&c| self.nodes[c.0].kind == Kind::Subform && self.nodes[c.0].name.is_none())
+            .find_map(|&c| self.instance_parent(c, name))
+    }
+
+    /// The template subform named `name` directly in node `parent`'s template.
+    fn repeating_template(&self, parent: NodeId, name: &str) -> Option<XmlId> {
+        let t = self.nodes[parent.0].template;
+        self.template
+            .children(t)
+            .find(|&c| self.template.name(c) == "subform" && self.template.attr(c, "name") == Some(name))
+    }
+
+    /// The instances of the subform named `name` that `parent` holds, in order.
+    pub fn instances(&self, parent: NodeId, name: &str) -> Vec<NodeId> {
+        self.nodes[parent.0]
+            .children
+            .iter()
+            .copied()
+            .filter(|&c| self.nodes[c.0].kind == Kind::Subform && self.nodes[c.0].name.as_deref() == Some(name))
+            .collect()
+    }
+
+    /// How often the subform named `name` in `parent` may occur: at least the first, at most
+    /// the second (None: no limit). None if `parent` holds no such subform.
+    pub fn occur(&self, parent: NodeId, name: &str) -> Option<(usize, Option<usize>)> {
+        let occur = Occur::of(&self.template, self.repeating_template(parent, name)?);
+        Some((occur.min, occur.max))
+    }
+
+    /// Adds an instance of the subform named `name` in `parent` after its last one, with new
+    /// data. Returns it; None at its `occur`'s `max`.
+    pub fn add_instance(&mut self, parent: NodeId, name: &str) -> Option<NodeId> {
+        let (_, max) = self.occur(parent, name)?;
+        let count = self.instances(parent, name).len();
+        if max.is_some_and(|m| count >= m) {
+            return None;
+        }
+        self.set_instances(parent, name, count + 1);
+        let instances = self.instances(parent, name);
+        if instances.len() != count + 1 {
+            return None;
+        }
+        self.revision += 1;
+        instances.last().copied()
+    }
+
+    /// Removes instance `index` (from 0) of the subform named `name` in `parent`, with the
+    /// data that's its own. Returns whether it did: not below its `occur`'s `min`.
+    pub fn remove_instance(&mut self, parent: NodeId, name: &str, index: usize) -> bool {
+        let Some((min, _)) = self.occur(parent, name) else { return false };
+        let instances = self.instances(parent, name);
+        let Some(&gone) = instances.get(index).filter(|_| instances.len() > min) else { return false };
+        self.nodes[parent.0].children.retain(|&c| c != gone);
+        for d in self.own_data(gone) {
+            self.data.detach(d);
+            self.bound.remove(&d);
+        }
+        self.revision += 1;
+        true
+    }
+
+    /// Moves instance `from` of the subform named `name` in `parent` to place `to` (both from
+    /// 0), with the data that's its own. Returns whether it moved.
+    pub fn move_instance(&mut self, parent: NodeId, name: &str, from: usize, to: usize) -> bool {
+        let instances = self.instances(parent, name);
+        if from >= instances.len() || to >= instances.len() || from == to {
+            return false;
+        }
+        let mut order = instances.clone();
+        let moved = order.remove(from);
+        order.insert(to, moved);
+        let places: Vec<usize> = self.nodes[parent.0]
+            .children
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| instances.contains(c))
+            .map(|(i, _)| i)
+            .collect();
+        for (&place, &instance) in places.iter().zip(&order) {
+            self.nodes[parent.0].children[place] = instance;
+        }
+        let data: Vec<XmlId> = order.iter().flat_map(|&i| self.own_data(i)).collect();
+        if let Some(holder) = data.first().and_then(|&d| self.data.parent(d)) {
+            self.data.rearrange(holder, &data);
+        }
+        self.revision += 1;
+        true
+    }
+
+    /// Makes the instances of the subform named `name` in `parent` `count` (within its
+    /// `occur`), adding them at the end or removing them from it.
+    pub fn set_instance_count(&mut self, parent: NodeId, name: &str, count: usize) {
+        while self.instances(parent, name).len() < count {
+            if self.add_instance(parent, name).is_none() {
+                break;
+            }
+        }
+        while self.instances(parent, name).len() > count {
+            let last = self.instances(parent, name).len() - 1;
+            if !self.remove_instance(parent, name, last) {
+                break;
+            }
+        }
+    }
+
+    /// The data elements that belong to instance `id` alone (its group, or the values its
+    /// fields bind to in a shared group), which go and move with it.
+    fn own_data(&self, id: NodeId) -> Vec<XmlId> {
+        let node = &self.nodes[id.0];
+        match node.kind {
+            Kind::Subform => match self.binding(node.template) {
+                Binding::Once(_) => vec![node.scope],
+                Binding::DataRef(_) => Vec::new(),
+                Binding::None | Binding::Global(_) => node.children.iter().flat_map(|&c| self.own_data(c)).collect(),
+            },
+            Kind::Field | Kind::ExclGroup => match (&node.value, self.binding(node.template)) {
+                (&Value::Data(d), Binding::Once(_)) => vec![d],
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        }
+    }
+
     // --- The merge ---
 
     fn merge(template: Xml, data: Option<Xml>) -> Form {
@@ -494,6 +684,7 @@ impl Form {
             added_groups: HashSet::new(),
             state_applied: false,
             locale: Locale::default(),
+            revision: 0,
         };
         let root_subform = form.template.child(form.template.root(), "subform");
         let root = match root_subform {
@@ -512,6 +703,8 @@ impl Form {
 
     fn push(&mut self, kind: Kind, template: XmlId, parent: Option<NodeId>, scope: XmlId, value: Value) -> NodeId {
         let t = &self.template;
+        let validate = t.child(template, "validate");
+        let mandatory = validate.and_then(|v| t.attr(v, "nullTest")).unwrap_or("disabled").to_string();
         self.nodes.push(Node {
             kind,
             name: t.attr(template, "name").map(Into::into),
@@ -521,6 +714,7 @@ impl Form {
             template,
             scope,
             value,
+            mandatory,
         });
         let id = NodeId(self.nodes.len() - 1);
         if let Some(p) = parent {

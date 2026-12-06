@@ -1,5 +1,7 @@
 //! Modal dialogs built on `rune_kit::Dialog` and `rune_kit::Button` (ADR 0001: all `Dialog`
 //! usage stays in one module so it can be swapped cleanly):
+//! - A form's message: what a form's script shows (`app.alert`, `xfa.host.messageBox`), with
+//!   its title (or "Form message") and OK.
 //! - "Open link?": asks before a web link opens outside the viewer, showing the whole address
 //!   unshortened with Cancel and Open (default).
 //! - Save confirmation: warns before the first in-place overwrite in a session and/or before
@@ -78,6 +80,31 @@ pub(super) fn link_dialog(address: &WebAddress, k: &Kit, layer: &mut Vec<El>) {
         .fit()
         .open(true)
         .on_close(State::cancel_asked_link)
+        .child(body)
+        .child(actions)
+        .build(k, layer);
+}
+
+/// Adds the dialog showing a form script's `message` to `layer`.
+pub(super) fn form_message_dialog(message: &xfa::Message, k: &Kit, layer: &mut Vec<El>) {
+    let body = col().w_full().px(16.0).child(
+        text(message.text.as_str()).key("formmessage-text").font(k.ty.body).color(k.c.text_base).wrap().w_full(),
+    );
+    let actions = row().w_full().padding(16.0).gap(8.0).justify_end().child(
+        Button::new("OK")
+            .variant(ButtonVariant::Submit)
+            .on_press(State::close_form_message)
+            .build(k)
+            .key("formmessage-ok")
+            .default_button()
+            .focusable(true)
+            .autofocus(),
+    );
+    let title = if message.title.trim().is_empty() { "Form message" } else { message.title.as_str() };
+    Dialog::new("formmessage", title)
+        .fit()
+        .open(true)
+        .on_close(State::close_form_message)
         .child(body)
         .child(actions)
         .build(k, layer);

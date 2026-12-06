@@ -9,13 +9,22 @@
 //! through its picture again. Esc throws the typing away. A comb field takes at most its
 //! cells, a field with `maxChars` at most that many characters, and a number field only what a
 //! number is written with. A dropdown's choice, a checkbox's press and a radio button's are
-//! edits at once. Fields the template makes read-only (`access`), buttons (their scripts don't
-//! run yet), image and signature fields, and every field of a form that can't be filled in
-//! (an encrypted one) take no input. Tab goes through the fields in the template's order.
+//! edits at once, and so is a press on a button that has a script. Fields the template makes
+//! read-only (`access`), buttons without scripts, image and signature fields, and every field of
+//! a form that can't be filled in (an encrypted one) take no input. Tab goes through the fields
+//! in the template's order.
+//!
+//! The form's scripts ([`Scripts`]) run when it opens and on each of these: a field entered
+//! (`enter`) or left (`change` if it changed, `exit`), a choice made (`change`), a checkbox or
+//! radio button pressed (`change`, `click`), a button pressed (`mouseDown`, `mouseUp`,
+//! `click`), each followed by the calculations. What they do (values, sections shown or
+//! hidden, instances added, removed or moved) is part of that one edit; an edit is made only
+//! if something changed. Their messages (`app.alert`, `xfa.host.messageBox`) show in a dialog,
+//! one after the other.
 //!
 //! Each form edit ([`Edit::FillForm`]) holds the new datasets packet and the form state it
 //! leaves; undo and redo take the form view's model back to the state before or after it,
-//! without merging the form again.
+//! without merging the form again or running scripts.
 //!
 //! A document in the form view can only have its form filled in: page edits, comments and
 //! attached files are blocked, saying why, and so are printing (it would print the placeholder
@@ -28,7 +37,8 @@ use std::sync::Arc;
 
 use pdfcore::{Document, Edit};
 use rune::{Pixels, TextEdit, Tx};
-use xfa::{Content, Control, Form, FormState, Kind, Look, NodeId, Packets, Presence};
+use xfa::xml::XmlId;
+use xfa::{Content, Control, Form, FormState, Kind, Look, Message, NodeId, Packets, Presence, Scripts};
 
 use crate::layout::PAD;
 use crate::state::State;
@@ -57,8 +67,14 @@ pub(crate) struct FormView {
     pub(crate) images: HashMap<NodeId, Option<Pixels>>,
     /// How each node looks, read once from the template (the view is built often).
     looks: HashMap<NodeId, Look>,
-    /// The text inputs of the text, date, time and number fields that take input, each showing
-    /// its field's value through its picture or what's typed into it.
+    /// The template element each node of `looks` and `images` was read for: a node of an
+    /// instance taken away and one added later may share an id.
+    made_from: HashMap<NodeId, XmlId>,
+    /// The form's scripts.
+    pub(crate) scripts: Scripts,
+    /// The text inputs of the text, date, time and number fields that can take input (also
+    /// those in hidden sections, which scripts may show), each showing its field's value through
+    /// its picture or what's typed into it.
     pub(crate) texts: HashMap<NodeId, TextEdit>,
     /// The dropdown whose list is open.
     pub(crate) open_list: Option<NodeId>,
@@ -77,45 +93,72 @@ impl FormView {
     /// are).
     pub(crate) fn of(doc: &Document) -> Option<FormView> {
         let packets = doc.form_packets()?.ok()?;
-        let form = Form::read(&Packets {
+        let mut form = Form::read(&Packets {
             template: packets.get("template").unwrap_or_default(),
             datasets: packets.get("datasets"),
             form: packets.get("form"),
             locale_set: packets.get("localeSet"),
         })
         .ok()?;
-        let keys = keys(&form);
-        let images = keys
-            .keys()
-            .filter(|&&id| form.node(id).kind == Kind::Draw)
-            .filter_map(|&id| match form.content(id) {
-                Content::Image(data) => Some((id, decode(&data))),
-                _ => None,
-            })
-            .collect();
-        let looks = keys.keys().map(|&id| (id, form.look(id))).collect();
+        let mut scripts = Scripts::new(&form);
+        scripts.open(&mut form);
         let opened = form.state();
         let allowed = doc.restrictions().can_fill_forms();
         let saves = packets.can_write(&["datasets"]);
         let mut fv = FormView {
             form,
-            keys,
-            images,
-            looks,
+            keys: HashMap::new(),
+            images: HashMap::new(),
+            looks: HashMap::new(),
+            made_from: HashMap::new(),
+            scripts,
             texts: HashMap::new(),
             open_list: None,
             fillable: allowed && saves,
             catalog_bound: allowed && !saves,
             opened,
         };
-        fv.texts = fv
+        fv.refresh();
+        Some(fv)
+    }
+
+    /// Takes in the nodes the form holds now (instances come and go): their keys, looks,
+    /// images and text inputs, each input showing its field's value.
+    fn refresh(&mut self) {
+        self.keys = keys(&self.form);
+        let form = &self.form;
+        let stale: Vec<NodeId> = self
+            .made_from
+            .iter()
+            .filter(|&(id, &t)| !self.keys.contains_key(id) || form.node(*id).template != t)
+            .map(|(&id, _)| id)
+            .collect();
+        for id in stale {
+            self.made_from.remove(&id);
+            self.looks.remove(&id);
+            self.images.remove(&id);
+        }
+        let new: Vec<NodeId> = self.keys.keys().copied().filter(|id| !self.made_from.contains_key(id)).collect();
+        for id in new {
+            self.made_from.insert(id, form.node(id).template);
+            self.looks.insert(id, form.look(id));
+            if form.node(id).kind == Kind::Draw
+                && let Content::Image(data) = form.content(id)
+            {
+                self.images.insert(id, decode(&data));
+            }
+        }
+        self.texts.retain(|id, _| self.keys.contains_key(id));
+        let typed: Vec<NodeId> = self
             .keys
             .keys()
-            .filter(|&&id| fv.takes_input(id) && fv.is_typed(id))
-            .map(|&id| (id, TextEdit::default()))
+            .copied()
+            .filter(|&id| self.fillable && !self.form.is_read_only(id) && self.is_typed(id))
             .collect();
-        fv.sync_texts();
-        Some(fv)
+        for id in typed {
+            self.texts.entry(id).or_default();
+        }
+        self.sync_texts();
     }
 
     /// Does field `id` take input: the form can be filled in, the template doesn't make it (or
@@ -135,6 +178,14 @@ impl FormView {
                         | Control::Check { .. }
                 )
             )
+    }
+
+    /// Does button `id` take presses: the form can be filled in, it shows, and it has a script
+    /// to run?
+    pub(crate) fn presses(&self, id: NodeId) -> bool {
+        self.fillable
+            && self.shows(id)
+            && ["click", "mouseDown", "mouseUp"].iter().any(|a| self.scripts.has_event(&self.form, id, a))
     }
 
     /// Does node `id` show: it and every container of it visible (not invisible, which takes its
@@ -177,7 +228,7 @@ impl FormView {
     pub(crate) fn take_state(&mut self, state: Option<&FormState>) {
         self.form.restore(state.unwrap_or(&self.opened));
         self.open_list = None;
-        self.sync_texts();
+        self.refresh();
     }
 
     /// Field `id`'s typing cut to what it takes: at most its comb's cells (or, without a display
@@ -314,14 +365,41 @@ impl State {
         }
     }
 
-    /// Commits the typing in field `id`, if there is any, as one edit storing it through the
-    /// field's picture; the field then shows the value stored.
+    /// Leaves field `id`: commits its typing, if there is any, storing it through the field's
+    /// picture (the field then shows the value stored), and runs its scripts (`change` if it
+    /// changed, `exit`); one edit if anything changed.
     pub(crate) fn commit_form_text(&mut self, id: NodeId, tx: &mut Tx) {
         let Some(fv) = self.form_view_ref() else { return };
-        let Some(text) = fv.texts.get(&id).filter(|t| t.text != fv.shown(id)) else { return };
-        let value = fv.form.input_value(id, &text.text);
-        if !self.fill(|form| form.set_value(id, value), tx) {
+        let typed = fv.texts.get(&id).filter(|t| t.text != fv.shown(id));
+        let value = match typed {
+            Some(text) => fv.form.input_value(id, &text.text),
+            None => fv.form.value(id),
+        };
+        if !self.fill(|form, scripts| scripts.commit(form, id, value), tx) {
             self.revert_form_text(id);
+        }
+    }
+
+    /// Enters field `id`: its `enter` scripts run (an edit if they changed anything).
+    pub(crate) fn enter_form_field(&mut self, id: NodeId, tx: &mut Tx) {
+        let Some(fv) = self.form_view_ref() else { return };
+        if fv.scripts.has_event(&fv.form, id, "enter") {
+            self.fill(|form, scripts| scripts.enter(form, id), tx);
+        }
+    }
+
+    /// Presses button `id`, as one edit after any typing's, if its scripts changed anything.
+    pub(crate) fn press_form_button(&mut self, id: NodeId, tx: &mut Tx) {
+        self.commit_form_texts(tx);
+        if self.form_view_ref().is_some_and(|fv| fv.presses(id)) {
+            self.fill(|form, scripts| scripts.press(form, id), tx);
+        }
+    }
+
+    /// Closes the message a form's script showed; the next one, if any, shows.
+    pub(crate) fn close_form_message(&mut self) {
+        if !self.form_messages.is_empty() {
+            self.form_messages.remove(0);
         }
     }
 
@@ -349,7 +427,7 @@ impl State {
         if let Some(fv) = self.form_view_mut() {
             fv.open_list = None;
         }
-        self.fill(|form| form.set_value(id, Some(saved)), tx);
+        self.fill(|form, scripts| scripts.choose(form, id, Some(saved)), tx);
     }
 
     /// Opens dropdown `id`'s list, or closes it if it's open.
@@ -369,19 +447,31 @@ impl State {
     /// Toggles checkbox `id`, or turns radio button `id` on, as one edit after any typing's.
     pub(crate) fn press_form_check(&mut self, id: NodeId, tx: &mut Tx) {
         self.commit_form_texts(tx);
-        self.fill(|form| form.check(id, !form.is_on(id)), tx);
+        self.fill(
+            |form, scripts| {
+                let on = !form.is_on(id);
+                scripts.check(form, id, on)
+            },
+            tx,
+        );
     }
 
-    /// Changes the form by `change` (which says whether it changed anything) as one edit;
-    /// returns whether the edit was made. On a form that can't
-    /// be filled in nothing changes.
-    fn fill(&mut self, change: impl FnOnce(&mut Form) -> bool, tx: &mut Tx) -> bool {
+    /// Changes the form by `change` (with its scripts) as one edit, if it changed anything;
+    /// returns whether the edit was made. The scripts' messages queue for their dialog. On a
+    /// form that can't be filled in nothing changes.
+    fn fill(&mut self, change: impl FnOnce(&mut Form, &mut Scripts), tx: &mut Tx) -> bool {
         let Some(fv) = self.form_view_mut() else { return false };
         if !fv.fillable {
             return false;
         }
         let before = fv.form.state();
-        if !change(&mut fv.form) {
+        let revision = fv.form.revision();
+        change(&mut fv.form, &mut fv.scripts);
+        let messages: Vec<Message> = fv.scripts.take_messages();
+        let changed = fv.form.revision() != revision;
+        self.form_messages.extend(messages);
+        let Some(fv) = self.form_view_mut() else { return false };
+        if !changed {
             return false;
         }
         let edit = Edit::FillForm { datasets: Arc::new(fv.form.datasets()) };

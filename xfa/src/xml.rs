@@ -197,6 +197,32 @@ impl Xml {
             children.insert(0, Content::Text(text.into()));
         }
     }
+
+    /// Takes `id` (and what it holds) out of its parent; it stays in the arena, in no tree.
+    pub fn detach(&mut self, id: XmlId) {
+        if let Some(parent) = self.elements[id.0].parent.take() {
+            self.elements[parent.0].children.retain(|c| !matches!(c, Content::Element(e) if *e == id));
+        }
+    }
+
+    /// Puts `order` (children of `parent`, each once) into the places they take among
+    /// `parent`'s children, in that order: the first of them in the first such place, and so
+    /// on. Does nothing unless each is a child of `parent`.
+    pub fn rearrange(&mut self, parent: XmlId, order: &[XmlId]) {
+        let children = &mut self.elements[parent.0].children;
+        let places: Vec<usize> = children
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| matches!(c, Content::Element(e) if order.contains(e)))
+            .map(|(i, _)| i)
+            .collect();
+        if places.len() != order.len() {
+            return;
+        }
+        for (&place, &e) in places.iter().zip(order) {
+            children[place] = Content::Element(e);
+        }
+    }
 }
 
 impl Xml {

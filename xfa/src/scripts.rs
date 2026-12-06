@@ -1,0 +1,1036 @@
+//! The form's scripts (ADR 0008, spec "Scripts"): its `application/x-javascript` scripts run in
+//! Boa, one context per open form, on a minimal XFA object model.
+//!
+//! - Nodes are proxies: `rawValue`, `formattedValue`, `presence`, `isNull` and `mandatory` (the
+//!   writable ones write the form), `parent`, `index`, `name`, `className`, `somExpression`,
+//!   `instanceManager`, `resolveNode`, `resolveNodes` and `boundItem`; a child's name, or `_`
+//!   and a repeating subform's name (its instance manager), as a property. Writes to looks
+//!   (`font`, `border`, `fill`, `color`…) go nowhere.
+//! - Instance managers: `count`, `min`, `max`, `occur.min`/`occur.max` (`-1`: no limit),
+//!   `addInstance`, `removeInstance`, `moveInstance` and `setInstances`. A new instance's
+//!   `initialize` and the moved ones' `indexChange` run after the script that caused them.
+//! - `xfa.resolveNode(s)`, `xfa.event` (`newText`, `prevText`, `change`, `target`),
+//!   `xfa.form.recalculate`/`execValidate`/`execCalculate`, `xfa.host.messageBox` and
+//!   `app.alert` (collected as [`Message`]s for the view to show), `xfa.host.version`/`name`
+//!   ("Acrobat" 11), and no-ops: `xfa.layout.page`/`pageCount` (1), `app.runtimeHighlight`,
+//!   `event.target.zoom`.
+//! - A script's bare names are searched for from its node, as Reader does (`crate::som`).
+//! - Script objects (`<variables><script name="…">`) are globals, defined before any event.
+//!
+//! A script runs as a function of its node (`this`, and `$`), in a `with` over the node's
+//! names. A calculation's value is its last expression's when it's one expression; others
+//! must set `this.rawValue`. A script that throws, calls what isn't there or runs past the
+//! time limit is stopped; its error goes to stderr with the script's place in the template, and
+//! the form stays as the script left it. A stopped endless script takes the context with it:
+//! a new one is made, with the script objects defined again.
+//!
+//! Events: `initialize`, then the calculations, then `docReady` when the form opens
+//! ([`Scripts::open`]); `change`, `exit`, `enter`, `click`, `mouseDown`/`mouseUp` as the view
+//! sends them ([`Scripts::choose`], [`Scripts::commit`], [`Scripts::check`],
+//! [`Scripts::press`], [`Scripts::enter`]), each followed by the calculations, run in template
+//! order until nothing changes. Nothing runs on an inactive node.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::future::Future;
+use std::pin::pin;
+use std::rc::Rc;
+use std::task::{Context as TaskContext, Poll, Waker};
+use std::time::{Duration, Instant};
+
+use boa_engine::object::builtins::{JsArray, JsProxyBuilder};
+use boa_engine::object::{FunctionObjectBuilder, ObjectInitializer};
+use boa_engine::property::Attribute;
+use boa_engine::{
+    Context, Finalize, JsData, JsNativeError, JsObject, JsResult, JsValue, NativeFunction, Script, Source, Trace,
+    js_string,
+};
+
+use crate::form::{Form, Kind, NodeId, Presence};
+use crate::som::{self, Som};
+use crate::xml::{Xml, XmlId};
+
+/// How long one script may run.
+const TIME_LIMIT: Duration = Duration::from_secs(2);
+/// The work between two checks of the time limit (Boa's cost units).
+const BUDGET: u32 = 4096;
+/// A backstop for loops in code Boa runs without checking the time (callbacks of built-ins):
+/// iterations of one loop.
+const LOOP_LIMIT: u64 = 2_000_000;
+/// How often the calculations run after a change, at most, until nothing changes.
+const CALCULATE_PASSES: usize = 10;
+/// The most scripts run for events that scripts cause (new instances, moved ones) after one
+/// event.
+const PENDING_LIMIT: usize = 1000;
+/// The script language that runs.
+const JAVASCRIPT: &str = "application/x-javascript";
+
+/// A message a script shows (`xfa.host.messageBox`, `app.alert`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Message {
+    /// Empty if the script gave none.
+    pub title: String,
+    pub text: String,
+}
+
+/// The scripts of one open form, in their own Boa context. Each call takes the form the
+/// scripts work on; it must be the form [`Scripts::new`] was made for (or a state of it).
+pub struct Scripts {
+    context: Context,
+    host: Rc<RefCell<Host>>,
+    /// Each script compiled, by its element (and whether as a calculation).
+    compiled: HashMap<(XmlId, bool), Script>,
+    template: Xml,
+    limit: Duration,
+    /// `xfa.event`.
+    event: JsObject,
+}
+
+/// What the object model's functions reach (the context holds it).
+#[derive(Default)]
+struct Host {
+    /// The form, while a call runs.
+    form: Option<Form>,
+    /// The node of the script running.
+    current: Option<NodeId>,
+    messages: Vec<Message>,
+    errors: Vec<String>,
+    /// Events scripts caused, to run after the script: a node and an activity.
+    pending: Vec<(NodeId, &'static str)>,
+    /// Each node's proxy, made once.
+    nodes: HashMap<NodeId, JsObject>,
+}
+
+struct Shared(Rc<RefCell<Host>>);
+
+/// What a proxy stands for.
+#[derive(Clone, Trace, Finalize, JsData)]
+enum Handle {
+    Node(#[unsafe_ignore_trace] NodeId),
+    /// The instance manager of the subform named `.1` in node `.0`.
+    Manager(#[unsafe_ignore_trace] NodeId, String),
+    /// A script's names: the `with` scope.
+    Scope,
+    /// A look (`font`, `border`…): takes any write, gives itself for any read.
+    Sink,
+}
+
+/// A manager, as a function's captures.
+#[derive(Clone, Trace, Finalize)]
+struct ManagerRef(#[unsafe_ignore_trace] NodeId, String);
+
+/// Properties of a node that stand for how it looks, and take writes that change nothing.
+const LOOKS: [&str; 16] = [
+    "font",
+    "border",
+    "fill",
+    "color",
+    "assist",
+    "ui",
+    "para",
+    "margin",
+    "caption",
+    "edge",
+    "corner",
+    "items",
+    "toolTip",
+    "traversal",
+    "desc",
+    "extras",
+];
+
+impl Scripts {
+    /// The scripts of `form`, with its script objects defined.
+    pub fn new(form: &Form) -> Scripts {
+        let mut scripts = Scripts {
+            context: Context::default(),
+            host: Rc::new(RefCell::new(Host::default())),
+            compiled: HashMap::new(),
+            template: form.template().clone(),
+            limit: TIME_LIMIT,
+            event: JsObject::with_null_proto(),
+        };
+        scripts.reset();
+        scripts
+    }
+
+    /// The scripts with time limit `limit` per script run.
+    pub fn time_limit(mut self, limit: Duration) -> Scripts {
+        self.limit = limit;
+        self
+    }
+
+    /// The messages scripts showed since the last call, in order.
+    pub fn take_messages(&mut self) -> Vec<Message> {
+        std::mem::take(&mut self.host.borrow_mut().messages)
+    }
+
+    /// The errors of scripts stopped since the last call (each also went to stderr), each with
+    /// the script's place in the template.
+    pub fn take_errors(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.host.borrow_mut().errors)
+    }
+
+    /// When `form` opens (after the merge and the form state): every node's `initialize`, the
+    /// calculations, then every node's `docReady`.
+    pub fn open(&mut self, form: &mut Form) {
+        self.with_form(form, |s| {
+            let nodes = s.walk();
+            for &n in &nodes {
+                s.event(n, "initialize");
+            }
+            s.calculate();
+            for &n in &nodes {
+                s.event(n, "docReady");
+            }
+        });
+    }
+
+    /// Dropdown `id`'s item saved as `saved` chosen (None: emptied): its `change` (if it's
+    /// another), with the value still the old one and `xfa.event.newText` the new display item;
+    /// then the value, and the calculations.
+    pub fn choose(&mut self, form: &mut Form, id: NodeId, saved: Option<String>) {
+        self.with_form(form, |s| {
+            let (old, prev, new) = s.read(|f| {
+                let old = f.value(id);
+                let new =
+                    saved.as_ref().map(|v| f.items(id).into_iter().find(|(_, s)| s == v).map_or(v.clone(), |i| i.0));
+                (old, f.formatted_value(id), new)
+            });
+            if old != saved {
+                s.set_event(id, new.as_deref(), prev.as_deref());
+                s.event(id, "change");
+                s.write(|f| f.set_value(id, saved));
+            }
+            s.calculate();
+        });
+    }
+
+    /// Typed field `id` left with `value` (as stored): the value, its `change` if it changed
+    /// (`xfa.event.newText` its new text), its `exit`, and the calculations.
+    pub fn commit(&mut self, form: &mut Form, id: NodeId, value: Option<String>) {
+        self.with_form(form, |s| {
+            let prev = s.read(|f| f.formatted_value(id));
+            if s.write(|f| f.set_value(id, value)) {
+                let new = s.read(|f| f.formatted_value(id));
+                s.set_event(id, new.as_deref(), prev.as_deref());
+                s.event(id, "change");
+            }
+            s.event(id, "exit");
+            s.calculate();
+        });
+    }
+
+    /// Checkbox `id` turned on or off, or radio button `id` on: the value, its `change` (and its
+    /// group's) if it changed, its `click`, and the calculations.
+    pub fn check(&mut self, form: &mut Form, id: NodeId, on: bool) {
+        self.with_form(form, |s| {
+            let prev = s.read(|f| f.formatted_value(id));
+            if s.write(|f| f.check(id, on)) {
+                let new = s.read(|f| f.formatted_value(id));
+                s.set_event(id, new.as_deref(), prev.as_deref());
+                s.event(id, "change");
+                let group = s.read(|f| f.node(id).parent.filter(|&p| f.node(p).kind == Kind::ExclGroup));
+                if let Some(group) = group {
+                    s.event(group, "change");
+                }
+            }
+            s.set_event(id, None, None);
+            s.event(id, "click");
+            s.calculate();
+        });
+    }
+
+    /// Button `id` pressed: its `mouseDown`, `mouseUp` and `click`, and the calculations.
+    pub fn press(&mut self, form: &mut Form, id: NodeId) {
+        self.with_form(form, |s| {
+            s.set_event(id, None, None);
+            for activity in ["mouseDown", "mouseUp", "click"] {
+                s.event(id, activity);
+            }
+            s.calculate();
+        });
+    }
+
+    /// Field `id` entered: its `enter`, and the calculations.
+    pub fn enter(&mut self, form: &mut Form, id: NodeId) {
+        self.with_form(form, |s| {
+            s.set_event(id, None, None);
+            s.event(id, "enter");
+            s.calculate();
+        });
+    }
+
+    /// Does node `id` have a script for `activity` (`click`…)?
+    pub fn has_event(&self, form: &Form, id: NodeId, activity: &str) -> bool {
+        !self.scripts_for(form.node(id).template, activity).is_empty()
+    }
+
+    // --- Running ---
+
+    /// A new context, with the object model and the script objects.
+    fn reset(&mut self) {
+        let mut context = Context::default();
+        context.runtime_limits_mut().set_loop_iteration_limit(LOOP_LIMIT);
+        context.insert_data(Shared(self.host.clone()));
+        self.event = install(&mut context);
+        self.context = context;
+        self.compiled.clear();
+        self.host.borrow_mut().nodes.clear();
+        self.define_variables();
+    }
+
+    /// Defines each script object (`<variables><script name="N">`) as global `N`, holding the
+    /// functions and variables its script declares.
+    fn define_variables(&mut self) {
+        let t = &self.template;
+        let objects: Vec<(String, String, String)> = t
+            .descendants(t.root())
+            .into_iter()
+            .filter(|&v| t.name(v) == "variables")
+            .flat_map(|v| t.children(v).collect::<Vec<_>>())
+            .filter(|&s| t.name(s) == "script" && t.attr(s, "contentType") == Some(JAVASCRIPT))
+            .filter_map(|s| {
+                let name = t.attr(s, "name")?.to_string();
+                Some((format!("{}.{name}", template_path(t, s)), name, t.text(s)))
+            })
+            .collect();
+        for (path, name, source) in objects {
+            let members: Vec<String> = declared(&source)
+                .into_iter()
+                .map(|d| format!("{d}: typeof {d} === \"undefined\" ? undefined : {d}"))
+                .collect();
+            let code = format!(
+                "globalThis[{name:?}] = (function() {{\n{source}\nreturn {{ {} }};\n}})();",
+                members.join(", ")
+            );
+            match Script::parse(Source::from_bytes(code.as_bytes()), None, &mut self.context) {
+                Ok(script) => {
+                    self.evaluate(&script, &path);
+                }
+                Err(e) => self.log(&path, &e.to_string()),
+            }
+        }
+    }
+
+    /// Runs `f` with `form` in the host, for the object model to reach.
+    fn with_form<R>(&mut self, form: &mut Form, f: impl FnOnce(&mut Scripts) -> R) -> R {
+        let owned = std::mem::replace(form, Form::placeholder());
+        self.host.borrow_mut().form = Some(owned);
+        let result = f(self);
+        *form = self.host.borrow_mut().form.take().expect("the form back");
+        result
+    }
+
+    fn read<R>(&self, f: impl FnOnce(&Form) -> R) -> R {
+        f(self.host.borrow().form.as_ref().expect("a form"))
+    }
+
+    fn write<R>(&self, f: impl FnOnce(&mut Form) -> R) -> R {
+        f(self.host.borrow_mut().form.as_mut().expect("a form"))
+    }
+
+    /// Every node in template order, from the root, but those in or under an inactive one.
+    fn walk(&self) -> Vec<NodeId> {
+        self.read(|f| {
+            let mut out = Vec::new();
+            let mut stack = vec![f.root()];
+            while let Some(n) = stack.pop() {
+                if f.node(n).presence == Presence::Inactive {
+                    continue;
+                }
+                out.push(n);
+                stack.extend(f.node(n).children.iter().rev());
+            }
+            out
+        })
+    }
+
+    /// Is node `id` or a container of it inactive?
+    fn inactive(&self, id: NodeId) -> bool {
+        self.read(|f| {
+            let mut at = Some(id);
+            while let Some(n) = at {
+                if f.node(n).presence == Presence::Inactive {
+                    return true;
+                }
+                at = f.node(n).parent;
+            }
+            false
+        })
+    }
+
+    /// The JavaScript scripts of template element `t`'s events for `activity`.
+    fn scripts_for(&self, t: XmlId, activity: &str) -> Vec<XmlId> {
+        let x = &self.template;
+        x.children(t)
+            .filter(|&e| x.name(e) == "event" && x.attr(e, "activity") == Some(activity))
+            .filter_map(|e| x.child(e, "script"))
+            .filter(|&s| x.attr(s, "contentType") == Some(JAVASCRIPT))
+            .collect()
+    }
+
+    /// Runs node `id`'s scripts for `activity`, then the events they caused.
+    fn event(&mut self, id: NodeId, activity: &'static str) {
+        self.run_event(id, activity);
+        let mut runs = 0;
+        loop {
+            let next = {
+                let mut host = self.host.borrow_mut();
+                if host.pending.is_empty() { None } else { Some(host.pending.remove(0)) }
+            };
+            let Some((node, activity)) = next else { break };
+            runs += 1;
+            if runs > PENDING_LIMIT {
+                self.host.borrow_mut().pending.clear();
+                break;
+            }
+            self.run_event(node, activity);
+        }
+    }
+
+    fn run_event(&mut self, id: NodeId, activity: &'static str) {
+        if self.inactive(id) {
+            return;
+        }
+        let t = self.read(|f| f.node(id).template);
+        for script in self.scripts_for(t, activity) {
+            self.run(id, script, false);
+        }
+    }
+
+    /// The calculations, in template order, until nothing changes: each field's calculate
+    /// script, its value the script's when it gives one.
+    fn calculate(&mut self) {
+        for _ in 0..CALCULATE_PASSES {
+            let before = self.read(Form::revision);
+            for n in self.walk() {
+                let t = self.read(|f| f.node(n).template);
+                let x = &self.template;
+                let Some(calculate) = x.child(t, "calculate") else { continue };
+                if x.attr(calculate, "override") == Some("disabled") {
+                    continue;
+                }
+                let Some(script) =
+                    x.child(calculate, "script").filter(|&s| x.attr(s, "contentType") == Some(JAVASCRIPT))
+                else {
+                    continue;
+                };
+                let Some(result) = self.run(n, script, true) else { continue };
+                if result.is_undefined() || !self.read(|f| matches!(f.node(n).kind, Kind::Field | Kind::ExclGroup)) {
+                    continue;
+                }
+                match value_of(&result, &mut self.context) {
+                    Ok(v) => {
+                        self.write(|f| f.set_value(n, v));
+                    }
+                    Err(e) => self.log(&template_path(&self.template, script), &e.to_string()),
+                }
+            }
+            if self.read(Form::revision) == before {
+                break;
+            }
+        }
+    }
+
+    /// Runs script `script` on node `id` (as a calculation: giving its value); None if it was
+    /// stopped.
+    fn run(&mut self, id: NodeId, script: XmlId, calculation: bool) -> Option<JsValue> {
+        let path = template_path(&self.template, script);
+        let compiled = match self.compiled.get(&(script, calculation)) {
+            Some(c) => c.clone(),
+            None => {
+                let source = self.template.text(script);
+                let parsed = match calculation {
+                    // One expression gives the calculation's value; anything else must set it.
+                    true => self.compile(&expression_wrapper(&source)).or_else(|_| self.compile(&wrapper(&source))),
+                    false => self.compile(&wrapper(&source)),
+                };
+                match parsed {
+                    Ok(c) => {
+                        self.compiled.insert((script, calculation), c.clone());
+                        c
+                    }
+                    Err(e) => {
+                        self.log(&path, &e);
+                        return None;
+                    }
+                }
+            }
+        };
+        self.host.borrow_mut().current = Some(id);
+        let this = node_value(id, &mut self.context);
+        let global = self.context.global_object();
+        if let Err(e) = global.set(js_string!("__xfaThis"), this, false, &mut self.context) {
+            self.log(&path, &e.to_string());
+            return None;
+        }
+        self.evaluate(&compiled, &path)
+    }
+
+    fn compile(&mut self, code: &str) -> Result<Script, String> {
+        Script::parse(Source::from_bytes(code.as_bytes()), None, &mut self.context).map_err(|e| e.to_string())
+    }
+
+    /// Evaluates `script` within the time limit; None, with its error logged under `path`, if
+    /// it was stopped.
+    fn evaluate(&mut self, script: &Script, path: &str) -> Option<JsValue> {
+        let deadline = Instant::now() + self.limit;
+        let outcome = finish(script.evaluate_async_with_budget(&mut self.context, BUDGET), deadline);
+        match outcome {
+            Some(Ok(value)) => Some(value),
+            Some(Err(e)) => {
+                let message = e.to_string();
+                self.log(path, &message);
+                None
+            }
+            None => {
+                self.log(path, &format!("stopped after {} ms", self.limit.as_millis()));
+                // The context is still in the stopped script.
+                self.reset();
+                None
+            }
+        }
+    }
+
+    fn log(&self, path: &str, message: &str) {
+        eprintln!("form script {path}: {message}");
+        self.host.borrow_mut().errors.push(format!("{path}: {message}"));
+    }
+
+    /// Sets `xfa.event` for an event on node `id`.
+    fn set_event(&mut self, id: NodeId, new_text: Option<&str>, prev_text: Option<&str>) {
+        let target = node_value(id, &mut self.context);
+        let text = |t: Option<&str>| JsValue::from(js_string!(t.unwrap_or_default()));
+        let entries = [
+            ("newText", text(new_text)),
+            ("prevText", text(prev_text)),
+            ("change", text(new_text)),
+            ("target", target),
+        ];
+        for (name, value) in entries {
+            // A plain object: setting a property can't fail.
+            let _ = self.event.set(js_string!(name), value, false, &mut self.context);
+        }
+    }
+}
+
+/// Polls `future` until it's done or `deadline` passes (None).
+fn finish<F: Future>(future: F, deadline: Instant) -> Option<F::Output> {
+    let mut future = pin!(future);
+    let mut cx = TaskContext::from_waker(Waker::noop());
+    loop {
+        if let Poll::Ready(output) = future.as_mut().poll(&mut cx) {
+            return Some(output);
+        }
+        if Instant::now() > deadline {
+            return None;
+        }
+    }
+}
+
+/// A script's source as a function of its node, called as the node's method: `.call()` is a
+/// built-in, and Boa runs what a built-in calls without the time limit's checks.
+fn wrapper(source: &str) -> String {
+    format!("__xfaThis.__xfaRun = function($) {{ with (__xfaScope) {{\n{source}\n}} }};\n__xfaThis.__xfaRun(__xfaThis)")
+}
+
+/// A one-expression calculation's source as a function of its node giving its value (it
+/// doesn't parse if the source is more than an expression).
+fn expression_wrapper(source: &str) -> String {
+    let expression = source.trim().trim_end_matches(';');
+    format!(
+        "__xfaThis.__xfaRun = function($) {{ with (__xfaScope) {{ return (\n{expression}\n); }} }};\n__xfaThis.__xfaRun(__xfaThis)"
+    )
+}
+
+/// The names a script object's script declares (`function f`, `var v`).
+fn declared(source: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for pair in source.split_whitespace().collect::<Vec<_>>().windows(2) {
+        let [keyword, rest] = pair else { continue };
+        if matches!(*keyword, "function" | "var") {
+            let name: String = rest.chars().take_while(|&c| c.is_alphanumeric() || c == '_' || c == '$').collect();
+            if !name.is_empty() && !name.starts_with(|c: char| c.is_ascii_digit()) && !out.contains(&name) {
+                out.push(name);
+            }
+        }
+    }
+    out
+}
+
+/// Template element `e`'s place: its containers' names (`#` and the element's name for an
+/// unnamed one) joined by dots, from the root subform, `e` last.
+fn template_path(t: &Xml, e: XmlId) -> String {
+    let mut steps = Vec::new();
+    let mut at = Some(e);
+    while let Some(n) = at {
+        if t.parent(n).is_none() {
+            break;
+        }
+        steps.push(t.attr(n, "name").map_or_else(|| format!("#{}", t.name(n)), str::to_string));
+        at = t.parent(n);
+    }
+    steps.reverse();
+    steps.join(".")
+}
+
+// --- The object model ---
+
+fn host(ctx: &Context) -> Rc<RefCell<Host>> {
+    ctx.get_data::<Shared>().expect("the host").0.clone()
+}
+
+/// Runs `f` on the host's form; a TypeError if there is none (a script object's top level).
+fn with_form<R>(ctx: &Context, f: impl FnOnce(&mut Form, Option<NodeId>) -> R) -> JsResult<R> {
+    let host = host(ctx);
+    let mut host = host.borrow_mut();
+    let current = host.current;
+    match host.form.as_mut() {
+        Some(form) => Ok(f(form, current)),
+        None => Err(JsNativeError::typ().with_message("no form").into()),
+    }
+}
+
+/// Queues `activity` on `nodes`, to run after the script.
+fn queue(ctx: &Context, nodes: impl IntoIterator<Item = NodeId>, activity: &'static str) {
+    host(ctx).borrow_mut().pending.extend(nodes.into_iter().map(|n| (n, activity)));
+}
+
+/// Installs `xfa`, `app`, `event` and the scope proxy; returns `xfa.event`.
+fn install(ctx: &mut Context) -> JsObject {
+    let f = |p: fn(&JsValue, &[JsValue], &mut Context) -> JsResult<JsValue>| NativeFunction::from_fn_ptr(p);
+    let event = ObjectInitializer::new(ctx).build();
+    let form = ObjectInitializer::new(ctx)
+        .function(f(nothing), js_string!("recalculate"), 1)
+        .function(f(yes), js_string!("execValidate"), 0)
+        .function(f(nothing), js_string!("execCalculate"), 0)
+        .function(f(nothing), js_string!("execInitialize"), 0)
+        .function(f(xfa_resolve_node), js_string!("resolveNode"), 1)
+        .function(f(xfa_resolve_nodes), js_string!("resolveNodes"), 1)
+        .build();
+    let host = ObjectInitializer::new(ctx)
+        .function(f(message_box), js_string!("messageBox"), 4)
+        .function(f(nothing), js_string!("setFocus"), 1)
+        .function(f(nothing), js_string!("beep"), 0)
+        .property(js_string!("version"), 11, Attribute::all())
+        .property(js_string!("name"), js_string!("Acrobat"), Attribute::all())
+        .property(js_string!("appType"), js_string!("Reader"), Attribute::all())
+        .property(js_string!("numPages"), 1, Attribute::all())
+        .build();
+    let layout = ObjectInitializer::new(ctx)
+        .function(f(one), js_string!("page"), 1)
+        .function(f(one), js_string!("pageCount"), 0)
+        .function(f(zero), js_string!("absPage"), 1)
+        .function(f(one), js_string!("absPageCount"), 0)
+        .function(f(nothing), js_string!("relayout"), 0)
+        .build();
+    let xfa = ObjectInitializer::new(ctx)
+        .function(f(xfa_resolve_node), js_string!("resolveNode"), 1)
+        .function(f(xfa_resolve_nodes), js_string!("resolveNodes"), 1)
+        .property(js_string!("event"), event.clone(), Attribute::all())
+        .property(js_string!("form"), form, Attribute::all())
+        .property(js_string!("host"), host, Attribute::all())
+        .property(js_string!("layout"), layout, Attribute::all())
+        .build();
+    let app = ObjectInitializer::new(ctx)
+        .function(f(alert), js_string!("alert"), 1)
+        .property(js_string!("runtimeHighlight"), false, Attribute::all())
+        .property(js_string!("viewerVersion"), 11, Attribute::all())
+        .build();
+    let target = ObjectInitializer::new(ctx).property(js_string!("zoom"), 100, Attribute::all()).build();
+    let acro_event = ObjectInitializer::new(ctx).property(js_string!("target"), target, Attribute::all()).build();
+    let scope = proxy(Handle::Scope, ctx);
+    let globals: [(&str, JsValue); 5] = [
+        ("xfa", xfa.into()),
+        ("app", app.into()),
+        ("event", acro_event.into()),
+        ("__xfaScope", scope.into()),
+        ("__xfaThis", JsValue::undefined()),
+    ];
+    for (name, value) in globals {
+        ctx.register_global_property(js_string!(name), value, Attribute::all()).expect("a new global");
+    }
+    event
+}
+
+fn nothing(_: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    Ok(JsValue::undefined())
+}
+
+fn yes(_: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    Ok(JsValue::from(true))
+}
+
+fn one(_: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    Ok(JsValue::from(1))
+}
+
+fn zero(_: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    Ok(JsValue::from(0))
+}
+
+/// Argument `i` as text, empty if it's not there.
+fn text_arg(args: &[JsValue], i: usize, ctx: &mut Context) -> JsResult<String> {
+    match args.get(i) {
+        Some(v) if !v.is_null_or_undefined() => Ok(v.to_string(ctx)?.to_std_string_escaped()),
+        _ => Ok(String::new()),
+    }
+}
+
+/// Argument `i` as a count or index (0 if it's not there or below 0).
+fn count_arg(args: &[JsValue], i: usize, ctx: &mut Context) -> JsResult<usize> {
+    let n = args.get(i).map(|v| v.to_number(ctx)).transpose()?.unwrap_or(0.0);
+    Ok(if n.is_finite() && n > 0.0 { n as usize } else { 0 })
+}
+
+fn message_box(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let text = text_arg(args, 0, ctx)?;
+    let title = text_arg(args, 1, ctx)?;
+    host(ctx).borrow_mut().messages.push(Message { title, text });
+    Ok(JsValue::from(1))
+}
+
+/// `app.alert(text, icon, type, title)`, or with one object holding `cMsg` and `cTitle`.
+fn alert(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let (text, title) = match args.first().and_then(JsValue::as_object) {
+        Some(o) => {
+            let get = |key: &str, ctx: &mut Context| -> JsResult<String> {
+                let v = o.get(js_string!(key), ctx)?;
+                Ok(if v.is_null_or_undefined() { String::new() } else { v.to_string(ctx)?.to_std_string_escaped() })
+            };
+            (get("cMsg", ctx)?, get("cTitle", ctx)?)
+        }
+        None => (text_arg(args, 0, ctx)?, text_arg(args, 3, ctx)?),
+    };
+    host(ctx).borrow_mut().messages.push(Message { title, text });
+    Ok(JsValue::from(1))
+}
+
+/// A proxy for `handle`.
+fn proxy(handle: Handle, ctx: &mut Context) -> JsObject {
+    let prototype = ctx.intrinsics().constructors().object().prototype();
+    let target = JsObject::from_proto_and_data(prototype, handle);
+    JsProxyBuilder::new(target).get(trap_get).set(trap_set).has(trap_has).build(ctx).expect("a proxy").into()
+}
+
+/// Node `id`'s proxy.
+fn node_value(id: NodeId, ctx: &mut Context) -> JsValue {
+    let host = host(ctx);
+    if let Some(p) = host.borrow().nodes.get(&id) {
+        return p.clone().into();
+    }
+    let p = proxy(Handle::Node(id), ctx);
+    host.borrow_mut().nodes.insert(id, p.clone());
+    p.into()
+}
+
+fn som_value(som: Som, ctx: &mut Context) -> JsValue {
+    match som {
+        Som::Node(n) => node_value(n, ctx),
+        Som::Manager(p, name) => proxy(Handle::Manager(p, name), ctx).into(),
+    }
+}
+
+/// What `reference` names from `from` (else from the script's node): the first, or all as an
+/// array with `item(i)`.
+fn resolve_value(from: Option<NodeId>, args: &[JsValue], all: bool, ctx: &mut Context) -> JsResult<JsValue> {
+    let reference = text_arg(args, 0, ctx)?;
+    let found = with_form(ctx, |form, current| {
+        from.or(current).map(|n| som::resolve(form, n, &reference)).unwrap_or_default()
+    })?;
+    if !all {
+        return Ok(found.into_iter().next().map_or_else(JsValue::null, |s| som_value(s, ctx)));
+    }
+    let values: Vec<JsValue> = found.into_iter().map(|s| som_value(s, ctx)).collect();
+    let array = JsArray::from_iter(values, ctx);
+    let item = function(NativeFunction::from_fn_ptr(item), "item", 1, ctx);
+    array.set(js_string!("item"), item, false, ctx)?;
+    Ok(array.into())
+}
+
+/// `list.item(i)`.
+fn item(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let i = count_arg(args, 0, ctx)?;
+    match this.as_object() {
+        Some(o) => o.get(i, ctx),
+        None => Ok(JsValue::undefined()),
+    }
+}
+
+fn xfa_resolve_node(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    resolve_value(None, args, false, ctx)
+}
+
+fn xfa_resolve_nodes(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    resolve_value(None, args, true, ctx)
+}
+
+fn function(f: NativeFunction, name: &str, length: usize, ctx: &mut Context) -> JsValue {
+    FunctionObjectBuilder::new(ctx.realm(), f).name(js_string!(name)).length(length).build().into()
+}
+
+/// A trap's target's handle and the property key it's asked about (None for a symbol).
+fn trap_args(args: &[JsValue]) -> JsResult<(JsObject, Handle, Option<String>)> {
+    let target = args.first().and_then(JsValue::as_object).ok_or_else(JsNativeError::typ)?;
+    let handle = target.downcast_ref::<Handle>().map(|h| h.clone()).ok_or_else(JsNativeError::typ)?;
+    let key = args.get(1).and_then(JsValue::as_string).map(|s| s.to_std_string_escaped());
+    Ok((target, handle, key))
+}
+
+fn trap_get(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let (target, handle, key) = trap_args(args)?;
+    let Some(key) = key else { return Ok(JsValue::undefined()) };
+    if target.has_own_property(js_string!(key.as_str()), ctx)? {
+        return target.get(js_string!(key.as_str()), ctx);
+    }
+    match handle {
+        Handle::Node(id) => node_get(id, &key, ctx),
+        Handle::Manager(parent, ref name) => manager_get(parent, name.clone(), &key, ctx),
+        Handle::Scope => {
+            let found = with_form(ctx, |form, current| current.and_then(|c| som::name(form, c, &key)))?;
+            Ok(found.map_or_else(JsValue::undefined, |s| som_value(s, ctx)))
+        }
+        // The proxy itself, for chains (`font.fill.color.value`).
+        Handle::Sink => Ok(args.get(2).cloned().unwrap_or_default()),
+    }
+}
+
+fn trap_set(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let (target, handle, key) = trap_args(args)?;
+    let value = args.get(2).cloned().unwrap_or_default();
+    let Some(key) = key else { return Ok(JsValue::from(true)) };
+    match handle {
+        Handle::Node(id) => match key.as_str() {
+            "rawValue" => {
+                let value = value_of(&value, ctx)?;
+                with_form(ctx, |form, _| form.set_value(id, value))?;
+            }
+            "presence" => {
+                let presence = value.to_string(ctx)?.to_std_string_escaped();
+                if matches!(presence.as_str(), "visible" | "invisible" | "hidden" | "inactive") {
+                    with_form(ctx, |form, _| form.set_presence(id, Presence::parse(Some(&presence))))?;
+                }
+            }
+            "mandatory" => {
+                let mandatory = value.to_string(ctx)?.to_std_string_escaped();
+                if matches!(mandatory.as_str(), "disabled" | "warning" | "error") {
+                    with_form(ctx, |form, _| form.set_mandatory(id, &mandatory))?;
+                }
+            }
+            k if LOOKS.contains(&k) => {}
+            _ => {
+                target.set(js_string!(key.as_str()), value, false, ctx)?;
+            }
+        },
+        Handle::Manager(..) | Handle::Scope | Handle::Sink => {}
+    }
+    Ok(JsValue::from(true))
+}
+
+fn trap_has(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let (target, handle, key) = trap_args(args)?;
+    let Some(key) = key else { return Ok(JsValue::from(false)) };
+    let has = match handle {
+        Handle::Scope => {
+            if ctx.global_object().has_property(js_string!(key.as_str()), ctx)? {
+                false
+            } else {
+                with_form(ctx, |form, current| current.and_then(|c| som::name(form, c, &key)).is_some())?
+            }
+        }
+        _ => target.has_property(js_string!(key.as_str()), ctx)?,
+    };
+    Ok(JsValue::from(has))
+}
+
+/// A value a script gives as a field's: None for null, undefined or empty.
+fn value_of(value: &JsValue, ctx: &mut Context) -> JsResult<Option<String>> {
+    if value.is_null_or_undefined() {
+        return Ok(None);
+    }
+    Ok(Some(value.to_string(ctx)?.to_std_string_escaped()).filter(|v| !v.is_empty()))
+}
+
+/// What a node property gives, read under the form's borrow.
+enum Read {
+    Value(JsValue),
+    Text(String),
+    Node(Option<NodeId>),
+    Manager(NodeId, String),
+    Method(fn(NodeId, &[JsValue], &mut Context) -> JsResult<JsValue>, &'static str),
+    Sink,
+}
+
+fn node_get(id: NodeId, key: &str, ctx: &mut Context) -> JsResult<JsValue> {
+    let read = with_form(ctx, |form, _| {
+        let node = form.node(id);
+        Some(match key {
+            "rawValue" => match form.value(id) {
+                None => Read::Value(JsValue::null()),
+                Some(v) => match v.trim().parse::<f64>() {
+                    Ok(n) if form.is_numeric(id) => Read::Value(JsValue::from(n)),
+                    _ => Read::Text(v),
+                },
+            },
+            "formattedValue" => Read::Text(form.formatted_value(id).unwrap_or_default()),
+            "isNull" => Read::Value(JsValue::from(form.value(id).is_none())),
+            "presence" => Read::Text(node.presence.as_str().into()),
+            "mandatory" => Read::Text(form.mandatory(id).into()),
+            "name" => Read::Text(node.name.clone().unwrap_or_default()),
+            "className" => Read::Text(node.kind.element().into()),
+            "index" => Read::Value(JsValue::from(form.index(id) as u32)),
+            "parent" => Read::Node(node.parent),
+            "somExpression" => Read::Text(som_expression(form, id)),
+            "instanceManager" => match (&node.name, node.parent) {
+                (Some(name), Some(parent)) if node.kind == Kind::Subform => Read::Manager(parent, name.clone()),
+                _ => return None,
+            },
+            "resolveNode" => Read::Method(|id, args, ctx| resolve_value(Some(id), args, false, ctx), "resolveNode"),
+            "resolveNodes" => Read::Method(|id, args, ctx| resolve_value(Some(id), args, true, ctx), "resolveNodes"),
+            "boundItem" => Read::Method(bound_item, "boundItem"),
+            k if LOOKS.contains(&k) => Read::Sink,
+            // A child named so (`_1`) comes before a manager.
+            k => match (form.named_children(id, k).first(), k.strip_prefix('_').filter(|n| !n.is_empty())) {
+                (Some(&child), _) => Read::Node(Some(child)),
+                (None, Some(name)) => Read::Manager(form.instance_parent(id, name)?, name.into()),
+                (None, None) => return None,
+            },
+        })
+    })?;
+    Ok(match read {
+        None => JsValue::undefined(),
+        Some(Read::Value(v)) => v,
+        Some(Read::Text(t)) => JsValue::from(js_string!(t)),
+        Some(Read::Node(n)) => n.map_or_else(JsValue::null, |n| node_value(n, ctx)),
+        Some(Read::Manager(p, name)) => proxy(Handle::Manager(p, name), ctx).into(),
+        Some(Read::Method(m, name)) => {
+            let f = NativeFunction::from_copy_closure_with_captures(
+                move |_, args, captured: &NodeRef, ctx| m(captured.0, args, ctx),
+                NodeRef(id),
+            );
+            function(f, name, 1, ctx)
+        }
+        Some(Read::Sink) => proxy(Handle::Sink, ctx).into(),
+    })
+}
+
+/// A node, as a function's captures.
+#[derive(Clone, Trace, Finalize)]
+struct NodeRef(#[unsafe_ignore_trace] NodeId);
+
+/// `node.boundItem(display)`: the saved item of a list's display item (the display item if
+/// there's none).
+fn bound_item(id: NodeId, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let display = text_arg(args, 0, ctx)?;
+    let saved = with_form(ctx, |form, _| {
+        form.items(id).into_iter().find(|(d, _)| *d == display).map_or(display.clone(), |(_, s)| s)
+    })?;
+    Ok(JsValue::from(js_string!(saved)))
+}
+
+/// Node `id`'s full reference: `xfa[0].form[0].` and each container's name and index.
+fn som_expression(form: &Form, id: NodeId) -> String {
+    let mut steps = Vec::new();
+    let mut at = Some(id);
+    while let Some(n) = at {
+        let node = form.node(n);
+        let name = node.name.clone().unwrap_or_else(|| format!("#{}", node.kind.element()));
+        steps.push(format!("{name}[{}]", form.index(n)));
+        at = node.parent;
+    }
+    steps.reverse();
+    format!("xfa[0].form[0].{}", steps.join("."))
+}
+
+fn manager_get(parent: NodeId, name: String, key: &str, ctx: &mut Context) -> JsResult<JsValue> {
+    let (count, min, max) = with_form(ctx, |form, _| {
+        let (min, max) = form.occur(parent, &name).unwrap_or((0, None));
+        (form.instances(parent, &name).len(), min, max)
+    })?;
+    let max = max.map_or(-1.0, |m| m as f64);
+    let method = |f: fn(&ManagerRef, &[JsValue], &mut Context) -> JsResult<JsValue>, n: &str, ctx: &mut Context| {
+        let captured = ManagerRef(parent, name.clone());
+        let f = NativeFunction::from_copy_closure_with_captures(
+            move |_, args, m: &ManagerRef, ctx| f(m, args, ctx),
+            captured,
+        );
+        function(f, n, 1, ctx)
+    };
+    Ok(match key {
+        "count" => JsValue::from(count as u32),
+        "min" => JsValue::from(min as u32),
+        "max" => JsValue::from(max),
+        "name" => JsValue::from(js_string!(format!("_{name}"))),
+        "occur" => ObjectInitializer::new(ctx)
+            .property(js_string!("min"), min as u32, Attribute::all())
+            .property(js_string!("max"), max, Attribute::all())
+            .property(js_string!("initial"), min as u32, Attribute::all())
+            .build()
+            .into(),
+        "addInstance" => method(add_instance, "addInstance", ctx),
+        "removeInstance" => method(remove_instance, "removeInstance", ctx),
+        "moveInstance" => method(move_instance, "moveInstance", ctx),
+        "setInstances" => method(set_instances, "setInstances", ctx),
+        _ => JsValue::undefined(),
+    })
+}
+
+/// `_Name.addInstance()`: the new instance (null at the limit), whose nodes then initialize.
+fn add_instance(m: &ManagerRef, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let added = with_form(ctx, |form, _| {
+        let added = form.add_instance(m.0, &m.1)?;
+        Some((added, descendants(form, added)))
+    })?;
+    let Some((added, nodes)) = added else { return Ok(JsValue::null()) };
+    queue(ctx, nodes, "initialize");
+    Ok(node_value(added, ctx))
+}
+
+/// `_Name.removeInstance(i)`; the instances after it change their index.
+fn remove_instance(m: &ManagerRef, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let index = count_arg(args, 0, ctx)?;
+    let moved = with_form(ctx, |form, _| {
+        if form.remove_instance(m.0, &m.1, index) { form.instances(m.0, &m.1).split_off(index) } else { Vec::new() }
+    })?;
+    queue(ctx, moved, "indexChange");
+    Ok(JsValue::undefined())
+}
+
+/// `_Name.moveInstance(from, to)`; the instances between change their index.
+fn move_instance(m: &ManagerRef, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let (from, to) = (count_arg(args, 0, ctx)?, count_arg(args, 1, ctx)?);
+    let moved = with_form(ctx, |form, _| {
+        if !form.move_instance(m.0, &m.1, from, to) {
+            return Vec::new();
+        }
+        let instances = form.instances(m.0, &m.1);
+        instances[from.min(to)..=from.max(to)].to_vec()
+    })?;
+    queue(ctx, moved, "indexChange");
+    Ok(JsValue::undefined())
+}
+
+/// `_Name.setInstances(n)`; new instances initialize.
+fn set_instances(m: &ManagerRef, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let count = count_arg(args, 0, ctx)?;
+    let added = with_form(ctx, |form, _| {
+        let before = form.instances(m.0, &m.1);
+        form.set_instance_count(m.0, &m.1, count);
+        let after = form.instances(m.0, &m.1);
+        after.into_iter().filter(|i| !before.contains(i)).flat_map(|i| descendants(form, i)).collect::<Vec<_>>()
+    })?;
+    queue(ctx, added, "initialize");
+    Ok(JsValue::undefined())
+}
+
+/// `id` and every node under it, in order.
+fn descendants(form: &Form, id: NodeId) -> Vec<NodeId> {
+    let mut out = Vec::new();
+    let mut stack = vec![id];
+    while let Some(n) = stack.pop() {
+        out.push(n);
+        stack.extend(form.node(n).children.iter().rev());
+    }
+    out
+}

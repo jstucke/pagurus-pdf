@@ -1506,15 +1506,16 @@ const FORM_CONFIG: &str = r#"<config xmlns="http://www.xfa.org/schema/xci/3.0/">
 <acrobat><acrobat7><dynamicRender>required</dynamicRender></acrobat7><validate>preSubmit</validate></acrobat>
 </config>"#;
 
-/// The test form's template, inside the subset: a header on the first page area with a field
-/// bound `global`; a script object (`Rules`); `Person` with a required field, the same global
-/// field, a date with a picture clause, a comb field and a number field; `Travel` with a
-/// dropdown (display and save items) whose `change` shows the hidden `Address`, and a field
-/// with a `calculate`; `Trip`, repeating 0 to 3 times from data groups, with "+"/"-" buttons in
-/// a positioned box; `Meals`, a table whose rows (up to 5) are transparent, their fields flat in
-/// `Form1`'s data; `Costs`, a table of unbound rows (only in the form state) with a bound field
-/// each, also flat; an unbound field (`Note`), radio buttons (`Choice`), a hidden draw
-/// (`Hint`), a line, rich text, and `Extra`, bound by a plain reference (`$.More.Extra`).
+/// The test form's template, inside the subset: a header on the first page area with a field bound
+/// `global`; a script object (`Rules`); `Person` with a required field, the same global field, a
+/// date with a picture clause, a comb field and a number field; `Travel` with a dropdown (display
+/// and save items) whose `change` shows the hidden `Address`, and a field with a `calculate`;
+/// `Trip`, repeating 0 to 3 times from data groups, with "+"/"-" buttons in a positioned box (the
+/// "+" says so at the limit, in a message box); `Meals`, a table whose rows (up to 5) are
+/// transparent, their fields flat in `Form1`'s data; `Costs`, a table of unbound rows (only in the
+/// form state) with a bound field each, also flat; an unbound field (`Note`), radio buttons
+/// (`Choice`), a hidden draw (`Hint`), a line, rich text, and `Extra`, bound by a plain reference
+/// (`$.More.Extra`).
 const FORM_TEMPLATE: &str = r#"<template xmlns="http://www.xfa.org/schema/xfa-template/2.8/"><?templateDesigner DefaultLanguage JavaScript?>
 <subform name="Form1" layout="tb" locale="de_DE" restoreState="auto" w="190mm">
   <pageSet>
@@ -1602,7 +1603,7 @@ const FORM_TEMPLATE: &str = r#"<template xmlns="http://www.xfa.org/schema/xfa-te
       <caption><value><text>+</text></value></caption>
       <bind match="none"/>
       <event activity="click" name="event__click">
-        <script contentType="application/x-javascript">if (_Trip.count &lt; _Trip.occur.max) _Trip.addInstance(1);</script>
+        <script contentType="application/x-javascript">if (_Trip.count &lt; _Trip.occur.max) _Trip.addInstance(1); else xfa.host.messageBox("Three trips at most.", "Add trip");</script>
       </event>
     </field>
     <field name="RemoveTrip" x="25mm" y="0mm" w="20mm" h="8mm">

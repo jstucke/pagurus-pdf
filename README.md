@@ -24,7 +24,9 @@ A fast, native PDF viewer for Linux, written purely in Rust: view, comment on an
   a "Please wait…" page) show in a form view: their fields with their values, text, images and
   sections in the form's own flow, the first page's header at the top. Text, date, time,
   number and comb fields, dropdowns, checkboxes and radio buttons can be filled in, dates and
-  times in the form's own format; each change can be undone.
+  times in the form's own format. The form's own scripts run: its buttons add and remove
+  sections and table rows, sections show and hide, fields fill themselves in, and its messages
+  show. Each change, with what the scripts did because of it, can be undone.
 - **Printing** through the desktop's print dialog.
 - **Password-protected PDFs** open with their user or owner password, which is never stored.
   They are read-only.
@@ -80,9 +82,10 @@ has the details, the tests, and how the code is laid out.
 - Encrypted PDFs can't be edited.
 - A PDF that forbids printing and has an empty owner password can't be unlocked.
 - Dynamic forms show without borders or the form's own fonts, and can't be printed (print them
-  from Adobe Reader). Their scripts don't run yet, so buttons do nothing and sections don't show
-  or hide by themselves; a save keeps the data but not yet the form state (which sections and
-  rows show, values of fields without data). A dynamic form stored inline in the document's
+  from Adobe Reader). Their scripts can use only part of what Adobe Reader offers: a script
+  that uses more stops, and the form stays as it left it; scripts that run on layout or
+  printing (page numbers) don't run. A save keeps the data but not yet the form state (which
+  sections and rows show, values of fields without data). A dynamic form stored inline in the document's
   catalog without data is read-only, as saving it would change the catalog. Forms drawn on the
   pages can't be filled.
 - Signatures aren't checked yet.
