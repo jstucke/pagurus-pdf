@@ -3,8 +3,9 @@
 //!
 //! A reference is steps joined by dots. A step is a name, `#` and a class (`#subform`: any
 //! child of that kind, named or not), or `_` and a name (the instance manager of the subform
-//! of that name), each with an optional `[n]` (the n-th, from 0) or `[*]` (all). `$` is the
-//! node the script runs on (a child whose name starts with `_` comes before a manager); `xfa.form.` (or `$form.`) starts at the root.
+//! of that name, unless a child has that whole name, as `_1`), each with an optional `[n]`
+//! (the n-th, from 0) or `[*]` (all). `$` is the node the script runs on; `xfa.form.` (or
+//! `$form.`) starts at the root.
 //!
 //! The first step of a reference that doesn't start so is searched for as Reader does: among
 //! the children of the script's node, then of its parent and so on up, also matching each such
