@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 mod common;
 
-use common::{qpdf_check, qpdf_check_with_password};
+use common::{qpdf_check, qpdf_check_with_password, qpdf_decrypted};
 use pdfcore::{Bytes, Document, Edit, EditError, EditRestrictions, apply_edits, apply_edits_with_password};
 
 fn fixture(name: &str) -> Bytes {
@@ -69,8 +69,8 @@ fn only_a_document_that_takes_form_filling_takes_a_fill() {
         (EditRestrictions::HasApprovalSignature, true),
         (EditRestrictions::CertifiedDocMdp { p: 2 }, true),
         (EditRestrictions::CertifiedDocMdp { p: 1 }, false),
-        (EditRestrictions::Encrypted { fill_forms: false }, false),
-        (EditRestrictions::Encrypted { fill_forms: true }, true),
+        (EditRestrictions::Encrypted { fill_forms: false, approval_signed: false }, false),
+        (EditRestrictions::Encrypted { fill_forms: true, approval_signed: false }, true),
     ] {
         assert_eq!(edit.allowed_by(r), takes, "{r:?}");
     }
@@ -78,7 +78,8 @@ fn only_a_document_that_takes_form_filling_takes_a_fill() {
 
 /// The encrypted copies of the form fixture whose permissions allow filling in, each with the
 /// password that allows it: AES-128 (bit 9 of `/P`, the empty user password), AES-256 (bit 6;
-/// either password) and RC4 (the owner password, as the permissions forbid it).
+/// either password; no form packet, so a save adds one and its name to `/XFA`) and RC4 (the
+/// owner password, as the permissions forbid it).
 const ENCRYPTED_FORMS: [(&str, &str); 4] = [
     ("viewer-test-form-encrypted.pdf", ""),
     ("viewer-test-form-encrypted-aes256.pdf", "user"),
@@ -96,8 +97,15 @@ fn an_encrypted_form_that_allows_filling_in_is_saved_encrypted_as_an_incremental
         assert_eq!(&out[..base.len()], &base[..], "{name}: an incremental update over the original's bytes");
         let tail = &out[base.len()..];
         let has = |needle: &[u8]| tail.windows(needle.len()).any(|w| w == needle);
-        assert!(!has(b"<Form1>") && !has(b"checksum"), "{name}: the packets are encrypted");
         assert!(has(b"/Encrypt"), "{name}: the trailer keeps /Encrypt");
+        // Read back by another reader than hayro, whose decryption `encrypt` mirrors.
+        if let Some(decrypted) = qpdf_decrypted(&out, password) {
+            let holds = |needle: &[u8]| decrypted.windows(needle.len()).any(|w| w == needle);
+            assert!(holds(NEW_DATA.as_bytes()) && holds(NEW_FORM.as_bytes()), "{name}: qpdf decrypts the packets");
+            if before.get("form").is_none() {
+                assert!(holds(b"(form)"), "{name}: and the new packet's name in /XFA");
+            }
+        }
         let doc = Document::open_with_password(out.clone(), password).unwrap_or_else(|e| panic!("{name}: {e}"));
         let after = doc.form_packets().unwrap().unwrap();
         assert_eq!(after.get("datasets"), Some(NEW_DATA.as_bytes()), "{name}");
@@ -105,7 +113,11 @@ fn an_encrypted_form_that_allows_filling_in_is_saved_encrypted_as_an_incremental
         for name in ["preamble", "config", "template", "localeSet", "postamble"] {
             assert_eq!(after.get(name), before.get(name), "{name} unchanged");
         }
-        assert_eq!(doc.restrictions(), EditRestrictions::Encrypted { fill_forms: true }, "{name}");
+        assert_eq!(
+            doc.restrictions(),
+            EditRestrictions::Encrypted { fill_forms: true, approval_signed: false },
+            "{name}"
+        );
         qpdf_check_with_password(&out, name, password);
         // And filled in again, over the update.
         let again = apply_edits_with_password(&out, password, &[fill("<again/>")]).unwrap();

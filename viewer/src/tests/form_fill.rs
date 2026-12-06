@@ -317,7 +317,11 @@ fn an_encrypted_form_whose_permissions_allow_it_is_filled_in_and_saved_encrypted
     let saved = std::fs::read(&file).unwrap();
     assert!(saved.starts_with(&original), "an incremental update");
     let doc = pdfcore::Document::open(Arc::new(saved.clone())).unwrap();
-    assert_eq!(doc.restrictions(), pdfcore::EditRestrictions::Encrypted { fill_forms: true }, "still encrypted");
+    assert_eq!(
+        doc.restrictions(),
+        pdfcore::EditRestrictions::Encrypted { fill_forms: true, approval_signed: false },
+        "still encrypted"
+    );
     assert!(data_of(&saved, "").contains("<Name>Grace Hopper</Name>"));
     let again = app_on(file.to_str().unwrap());
     assert_eq!(value(&again, "Form1.Person.Name").as_deref(), Some("Grace Hopper"), "and reopens filled in");

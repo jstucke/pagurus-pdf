@@ -339,7 +339,7 @@ fn the_second_target_form_saved_reopens_as_it_was_left() {
     let saved = form.saved_packets();
     let base = Arc::new(std::fs::read(&path).unwrap());
     let restrictions = Document::open(base.clone()).unwrap().restrictions();
-    assert_eq!(restrictions, pdfcore::EditRestrictions::Encrypted { fill_forms: true });
+    assert_eq!(restrictions, pdfcore::EditRestrictions::Encrypted { fill_forms: true, approval_signed: false });
     let edit = pdfcore::Edit::FillForm { datasets: Arc::new(saved.datasets), form: Arc::new(saved.form) };
     let out = pdfcore::apply_edits(&base, &[edit]).unwrap();
     assert!(out.starts_with(&base), "an incremental update");

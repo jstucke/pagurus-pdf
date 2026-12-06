@@ -320,10 +320,15 @@ pub(crate) fn encrypt(base: &[u8]) -> Option<Value> {
     base_xref(base).ok()?.encrypt
 }
 
-/// The first element of `base`'s trailer's `/ID`, which an encrypted file's key comes from;
-/// None if it has none, or its last xref section can't be read.
+/// The first element of `base`'s trailer's `/ID`, which an encrypted file's key comes from:
+/// empty if it has none (or `null`). None if it can't be read as written: a reference (which
+/// hayro resolves), or no array of strings, or the last xref section can't be read.
 pub(crate) fn file_id(base: &[u8]) -> Option<Vec<u8>> {
-    base_xref(base).ok()?.id.map(|(first, _)| first)
+    let xref = base_xref(base).ok()?;
+    match (xref.raw_id, xref.id) {
+        (None | Some(Value::Null), _) => Some(Vec::new()),
+        (Some(_), id) => id.map(|(first, _)| first),
+    }
 }
 
 /// `base`'s trailer's `/Root` and `/Info`, for [`write_whole`].

@@ -1,7 +1,7 @@
-//! What a document allows to change ([`EditRestrictions`]): encrypted documents nothing,
-//! certified ones (a DocMDP signature) no page changes and comments only at `/P 3`, approval
-//! signed ones anything, flagged so a save can say readers will see the change, and ones with
-//! usage rights anything, unflagged.
+//! What a document allows to change ([`EditRestrictions`]): encrypted documents only filling
+//! in forms, where their permissions allow it, certified ones (a DocMDP signature) no page
+//! changes and comments only at `/P 3`, approval signed ones anything, flagged so a save can say
+//! readers will see the change, and ones with usage rights anything, unflagged.
 
 use std::sync::Arc;
 
@@ -33,7 +33,7 @@ fn a_document_encrypted_with_an_empty_user_password_opens_but_allows_no_changes(
     let doc = Document::open(fixture("viewer-test-encrypted.pdf")).expect("opens with the empty password");
     assert!(doc.text(0).text().contains("Encrypted, no user password"), "and decrypts");
     let r = doc.restrictions();
-    assert_eq!(r, EditRestrictions::Encrypted { fill_forms: false });
+    assert_eq!(r, EditRestrictions::Encrypted { fill_forms: false, approval_signed: false });
     assert!(!r.can_edit_pages());
     assert!(!r.can_edit_comments());
 }
@@ -105,7 +105,7 @@ fn an_encrypted_document_whose_xref_offset_is_damaged_still_reads_as_encrypted()
     }
     let doc = Document::open(Arc::new(bytes)).expect("opens");
     assert!(doc.text(0).text().contains("Encrypted, no user password"), "and decrypts");
-    assert_eq!(doc.restrictions(), EditRestrictions::Encrypted { fill_forms: false });
+    assert_eq!(doc.restrictions(), EditRestrictions::Encrypted { fill_forms: false, approval_signed: false });
 }
 
 #[test]
@@ -138,7 +138,10 @@ fn a_linearized_encrypted_document_with_a_damaged_xref_offset_reads_as_encrypted
         bytes[at] = b'9';
         at += 1;
     }
-    assert_eq!(restrictions(Arc::new(bytes)), EditRestrictions::Encrypted { fill_forms: false });
+    assert_eq!(
+        restrictions(Arc::new(bytes)),
+        EditRestrictions::Encrypted { fill_forms: false, approval_signed: false }
+    );
 }
 
 #[test]
@@ -157,7 +160,7 @@ fn an_encrypted_document_whose_permissions_allow_filling_in_forms_takes_only_tha
     ] {
         let doc = Document::open_with_password(fixture(name), password).unwrap();
         let r = doc.restrictions();
-        assert_eq!(r, EditRestrictions::Encrypted { fill_forms: true }, "{name}");
+        assert_eq!(r, EditRestrictions::Encrypted { fill_forms: true, approval_signed: false }, "{name}");
         assert!(r.can_fill_forms(), "{name}");
         assert!(!r.can_edit_pages() && !r.can_edit_comments() && !r.can_edit_attached_files(), "{name}");
     }
@@ -166,6 +169,6 @@ fn an_encrypted_document_whose_permissions_allow_filling_in_forms_takes_only_tha
 #[test]
 fn an_encrypted_document_whose_permissions_forbid_filling_in_forms_takes_nothing() {
     let doc = Document::open_with_password(fixture("viewer-test-form-encrypted-rc4.pdf"), "user").unwrap();
-    assert_eq!(doc.restrictions(), EditRestrictions::Encrypted { fill_forms: false });
+    assert_eq!(doc.restrictions(), EditRestrictions::Encrypted { fill_forms: false, approval_signed: false });
     assert!(!doc.restrictions().can_fill_forms());
 }

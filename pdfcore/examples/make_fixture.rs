@@ -481,14 +481,17 @@ fn main() {
     write_pdf(&dynamic_form(&packets, true, false), "viewer-test-form.pdf");
     // Encrypted copies, without usage rights: filling in allowed by bit 9 of `/P` alone (with an
     // empty user password, as the forms people get to fill in), by none (only the owner password
-    // allows it), and by bit 6. All print (bit 3).
+    // allows it), and by bit 6, the last without a form packet (a save adds one, with its name, to
+    // `/XFA`). All print (bit 3).
     let (fill_in, nothing, annotations) = (-3904 + 4 + 256, -3904 + 4, -3904 + 4 + 32);
     let form = dynamic_form(&packets, false, false);
     write_file(&encrypted_dynamic_form(&form, &aes_128("", "owner", fill_in, id)), "viewer-test-form-encrypted.pdf");
     let rc4 = rc4_128("user", "owner", nothing, id);
     write_file(&encrypted_dynamic_form(&form, &rc4), "viewer-test-form-encrypted-rc4.pdf");
     let aes256 = aes_256("user", "owner", annotations, id);
-    write_file(&encrypted_dynamic_form(&form, &aes256), "viewer-test-form-encrypted-aes256.pdf");
+    let stateless: Vec<_> = packets.iter().copied().filter(|(name, _)| *name != "form").collect();
+    let stateless = dynamic_form(&stateless, false, false);
+    write_file(&encrypted_dynamic_form(&stateless, &aes256), "viewer-test-form-encrypted-aes256.pdf");
     let inline: Vec<_> = packets.iter().copied().filter(|(name, _)| !matches!(*name, "datasets" | "form")).collect();
     write_pdf(&dynamic_form(&inline, false, true), "viewer-test-form-inline.pdf");
     let packets = [
