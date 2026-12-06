@@ -123,9 +123,9 @@ impl State {
     }
 
     /// The page the reader is on: in Single page the shown one, in Continuous the one under the
-    /// upper third of the viewport.
+    /// upper third of the viewport; without pages (`State::no_pages`), the one it was on.
     pub(crate) fn current_page(&self) -> usize {
-        if self.view_mode == ViewMode::SinglePage {
+        if self.view_mode == ViewMode::SinglePage || self.no_pages() {
             return self.page;
         }
         let Some(lay) = self.layout() else { return 0 };

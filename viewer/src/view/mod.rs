@@ -138,7 +138,15 @@ fn unsupported_form(why: &str, t: &tok::Theme) -> El {
         .center()
         .gap(space::S3)
         .padding(space::S3)
-        .child(text(crate::form::UNSUPPORTED_TITLE).key("form-unsupported-title").font(type_::TITLE).color(t.text))
+        .child(
+            text(crate::form::UNSUPPORTED_TITLE)
+                .key("form-unsupported-title")
+                .font(type_::TITLE)
+                .color(t.text)
+                .wrap()
+                .align(Align::Center)
+                .max_w(560.0),
+        )
         .child(
             text(why.to_string())
                 .key("form-unsupported-why")
