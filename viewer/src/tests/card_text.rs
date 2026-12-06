@@ -244,7 +244,7 @@ fn the_replies_stay_text_to_select_beside_the_field_named_comment_text() {
 #[test]
 fn on_a_read_only_document_the_card_is_as_before() {
     for restrictions in [
-        pdfcore::EditRestrictions::Encrypted { fill_forms: false },
+        pdfcore::EditRestrictions::Encrypted { fill_forms: false, approval_signed: false },
         pdfcore::EditRestrictions::CertifiedDocMdp { p: 1 },
     ] {
         let mut rt = app_on(COMMENTS);

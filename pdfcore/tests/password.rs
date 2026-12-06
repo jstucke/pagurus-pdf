@@ -32,7 +32,11 @@ fn a_password_protected_document_opens_with_its_user_or_owner_password() {
             assert_eq!(doc.page_sizes(), [[612.0, 792.0], [792.0, 612.0]], "{name}");
             assert_eq!(doc.text(0).text().trim_end(), format!("{title}\n\nThe first of two pages."), "{name}");
             assert_eq!(doc.text(1).text().trim_end(), "The second page, turned sideways.", "{name}");
-            assert_eq!(doc.restrictions(), EditRestrictions::Encrypted { fill_forms: true }, "{name}: bit 9 of /P");
+            assert_eq!(
+                doc.restrictions(),
+                EditRestrictions::Encrypted { fill_forms: true, approval_signed: false },
+                "{name}: bit 9 of /P"
+            );
             assert_eq!(doc.attached_files()[0].name, "notes.txt", "{name}: strings decrypt");
             assert_eq!(doc.attached_file_data(0).as_deref(), Some(b"Kept under lock.".as_slice()), "{name}");
         }

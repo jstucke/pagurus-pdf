@@ -7,8 +7,7 @@
 //! with only the kids that lead to a chosen page; the catalog, the pages and what they inherit
 //! (`/MediaBox`, `/CropBox`, `/Rotate`, `/Resources`) stay as they are, and every `/Parent`
 //! stays true. Page tree nodes hold no strings or streams, so nothing in the update needs
-//! encrypting, and encrypted documents print their chosen pages too (saving them stays
-//! Read-only).
+//! encrypting, and encrypted documents print their chosen pages too.
 //!
 //! The print service can't open a password-protected document, and CUPS refuses one whose
 //! permissions forbid printing, also where the owner password lifts that. Of these it gets a

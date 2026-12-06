@@ -103,7 +103,8 @@ pub(crate) struct Doc {
     /// What `bytes` open with (see `password`): the owner password once it unlocked printing.
     pub(crate) password: Password,
     pub(crate) pages: Vec<Page>,
-    /// What the document allows to change (encrypted and certified ones are read-only).
+    /// What the document allows to change (encrypted and certified ones are read-only, but
+    /// for filling in forms where they allow it).
     pub(crate) restrictions: EditRestrictions,
     /// False when it's encrypted and its permissions forbid printing, until its owner password
     /// unlocks it (see `password`).

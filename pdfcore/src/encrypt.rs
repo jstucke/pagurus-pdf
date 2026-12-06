@@ -243,7 +243,17 @@ pub(crate) struct Encryption {
 /// its permissions allow filling in (or the owner password lift them), and is its encryption
 /// one an update can be written in?
 pub(crate) fn allows_filling(pdf: &Pdf, owner: bool) -> bool {
-    encrypt_dict(pdf).as_ref().and_then(Handler::read).is_some_and(|h| owner || h.allows_filling())
+    writable(pdf).is_some_and(|(h, _)| owner || h.allows_filling())
+}
+
+/// The security handler of `pdf`, an encrypted document, and its file identifier, if an update
+/// can be encrypted as it is: a handler hayro reads too, and an identifier read as written
+/// (revisions 2 to 4 take it into the key).
+fn writable(pdf: &Pdf) -> Option<(Handler, Vec<u8>)> {
+    let handler = Handler::read(&encrypt_dict(pdf)?)?;
+    let id = writer::file_id(pdf.data().as_ref());
+    let id = if handler.revision >= 5 { id.unwrap_or_default() } else { id? };
+    Some((handler, id))
 }
 
 /// `pdf`'s `/Encrypt` dictionary as written, its strings not decrypted.
@@ -263,8 +273,7 @@ impl Encryption {
     /// opens it: the empty password if `password` is neither the user's nor the owner's. None if
     /// the encryption isn't one an update can be written in.
     pub(crate) fn of(pdf: &Pdf, password: &str) -> Option<Encryption> {
-        let handler = Handler::read(&encrypt_dict(pdf)?)?;
-        let id = writer::file_id(pdf.data().as_ref()).unwrap_or_default();
+        let (handler, id) = writable(pdf)?;
         let key = handler.file_key(password, &id).or_else(|| handler.file_key("", &id))?;
         Some(Encryption {
             key,
@@ -458,5 +467,19 @@ mod tests {
         assert!(with(3, -3904 + 256));
         assert!(!with(2, -3904 + 256), "bit 9 means nothing at revision 2");
         assert!(!with(3, -3904));
+    }
+
+    #[test]
+    fn the_file_identifier_is_read_as_written_and_one_given_by_reference_is_refused() {
+        // A trailer with `/ID` entry `id` after an empty xref table at offset 5.
+        let base = |id: &str| {
+            format!(
+                "%PDF\nxref\n0 1\n0000000000 65535 f \ntrailer\n<< /Size 1 /Root 1 0 R{id} >>\nstartxref\n5\n%%EOF\n"
+            )
+        };
+        assert_eq!(writer::file_id(base(" /ID [<0102> <0304>]").as_bytes()), Some(vec![1, 2]));
+        assert_eq!(writer::file_id(base("").as_bytes()), Some(Vec::new()), "none: an empty one");
+        assert_eq!(writer::file_id(base(" /ID null").as_bytes()), Some(Vec::new()));
+        assert_eq!(writer::file_id(base(" /ID 5 0 R").as_bytes()), None, "hayro resolves it; the writer can't");
     }
 }

@@ -28,8 +28,9 @@ pub enum EditRestrictions {
     /// Encrypted (even with an empty user password, as files protected by an owner password
     /// only are): no changes but filling in forms, where `fill_forms`: its permissions allow it
     /// (`/P` bit 6, or 9 from revision 3) or its owner password opened it, an update can be
-    /// encrypted as it is, and a certifying signature doesn't forbid it.
-    Encrypted { fill_forms: bool },
+    /// encrypted as it is, and a certifying signature doesn't forbid it; `approval_signed` if
+    /// it's signed with approval signatures only (see [`EditRestrictions::HasApprovalSignature`]).
+    Encrypted { fill_forms: bool, approval_signed: bool },
     /// Certified by a DocMDP signature allowing changes of level `p`: 1 none, 2 filling in
     /// forms (the default), 3 forms and comments.
     CertifiedDocMdp { p: u8 },
@@ -71,7 +72,7 @@ impl EditRestrictions {
     pub fn can_fill_forms(self) -> bool {
         match self {
             EditRestrictions::None | EditRestrictions::HasApprovalSignature | EditRestrictions::UsageRights => true,
-            EditRestrictions::Encrypted { fill_forms } => fill_forms,
+            EditRestrictions::Encrypted { fill_forms, .. } => fill_forms,
             EditRestrictions::CertifiedDocMdp { p } => p >= 2,
         }
     }
@@ -80,7 +81,10 @@ impl EditRestrictions {
     /// change came after signing? (A certified document reads as certified, whatever approval
     /// signatures it has too.)
     pub fn has_approval_signature(self) -> bool {
-        self == EditRestrictions::HasApprovalSignature
+        matches!(
+            self,
+            EditRestrictions::HasApprovalSignature | EditRestrictions::Encrypted { approval_signed: true, .. }
+        )
     }
 }
 
@@ -89,7 +93,10 @@ impl EditRestrictions {
 pub(crate) fn read(fill_forms: Option<bool>, xref: &XRef) -> EditRestrictions {
     let unencrypted = unencrypted(xref);
     match fill_forms {
-        Some(fill_forms) => EditRestrictions::Encrypted { fill_forms: fill_forms && unencrypted.can_fill_forms() },
+        Some(fill_forms) => EditRestrictions::Encrypted {
+            fill_forms: fill_forms && unencrypted.can_fill_forms(),
+            approval_signed: unencrypted == EditRestrictions::HasApprovalSignature,
+        },
         None => unencrypted,
     }
 }
@@ -253,5 +260,17 @@ mod tests {
     fn a_certified_document_with_approval_signatures_too_reads_as_certified() {
         let r = of("/Perms << /DocMDP 7 0 R >> /AcroForm << /Fields [8 0 R] >>", &[SIG, "<< /FT /Sig /V 7 0 R >>"]);
         assert_eq!(r, EditRestrictions::CertifiedDocMdp { p: 2 });
+    }
+
+    #[test]
+    fn an_encrypted_document_with_approval_signatures_is_flagged_where_it_may_be_filled_in() {
+        let doc = pdf_with("/AcroForm << /Fields [7 0 R] >>", &["<< /FT /Sig /V 8 0 R >>", SIG], &[] as &[&str], 0);
+        let r = read(Some(true), doc.pdf.xref());
+        assert_eq!(r, EditRestrictions::Encrypted { fill_forms: true, approval_signed: true });
+        assert!(r.can_fill_forms() && r.has_approval_signature(), "a save warns as for an unencrypted one");
+        let certified = pdf_with("/Perms << /DocMDP 7 0 R >>", &[SIG], &[] as &[&str], 0);
+        let r = read(Some(true), certified.pdf.xref());
+        assert_eq!(r, EditRestrictions::Encrypted { fill_forms: true, approval_signed: false });
+        assert!(!read(Some(false), doc.pdf.xref()).can_fill_forms(), "the permissions still count");
     }
 }

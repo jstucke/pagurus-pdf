@@ -584,7 +584,7 @@ mod tests {
         assert_eq!(Edit::RotatePages { pages: vec![2], delta_deg: 90 }.changed_pages(), [2]);
         for r in [
             EditRestrictions::None,
-            EditRestrictions::Encrypted { fill_forms: true },
+            EditRestrictions::Encrypted { fill_forms: true, approval_signed: false },
             EditRestrictions::CertifiedDocMdp { p: 3 },
             EditRestrictions::HasApprovalSignature,
             EditRestrictions::UsageRights,

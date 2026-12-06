@@ -162,7 +162,7 @@ fn setting_text_changes_only_its_page_and_follows_the_comments_restriction() {
     assert_eq!(edit.changed_pages(), [2]);
     for r in [
         EditRestrictions::None,
-        EditRestrictions::Encrypted { fill_forms: true },
+        EditRestrictions::Encrypted { fill_forms: true, approval_signed: false },
         EditRestrictions::CertifiedDocMdp { p: 1 },
         EditRestrictions::CertifiedDocMdp { p: 3 },
         EditRestrictions::HasApprovalSignature,
