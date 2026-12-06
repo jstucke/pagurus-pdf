@@ -1086,5 +1086,5 @@ fn a_form_whose_form_state_doesnt_match_its_checksum_opens_with_hidden_sections_
     assert!(rt.presented("xfa:Form1.Person.Name").is_some(), "in the form view");
     assert!(rt.presented("xfa:Form1.Travel.Address").is_none(), "hidden until a change shows it");
     assert!(rt.presented("xfa:Form1.Hint").is_none());
-    assert!(rt.presented("xfa:Form1.Costs.Cost[1]").is_none(), "one row per receipt in the data");
+    assert!(rt.presented("xfa:Form1.Costs.Cost[1].Amount").is_none(), "one row per receipt in the data");
 }

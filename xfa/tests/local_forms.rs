@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 mod common;
 
-use common::snapshot;
+use common::{opened, snapshot};
 use pdfcore::{Document, FormPackets};
 use xfa::{Form, NodeId, Packets, Presence, ReadError, Scripts};
 
@@ -144,11 +144,7 @@ fn saved(form: &Form, id: NodeId, display: &str) -> String {
 
 /// A target form, read and its scripts opened, with no script failing on the way.
 fn open_target(p: &FormPackets) -> (Form, Scripts) {
-    let mut form = Form::read(&packets(p)).unwrap();
-    let mut scripts = Scripts::new(&form);
-    scripts.open(&mut form);
-    assert_eq!(scripts.take_errors(), Vec::<String>::new(), "opening");
-    (form, scripts)
+    opened(Form::read(&packets(p)).unwrap())
 }
 
 #[test]
@@ -338,11 +334,10 @@ fn the_second_target_forms_saved_packets_read_back_as_it_was_left() {
     scripts.commit(&mut form, until, Some("2026-12-24".into()));
     assert_eq!(scripts.take_errors(), Vec::<String>::new());
     let saved = form.saved_packets();
-    let mut again =
+    let again =
         Form::read(&Packets { datasets: Some(&saved.datasets), form: Some(&saved.form), ..packets(&p) }).unwrap();
     assert!(again.state_applied(), "a form packet added where there was none");
-    let mut scripts = Scripts::new(&again);
-    scripts.open(&mut again);
+    let (again, _) = opened(again);
     assert_eq!(snapshot(&again), snapshot(&form), "every node as it was left, its scripts opened again");
     let goals = find_all(&again, "Tabelle1")[0];
     assert_eq!(again.named_children(goals, "Zeile1").len(), 2);
@@ -350,9 +345,27 @@ fn the_second_target_forms_saved_packets_read_back_as_it_was_left() {
 }
 
 #[test]
+fn the_first_target_form_saved_by_reader_opens_with_its_form_state() {
+    // Test file C of the analysis: what its form state shows (analysis 7.3).
+    let Some((_, p)) = sample_forms().into_iter().find(|(_, p)| stored_checksum(p).as_deref() == Some(SAVED_BY_READER))
+    else {
+        return eprintln!("skipped: the first target form saved by Adobe Reader isn't under sample-PDFs/");
+    };
+    let computed = xfa::checksum(p.get("template").unwrap(), p.get("datasets").unwrap_or_default());
+    assert_eq!(computed, SAVED_BY_READER, "the stored checksum is reproduced");
+    let (form, _) = open_target(&p);
+    assert!(form.state_applied());
+    let presence = |name: &str| form.node(find(&form, name)).presence;
+    assert_eq!(presence("Anreise_AbfahrtrandererOrt_AUS"), Presence::Visible);
+    assert_eq!(presence("HinweisMietwagen_AUS"), Presence::Visible, "a draw shown");
+    assert!(form.value(find(&form, "DropdownBefoerderungsmittel")).is_some(), "unbound: from the form state");
+}
+
+#[test]
 fn forms_with_a_matching_form_state_reopen_as_they_were_saved() {
-    // Also those Adobe Reader saved (test file C of the analysis): read with their form state,
-    // their scripts opened, saved by us without a change and read again, they are the same.
+    // Also those Adobe Reader saved (test file C of the analysis, checked above): read with their
+    // form state, their scripts opened, saved by us without a change and read again, they are
+    // the same.
     let forms: Vec<_> = sample_forms()
         .into_iter()
         .filter(|(_, p)| stored_checksum(p).is_some() && Form::read(&packets(p)).is_ok_and(|f| f.state_applied()))
@@ -360,19 +373,13 @@ fn forms_with_a_matching_form_state_reopen_as_they_were_saved() {
     if forms.is_empty() {
         return eprintln!("skipped: no form with a matching form state under sample-PDFs/");
     }
-    if !forms.iter().any(|(_, p)| stored_checksum(p).as_deref() == Some(SAVED_BY_READER)) {
-        eprintln!("not under sample-PDFs/, so not checked: the first target form saved by Adobe Reader");
-    }
     for (path, p) in &forms {
         let name = path.file_name().unwrap().to_string_lossy();
         let (form, _) = open_target(p);
         let saved = form.saved_packets();
         let again = Form::read(&Packets { datasets: Some(&saved.datasets), form: Some(&saved.form), ..packets(p) });
-        let mut again = again.unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let (again, _) = opened(again.unwrap_or_else(|e| panic!("{name}: {e:?}")));
         assert!(again.state_applied(), "{name}");
-        let mut scripts = Scripts::new(&again);
-        scripts.open(&mut again);
-        assert_eq!(scripts.take_errors(), Vec::<String>::new(), "{name}: opening again");
         assert_eq!(snapshot(&again), snapshot(&form), "{name}");
         assert_eq!(again.datasets(), form.datasets(), "{name}");
         eprintln!("{name}: reopens as it was saved");
