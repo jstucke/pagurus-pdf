@@ -11,7 +11,7 @@
 //! number is written with. A dropdown's choice, a checkbox's press and a radio button's are
 //! edits at once, and so is a press on a button that has a script. Fields the template makes
 //! read-only (`access`), buttons without scripts, image and signature fields, and every field of
-//! a form that can't be filled in (an encrypted one) take no input. Tab goes through the fields
+//! a form that can't be filled in (an encrypted one whose permissions forbid it) take no input. Tab goes through the fields
 //! in the template's order.
 //!
 //! The form's scripts ([`Scripts`]) run when it opens and on each of these: a field entered
@@ -131,8 +131,8 @@ pub(crate) struct FormView {
 impl FormView {
     /// The form `doc` shows in the form view: None unless it's a dynamic form, and for one
     /// whose template goes beyond the subset or whose packets can't be read, the line saying
-    /// why it can't show ([`unsupported_line`]). An encrypted one within the subset shows,
-    /// read-only as encrypted documents are.
+    /// why it can't show ([`unsupported_line`]). An encrypted one within the subset shows, and
+    /// can be filled in where its permissions (or the owner password that opened it) allow it.
     pub(crate) fn of(doc: &Document) -> Option<Result<FormView, String>> {
         let packets = match doc.form_packets()? {
             Ok(packets) => packets,

@@ -40,6 +40,15 @@ pub(crate) fn text_string(bytes: &[u8]) -> String {
     bytes.iter().map(|&b| pdf_doc_char(b)).collect()
 }
 
+/// `c`'s byte in PDFDocEncoding, as a password is encoded; None for a character it hasn't,
+/// and for control characters other than tab and line breaks.
+pub(crate) fn pdf_doc_byte(c: char) -> Option<u8> {
+    if c == char::REPLACEMENT_CHARACTER || c == '\u{AD}' || c.is_control() && !matches!(c, '\t' | '\n' | '\r') {
+        return None;
+    }
+    (0..=255).find(|&b| pdf_doc_char(b) == c)
+}
+
 /// PDFDocEncoding (ISO 32000-2, annex D.2): Latin-1, but for accents in 0x18..0x20 and
 /// punctuation, ligatures and a few letters in 0x80..0xA1.
 fn pdf_doc_char(b: u8) -> char {

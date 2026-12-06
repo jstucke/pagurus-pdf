@@ -3,7 +3,7 @@
 The viewer's PDF backend: `Document` (open, with a password if need be, page sizes, render via `Renderer`, text layer, links
 and where they lead in `links`: destinations, or http, https and mailto web addresses; the
 outline in `outline`, and whether the document asks to show it; what it allows to change,
-`EditRestrictions`: nothing if encrypted, little if certified by a signature), `apply_edits`
+`EditRestrictions`: only filling in forms if encrypted, little if certified by a signature), `apply_edits`
 (the edit list: rotating, deleting, reordering and inserting pages from other PDFs, written as one
 incremental update by our own writer in `writer.rs`, ADR 0003; structural edits flatten the page
 tree, `page_tree.rs`; inserted pages' object graphs are copied by `insert.rs`), `compact` (the

@@ -15,7 +15,8 @@
 //! - [`Document::attached_files`] lists the files the document carries ([`AttachedFile`]), and
 //!   [`Document::opens_with_attached_files`] whether it asks to show them,
 //! - [`Document::restrictions`] says what the document allows to change ([`EditRestrictions`]):
-//!   nothing if encrypted, little if certified by a signature,
+//!   only filling in forms (where its permissions allow it) if encrypted, little if certified
+//!   by a signature,
 //! - [`Document::form_packets`] gives a dynamic form's packets ([`FormPackets`]), which the
 //!   `xfa` crate makes a form of,
 //! - [`Document::allows_printing`] says whether an encrypted document's permissions allow
@@ -44,6 +45,7 @@ mod comment_edits;
 pub mod comments;
 mod compact;
 mod edit;
+mod encrypt;
 mod form_packets;
 mod insert;
 pub mod links;
@@ -74,7 +76,7 @@ pub use attach::NewFile;
 pub use attached_files::{AttachedFile, FileSize};
 pub use comments::{Attachment, Comment, CommentKind, Date, Reply, ReviewState, Verdict};
 pub use compact::{CompactError, Compacted, Inventory, compact};
-pub use edit::{Edit, EditError, apply_edits, source_page_count};
+pub use edit::{Edit, EditError, apply_edits, apply_edits_with_password, source_page_count};
 pub use form_packets::{FormPackets, FormPacketsError};
 pub use hayro::kurbo::{Point, Rect};
 pub use links::{Action, Destination, Link, Quad, WebAddress};
@@ -259,11 +261,14 @@ impl Document {
         catalog.and_then(|c| c.get::<Name<'_>>(b"PageMode")).is_some_and(|m| m.as_ref() == mode)
     }
 
-    /// What the document allows to change: nothing if it's encrypted (even with an empty user
-    /// password, which opens without asking), what a certifying signature allows, anything if
-    /// it has approval signatures only (flagged).
+    /// What the document allows to change: if it's encrypted (even with an empty user password,
+    /// which opens without asking), only filling in forms, if its permissions allow it (or its
+    /// owner password opened it); else what a certifying signature allows, anything if it has
+    /// approval signatures only (flagged).
     pub fn restrictions(&self) -> EditRestrictions {
-        restrictions::read(restrictions::is_encrypted(&self.pdf), self.pdf.xref())
+        let fill_forms = restrictions::is_encrypted(&self.pdf)
+            .then(|| encrypt::allows_filling(self.pdf.data().as_ref(), self.pdf.xref(), self.owner_password_given));
+        restrictions::read(fill_forms, self.pdf.xref())
     }
 
     /// The packets of a dynamic form: None unless the document asks to be laid out from them

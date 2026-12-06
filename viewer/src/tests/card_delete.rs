@@ -150,7 +150,7 @@ fn a_right_click_on_a_comment_offers_edit_its_colors_if_a_mark_and_delete() {
 #[test]
 fn on_a_read_only_document_the_menu_only_opens_the_comment_and_the_card_has_no_delete() {
     let mut rt = app_on(COMMENTS);
-    rt.state.doc.as_mut().unwrap().restrictions = pdfcore::EditRestrictions::Encrypted;
+    rt.state.doc.as_mut().unwrap().restrictions = pdfcore::EditRestrictions::Encrypted { fill_forms: false };
     right_click_comment(&mut rt, UNDERLINE);
     assert_eq!(labels(&rt), ["Open comment"]);
     click_on(&mut rt, "commentmenu-edit");

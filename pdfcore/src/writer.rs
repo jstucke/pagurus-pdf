@@ -12,10 +12,11 @@
 //! stream itself stays as it was. Everything not in the update stays byte for byte. New objects
 //! that nothing written names aren't written ([`Update::drop_unreferenced`]).
 //!
-//! An encrypted base takes no update from [`append`] (writing encrypted objects isn't
-//! supported), only one from [`append_plain`], whose objects hold no strings or streams and so
-//! need no encrypting; its trailer carries the base's `/Encrypt` over, and its `/ID` (which the
-//! file key comes from) exactly as it was, or none if it had none.
+//! An encrypted base takes no update from [`append`], only one from [`append_encrypted`], whose
+//! objects' strings and streams are encrypted as the base's are (see `encrypt`), or from
+//! [`append_plain`], whose objects hold none and so need no encrypting. Its trailer carries the
+//! base's `/Encrypt` over, and its `/ID` (which the file key comes from) exactly as it was, or
+//! none if it had none; the xref stream, if any, isn't encrypted.
 //!
 //! [`write_whole`] writes a whole file instead, for a compacted rewrite (see `compact`, ADR 0007).
 
@@ -26,6 +27,8 @@ use std::hash::Hasher as _;
 
 use hayro::hayro_syntax::object::{self, FromBytes, MaybeRef, Object, ObjectIdentifier};
 use hayro::hayro_syntax::xref::XRef;
+
+use crate::encrypt::Encryption;
 
 /// A PDF value, owned, so edits can change it.
 #[derive(Clone, Debug, PartialEq)]
@@ -223,14 +226,10 @@ pub(crate) fn current_dict(update: &Update, xref: &XRef, id: ObjectIdentifier) -
     }
 }
 
-/// The first object number an update [`append`] writes can give a new object: the base's
-/// `/Size`.
+/// The first object number an update [`append`] (or [`append_encrypted`]) writes can give a new
+/// object: the base's `/Size`.
 pub(crate) fn next_object_number(base: &[u8]) -> Result<u32, WriteError> {
-    let xref = base_xref(base)?;
-    if xref.encrypt.is_some() {
-        return Err(WriteError::Encrypted);
-    }
-    Ok(xref.size)
+    Ok(base_xref(base)?.size)
 }
 
 /// Why an update can't be written.
@@ -239,8 +238,9 @@ pub(crate) enum WriteError {
     /// The base file's last xref section or trailer can't be read: it's damaged (hayro may
     /// still open it by rebuilding its xref, but an update can't point back to it).
     NoXref,
-    /// The base file is encrypted (writing encrypted objects isn't supported), and the update
-    /// isn't one that needs no encrypting.
+    /// The base file is encrypted and the update isn't written encrypted ([`append_encrypted`])
+    /// nor needs no encrypting, or it isn't encrypted and the update is, or an object can't be
+    /// encrypted (a stream with a `/Crypt` filter of its own).
     Encrypted,
 }
 
@@ -320,6 +320,12 @@ pub(crate) fn encrypt(base: &[u8]) -> Option<Value> {
     base_xref(base).ok()?.encrypt
 }
 
+/// The first element of `base`'s trailer's `/ID`, which an encrypted file's key comes from;
+/// None if it has none, or its last xref section can't be read.
+pub(crate) fn file_id(base: &[u8]) -> Option<Vec<u8>> {
+    base_xref(base).ok()?.id.map(|(first, _)| first)
+}
+
 /// `base`'s trailer's `/Root` and `/Info`, for [`write_whole`].
 pub(crate) fn whole_file_base(base: &[u8]) -> Result<(ObjectIdentifier, Option<ObjectIdentifier>), WriteError> {
     let xref = base_xref(base)?;
@@ -333,6 +339,22 @@ pub(crate) fn append(base: &[u8], update: &Update) -> Result<Vec<u8>, WriteError
         return Err(WriteError::Encrypted);
     }
     write_update(base, &xref, update)
+}
+
+/// `base`, which is encrypted as `encryption` says, with `update` appended as one incremental
+/// update whose objects' strings and streams are encrypted likewise.
+pub(crate) fn append_encrypted(base: &[u8], update: &Update, encryption: &Encryption) -> Result<Vec<u8>, WriteError> {
+    let xref = base_xref(base)?;
+    if xref.encrypt.is_none() {
+        return Err(WriteError::Encrypted);
+    }
+    let objects = update
+        .objects
+        .iter()
+        .map(|(&id, obj)| Some((id, encryption.seal(id, obj)?)))
+        .collect::<Option<_>>()
+        .ok_or(WriteError::Encrypted)?;
+    write_update(base, &xref, &Update { objects, mark_appearances: BTreeSet::new() })
 }
 
 /// `base` with `update` appended as one incremental update, `base` encrypted or not: on an

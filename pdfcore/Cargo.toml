@@ -10,12 +10,15 @@ description = "The viewer's PDF backend: open, page sizes, render, text layer. E
 hayro.workspace = true
 # Compresses the files attached to a document (pure Rust; already in the tree through hayro-syntax).
 miniz_oxide = "0.8"
+# Encrypt what a save writes into an encrypted document (pure Rust, RustCrypto): AES and RC4 for the
+# data, MD5 and SHA-2 for the file key. Also the make_fixture example's encrypted documents.
+aes = "0.9"
+md-5 = "0.11"
+rc4 = "0.2"
+sha2 = "0.11"
 
 [dev-dependencies]
 # For the inspect example's overlay PNGs.
 image = { version = "0.25", default-features = false, features = ["png"] }
-# For the make_fixture example's AES-256 encrypted document (pure Rust).
-aes = "0.9"
-sha2 = "0.11"
 # For the make_fixture example's dynamic forms: their form state's checksum.
 xfa = { path = "../xfa" }

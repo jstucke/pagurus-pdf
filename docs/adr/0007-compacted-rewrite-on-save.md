@@ -11,7 +11,8 @@ rewrite** instead. That rewrite holds only the objects reachable from the traile
 table after a table, and Flate object streams with an xref stream after an xref stream.
 `/Info` and the XMP metadata are carried over unchanged, `/ID[0]` is kept, and `/ID[1]` is new.
 Signed documents keep the incremental writer, since rewriting them would break their signatures.
-Encrypted documents stay read-only.
+Encrypted documents are never compacted: the one edit they take, a filled-in form, is saved as
+an incremental update (ADR 0003).
 
 Compaction happens only at save time. Each edit still rebuilds the original bytes plus one
 incremental update in memory, so edits stay fast and undo across saves keeps working from the

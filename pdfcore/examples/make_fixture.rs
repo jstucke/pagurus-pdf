@@ -479,6 +479,16 @@ fn main() {
         ("postamble", "</xdp:xdp>"),
     ];
     write_pdf(&dynamic_form(&packets, true, false), "viewer-test-form.pdf");
+    // Encrypted copies, without usage rights: filling in allowed by bit 9 of `/P` alone (with an
+    // empty user password, as the forms people get to fill in), by none (only the owner password
+    // allows it), and by bit 6. All print (bit 3).
+    let (fill_in, nothing, annotations) = (-3904 + 4 + 256, -3904 + 4, -3904 + 4 + 32);
+    let form = dynamic_form(&packets, false, false);
+    write_file(&encrypted_dynamic_form(&form, &aes_128("", "owner", fill_in, id)), "viewer-test-form-encrypted.pdf");
+    let rc4 = rc4_128("user", "owner", nothing, id);
+    write_file(&encrypted_dynamic_form(&form, &rc4), "viewer-test-form-encrypted-rc4.pdf");
+    let aes256 = aes_256("user", "owner", annotations, id);
+    write_file(&encrypted_dynamic_form(&form, &aes256), "viewer-test-form-encrypted-aes256.pdf");
     let inline: Vec<_> = packets.iter().copied().filter(|(name, _)| !matches!(*name, "datasets" | "form")).collect();
     write_pdf(&dynamic_form(&inline, false, true), "viewer-test-form-inline.pdf");
     let packets = [
@@ -1775,24 +1785,43 @@ struct Security {
     /// The file identifier, empty for none (the trailer then has no `/ID`, as in old files). RC4
     /// keys come from it too.
     id: Vec<u8>,
-    /// AES-256 with the file key itself, else RC4 with a key for each object.
-    aes: bool,
+    /// How strings and streams are encrypted.
+    cipher: Cipher,
+}
+
+/// The cipher of a [`Security`].
+#[derive(Clone, Copy, PartialEq)]
+enum Cipher {
+    /// RC4 with a key for each object.
+    Rc4,
+    /// AES-128 (AESV2) with a key for each object.
+    Aes128,
+    /// AES-256 (AESV3) with the file key itself.
+    Aes256,
 }
 
 impl Security {
     /// Object `n`'s string or stream data `data`, encrypted.
     fn seal(&self, n: usize, data: &[u8]) -> Vec<u8> {
-        if self.aes {
-            // The initialization vector comes first; the same one each time the fixture is made.
-            let iv = md5(&[&(n as u32).to_le_bytes()[..], data].concat());
-            let padding = 16 - data.len() % 16;
-            let padded = [data, &vec![padding as u8; padding][..]].concat();
-            return [&iv[..], &aes_cbc::<Aes256>(&self.key, iv, &padded)].concat();
-        }
         let mut object_key = self.key.clone();
         object_key.extend_from_slice(&(n as u32).to_le_bytes()[..3]);
         object_key.extend_from_slice(&[0, 0]);
-        rc4(&md5(&object_key)[..(self.key.len() + 5).min(16)], data)
+        if self.cipher == Cipher::Aes128 {
+            object_key.extend_from_slice(b"sAlT");
+        }
+        let object_key = &md5(&object_key)[..(self.key.len() + 5).min(16)];
+        if self.cipher == Cipher::Rc4 {
+            return rc4(object_key, data);
+        }
+        // The initialization vector comes first; the same one each time the fixture is made.
+        let iv = md5(&[&(n as u32).to_le_bytes()[..], data].concat());
+        let padding = 16 - data.len() % 16;
+        let padded = [data, &vec![padding as u8; padding][..]].concat();
+        let sealed = match self.cipher {
+            Cipher::Aes128 => aes_cbc::<Aes128>(object_key, iv, &padded),
+            _ => aes_cbc::<Aes256>(&self.key, iv, &padded),
+        };
+        [&iv[..], &sealed].concat()
     }
 }
 
@@ -1818,12 +1847,34 @@ fn rc4_40(owner: &str, p: i32, id: &[u8]) -> Security {
     let key = md5(&[&PASSWORD_PAD[..], &o, &p.to_le_bytes(), id].concat())[..5].to_vec();
     let u = rc4(&key, &PASSWORD_PAD);
     let dict = format!("<< /Filter /Standard /V 1 /R 2 /Length 40 /O <{}> /U <{}> /P {p} >>", hex(&o), hex(&u));
-    Security { dict, key, id: id.to_vec(), aes: false }
+    Security { dict, key, id: id.to_vec(), cipher: Cipher::Rc4 }
 }
 
 /// Revision 3 (128-bit RC4) with passwords `user` and `owner`, permissions `p` and file
 /// identifier `id` (ISO 32000-1, 7.6.3.3 and 7.6.3.4: Algorithms 2, 3 and 5).
 fn rc4_128(user: &str, owner: &str, p: i32, id: &[u8]) -> Security {
+    let (o, u, key) = rev_3_4(user, owner, p, id);
+    let dict = format!("<< /Filter /Standard /V 2 /R 3 /Length 128 /O <{}> /U <{}> /P {p} >>", hex(&o), hex(&u));
+    Security { dict, key, id: id.to_vec(), cipher: Cipher::Rc4 }
+}
+
+/// Revision 4 with AES-128 (AESV2) for strings and streams, passwords `user` and `owner`,
+/// permissions `p` and file identifier `id`: keys and entries as revision 3's.
+fn aes_128(user: &str, owner: &str, p: i32, id: &[u8]) -> Security {
+    let (o, u, key) = rev_3_4(user, owner, p, id);
+    let dict = format!(
+        "<< /Filter /Standard /V 4 /R 4 /Length 128 /O <{}> /U <{}> /P {p} \
+         /CF << /StdCF << /AuthEvent /DocOpen /CFM /AESV2 /Length 16 >> >> /StmF /StdCF /StrF /StdCF >>",
+        hex(&o),
+        hex(&u)
+    );
+    Security { dict, key, id: id.to_vec(), cipher: Cipher::Aes128 }
+}
+
+/// The owner and user entries and the 128-bit file key of revisions 3 and 4 (metadata
+/// encrypted) with passwords `user` and `owner`, permissions `p` and file identifier `id`
+/// (ISO 32000-1, 7.6.3.3 and 7.6.3.4: Algorithms 2, 3 and 5).
+fn rev_3_4(user: &str, owner: &str, p: i32, id: &[u8]) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     let md5_51 = |data: &[u8]| (0..50).fold(md5(data), |h, _| md5(&h));
     // RC4 twenty times over, each with the key's bytes XORed with the round's number.
     let rc4_20 = |key: &[u8], data: &[u8]| {
@@ -1833,8 +1884,7 @@ fn rc4_128(user: &str, owner: &str, p: i32, id: &[u8]) -> Security {
     let key = md5_51(&[&pad_password(user)[..], &o, &p.to_le_bytes(), id].concat()).to_vec();
     // The last 16 bytes of the user entry are arbitrary.
     let u = [rc4_20(&key, &md5(&[&PASSWORD_PAD[..], id].concat())), vec![0; 16]].concat();
-    let dict = format!("<< /Filter /Standard /V 2 /R 3 /Length 128 /O <{}> /U <{}> /P {p} >>", hex(&o), hex(&u));
-    Security { dict, key, id: id.to_vec(), aes: false }
+    (o, u, key)
 }
 
 /// Revision 6 (AES-256) with passwords `user` and `owner`, permissions `p` and file identifier
@@ -1863,7 +1913,7 @@ fn aes_256(user: &str, owner: &str, p: i32, id: &[u8]) -> Security {
         hex(&ue),
         hex(&perms)
     );
-    Security { dict, key, id: id.to_vec(), aes: true }
+    Security { dict, key, id: id.to_vec(), cipher: Cipher::Aes256 }
 }
 
 /// Revision 6's hash of `password` with `salt` and, for the owner password, the user entry (ISO
@@ -2005,6 +2055,23 @@ fn encrypted_form(security: &Security) -> Vec<u8> {
     sealed.push(security.dict.clone().into_bytes());
     let id = hex(&security.id);
     pdf_bytes(&sealed, &format!(" /Info {info} 0 R /Encrypt {} 0 R /ID [<{id}> <{id}>]", sealed.len()))
+}
+
+/// The dynamic form of `objects` ([`dynamic_form`]'s, object 1 the catalog) encrypted with
+/// `security`, with an `/ID`.
+fn encrypted_dynamic_form(objects: &[String], security: &Security) -> Vec<u8> {
+    let mut sealed: Vec<Vec<u8>> = objects
+        .iter()
+        .enumerate()
+        // A packet's (objects 7 on) line break before `endstream` isn't counted in its `/Length`.
+        .map(|(i, obj)| match i {
+            6.. => seal_object(security, i + 1, &obj.replace("\nendstream", "endstream")),
+            _ => seal_object(security, i + 1, obj),
+        })
+        .collect();
+    sealed.push(security.dict.clone().into_bytes());
+    let id = hex(&security.id);
+    pdf_bytes(&sealed, &format!(" /Encrypt {} 0 R /ID [<{id}> <{id}>]", sealed.len()))
 }
 
 /// Object `n`, `obj`, with its strings (literals without parentheses or escapes in them) and its

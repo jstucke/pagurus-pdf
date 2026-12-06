@@ -33,7 +33,7 @@ fn a_document_encrypted_with_an_empty_user_password_opens_but_allows_no_changes(
     let doc = Document::open(fixture("viewer-test-encrypted.pdf")).expect("opens with the empty password");
     assert!(doc.text(0).text().contains("Encrypted, no user password"), "and decrypts");
     let r = doc.restrictions();
-    assert_eq!(r, EditRestrictions::Encrypted);
+    assert_eq!(r, EditRestrictions::Encrypted { fill_forms: false });
     assert!(!r.can_edit_pages());
     assert!(!r.can_edit_comments());
 }
@@ -105,7 +105,7 @@ fn an_encrypted_document_whose_xref_offset_is_damaged_still_reads_as_encrypted()
     }
     let doc = Document::open(Arc::new(bytes)).expect("opens");
     assert!(doc.text(0).text().contains("Encrypted, no user password"), "and decrypts");
-    assert_eq!(doc.restrictions(), EditRestrictions::Encrypted);
+    assert_eq!(doc.restrictions(), EditRestrictions::Encrypted { fill_forms: false });
 }
 
 #[test]
@@ -138,11 +138,34 @@ fn a_linearized_encrypted_document_with_a_damaged_xref_offset_reads_as_encrypted
         bytes[at] = b'9';
         at += 1;
     }
-    assert_eq!(restrictions(Arc::new(bytes)), EditRestrictions::Encrypted);
+    assert_eq!(restrictions(Arc::new(bytes)), EditRestrictions::Encrypted { fill_forms: false });
 }
 
 #[test]
 fn edits_to_an_encrypted_document_are_refused() {
     let edit = Edit::RotatePages { pages: vec![0], delta_deg: 90 };
     assert_eq!(apply_edits(&fixture("viewer-test-encrypted.pdf"), &[edit]), Err(EditError::Encrypted));
+}
+
+#[test]
+fn an_encrypted_document_whose_permissions_allow_filling_in_forms_takes_only_that() {
+    // Bit 9 of `/P` (with an empty user password), bit 6, and none but with the owner password.
+    for (name, password) in [
+        ("viewer-test-form-encrypted.pdf", ""),
+        ("viewer-test-form-encrypted-aes256.pdf", "user"),
+        ("viewer-test-form-encrypted-rc4.pdf", "owner"),
+    ] {
+        let doc = Document::open_with_password(fixture(name), password).unwrap();
+        let r = doc.restrictions();
+        assert_eq!(r, EditRestrictions::Encrypted { fill_forms: true }, "{name}");
+        assert!(r.can_fill_forms(), "{name}");
+        assert!(!r.can_edit_pages() && !r.can_edit_comments() && !r.can_edit_attached_files(), "{name}");
+    }
+}
+
+#[test]
+fn an_encrypted_document_whose_permissions_forbid_filling_in_forms_takes_nothing() {
+    let doc = Document::open_with_password(fixture("viewer-test-form-encrypted-rc4.pdf"), "user").unwrap();
+    assert_eq!(doc.restrictions(), EditRestrictions::Encrypted { fill_forms: false });
+    assert!(!doc.restrictions().can_fill_forms());
 }

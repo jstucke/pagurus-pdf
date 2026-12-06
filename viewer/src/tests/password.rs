@@ -29,7 +29,7 @@ fn asking(rt: &Runtime<State>) -> bool {
 }
 
 /// Types `password` into what has focus and presses Enter.
-fn enter(rt: &mut Runtime<State>, password: &str) {
+pub(super) fn enter(rt: &mut Runtime<State>, password: &str) {
     type_key(rt, password, Mods::default());
     key(rt, Key::Enter);
     settle(rt);

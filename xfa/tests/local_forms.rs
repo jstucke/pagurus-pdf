@@ -323,9 +323,11 @@ fn the_first_target_form_saved_reopens_as_it_was_left() {
 }
 
 #[test]
-fn the_second_target_forms_saved_packets_read_back_as_it_was_left() {
-    // Encrypted: its packets are checked here, saving the document is the encrypted forms' work.
-    let Some((_, p)) = sample_forms().into_iter().find(|(path, _)| path.ends_with("Beispiel_Projekt_2018.pdf")) else {
+fn the_second_target_form_saved_reopens_as_it_was_left() {
+    // Encrypted with an empty user password, its permissions allowing filling in: saved
+    // encrypted, as an incremental update.
+    let Some((path, p)) = sample_forms().into_iter().find(|(path, _)| path.ends_with("Beispiel_Projekt_2018.pdf"))
+    else {
         return eprintln!("skipped: Beispiel_Projekt_2018.pdf isn't under sample-PDFs/");
     };
     let (mut form, mut scripts) = open_target(&p);
@@ -335,8 +337,17 @@ fn the_second_target_forms_saved_packets_read_back_as_it_was_left() {
     scripts.commit(&mut form, until, Some("2026-12-24".into()));
     assert_eq!(scripts.take_errors(), Vec::<String>::new());
     let saved = form.saved_packets();
-    let again =
-        Form::read(&Packets { datasets: Some(&saved.datasets), form: Some(&saved.form), ..packets(&p) }).unwrap();
+    let base = Arc::new(std::fs::read(&path).unwrap());
+    let restrictions = Document::open(base.clone()).unwrap().restrictions();
+    assert_eq!(restrictions, pdfcore::EditRestrictions::Encrypted { fill_forms: true });
+    let edit = pdfcore::Edit::FillForm { datasets: Arc::new(saved.datasets), form: Arc::new(saved.form) };
+    let out = pdfcore::apply_edits(&base, &[edit]).unwrap();
+    assert!(out.starts_with(&base), "an incremental update");
+    qpdf_check(&out, "second-target-filled.pdf");
+    let doc = Document::open(out).unwrap();
+    assert_eq!(doc.restrictions(), restrictions, "still encrypted");
+    let p = doc.form_packets().unwrap().unwrap();
+    let again = Form::read(&packets(&p)).unwrap();
     assert!(again.state_applied(), "a form packet added where there was none");
     let (again, _) = opened(again);
     assert_eq!(snapshot(&again), snapshot(&form), "every node as it was left, its scripts opened again");

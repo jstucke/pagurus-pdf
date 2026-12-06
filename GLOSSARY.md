@@ -197,7 +197,7 @@ _Avoid_: Miniature, page preview, tile
 ### Encryption
 
 **Password-protected**:
-An encrypted document that asks for a password before it opens; an encrypted document without one opens as usual. Either kind is read-only.
+An encrypted document that asks for a password before it opens; an encrypted document without one opens as usual. Either kind is read-only, but for filling in a dynamic form where its permissions allow it.
 _Avoid_: Locked, secured
 
 **User password**:
@@ -214,7 +214,7 @@ To lift an open document's ban on printing by entering its owner password; it la
 ### Editing
 
 **Read-only**:
-A document that cannot be changed in a given way—because it is encrypted (no edits), carries a certifying signature (no page edits; comments only if the signature permits them) or shows in the form view (only its form can be filled in). A dynamic form that isn't supported shows no pages, so its pages and comments can't change; its attached files can.
+A document that cannot be changed in a given way—because it is encrypted (no edits but filling in a dynamic form, where its permissions or the owner password allow it), carries a certifying signature (no page edits; comments only if the signature permits them) or shows in the form view (only its form can be filled in). A dynamic form that isn't supported shows no pages, so its pages and comments can't change; its attached files can.
 Printing is a separate permission: an encrypted document can also forbid printing, whether or not it can be changed.
 _Avoid_: Locked, protected
 

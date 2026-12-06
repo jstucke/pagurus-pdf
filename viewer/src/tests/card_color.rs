@@ -114,7 +114,10 @@ fn only_text_marks_on_documents_that_take_comments_have_swatches() {
     click_comment(&mut rt, 0, ANNAS_NOTE);
     assert!(card(&rt).is_some());
     assert_eq!(swatches(&rt), [], "a note has no colors to choose");
-    for restrictions in [pdfcore::EditRestrictions::Encrypted, pdfcore::EditRestrictions::CertifiedDocMdp { p: 1 }] {
+    for restrictions in [
+        pdfcore::EditRestrictions::Encrypted { fill_forms: false },
+        pdfcore::EditRestrictions::CertifiedDocMdp { p: 1 },
+    ] {
         let mut rt = app_on(COMMENTS);
         rt.state.doc.as_mut().unwrap().restrictions = restrictions;
         click_comment(&mut rt, 0, UNDERLINE);
