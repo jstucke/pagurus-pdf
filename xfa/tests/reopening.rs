@@ -142,9 +142,17 @@ fn with_wrong_checksum(pdf: &[u8]) -> Bytes {
 
 #[test]
 fn a_saved_form_whose_checksum_doesnt_match_opens_from_its_data() {
-    let (base, form) = filled();
+    let (base, mut form) = filled();
+    // Presence the form state holds against the template's: a section and a draw shown, a
+    // draw made invisible.
+    form.set_presence(at(&form, "Form1.Travel.Address"), Presence::Visible);
+    form.set_presence(at(&form, "Form1.Hint"), Presence::Visible);
+    form.set_presence(at(&form, "Form1.Rule"), Presence::Invisible);
     let saved = form.saved_packets();
     let state = String::from_utf8(saved.form).unwrap();
+    for entry in [r#"<subform name="Address" presence="visible""#, r#"<draw name="Hint" presence="visible""#] {
+        assert!(state.contains(entry), "{state}");
+    }
     let checksum = xfa::checksum(fixture_template().as_bytes(), &saved.datasets);
     let wrong: String = checksum.chars().rev().collect();
     let edit = Edit::FillForm {
@@ -159,6 +167,7 @@ fn a_saved_form_whose_checksum_doesnt_match_opens_from_its_data() {
     assert_eq!(value(&form, "Form1.Trip[2].Place").as_deref(), Some("Rome"));
     assert_eq!(presence(&form, "Form1.Travel.Address"), Presence::Hidden, "the template's presence");
     assert_eq!(presence(&form, "Form1.Hint"), Presence::Hidden);
+    assert_eq!(presence(&form, "Form1.Rule"), Presence::Visible);
     assert_eq!(value(&form, "Form1.Note"), None, "unbound values were only in the form state");
     assert_eq!(count(&form, "Form1.Costs", "Cost"), 3, "one per receipt in the data (each row binds one)");
     assert_eq!(value(&form, "Form1.Costs.Cost[0].Receipt").as_deref(), Some("Invoice"));
