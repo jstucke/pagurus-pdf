@@ -149,10 +149,34 @@ fn pages_comments_and_attached_files_are_read_only() {
 }
 
 #[test]
-fn a_dynamic_form_outside_the_subset_still_shows_its_pages() {
-    let rt = app_on(UNSUPPORTED);
-    assert!(rt.presented("page0").is_some());
+fn a_dynamic_form_outside_the_subset_says_what_it_uses_instead_of_showing_its_pages() {
+    let mut rt = app_on(UNSUPPORTED);
+    assert!(rt.presented("page0").is_none(), "no placeholder page");
     assert!(rt.presented("form-sheet").is_none());
+    assert_eq!(shown_text(&rt, "form-unsupported-title"), "This dynamic form isn't supported");
+    assert_eq!(shown_text(&rt, "form-unsupported-why"), "It uses barcode fields.");
+    assert!(rt.presented("form-unsupported-hint").is_some());
+    // Nothing of the pages: no Pages tab, printing and page navigation disabled, pages and
+    // comments can't change.
+    for key in ["print", "continuous", "singlepage", "hand", "select", "prev", "next"] {
+        assert!(toolbar_button(&rt, key).2, "{key} disabled");
+    }
+    assert_eq!(description(&rt, "print").as_deref(), Some("Print this form from Adobe Reader"));
+    let before = sizes(&rt);
+    rt.update(|s, tx| s.delete_pages(vec![0], tx));
+    settle(&mut rt);
+    assert_eq!(sizes(&rt), before);
+    assert!(!rt.state.dirty());
+    assert!(rt.state.page_edits_blocked().is_some() && rt.state.comment_edits_blocked().is_some());
+    command(&mut rt, 'a');
+    assert!(rt.state.sel.is_none());
+    // The document stays open: its attached files as usual.
+    open_sidebar(&mut rt);
+    let tabs = tab_labels(&rt);
+    assert!(!tabs.iter().any(|t| t == "Pages") && tabs.iter().any(|t| t == "Files"), "{tabs:?}");
+    assert_eq!(rt.state.files_blocked(), None);
+    press(&mut rt, "add-file");
+    assert!(rt.file_dialog().is_some(), "the Add file dialog");
 }
 
 #[test]

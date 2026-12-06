@@ -32,7 +32,8 @@ A fast, native PDF viewer for Linux, written purely in Rust: view, comment on an
   it, can be undone. A save writes the data and the form state (which sections and rows show,
   values of fields without data), so the form reopens filled in as it was left, here and in
   Adobe Reader; its usage rights stay valid. A form state that no longer matches the form's data
-  is ignored, as Adobe Reader does.
+  is ignored, as Adobe Reader does. A dynamic form that uses more than the form view supports says
+  so, and what it uses, in place of the "Please wait…" page.
 - **Printing** through the desktop's print dialog.
 - **Password-protected PDFs** open with their user or owner password, which is never stored.
   They are read-only.
@@ -87,6 +88,11 @@ has the details, the tests, and how the code is laid out.
 - Linux only so far.
 - Encrypted PDFs can't be edited.
 - A PDF that forbids printing and has an empty owner password can't be unlocked.
+- Only dynamic forms built from common parts show in the form view: text, date, time, number,
+  dropdown, checkbox, radio and button fields, sections, tables, text, images and lines, with
+  JavaScript scripts. Forms with barcodes, submit buttons, data connections, FormCalc scripts,
+  password fields, drawn shapes, linked fragments, custom validation messages or page breaks
+  show a message naming what they use; their outline and attached files still open.
 - Dynamic forms show without borders or the form's own fonts, and can't be printed (print them
   from Adobe Reader). Their scripts can use only part of what Adobe Reader offers: a script that
   uses more stops, and the form stays as it left it; scripts that run on layout or printing (page

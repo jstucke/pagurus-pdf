@@ -42,10 +42,10 @@ pub(super) fn sidebar(s: &State, window_w: f32, k: &Kit, t: &tok::Theme, layer: 
 
 /// The switcher between the tabs, Pages, Outline and Files; Outline is disabled without an
 /// outline.
-/// The form view has no Pages tab.
+/// No Pages tab without pages (the form view, a dynamic form that isn't supported).
 fn switcher(s: &State, k: &Kit) -> El {
     let all = [(SidebarTab::Pages, "Pages"), (SidebarTab::Outline, "Outline"), (SidebarTab::Files, "Files")];
-    let shown: Vec<_> = all.into_iter().filter(|(t, _)| *t != SidebarTab::Pages || !s.form_view()).collect();
+    let shown: Vec<_> = all.into_iter().filter(|(t, _)| *t != SidebarTab::Pages || !s.no_pages()).collect();
     let tabs: Vec<SidebarTab> = shown.iter().map(|(t, _)| *t).collect();
     let names: Vec<&str> = shown.iter().map(|(_, n)| *n).collect();
     let chosen = tabs.iter().position(|&t| t == s.sidebar_tab());
