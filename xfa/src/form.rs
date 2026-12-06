@@ -421,9 +421,24 @@ impl Form {
         self.revision += 1;
     }
 
-    /// The datasets packet holding the form's data as it is now.
+    /// The datasets packet holding the form's data as it is now. A data group added that's
+    /// still empty says it's a group (`xfa:dataNode="dataGroup"`, as Reader writes it), so it
+    /// reads back as one rather than as an empty value.
     pub fn datasets(&self) -> Vec<u8> {
-        self.data.write()
+        let empty: Vec<XmlId> = self
+            .added_groups
+            .iter()
+            .copied()
+            .filter(|&g| self.data.children(g).next().is_none() && self.data.attr(g, "dataNode").is_none())
+            .collect();
+        if empty.is_empty() {
+            return self.data.write();
+        }
+        let mut data = self.data.clone();
+        for g in empty {
+            data.set_attr(g, "dataNode", Some(DATA_NAMESPACE), "dataGroup");
+        }
+        data.write()
     }
 
     /// The packets that save the form as it is now: its data, and its form state (which
@@ -1158,21 +1173,30 @@ impl Form {
             self.nodes[id.0].presence = Presence::parse(Some(p));
         }
         if self.nodes[id.0].kind == Kind::ExclGroup && matches!(self.nodes[id.0].value, Value::Own(_)) {
-            // Its value is on its fields: the one whose value is its on value is on; none, and
-            // it's off (the others may hold their off values).
-            let on_values: Vec<String> = self.nodes[id.0]
-                .children
-                .iter()
-                .map(|&c| self.items(c).first().map_or_else(|| "1".to_string(), |(_, s)| s.clone()))
-                .collect();
-            let overrides: Vec<String> = state
-                .children(s)
-                .filter(|&c| state.name(c) == "field")
-                .filter_map(|c| state.child(c, "value").filter(|&v| state.attr(v, "override") == Some("1")))
-                .map(|v| state.children(v).next().map(|content| state.text(content)).unwrap_or_default())
-                .collect();
-            if !overrides.is_empty() {
-                let on = overrides.into_iter().find(|t| on_values.contains(t));
+            // Its value is on its fields: the one whose value is its own on value is on; none,
+            // and it's off (the others may hold their off values). Each entry is matched to its
+            // field by name and place.
+            let fields: Vec<NodeId> =
+                self.nodes[id.0].children.iter().copied().filter(|&c| self.nodes[c.0].kind == Kind::Field).collect();
+            let mut seen: Vec<Option<&str>> = Vec::new();
+            let mut any = false;
+            let mut on = None;
+            for c in state.children(s).filter(|&c| state.name(c) == "field") {
+                let name = state.attr(c, "name");
+                let nth = seen.iter().filter(|&&n| n == name).count();
+                seen.push(name);
+                let Some(v) = state.child(c, "value").filter(|&v| state.attr(v, "override") == Some("1")) else {
+                    continue;
+                };
+                any = true;
+                let text = state.children(v).next().map(|content| state.text(content)).unwrap_or_default();
+                let field = fields.iter().copied().filter(|&f| self.nodes[f.0].name.as_deref() == name).nth(nth);
+                let on_value = field.map(|f| self.items(f).first().map_or_else(|| "1".to_string(), |(_, s)| s.clone()));
+                if on.is_none() && on_value.as_deref() == Some(text.as_str()) {
+                    on = Some(text);
+                }
+            }
+            if any {
                 self.nodes[id.0].value = Value::Own(on);
             }
         }
@@ -1444,6 +1468,29 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_data_group_added_reads_back_as_a_group() {
+        // A subform bound by name whose fields are all unbound gets an empty data group.
+        let body =
+            r#"<subform name="S"><occur min="0" max="3"/><field name="A"><bind match="none"/></field></subform>"#;
+        let mut first = form(body, "<F/>", None);
+        let root = first.root();
+        first.add_instance(root, "S").unwrap();
+        first.add_instance(root, "S").unwrap();
+        let datasets = first.datasets();
+        let text = std::str::from_utf8(&datasets).unwrap();
+        assert!(text.contains(r#"<S xfa:dataNode="dataGroup"/><S xfa:dataNode="dataGroup"/>"#), "{text}");
+        let template = r#"<template xmlns="http://www.xfa.org/schema/xfa-template/2.8/"><subform name="F">"#
+            .to_string()
+            + body
+            + "</subform></template>";
+        let again =
+            Form::read(&Packets { template: template.as_bytes(), datasets: Some(&datasets), ..Packets::default() });
+        let again = again.unwrap();
+        assert_eq!(count(&again, "F", "S"), 2, "one instance per group, without a form state");
+        assert_eq!(again.datasets(), datasets, "no group added again");
+    }
+
+    #[test]
     fn form_state_entries_the_template_lacks_are_left_out() {
         // As Reader writes them too: page numbers in the page set, and entries for nodes the
         // template doesn't have (another form's, or more than it has).
@@ -1537,5 +1584,13 @@ mod tests {
         let state = r#"<exclGroup name="G"><field name="A"><value override="1"><integer>0</integer></value></field><field name="B"><value override="1"><integer>2</integer></value></field></exclGroup>"#;
         let form = form(body, "<F/>", Some(state));
         assert_eq!(value(&form, "F.G").as_deref(), Some("2"));
+    }
+
+    #[test]
+    fn a_buttons_off_value_that_is_anothers_on_value_doesnt_turn_that_one_on() {
+        let body = r#"<exclGroup name="G"><bind match="none"/><field name="A"><items><integer>1</integer><integer>2</integer></items></field><field name="B"><items><integer>2</integer><integer>3</integer></items></field></exclGroup>"#;
+        let state = r#"<exclGroup name="G"><field name="A"><value override="1"><integer>2</integer></value></field><field name="B"><value override="1"><integer>3</integer></value></field></exclGroup>"#;
+        let form = form(body, "<F/>", Some(state));
+        assert_eq!(value(&form, "F.G"), None, "both off");
     }
 }

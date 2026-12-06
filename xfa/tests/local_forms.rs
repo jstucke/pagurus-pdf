@@ -310,6 +310,7 @@ fn the_first_target_form_saved_reopens_as_it_was_left() {
     let (again, _) = open_target(&doc.form_packets().unwrap().unwrap());
     assert!(again.state_applied(), "the checksum matches");
     assert_eq!(snapshot(&again), snapshot(&form), "every node as it was left, its scripts opened again");
+    assert_eq!(again.datasets(), form.datasets(), "the same data");
     let presence = |form: &Form, name: &str| form.node(find(form, name)).presence;
     assert_eq!(presence(&again, "Anreise_AbfahrtrandererOrt_AUS"), Presence::Visible);
     assert_eq!(presence(&again, "GefahreneKM_AUS"), Presence::Visible);
@@ -339,6 +340,7 @@ fn the_second_target_forms_saved_packets_read_back_as_it_was_left() {
     assert!(again.state_applied(), "a form packet added where there was none");
     let (again, _) = opened(again);
     assert_eq!(snapshot(&again), snapshot(&form), "every node as it was left, its scripts opened again");
+    assert_eq!(again.datasets(), form.datasets(), "the same data");
     let goals = find_all(&again, "Tabelle1")[0];
     assert_eq!(again.named_children(goals, "Zeile1").len(), 2);
     assert_eq!(again.value(find(&again, "Bis")).as_deref(), Some("2026-12-24"));
