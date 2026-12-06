@@ -73,8 +73,8 @@ impl State {
         if vw <= 0.0 || vh <= 0.0 {
             return;
         }
-        // The form view has no page height to fit: it fits its width.
-        let fit = if doc.form.is_some() { Fit::Width } else { fit };
+        // Without pages there's no page height to fit: the form view fits its width.
+        let fit = if doc.form.is_some() || doc.unsupported_form.is_some() { Fit::Width } else { fit };
         let width = (vw - 2.0 * PAD) / fit_w;
         let height = (vh - 2.0 * PAD) / doc.max_h;
         let z = match fit {

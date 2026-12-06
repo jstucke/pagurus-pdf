@@ -138,7 +138,7 @@ pub(crate) fn now() -> LocalTime {
 impl State {
     /// Why the open document's comments can't change; `None` if they can.
     pub(crate) fn comment_edits_blocked(&self) -> Option<&'static str> {
-        if self.doc.as_ref().is_some_and(|d| d.unsupported_form.is_some()) {
+        if self.unsupported_form() {
             return Some(crate::form::UNSUPPORTED_BLOCKED);
         }
         self.edits_blocked(EditRestrictions::can_edit_comments, ENCRYPTED, SIGNED, crate::form::COMMENTS_BLOCKED)

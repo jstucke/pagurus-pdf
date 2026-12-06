@@ -468,7 +468,7 @@ impl State {
         // The grid reports the new document's rows once it's laid out.
         self.thumbs_in_view = ThumbsInView::default();
         self.submitted.clear();
-        // The form view has no view modes: it fits its width.
+        // Without pages there are no view modes: the form view fits its width.
         let fit = if self.no_pages() { Fit::Width } else { self.view_mode.fit() };
         self.set_fit(fit);
         self.title = self.window_title();
