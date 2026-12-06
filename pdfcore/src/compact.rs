@@ -41,6 +41,9 @@ pub struct Inventory {
     pub comments: Vec<usize>,
     /// The attached files' names, in order ([`Document::attached_files`]).
     pub attached_files: Vec<String>,
+    /// A dynamic form's packets ([`Document::form_packets`]): each one's name and decoded
+    /// length, in order; empty for any other document.
+    pub form_packets: Vec<(String, usize)>,
 }
 
 /// A compacted rewrite: its bytes, and what they hold, read back from them.
@@ -92,6 +95,10 @@ impl Document {
             pages: self.page_count(),
             comments: (0..self.page_count()).map(|i| self.comments(i).len()).collect(),
             attached_files: self.attached_files().into_iter().map(|f| f.name).collect(),
+            form_packets: match self.form_packets() {
+                Some(Ok(p)) => p.packets.into_iter().map(|(name, bytes)| (name, bytes.len())).collect(),
+                _ => Vec::new(),
+            },
         }
     }
 }

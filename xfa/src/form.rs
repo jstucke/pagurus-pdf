@@ -1158,7 +1158,13 @@ impl Form {
             self.nodes[id.0].presence = Presence::parse(Some(p));
         }
         if self.nodes[id.0].kind == Kind::ExclGroup && matches!(self.nodes[id.0].value, Value::Own(_)) {
-            // Its value is on its fields: the one whose value is set is on; none, and it's off.
+            // Its value is on its fields: the one whose value is its on value is on; none, and
+            // it's off (the others may hold their off values).
+            let on_values: Vec<String> = self.nodes[id.0]
+                .children
+                .iter()
+                .map(|&c| self.items(c).first().map_or_else(|| "1".to_string(), |(_, s)| s.clone()))
+                .collect();
             let overrides: Vec<String> = state
                 .children(s)
                 .filter(|&c| state.name(c) == "field")
@@ -1166,7 +1172,7 @@ impl Form {
                 .map(|v| state.children(v).next().map(|content| state.text(content)).unwrap_or_default())
                 .collect();
             if !overrides.is_empty() {
-                let on = overrides.into_iter().find(|t| !t.is_empty());
+                let on = overrides.into_iter().find(|t| on_values.contains(t));
                 self.nodes[id.0].value = Value::Own(on);
             }
         }
@@ -1249,6 +1255,11 @@ impl Form {
         let count = Occur::of(&self.template, t).clamp(count);
         for &extra in instances.iter().skip(count) {
             self.nodes[parent.0].children.retain(|&c| c != extra);
+            // Its data go with it, as with an instance removed.
+            for d in self.own_data(extra) {
+                self.data.detach(d);
+                self.bound.remove(&d);
+            }
         }
         if count <= instances.len() {
             return;
@@ -1481,5 +1492,26 @@ mod tests {
         let again = read(Some(&saved.datasets), Some(&saved.form));
         assert!(again.state_applied());
         assert_eq!(value(&again, "F.G").as_deref(), Some("no"));
+    }
+
+    #[test]
+    fn instances_the_form_state_takes_away_take_their_data_along() {
+        let body = r#"<subform name="S"><occur min="0" initial="1" max="5"/><field name="A"/></subform>"#;
+        let mut form = form(body, "<F/>", Some(r#"<instanceManager name="_S"/>"#));
+        assert_eq!(count(&form, "F", "S"), 0);
+        let data = String::from_utf8(form.datasets()).unwrap();
+        assert!(!data.contains("<S"), "no group left of the initial instance: {data}");
+        let root = form.root();
+        form.add_instance(root, "S").unwrap();
+        let data = String::from_utf8(form.datasets()).unwrap();
+        assert_eq!(data.matches("<S").count(), 1, "one group for one instance: {data}");
+    }
+
+    #[test]
+    fn an_unbound_radio_group_takes_the_field_whose_saved_value_is_its_on_value() {
+        let body = r#"<exclGroup name="G"><bind match="none"/><field name="A"><items><integer>1</integer><integer>0</integer></items></field><field name="B"><items><integer>2</integer><integer>0</integer></items></field></exclGroup>"#;
+        let state = r#"<exclGroup name="G"><field name="A"><value override="1"><integer>0</integer></value></field><field name="B"><value override="1"><integer>2</integer></value></field></exclGroup>"#;
+        let form = form(body, "<F/>", Some(state));
+        assert_eq!(value(&form, "F.G").as_deref(), Some("2"));
     }
 }

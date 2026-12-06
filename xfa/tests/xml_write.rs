@@ -32,3 +32,15 @@ fn a_packet_written_reads_back_the_same_with_its_namespaces_attributes_and_text(
     let again = Xml::parse(&written).expect("well-formed");
     assert_eq!(outline(&again), outline(&xml));
 }
+
+#[test]
+fn characters_xml_cant_hold_are_left_out() {
+    let mut xml = Xml::parse(b"<F><A/></F>").unwrap();
+    let a = xml.children(xml.root()).next().unwrap();
+    xml.set_text(a, "page\u{c}break\u{b}tab\u{0}\u{fffe}end\ttab");
+    xml.set_attr(a, "note", None, "x\u{1}y");
+    let again = Xml::parse(&xml.write()).expect("well-formed");
+    let a = again.children(again.root()).next().unwrap();
+    assert_eq!(again.text(a), "pagebreaktabend\ttab");
+    assert_eq!(again.attr(a, "note"), Some("xy"));
+}

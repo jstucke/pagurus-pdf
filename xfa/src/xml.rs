@@ -297,11 +297,14 @@ const DATA_DESCRIPTION: &str = "http://ns.adobe.com/data-description/";
 /// The namespace of `xml:` attributes, which needs no declaration.
 const XML: &str = "http://www.w3.org/XML/1998/namespace";
 
-/// `text` with the characters XML gives a meaning escaped, quotes too in an attribute.
+/// `text` with the characters XML gives a meaning escaped, quotes too in an attribute, and
+/// those XML 1.0 can't hold at all (control characters other than tab, line feed and carriage
+/// return, U+FFFE and U+FFFF) left out, so the packet stays well-formed.
 pub(crate) fn escape(text: &str, attribute: bool) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {
+            '\u{0}'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}' => {}
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),

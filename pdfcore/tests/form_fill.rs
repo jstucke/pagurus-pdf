@@ -53,6 +53,9 @@ fn a_compacted_rewrite_of_a_filled_form_keeps_every_packet() {
     let compacted = pdfcore::compact(&filled).unwrap();
     let after = Document::open(compacted.bytes.clone()).unwrap().form_packets().unwrap().unwrap();
     assert_eq!(after, before);
+    let names: Vec<&str> = compacted.inventory.form_packets.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names, ["preamble", "config", "template", "localeSet", "datasets", "form", "postamble"]);
+    assert_eq!(compacted.inventory, Document::open(filled).unwrap().inventory(), "what a save checks");
     qpdf_check(&compacted.bytes, "form-filled-compacted.pdf");
 }
 
