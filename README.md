@@ -82,12 +82,12 @@ has the details, the tests, and how the code is laid out.
 - Encrypted PDFs can't be edited.
 - A PDF that forbids printing and has an empty owner password can't be unlocked.
 - Dynamic forms show without borders or the form's own fonts, and can't be printed (print them
-  from Adobe Reader). Their scripts can use only part of what Adobe Reader offers: a script
-  that uses more stops, and the form stays as it left it; scripts that run on layout or
-  printing (page numbers) don't run. A save keeps the data but not yet the form state (which
-  sections and rows show, values of fields without data). A dynamic form stored inline in the document's
-  catalog without data is read-only, as saving it would change the catalog. Forms drawn on the
-  pages can't be filled.
+  from Adobe Reader). Their scripts can use only part of what Adobe Reader offers: a script that
+  uses more stops, and the form stays as it left it; scripts that run on layout or printing (page
+  numbers) don't run. A save keeps the data but not yet the form state (which sections and rows
+  show, values of fields without data). A dynamic form stored inline in the document's catalog
+  without data is read-only, as saving it would change the catalog. Forms drawn on the pages can't
+  be filled.
 - Signatures aren't checked yet.
 - Scanned pages without OCR text have nothing to select.
 

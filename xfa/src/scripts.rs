@@ -31,7 +31,7 @@
 //! order until nothing changes. Nothing runs on an inactive node.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::pin;
 use std::rc::Rc;
@@ -78,8 +78,13 @@ pub struct Message {
 pub struct Scripts {
     context: Context,
     host: Rc<RefCell<Host>>,
-    /// Each script compiled, by its element (and whether as a calculation).
-    compiled: HashMap<(XmlId, bool), Script>,
+    /// Each script compiled, by its element (and whether as a calculation), with the names it
+    /// declares (which hide the form's names of theirs).
+    compiled: HashMap<(XmlId, bool), (Script, Vec<String>)>,
+    /// The script objects left out: their scripts ran past the time limit.
+    left_out: HashSet<XmlId>,
+    /// Did the last script run past the time limit (the context is still in it)?
+    stopped: bool,
     template: Xml,
     limit: Duration,
     /// `xfa.event`.
@@ -93,6 +98,8 @@ struct Host {
     form: Option<Form>,
     /// The node of the script running.
     current: Option<NodeId>,
+    /// The names the script running declares.
+    locals: Vec<String>,
     messages: Vec<Message>,
     errors: Vec<String>,
     /// Events scripts caused, to run after the script: a node and an activity.
@@ -101,6 +108,7 @@ struct Host {
     nodes: HashMap<NodeId, JsObject>,
 }
 
+/// The host, as the context's data.
 struct Shared(Rc<RefCell<Host>>);
 
 /// What a proxy stands for.
@@ -146,6 +154,8 @@ impl Scripts {
             context: Context::default(),
             host: Rc::new(RefCell::new(Host::default())),
             compiled: HashMap::new(),
+            left_out: HashSet::new(),
+            stopped: false,
             template: form.template().clone(),
             limit: TIME_LIMIT,
             event: JsObject::with_null_proto(),
@@ -268,34 +278,40 @@ impl Scripts {
 
     // --- Running ---
 
-    /// A new context, with the object model and the script objects.
+    /// A new context, with the object model and the script objects (but those whose scripts
+    /// run past the time limit: each is left out, and the context made again).
     fn reset(&mut self) {
-        let mut context = Context::default();
-        context.runtime_limits_mut().set_loop_iteration_limit(LOOP_LIMIT);
-        context.insert_data(Shared(self.host.clone()));
-        self.event = install(&mut context);
-        self.context = context;
-        self.compiled.clear();
-        self.host.borrow_mut().nodes.clear();
-        self.define_variables();
+        loop {
+            let mut context = Context::default();
+            context.runtime_limits_mut().set_loop_iteration_limit(LOOP_LIMIT);
+            context.insert_data(Shared(self.host.clone()));
+            self.event = install(&mut context);
+            self.context = context;
+            self.compiled.clear();
+            self.host.borrow_mut().nodes.clear();
+            self.stopped = false;
+            if self.define_variables() {
+                break;
+            }
+        }
     }
 
     /// Defines each script object (`<variables><script name="N">`) as global `N`, holding the
-    /// functions and variables its script declares.
-    fn define_variables(&mut self) {
+    /// functions and variables its script declares. Returns false when one ran past the time
+    /// limit (it's left out from now on).
+    fn define_variables(&mut self) -> bool {
         let t = &self.template;
-        let objects: Vec<(String, String, String)> = t
+        let objects: Vec<(XmlId, String, String)> = t
             .descendants(t.root())
             .into_iter()
             .filter(|&v| t.name(v) == "variables")
             .flat_map(|v| t.children(v).collect::<Vec<_>>())
             .filter(|&s| t.name(s) == "script" && t.attr(s, "contentType") == Some(JAVASCRIPT))
-            .filter_map(|s| {
-                let name = t.attr(s, "name")?.to_string();
-                Some((format!("{}.{name}", template_path(t, s)), name, t.text(s)))
-            })
+            .filter(|s| !self.left_out.contains(s))
+            .filter_map(|s| Some((s, t.attr(s, "name")?.to_string(), t.text(s))))
             .collect();
-        for (path, name, source) in objects {
+        for (s, name, source) in objects {
+            let path = template_path(&self.template, s);
             let members: Vec<String> = declared(&source)
                 .into_iter()
                 .map(|d| format!("{d}: typeof {d} === \"undefined\" ? undefined : {d}"))
@@ -307,10 +323,15 @@ impl Scripts {
             match Script::parse(Source::from_bytes(code.as_bytes()), None, &mut self.context) {
                 Ok(script) => {
                     self.evaluate(&script, &path);
+                    if self.stopped {
+                        self.left_out.insert(s);
+                        return false;
+                    }
                 }
                 Err(e) => self.log(&path, &e.to_string()),
             }
         }
+        true
     }
 
     /// Runs `f` with `form` in the host, for the object model to reach.
@@ -373,6 +394,12 @@ impl Scripts {
     /// Runs node `id`'s scripts for `activity`, then the events they caused.
     fn event(&mut self, id: NodeId, activity: &'static str) {
         self.run_event(id, activity);
+        self.run_pending();
+    }
+
+    /// Runs the events scripts caused (new instances' `initialize`, moved ones' `indexChange`),
+    /// and those they cause.
+    fn run_pending(&mut self) {
         let mut runs = 0;
         loop {
             let next = {
@@ -416,7 +443,9 @@ impl Scripts {
                 else {
                     continue;
                 };
-                let Some(result) = self.run(n, script, true) else { continue };
+                let result = self.run(n, script, true);
+                self.run_pending();
+                let Some(result) = result else { continue };
                 if result.is_undefined() || !self.read(|f| matches!(f.node(n).kind, Kind::Field | Kind::ExclGroup)) {
                     continue;
                 }
@@ -437,7 +466,7 @@ impl Scripts {
     /// stopped.
     fn run(&mut self, id: NodeId, script: XmlId, calculation: bool) -> Option<JsValue> {
         let path = template_path(&self.template, script);
-        let compiled = match self.compiled.get(&(script, calculation)) {
+        let (compiled, locals) = match self.compiled.get(&(script, calculation)) {
             Some(c) => c.clone(),
             None => {
                 let source = self.template.text(script);
@@ -448,8 +477,9 @@ impl Scripts {
                 };
                 match parsed {
                     Ok(c) => {
-                        self.compiled.insert((script, calculation), c.clone());
-                        c
+                        let entry = (c, declared(&source));
+                        self.compiled.insert((script, calculation), entry.clone());
+                        entry
                     }
                     Err(e) => {
                         self.log(&path, &e);
@@ -458,14 +488,22 @@ impl Scripts {
                 }
             }
         };
-        self.host.borrow_mut().current = Some(id);
+        {
+            let mut host = self.host.borrow_mut();
+            host.current = Some(id);
+            host.locals = locals;
+        }
         let this = node_value(id, &mut self.context);
         let global = self.context.global_object();
         if let Err(e) = global.set(js_string!("__xfaThis"), this, false, &mut self.context) {
             self.log(&path, &e.to_string());
             return None;
         }
-        self.evaluate(&compiled, &path)
+        let result = self.evaluate(&compiled, &path);
+        if self.stopped {
+            self.reset();
+        }
+        result
     }
 
     fn compile(&mut self, code: &str) -> Result<Script, String> {
@@ -486,8 +524,8 @@ impl Scripts {
             }
             None => {
                 self.log(path, &format!("stopped after {} ms", self.limit.as_millis()));
-                // The context is still in the stopped script.
-                self.reset();
+                // The context is still in the stopped script: the caller makes a new one.
+                self.stopped = true;
                 None
             }
         }
@@ -544,7 +582,7 @@ fn expression_wrapper(source: &str) -> String {
     )
 }
 
-/// The names a script object's script declares (`function f`, `var v`).
+/// The names a script declares (`function f`, `var v`).
 fn declared(source: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for pair in source.split_whitespace().collect::<Vec<_>>().windows(2) {
@@ -833,7 +871,8 @@ fn trap_has(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValu
     let Some(key) = key else { return Ok(JsValue::from(false)) };
     let has = match handle {
         Handle::Scope => {
-            if ctx.global_object().has_property(js_string!(key.as_str()), ctx)? {
+            let local = host(ctx).borrow().locals.contains(&key);
+            if local || ctx.global_object().has_property(js_string!(key.as_str()), ctx)? {
                 false
             } else {
                 with_form(ctx, |form, current| current.and_then(|c| som::name(form, c, &key)).is_some())?

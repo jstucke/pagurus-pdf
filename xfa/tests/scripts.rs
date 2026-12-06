@@ -260,3 +260,59 @@ fn the_target_forms_idioms_work() {
     assert_eq!(presence(&form, "F.Trip.Driver"), Presence::Hidden);
     assert!(scripts.take_errors().is_empty());
 }
+
+#[test]
+fn an_endless_script_object_is_left_out_and_the_others_still_run() {
+    let body = r#"
+      <variables>
+        <script name="Endless" contentType="application/x-javascript">
+          function f() { for (var i = 0; i &lt; 100000; i++) {} }
+          for (var j = 0; j &lt; 100000; j++) f();</script>
+        <script name="Rules" contentType="application/x-javascript">function hello() { return "hello"; }</script>
+      </variables>
+      <field name="Out"><ui><textEdit/></ui></field>
+      <field name="Go"><ui><button/></ui><bind match="none"/>
+        <event activity="click"><script contentType="application/x-javascript">Out.rawValue = Rules.hello();</script></event></field>"#;
+    let started = std::time::Instant::now();
+    let (mut form, mut scripts) = inline(body, "<F/>");
+    let errors = scripts.take_errors();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].starts_with("F.#variables.Endless: stopped"), "{errors:?}");
+    let go = at(&form, "F.Go");
+    scripts.press(&mut form, go);
+    assert_eq!(value(&form, "F.Out").as_deref(), Some("hello"));
+    assert!(scripts.take_errors().is_empty());
+    assert!(started.elapsed() < Duration::from_secs(5), "stopped once, not again and again");
+}
+
+#[test]
+fn what_a_calculation_causes_runs_after_it() {
+    let body = r#"
+      <subform name="Row"><occur min="0" max="-1"/>
+        <field name="Cell"><ui><textEdit/></ui>
+          <event activity="initialize"><script contentType="application/x-javascript">this.rawValue = "new";</script></event></field>
+      </subform>
+      <field name="Rows"><ui><numericEdit/></ui><value><integer/></value></field>
+      <field name="Count"><ui><numericEdit/></ui><bind match="none"/>
+        <calculate><script contentType="application/x-javascript">_Row.setInstances(Rows.rawValue); this.rawValue = _Row.count;</script></calculate></field>"#;
+    let (mut form, mut scripts) = inline(body, "<F/>");
+    let rows = at(&form, "F.Rows");
+    scripts.commit(&mut form, rows, Some("2".into()));
+    assert_eq!(value(&form, "F.Count").as_deref(), Some("2"));
+    assert_eq!(value(&form, "F.Row[1].Cell").as_deref(), Some("new"), "the new rows' initialize ran");
+    assert!(scripts.take_errors().is_empty());
+}
+
+#[test]
+fn a_scripts_own_variable_hides_a_field_of_its_name() {
+    let body = r#"
+      <field name="Total"><ui><textEdit/></ui></field>
+      <field name="Out"><ui><textEdit/></ui></field>
+      <field name="Go"><ui><button/></ui><bind match="none"/>
+        <event activity="click"><script contentType="application/x-javascript">var Total = "local"; Out.rawValue = Total;</script></event></field>"#;
+    let (mut form, mut scripts) = inline(body, "<F/>");
+    let go = at(&form, "F.Go");
+    scripts.press(&mut form, go);
+    assert_eq!(value(&form, "F.Out").as_deref(), Some("local"));
+    assert_eq!(value(&form, "F.Total"), None);
+}
