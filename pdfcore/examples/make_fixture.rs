@@ -1510,9 +1510,9 @@ const FORM_CONFIG: &str = r#"<config xmlns="http://www.xfa.org/schema/xci/3.0/">
 /// `global`; a script object (`Rules`); `Person` with a required field, the same global field, a
 /// date with a picture clause, a comb field and a number field; `Travel` with a dropdown (display
 /// and save items) whose `change` shows the hidden `Address`, and a field with a `calculate`;
-/// `Trip`, repeating 0 to 3 times from data groups, with "+"/"-" buttons in a positioned box (the
-/// "+" says so at the limit, in a message box); `Meals`, a table whose rows (up to 5) are
-/// transparent, their fields flat in `Form1`'s data; `Costs`, a table of unbound rows (only in the
+/// `Trip` (a required place), repeating 0 to 3 times from data groups, with "+"/"-" buttons in a
+/// positioned box (the "+" says so at the limit, in a message box); `Meals`, a table whose rows
+/// (up to 5) are transparent, their fields flat in `Form1`'s data; `Costs`, a table of unbound rows (only in the
 /// form state) with a bound, required field each (the second empty), also flat; an unbound field
 /// (`Note`), radio buttons (`Choice`), a hidden draw (`Hint`), a line, rich text, and `Extra`,
 /// bound by a plain reference (`$.More.Extra`).
@@ -1595,6 +1595,7 @@ const FORM_TEMPLATE: &str = r#"<template xmlns="http://www.xfa.org/schema/xfa-te
     <field name="Place" w="90mm" h="9mm">
       <ui><textEdit/></ui>
       <caption placement="left" reserve="20mm"><value><text>Place</text></value></caption>
+      <validate nullTest="error"/>
     </field>
   </subform>
   <subform w="50mm" h="9mm">

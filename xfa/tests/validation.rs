@@ -160,3 +160,11 @@ fn exec_validate_when_the_form_opens_asks_for_the_problems_to_show() {
     let (_, mut scripts) = with_scripts(&body, "<F><A/></F>");
     assert!(scripts.take_validated());
 }
+
+#[test]
+fn a_required_field_the_reader_cant_fill_in_is_left_out() {
+    for ui in ["<signature/>", "<imageEdit/>", "<button/>"] {
+        let body = format!(r#"<field name="A"><ui>{ui}</ui><validate nullTest="error"/></field>"#);
+        assert_eq!(problems(&form(&body, "<F><A/></F>")), [], "{ui}");
+    }
+}

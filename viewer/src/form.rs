@@ -39,7 +39,7 @@
 //! A dynamic form outside the subset shows its pages, as before.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use pdfcore::{Document, Edit};
@@ -63,9 +63,12 @@ pub(crate) const NO_PAGES: &str = "The form view has no pages";
 
 /// What a required field's tooltip says.
 pub(crate) const REQUIRED_HELP: &str = "Required";
-/// What a flagged field's says: a required one empty, or a value that doesn't fit.
+/// What a flagged field's tooltip says when it's required and empty.
 pub(crate) const MISSING_HELP: &str = "Required: this field is empty";
+/// What a flagged field's tooltip says when its value doesn't fit.
 pub(crate) const INVALID_HELP: &str = "This value doesn't fit the field";
+/// What the note above the form adds after the flags' count: saving still works.
+pub(crate) const FLAGS_SAVE: &str = "The form can still be saved.";
 
 /// The white margin around the form, in form points.
 pub(crate) const SHEET_MARGIN: f32 = 24.0;
@@ -100,8 +103,10 @@ pub(crate) struct FormView {
     opened: FormState,
     /// What's wrong with each field's value now (none on a form that can't be filled in).
     problems: HashMap<NodeId, Problem>,
-    /// The fields left since the form opened, whose problems are flagged.
-    left: HashSet<NodeId>,
+    /// The fields left since the form opened, whose problems are flagged, each with the
+    /// template element it was made from. One taken away (with its instance, or by an undo)
+    /// stays, for an undo or redo to bring back flagged.
+    left: HashMap<NodeId, XmlId>,
     /// Are all problems flagged (after a save, or a script's `execValidate`)?
     flag_all: bool,
 }
@@ -137,7 +142,7 @@ impl FormView {
             catalog_bound: allowed && !saves,
             opened,
             problems: HashMap::new(),
-            left: HashSet::new(),
+            left: HashMap::new(),
             flag_all: false,
         };
         fv.flag_all = fv.scripts.take_validated();
@@ -156,8 +161,9 @@ impl FormView {
             .filter(|&(id, &t)| !self.keys.contains_key(id) || form.node(*id).template != t)
             .map(|(&id, _)| id)
             .collect();
+        // An id the form now uses for another field's node was left as that one.
+        self.left.retain(|&id, &mut t| !form.is_attached(id) || form.node(id).template == t);
         for id in stale {
-            self.left.remove(&id);
             self.made_from.remove(&id);
             self.looks.remove(&id);
             self.images.remove(&id);
@@ -188,15 +194,21 @@ impl FormView {
         self.problems = if self.fillable { self.form.problems().into_iter().collect() } else { HashMap::new() };
     }
 
+    /// Can the form be filled in (see [`FormView::fillable`])? Only then are fields marked and
+    /// flagged.
+    pub(crate) fn fillable(&self) -> bool {
+        self.fillable
+    }
+
     /// Is field or exclusion group `id` marked as required (on a form that can be filled in)?
     pub(crate) fn required(&self, id: NodeId) -> bool {
-        self.fillable && self.form.is_required(id) && !self.form.is_read_only(id)
+        self.fillable && self.form.is_required(id) && self.form.takes_value(id)
     }
 
     /// The problem flagged on field or exclusion group `id`, if any: it has one, and it's been
     /// left or all are flagged.
     pub(crate) fn flag(&self, id: NodeId) -> Option<Problem> {
-        self.problems.get(&id).copied().filter(|_| self.flag_all || self.left.contains(&id))
+        self.problems.get(&id).copied().filter(|_| self.flag_all || self.left.contains_key(&id))
     }
 
     /// What the flags say, as a sentence: how many required fields are empty and how many
@@ -223,7 +235,7 @@ impl FormView {
 
     /// Field or exclusion group `id` was left: its problem, if it has one, is flagged.
     fn leave(&mut self, id: NodeId) {
-        self.left.insert(id);
+        self.left.insert(id, self.form.node(id).template);
     }
 
     /// Flags every problem (after a save).
@@ -530,8 +542,7 @@ impl State {
         self.commit_form_texts(tx);
         if let Some(fv) = self.form_view_mut().filter(|fv| fv.form.is_attached(id)) {
             // A radio button's problem is its group's.
-            let group = fv.form.node(id).parent.filter(|&p| fv.form.node(p).kind == Kind::ExclGroup);
-            fv.leave(group.unwrap_or(id));
+            fv.leave(fv.form.exclusion_group(id).unwrap_or(id));
         }
         self.fill(
             |form, scripts| {
@@ -604,7 +615,9 @@ impl State {
         let [sx, sy] = self.scroll.get();
         let x = (sx + at[0] - left(self.zoom)) * ratio + left(zoom) - at[0];
         let x = x.clamp(0.0, (content(zoom) - vw).max(0.0));
-        let y = ((sy + at[1] - PAD) * ratio + PAD - at[1]).max(0.0);
+        // The sheet's top, below the notes above it (whose height doesn't zoom).
+        let top = PAD + self.form_above;
+        let y = ((sy + at[1] - top) * ratio + top - at[1]).max(0.0);
         tx.scroll_to_instant("viewport", x, y);
         self.scroll.set([x, y]);
     }

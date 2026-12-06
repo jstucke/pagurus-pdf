@@ -693,14 +693,30 @@ impl Form {
         }
     }
 
+    /// Can the reader give field or exclusion group `id` a value: the template doesn't make it
+    /// read-only, and its control takes one (not a button, image or signature field)?
+    pub fn takes_value(&self, id: NodeId) -> bool {
+        let node = &self.nodes[id.0];
+        let control = self.ui(node.template);
+        match node.kind {
+            Kind::ExclGroup => !self.is_read_only(id),
+            Kind::Field => !self.is_read_only(id) && !matches!(control, Some("button" | "imageEdit" | "signature")),
+            _ => false,
+        }
+    }
+
+    /// The exclusion group radio button `id` is in, if it's one.
+    pub fn exclusion_group(&self, id: NodeId) -> Option<NodeId> {
+        self.nodes[id.0].parent.filter(|&p| self.nodes[p.0].kind == Kind::ExclGroup)
+    }
+
     /// Does node `id` require a value: is its `nullTest` (or what a script set) `error`?
     pub fn is_required(&self, id: NodeId) -> bool {
         self.mandatory(id) == "error"
     }
 
     /// What's wrong with the value of each field and exclusion group the reader can change (it
-    /// shows, and the template doesn't make it read-only), in the template's order (see
-    /// [`Form::problem`]).
+    /// shows, and [`Form::takes_value`]), in the template's order (see [`Form::problem`]).
     pub fn problems(&self) -> Vec<(NodeId, Problem)> {
         let mut out = Vec::new();
         let mut stack = vec![self.root];
@@ -709,7 +725,7 @@ impl Form {
             if self.nodes[n.0].presence != Presence::Visible {
                 continue;
             }
-            if let Some(p) = self.problem(n).filter(|_| !self.is_read_only(n)) {
+            if let Some(p) = self.problem(n).filter(|_| self.takes_value(n)) {
                 out.push((n, p));
             }
             stack.extend(self.nodes[n.0].children.iter().rev());

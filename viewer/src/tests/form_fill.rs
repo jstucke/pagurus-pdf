@@ -19,7 +19,7 @@ pub(super) fn click_value(rt: &mut Runtime<State>, path: &str) {
 }
 
 /// A click in the middle of element `key`.
-fn click_key(rt: &mut Runtime<State>, key: &str) {
+pub(super) fn click_key(rt: &mut Runtime<State>, key: &str) {
     let [x, y, w, h] = drawn_at(rt, key);
     click(rt, (x + w / 2.0, y + h / 2.0), 1);
     settle(rt);

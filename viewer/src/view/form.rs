@@ -14,8 +14,9 @@
 //! as text.
 //!
 //! A required field (or radio group) has a red line around its box; a flagged one a darker,
-//! thicker line and a red box, and a tooltip saying what's wrong. The lines are outlines, so
-//! flags come and go without moving anything. A note above the sheet counts the flags.
+//! thicker line and a red box, and a tooltip saying what's wrong. The lines are outlines, and
+//! the note counting the flags above the sheet has its line kept, so flags come and go without
+//! moving anything.
 
 use std::cell::RefCell;
 
@@ -27,7 +28,7 @@ use rune::{
 use rune_kit::{Kit, ScrollBar, ScrollBarStyle, Select, SelectAppearance};
 use xfa::{Align, Content, Control, Font, Kind, Layout, Look, NodeId, Placement, Presence, Problem, RichText};
 
-use crate::form::{FormView, INVALID_HELP, MISSING_HELP, REQUIRED_HELP, SHEET_MARGIN};
+use crate::form::{FLAGS_SAVE, FormView, INVALID_HELP, MISSING_HELP, REQUIRED_HELP, SHEET_MARGIN};
 use crate::layout::PAD;
 use crate::state::State;
 
@@ -52,11 +53,10 @@ const SELECTION: Color = Color { r: 0.55, g: 0.68, b: 0.93, a: 0.6 };
 const FOCUS: Color = Color { r: 0.1, g: 0.35, b: 0.85, a: 1.0 };
 /// The line around a required field.
 const REQUIRED: Color = Color { r: 0.75, g: 0.18, b: 0.15, a: 1.0 };
-/// A flagged field's box, and the line around it.
+/// A flagged field's box.
 const FLAGGED: Color = Color { r: 1.0, g: 0.82, b: 0.8, a: 1.0 };
+/// The line around a flagged field.
 const FLAG_EDGE: Color = Color { r: 0.6, g: 0.02, b: 0.01, a: 1.0 };
-/// After the flags' note: saving still works.
-const FLAGS_SAVE: &str = "The form can still be saved.";
 
 /// How a node's container places it.
 #[derive(Clone, Copy)]
@@ -113,22 +113,29 @@ pub(super) fn form_document(s: &State, fv: &FormView, k: &Kit, layer: &mut Vec<E
         .w((fv.sheet_width() * z + 2.0 * PAD).max(s.viewport[0]))
         .min_h(s.viewport[1])
         .padding(PAD)
-        .gap(PAD)
         .items_center();
-    let content = if fv.catalog_bound {
+    // What's above the sheet (zooming keeps the point under the pointer by its height).
+    let mut above = col().key("form-above").gap(PAD).items_center().on_layout(|s: &mut State, r| s.form_above = r[3]);
+    if fv.catalog_bound {
         let why = text(CATALOG_BOUND).key("form-read-only").font(k.ty.body).color(k.c.text_muted);
-        content.child(why.wrap().max_w(width.max(320.0)))
-    } else {
-        content
-    };
-    let content = match fv.flags_note() {
-        Some(note) => {
-            let note = text(format!("{note} {FLAGS_SAVE}")).key("form-flags").font(k.ty.body).color(k.c.text_muted);
-            content.child(note.wrap().max_w(width.max(320.0)))
-        }
-        None => content,
-    };
-    let content = content.child(sheet);
+        above = above.child(why.wrap().max_w(width.max(320.0)));
+    }
+    // The note's line is there while the form can be filled in, so flags coming and going
+    // don't move the form.
+    if fv.fillable() {
+        let line = if k.ty.body.line_height > 0.0 { k.ty.body.line_height } else { k.ty.body.size * 1.25 };
+        let slot = el().key("form-flags-slot").min_h(line).max_w(width.max(320.0));
+        above = above.child(match fv.flags_note() {
+            Some(note) => slot.child(
+                text(format!("{note} {FLAGS_SAVE}")).key("form-flags").font(k.ty.body).color(k.c.text_muted).wrap(),
+            ),
+            None => slot,
+        });
+    }
+    if fv.catalog_bound || fv.fillable() {
+        above = above.pb(PAD);
+    }
+    let content = content.child(above).child(sheet);
     let scroll = s.scroll.clone();
     let bar = ScrollBarStyle::from_kit(k).thumb(k.c.icon_faint).thumb_hover(k.c.icon_muted).always_visible();
     el().key("viewport")
