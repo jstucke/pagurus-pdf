@@ -434,8 +434,8 @@ impl Form {
     /// The form packet is written as Reader writes it: the root subform, then every subform,
     /// page set and page area in the template's order, each named subform's instances after an
     /// `instanceManager` (`_Name`, also when there are none); `presence` where it differs from
-    /// the template's; an unbound field's (or exclusion group's) value, where it differs from
-    /// its default, as `<value override="1">`. A field, exclusion group or draw is written only
+    /// the template's; an unbound field's value, where it differs from its default, as
+    /// `<value override="1">` (an unbound exclusion group's on its fields). A field, exclusion group or draw is written only
     /// with something to say, or when a later one of its kind and name has (the form state
     /// is matched by kind, name and place).
     pub fn saved_packets(&self) -> SavedPackets {
@@ -461,7 +461,7 @@ impl Form {
         if let Some(name) = &node.name {
             out.push_str(&format!(" name=\"{}\"", escape(name, true)));
         }
-        if node.presence != Presence::parse(t.attr(node.template, "presence")) {
+        if self.presence_changed(id) {
             out.push_str(&format!(" presence=\"{}\"", node.presence.as_str()));
         }
         let mut body = String::new();
@@ -470,34 +470,40 @@ impl Form {
             let content = content.map_or("text", |c| t.name(c));
             match value {
                 Some(v) => {
-                    body += &format!("<value override=\"1\"><{content}>{}</{content}></value>", escape(v, false))
+                    body += &format!("<value override=\"1\"><{content}>{}</{content}></value>", escape(&v, false))
                 }
                 None => body += "<value override=\"1\"/>",
             }
         }
         // What it holds, in the template's order: each template element's nodes (a repeating
-        // subform's instances), whether each is written.
-        let mut entries: Vec<(Option<String>, NodeId, bool)> = Vec::new();
+        // subform's instances).
+        let mut entries: Vec<StateEntry> = Vec::new();
         for tc in t.children(node.template) {
             let Some(kind) = Kind::of(t.name(tc)) else { continue };
             if kind == Kind::Subform
                 && let Some(name) = t.attr(tc, "name")
             {
-                entries.push((Some(format!("_{name}")), id, true));
+                entries.push(StateEntry::InstanceManager(format!("_{name}")));
             }
             for &c in node.children.iter().filter(|&&c| self.nodes[c.0].template == tc) {
-                entries.push((None, c, self.has_state(c)));
+                entries.push(StateEntry::Node { id: c, has_state: self.has_state(c) });
             }
         }
         // Each (kind, name) is written up to its last one that has something to say.
         let key = |c: NodeId| (self.nodes[c.0].kind, self.nodes[c.0].name.as_deref());
-        for (i, &(ref manager, c, _)) in entries.iter().enumerate() {
-            let written = manager.is_some()
-                || entries[i..].iter().any(|&(ref m, later, has)| m.is_none() && has && key(later) == key(c));
-            match manager {
-                Some(name) => body += &format!("<instanceManager name=\"{}\"/>", escape(name, true)),
-                None if written => self.write_state(c, &mut body),
-                None => {}
+        for (i, entry) in entries.iter().enumerate() {
+            match *entry {
+                StateEntry::InstanceManager(ref name) => {
+                    body += &format!("<instanceManager name=\"{}\"/>", escape(name, true))
+                }
+                StateEntry::Node { id: c, .. } => {
+                    let later_has_state = entries[i..]
+                        .iter()
+                        .any(|e| matches!(*e, StateEntry::Node { id: later, has_state: true } if key(later) == key(c)));
+                    if later_has_state {
+                        self.write_state(c, &mut body);
+                    }
+                }
             }
         }
         if body.is_empty() {
@@ -513,30 +519,45 @@ impl Form {
 
     /// Does node `id` have something to say in the form packet? Subforms, page sets and page
     /// areas always do (their instances count); a field, exclusion group or draw if its
-    /// presence differs from the template's, its value is unbound and not its default, or (an
-    /// exclusion group) one of its fields has something to say.
+    /// presence differs from the template's, it has a value to override, or (an exclusion
+    /// group) one of its fields has something to say.
     fn has_state(&self, id: NodeId) -> bool {
         let node = &self.nodes[id.0];
         match node.kind {
             Kind::Subform | Kind::PageSet | Kind::PageArea => true,
             Kind::Field | Kind::ExclGroup | Kind::Draw => {
-                node.presence != Presence::parse(self.template.attr(node.template, "presence"))
+                self.presence_changed(id)
                     || self.overriding_value(id).is_some()
                     || node.children.iter().any(|&c| self.has_state(c))
             }
         }
     }
 
-    /// The value the form packet must give field or exclusion group `id` (Some(None) clears
-    /// it): an unbound one's, if it isn't the default. A field of an exclusion group has none
-    /// of its own (the group holds it).
-    fn overriding_value(&self, id: NodeId) -> Option<Option<&str>> {
+    /// Does node `id`'s presence differ from the template's?
+    fn presence_changed(&self, id: NodeId) -> bool {
         let node = &self.nodes[id.0];
-        let Value::Own(value) = &node.value else { return None };
-        if node.parent.is_some_and(|p| self.nodes[p.0].kind == Kind::ExclGroup) {
-            return None;
+        node.presence != Presence::parse(self.template.attr(node.template, "presence"))
+    }
+
+    /// The value the form packet must give field `id` (Some(None) clears it): an unbound
+    /// one's, if it isn't the default. An unbound exclusion group's value, if it isn't the
+    /// default, goes on its fields, as XFA keeps it: the field that's on gets its on value, the
+    /// others none. The group itself gets none.
+    fn overriding_value(&self, id: NodeId) -> Option<Option<String>> {
+        let node = &self.nodes[id.0];
+        let own = |n: &Node| match &n.value {
+            Value::Own(v) => (*v != self.default_value(n.template)).then(|| v.clone()),
+            _ => None,
+        };
+        match node.parent.map(|p| &self.nodes[p.0]) {
+            Some(group) if group.kind == Kind::ExclGroup => {
+                let chosen = own(group)?;
+                let on = self.items(id).first().map_or_else(|| "1".to_string(), |(_, s)| s.clone());
+                Some(chosen.filter(|c| *c == on))
+            }
+            _ if node.kind == Kind::ExclGroup => None,
+            _ => own(node),
         }
-        (*value != self.default_value(node.template)).then_some(value.as_deref())
     }
 
     /// Does the template keep the reader from changing field `id`: its `access`, or a
@@ -1136,7 +1157,22 @@ impl Form {
         if let Some(p) = state.attr(s, "presence") {
             self.nodes[id.0].presence = Presence::parse(Some(p));
         }
-        if matches!(self.nodes[id.0].value, Value::Own(_))
+        if self.nodes[id.0].kind == Kind::ExclGroup && matches!(self.nodes[id.0].value, Value::Own(_)) {
+            // Its value is on its fields: the one whose value is set is on; none, and it's off.
+            let overrides: Vec<String> = state
+                .children(s)
+                .filter(|&c| state.name(c) == "field")
+                .filter_map(|c| state.child(c, "value").filter(|&v| state.attr(v, "override") == Some("1")))
+                .map(|v| state.children(v).next().map(|content| state.text(content)).unwrap_or_default())
+                .collect();
+            if !overrides.is_empty() {
+                let on = overrides.into_iter().find(|t| !t.is_empty());
+                self.nodes[id.0].value = Value::Own(on);
+            }
+        }
+        let in_group = self.nodes[id.0].parent.is_some_and(|p| self.nodes[p.0].kind == Kind::ExclGroup);
+        if !in_group
+            && matches!(self.nodes[id.0].value, Value::Own(_))
             && let Some(value) = state.child(s, "value")
             && state.attr(value, "override") == Some("1")
         {
@@ -1246,10 +1282,20 @@ impl Form {
     }
 }
 
+/// What a container's element of the form packet holds, in order.
+enum StateEntry {
+    /// An `instanceManager` (`_Name`) before a named subform's instances.
+    InstanceManager(String),
+    /// A node's element, written if it or a later one of its kind and name has something to
+    /// say.
+    Node { id: NodeId, has_state: bool },
+}
+
 /// The packets that save a form ([`Form::saved_packets`]): each one's XML, UTF-8 without a
 /// declaration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavedPackets {
+    /// The data, with what the merge and the reader added.
     pub datasets: Vec<u8>,
     /// The form state, with its checksum over the template and `datasets`.
     pub form: Vec<u8>,
@@ -1415,5 +1461,25 @@ mod tests {
         let records: Vec<XmlId> = data.children(form.data_root).collect();
         assert_eq!(records.len(), 1, "no second F");
         assert_eq!(data.children(records[0]).map(|e| data.name(e)).collect::<Vec<_>>(), ["A"]);
+    }
+
+    #[test]
+    fn an_unbound_radio_groups_choice_is_saved_on_its_fields_and_read_back() {
+        let template = r#"<template xmlns="http://www.xfa.org/schema/xfa-template/2.8/"><subform name="F"><exclGroup name="G"><bind match="none"/><field name="Yes"><items><text>yes</text></items></field><field name="No"><items><text>no</text></items></field></exclGroup></subform></template>"#;
+        let read = |datasets: Option<&[u8]>, state: Option<&[u8]>| {
+            Form::read(&Packets { template: template.as_bytes(), datasets, form: state, locale_set: None }).unwrap()
+        };
+        let mut form = read(None, None);
+        let no = form.resolve("F.G.No").unwrap();
+        assert!(form.check(no, true));
+        let saved = form.saved_packets();
+        let text = std::str::from_utf8(&saved.form).unwrap();
+        assert!(
+            text.contains(r#"<exclGroup name="G"><field name="Yes"><value override="1"/></field><field name="No"><value override="1"><text>no</text></value></field></exclGroup>"#),
+            "{text}"
+        );
+        let again = read(Some(&saved.datasets), Some(&saved.form));
+        assert!(again.state_applied());
+        assert_eq!(value(&again, "F.G").as_deref(), Some("no"));
     }
 }
