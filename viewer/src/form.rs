@@ -623,6 +623,12 @@ impl State {
         self.doc.as_ref().is_some_and(|d| d.form.is_some())
     }
 
+    /// Is the open document a dynamic form that isn't supported (it shows a message in place of
+    /// its pages)?
+    pub(crate) fn unsupported_form(&self) -> bool {
+        self.doc.as_ref().is_some_and(|d| d.unsupported_form.is_some())
+    }
+
     /// Does the open document show no pages: it's in the form view, or a dynamic form that isn't
     /// supported? What's for the pages (the Pages tab, the tools, view modes, page navigation,
     /// selecting text, printing) is disabled then.
@@ -686,7 +692,7 @@ impl State {
 }
 
 /// Why a dynamic form can't show in the form view.
-pub(crate) enum Unsupported {
+enum Unsupported {
     /// Its packets can't be read.
     Packets(FormPacketsError),
     /// Its template goes beyond the subset, or a packet isn't well-formed.
@@ -696,14 +702,11 @@ pub(crate) enum Unsupported {
 /// The line the message of a dynamic form that isn't supported says why with: what it uses
 /// beyond the subset, the first few named ("It uses barcode fields and password fields."),
 /// or what's wrong with its packets.
-pub(crate) fn unsupported_line(why: &Unsupported) -> String {
+fn unsupported_line(why: &Unsupported) -> String {
     match why {
-        Unsupported::Packets(e) => {
-            let e = e.to_string();
-            let mut chars = e.chars();
-            let first = chars.next().map(|c| c.to_uppercase().collect::<String>()).unwrap_or_default();
-            format!("{first}{}.", chars.as_str())
-        }
+        Unsupported::Packets(FormPacketsError::Missing) => "Its form packets are missing.".into(),
+        Unsupported::Packets(FormPacketsError::NotAnArray) => "It stores its form as one packet.".into(),
+        Unsupported::Packets(FormPacketsError::Damaged) => "Its form packets are damaged.".into(),
         Unsupported::Form(ReadError::Unreadable(packet)) => format!("Its {packet} packet can't be read."),
         Unsupported::Form(ReadError::Unsupported(gaps)) => {
             let named = &gaps[..gaps.len().min(GAPS_NAMED)];
@@ -755,11 +758,8 @@ mod tests {
         );
         assert_eq!(
             unsupported_line(&Unsupported::Packets(FormPacketsError::NotAnArray)),
-            "The form is stored as one packet, which isn't supported."
+            "It stores its form as one packet."
         );
-        assert_eq!(
-            unsupported_line(&Unsupported::Packets(FormPacketsError::Damaged)),
-            "The form's packets are damaged."
-        );
+        assert_eq!(unsupported_line(&Unsupported::Packets(FormPacketsError::Damaged)), "Its form packets are damaged.");
     }
 }
