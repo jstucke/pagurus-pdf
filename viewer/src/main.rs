@@ -186,10 +186,10 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         } else {
             s.undo(tx);
         }
-    } else if s.form_view()
+    } else if s.no_pages()
         && (e.is_command('c') || e.is_command('a') || (e.is_command('h') && !e.mods.alt && !e.mods.shift))
     {
-        // Nothing to select in the form view: the placeholder page's text isn't shown.
+        // Nothing to select without pages: the placeholder page's text isn't shown.
     } else if e.is_command('c') {
         s.copy(tx);
     } else if e.is_command('h') && !e.mods.alt && !e.mods.shift {
@@ -202,12 +202,15 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         s.zoom_step(false, tx);
     } else if e.is_command('0') {
         s.set_fit(Fit::Width);
-    } else if s.form_view() && Tool::for_key(e).is_some() {
+    } else if s.no_pages() && Tool::for_key(e).is_some() {
         // The tools are for the pages.
     } else if let Some(tool) = Tool::for_key(e) {
         s.tool = tool;
     } else if s.form_view() {
         return s.form_key(e, tx);
+    } else if s.no_pages() {
+        // A dynamic form that isn't supported: no pages to go through.
+        return false;
     } else if s.space_down(e) {
         // Held until its release reaches the root's key-up handler.
     } else {

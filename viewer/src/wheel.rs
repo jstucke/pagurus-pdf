@@ -33,7 +33,7 @@ impl State {
     pub(crate) fn on_wheel(&mut self, e: WheelEvent, tx: &mut Tx) -> bool {
         if e.mods.ctrl {
             self.wheel_zoom(e, tx)
-        } else if self.view_mode == ViewMode::SinglePage && !self.form_view() && (e.dx != 0.0 || e.dy != 0.0) {
+        } else if self.view_mode == ViewMode::SinglePage && !self.no_pages() && (e.dx != 0.0 || e.dy != 0.0) {
             self.wheel_turn(e, tx)
         } else {
             false

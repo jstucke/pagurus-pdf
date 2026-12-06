@@ -121,6 +121,9 @@ pub(crate) struct Doc {
     pub(crate) max_h: f32,
     /// The form the form view shows instead of the pages, for a dynamic form (see `form`).
     pub(crate) form: Option<FormView>,
+    /// For a dynamic form that can't show in the form view, why, in one line: the main area
+    /// says so in place of the pages (see `form`).
+    pub(crate) unsupported_form: Option<String>,
 }
 
 /// The widest and tallest of page sizes `sizes`, in points (at least 1).
@@ -380,11 +383,26 @@ impl State {
     ) -> Result<(), OpenError> {
         let opened = Document::open_with_password(bytes.clone(), password.as_str()).map(|d| {
             let files = (d.attached_files(), d.opens_with_attached_files());
-            let form = FormView::of(&d);
-            (d.page_sizes(), d.outline(), d.opens_with_outline(), files, (d.restrictions(), d.allows_printing(), form))
+            let (form, unsupported_form) = match FormView::of(&d) {
+                Some(Ok(fv)) => (Some(fv), None),
+                Some(Err(why)) => (None, Some(why)),
+                None => (None, None),
+            };
+            (
+                d.page_sizes(),
+                d.outline(),
+                d.opens_with_outline(),
+                files,
+                (d.restrictions(), d.allows_printing(), (form, unsupported_form)),
+            )
         });
-        let (sizes, entries, asks_for_outline, (files, asks_for_files), (restrictions, allows_printing, form)) =
-            opened?;
+        let (
+            sizes,
+            entries,
+            asks_for_outline,
+            (files, asks_for_files),
+            (restrictions, allows_printing, (form, unsupported_form)),
+        ) = opened?;
         let id = self.next_id;
         self.next_id += 1;
         let opened_id = self.next_opened_id;
@@ -416,6 +434,7 @@ impl State {
             max_w,
             max_h,
             form,
+            unsupported_form,
         });
         self.error = None;
         self.sel = None;
@@ -450,7 +469,7 @@ impl State {
         self.thumbs_in_view = ThumbsInView::default();
         self.submitted.clear();
         // The form view has no view modes: it fits its width.
-        let fit = if self.form_view() { Fit::Width } else { self.view_mode.fit() };
+        let fit = if self.no_pages() { Fit::Width } else { self.view_mode.fit() };
         self.set_fit(fit);
         self.title = self.window_title();
         if let Some(tx) = tx {

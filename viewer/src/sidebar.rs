@@ -44,10 +44,10 @@ impl State {
     /// The tab the sidebar shows: the reader's, but Pages where they chose Outline for a
     /// document without an outline.
     pub(crate) fn sidebar_tab(&self) -> SidebarTab {
-        // The form view has no pages to show.
-        let pages = if self.form_view() { SidebarTab::Files } else { SidebarTab::Pages };
+        // No pages show (`State::no_pages`).
+        let pages = if self.no_pages() { SidebarTab::Files } else { SidebarTab::Pages };
         match self.sidebar_tab {
-            SidebarTab::Pages if self.form_view() && self.has_outline() => SidebarTab::Outline,
+            SidebarTab::Pages if self.no_pages() && self.has_outline() => SidebarTab::Outline,
             SidebarTab::Pages => pages,
             SidebarTab::Outline if !self.has_outline() => pages,
             tab => tab,
@@ -66,7 +66,7 @@ impl State {
     pub(crate) fn choose_sidebar_tab(&mut self, tab: SidebarTab) {
         let shown = match tab {
             SidebarTab::Outline => self.has_outline(),
-            SidebarTab::Pages => !self.form_view(),
+            SidebarTab::Pages => !self.no_pages(),
             SidebarTab::Files => true,
         };
         if shown {

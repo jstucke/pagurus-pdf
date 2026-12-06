@@ -1,5 +1,6 @@
-//! The window's content: toolbar, then the sidebar (while it shows) beside the document, or the
-//! empty state; over them, the open comment card, the failure toast, and modal dialogs ("Open
+//! The window's content: toolbar, then the sidebar (while it shows) beside the document (the
+//! form view, or the message of a dynamic form that isn't supported, in place of the pages), or
+//! the empty state; over them, the open comment card, the failure toast, and modal dialogs ("Open
 //! link?", save confirmation / unsaved changes, the password).
 
 mod comment_card;
@@ -19,7 +20,7 @@ mod sidebar;
 mod toolbar;
 
 use rune::tok::{self, space, type_};
-use rune::{Color, Cx, El, PointerButton, col, row, text};
+use rune::{Align, Color, Cx, El, PointerButton, col, row, text};
 
 use crate::state::State;
 
@@ -61,9 +62,10 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
                 let window_w = cx.layout_size("main").map_or(f32::INFINITY, |[w, _]| w);
                 main = main.child(sidebar(s, window_w, &k, &t, &mut sidebar_layer));
             }
-            let document = match &doc.form {
-                Some(fv) => form::form_document(s, fv, &k, &mut mark_layer),
-                None => document(s, doc, &k, &mut mark_layer),
+            let document = match (&doc.form, &doc.unsupported_form) {
+                (Some(fv), _) => form::form_document(s, fv, &k, &mut mark_layer),
+                (None, Some(why)) => unsupported_form(why, &t),
+                (None, None) => document(s, doc, &k, &mut mark_layer),
             };
             main.child(col().key("docarea").grow(1.0).min_w(0.0).h_full().child(document))
         }
@@ -123,6 +125,38 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         })
         .on_key_up(|s: &mut State, e, _| s.space_up(e))
         .on_window_focus(|s: &mut State, focused, _| s.window_focus(focused))
+}
+
+/// A dynamic form that isn't supported, in place of its pages: that it isn't, `why` (what it
+/// uses beyond the form view's subset), and where to fill it in.
+fn unsupported_form(why: &str, t: &tok::Theme) -> El {
+    col()
+        .key("form-unsupported")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .center()
+        .gap(space::S3)
+        .padding(space::S3)
+        .child(text(crate::form::UNSUPPORTED_TITLE).key("form-unsupported-title").font(type_::TITLE).color(t.text))
+        .child(
+            text(why.to_string())
+                .key("form-unsupported-why")
+                .font(type_::BODY)
+                .color(t.text)
+                .wrap()
+                .align(Align::Center)
+                .max_w(560.0),
+        )
+        .child(
+            text(crate::form::UNSUPPORTED_HINT)
+                .key("form-unsupported-hint")
+                .font(type_::BODY)
+                .color(t.text_secondary)
+                .wrap()
+                .align(Align::Center)
+                .max_w(560.0),
+        )
 }
 
 /// No document open: the logo, what to do, and why the last open failed.

@@ -265,6 +265,9 @@ impl State {
     /// Why the open document's pages can't change, to show on the page actions; `None` if they
     /// can.
     pub(crate) fn page_edits_blocked(&self) -> Option<&'static str> {
+        if self.doc.as_ref().is_some_and(|d| d.unsupported_form.is_some()) {
+            return Some(crate::form::UNSUPPORTED_BLOCKED);
+        }
         self.edits_blocked(EditRestrictions::can_edit_pages, ENCRYPTED, SIGNED, crate::form::PAGES_BLOCKED)
     }
 
@@ -489,8 +492,8 @@ impl State {
             return false;
         }
         // Where the page the reader is on shows, to keep it there.
-        // The form view has no pages to keep in place: its scroll offset stays as it is.
-        let here = if self.form_view() { None } else { self.position_on(self.page, [0.0, 0.0]) };
+        // Without pages there is nothing to keep in place: its scroll offset stays as it is.
+        let here = if self.no_pages() { None } else { self.position_on(self.page, [0.0, 0.0]) };
         let Some(doc) = self.doc.as_mut() else { return false };
         let old_ids: Vec<PageId> = doc.pages.iter().map(|p| p.id).collect();
         let old_sizes: Vec<[f32; 2]> = doc.pages.iter().map(|p| p.size).collect();

@@ -148,7 +148,7 @@ impl State {
     }
 
     pub(crate) fn select_all(&mut self) {
-        if self.form_view() {
+        if self.no_pages() {
             return;
         }
         let Some(last) = self.doc.as_ref().map(|d| d.pages.len() - 1) else { return };

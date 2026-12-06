@@ -36,16 +36,22 @@
 //! A document in the form view can only have its form filled in: page edits, comments and
 //! attached files are blocked, saying why, and so are printing (it would print the placeholder
 //! page), the view modes, the tools and page navigation. Zoom works; Fit width fits the form.
-//! A dynamic form outside the subset shows its pages, as before.
+//!
+//! A dynamic form outside the subset, or one whose packets can't be read, shows a message in
+//! place of its pages, saying in one line what it uses that the form view lacks
+//! ([`unsupported_line`]). Its pages don't show either, so what's for the pages is blocked as
+//! in the form view; its outline and attached files are there as usual.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use pdfcore::{Document, Edit};
+use pdfcore::{Document, Edit, FormPacketsError};
 use rune::{Pixels, TextEdit, Tx};
 use xfa::xml::XmlId;
-use xfa::{Content, Control, Form, FormState, Kind, Look, Message, NodeId, Packets, Presence, Problem, Scripts};
+use xfa::{
+    Content, Control, Form, FormState, Kind, Look, Message, NodeId, Packets, Presence, Problem, ReadError, Scripts,
+};
 
 use crate::layout::PAD;
 use crate::state::State;
@@ -58,8 +64,19 @@ pub(crate) const COMMENTS_BLOCKED: &str = "Can't add comments to a form in the f
 pub(crate) const FILES_BLOCKED: &str = "Can't change attached files of a form in the form view";
 /// Why it can't be printed.
 pub(crate) const PRINT_BLOCKED: &str = "Print this form from Adobe Reader";
-/// Why the view modes, the tools and page navigation are disabled.
-pub(crate) const NO_PAGES: &str = "The form view has no pages";
+/// Why the view modes, the tools and page navigation are disabled, in the form view and for a
+/// dynamic form that isn't supported.
+pub(crate) const NO_PAGES: &str = "A dynamic form shows no pages";
+/// Why the pages of a dynamic form that isn't supported can't change, nor its comments.
+pub(crate) const UNSUPPORTED_BLOCKED: &str = "The pages of this form aren't shown";
+
+/// The heading of the message a dynamic form that isn't supported shows.
+pub(crate) const UNSUPPORTED_TITLE: &str = "This dynamic form isn't supported";
+/// What the message suggests.
+pub(crate) const UNSUPPORTED_HINT: &str = "Open it in Adobe Reader to fill it in.";
+
+/// How many of what a form uses beyond the subset [`unsupported_line`] names.
+const GAPS_NAMED: usize = 3;
 
 /// What a required field's tooltip says.
 pub(crate) const REQUIRED_HELP: &str = "Required";
@@ -112,18 +129,25 @@ pub(crate) struct FormView {
 }
 
 impl FormView {
-    /// The form `doc` shows in the form view: None unless it's a dynamic form whose template
-    /// stays within the subset (an encrypted one too: it's read-only, as encrypted documents
-    /// are).
-    pub(crate) fn of(doc: &Document) -> Option<FormView> {
-        let packets = doc.form_packets()?.ok()?;
-        let mut form = Form::read(&Packets {
+    /// The form `doc` shows in the form view: None unless it's a dynamic form, and for one
+    /// whose template goes beyond the subset or whose packets can't be read, the line saying
+    /// why it can't show ([`unsupported_line`]). An encrypted one within the subset shows,
+    /// read-only as encrypted documents are.
+    pub(crate) fn of(doc: &Document) -> Option<Result<FormView, String>> {
+        let packets = match doc.form_packets()? {
+            Ok(packets) => packets,
+            Err(e) => return Some(Err(unsupported_line(&Unsupported::Packets(e)))),
+        };
+        let read = Form::read(&Packets {
             template: packets.get("template").unwrap_or_default(),
             datasets: packets.get("datasets"),
             form: packets.get("form"),
             locale_set: packets.get("localeSet"),
-        })
-        .ok()?;
+        });
+        let mut form = match read {
+            Ok(form) => form,
+            Err(e) => return Some(Err(unsupported_line(&Unsupported::Form(e)))),
+        };
         let mut scripts = Scripts::new(&form);
         scripts.open(&mut form);
         let opened = form.state();
@@ -147,7 +171,7 @@ impl FormView {
         };
         fv.flag_all = fv.scripts.take_validated();
         fv.refresh();
-        Some(fv)
+        Some(Ok(fv))
     }
 
     /// Takes in the nodes the form holds now (instances come and go): their keys, looks,
@@ -599,6 +623,13 @@ impl State {
         self.doc.as_ref().is_some_and(|d| d.form.is_some())
     }
 
+    /// Does the open document show no pages: it's in the form view, or a dynamic form that isn't
+    /// supported? What's for the pages (the Pages tab, the tools, view modes, page navigation,
+    /// selecting text, printing) is disabled then.
+    pub(crate) fn no_pages(&self) -> bool {
+        self.doc.as_ref().is_some_and(|d| d.form.is_some() || d.unsupported_form.is_some())
+    }
+
     /// The width the fits fit to the viewport, in document points: the widest page's, or the
     /// form view's sheet.
     pub(crate) fn fit_width(&self) -> Option<f32> {
@@ -651,5 +682,84 @@ impl State {
             _ => return false,
         }
         true
+    }
+}
+
+/// Why a dynamic form can't show in the form view.
+pub(crate) enum Unsupported {
+    /// Its packets can't be read.
+    Packets(FormPacketsError),
+    /// Its template goes beyond the subset, or a packet isn't well-formed.
+    Form(ReadError),
+}
+
+/// The line the message of a dynamic form that isn't supported says why with: what it uses
+/// beyond the subset, the first few named ("It uses barcode fields and password fields."),
+/// or what's wrong with its packets.
+pub(crate) fn unsupported_line(why: &Unsupported) -> String {
+    match why {
+        Unsupported::Packets(e) => {
+            let e = e.to_string();
+            let mut chars = e.chars();
+            let first = chars.next().map(|c| c.to_uppercase().collect::<String>()).unwrap_or_default();
+            format!("{first}{}.", chars.as_str())
+        }
+        Unsupported::Form(ReadError::Unreadable(packet)) => format!("Its {packet} packet can't be read."),
+        Unsupported::Form(ReadError::Unsupported(gaps)) => {
+            let named = &gaps[..gaps.len().min(GAPS_NAMED)];
+            let more = gaps.len() - named.len();
+            let list = match (named, more) {
+                ([], _) => return "It uses what the form view doesn't support.".into(),
+                ([only], 0) => only.clone(),
+                ([init @ .., last], 0) => format!("{} and {last}", init.join(", ")),
+                (named, more) => format!("{} and {more} more", named.join(", ")),
+            };
+            format!("It uses {list}.")
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn gaps(gaps: &[&str]) -> String {
+        unsupported_line(&Unsupported::Form(ReadError::Unsupported(gaps.iter().map(|g| g.to_string()).collect())))
+    }
+
+    #[test]
+    fn the_line_names_the_first_three_gaps() {
+        assert_eq!(gaps(&["barcode fields"]), "It uses barcode fields.");
+        assert_eq!(gaps(&["barcode fields", "drawn shapes"]), "It uses barcode fields and drawn shapes.");
+        assert_eq!(
+            gaps(&["linked fragments", "custom validation messages", "FormCalc scripts"]),
+            "It uses linked fragments, custom validation messages and FormCalc scripts."
+        );
+        assert_eq!(
+            gaps(&[
+                "the breakBefore element",
+                "drawn shapes",
+                "barcode fields",
+                "submitting the form",
+                "data connections"
+            ]),
+            "It uses the breakBefore element, drawn shapes, barcode fields and 2 more."
+        );
+    }
+
+    #[test]
+    fn the_line_says_which_packet_cant_be_read() {
+        assert_eq!(
+            unsupported_line(&Unsupported::Form(ReadError::Unreadable("datasets"))),
+            "Its datasets packet can't be read."
+        );
+        assert_eq!(
+            unsupported_line(&Unsupported::Packets(FormPacketsError::NotAnArray)),
+            "The form is stored as one packet, which isn't supported."
+        );
+        assert_eq!(
+            unsupported_line(&Unsupported::Packets(FormPacketsError::Damaged)),
+            "The form's packets are damaged."
+        );
     }
 }

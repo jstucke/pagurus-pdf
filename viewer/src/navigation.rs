@@ -97,8 +97,11 @@ impl State {
             return;
         }
         let at = at.unwrap_or([self.viewport[0] / 2.0, self.viewport[1] / 2.0]);
-        if self.form_view() {
-            self.zoom_form(zoom, at, tx);
+        // Without pages there's nothing to keep in place, but the form view's sheet.
+        if self.no_pages() {
+            if self.form_view() {
+                self.zoom_form(zoom, at, tx);
+            }
             self.zoom = zoom;
             self.fit = None;
             self.zoom_at = self.now;
@@ -138,8 +141,9 @@ impl State {
     /// of view, to put that at the viewport's left. Instant, with the zoom unchanged; remembered
     /// for Back.
     pub(crate) fn jump(&mut self, dest: Destination, tx: &mut Tx) {
-        // The form view has no pages to go to (an outline's are the placeholder's).
-        if self.form_view() {
+        // The form view has no pages to go to (an outline's are the placeholder's), nor has a
+        // dynamic form that isn't supported.
+        if self.no_pages() {
             return;
         }
         self.remember_jump(tx, |s, tx| s.show_destination(dest, tx));
@@ -147,7 +151,7 @@ impl State {
 
     /// [`State::jump`]'s move, not remembered.
     pub(crate) fn show_destination(&mut self, dest: Destination, tx: &mut Tx) {
-        if self.form_view() {
+        if self.no_pages() {
             return;
         }
         let pos = Position { page: dest.page, point: Point::new(dest.left.unwrap_or(0.0), dest.top.unwrap_or(0.0)) };

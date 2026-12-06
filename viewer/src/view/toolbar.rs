@@ -96,21 +96,21 @@ fn print_button(s: &State, t: &tok::Theme) -> El {
     )
 }
 
-/// An icon button that chooses `tool`, drawn pressed while it's the current tool; disabled in
-/// the form view.
+/// An icon button that chooses `tool`, drawn pressed while it's the current tool; disabled
+/// without pages (`State::no_pages`).
 fn tool_button(s: &State, tool: Tool, icon_: &'static Icon, name: &'static str, key: &str, t: &tok::Theme) -> El {
-    if s.form_view() {
+    if s.no_pages() {
         return no_pages(icon_, name, key, t);
     }
     icon_button(icon_, name, key, s.current_tool() == tool, t).on_press(move |s: &mut State| s.tool = tool)
 }
 
-/// A disabled icon button, saying the form view has no pages.
+/// A disabled icon button, saying no pages show.
 fn no_pages(icon_: &'static Icon, name: &'static str, key: &str, t: &tok::Theme) -> El {
     with_reason(action_icon_button(icon_, name, key, false, t, |_, _| {}), Some(crate::form::NO_PAGES))
 }
 
-/// A disabled glyph button, saying the form view has no pages.
+/// A disabled glyph button, saying no pages show.
 fn no_pages_glyph(glyph: &str, name: &'static str, key: &str, t: &tok::Theme) -> El {
     button_shape(key)
         .px(space::S2)
@@ -131,7 +131,7 @@ fn view_mode_button(
     key: &str,
     t: &tok::Theme,
 ) -> El {
-    if s.form_view() {
+    if s.no_pages() {
         return no_pages(icon_, name, key, t);
     }
     icon_button(icon_, name, key, s.view_mode == view_mode, t)
@@ -140,8 +140,8 @@ fn view_mode_button(
 
 /// An icon button that turns on the automatic zoom `fit`, drawn pressed while it's on.
 fn fit_button(s: &State, fit: Fit, icon_: &'static Icon, name: &'static str, key: &str, t: &tok::Theme) -> El {
-    // The form view has no page height to fit.
-    if s.form_view() && fit == Fit::Height {
+    // Without pages, there is no page height to fit.
+    if s.no_pages() && fit == Fit::Height {
         return no_pages(icon_, name, key, t);
     }
     icon_button(icon_, name, key, s.fit == Some(fit), t).on_press(move |s: &mut State| s.set_fit(fit))
@@ -356,7 +356,7 @@ fn group_buttons(s: &State, g: Group, pages: usize, t: &tok::Theme) -> Vec<El> {
                 |s, tx| s.go_forward(tx),
             ),
         ],
-        Group::Pages if s.form_view() => vec![
+        Group::Pages if s.no_pages() => vec![
             no_pages_glyph("‹", "Previous page", "prev", t),
             text(page_number(s, pages))
                 .key("pageno")
@@ -441,7 +441,7 @@ fn more_menu(s: &State, moved: &[Group], pages: usize, t: &tok::Theme, k: &Kit, 
                     more_item(label, key, move |s, _| s.tool = tool)
                         .shortcut(shortcut)
                         .checked(s.current_tool() == tool)
-                        .disabled(s.form_view())
+                        .disabled(s.no_pages())
                 };
                 menu.item(tool(Tool::Hand, "Hand tool", "hand", "H")).item(tool(
                     Tool::Select,
@@ -454,7 +454,7 @@ fn more_menu(s: &State, moved: &[Group], pages: usize, t: &tok::Theme, k: &Kit, 
                 let mode = |m: ViewMode, label: &str, key: &str| {
                     more_item(label, key, move |s, tx| s.set_view_mode(m, tx))
                         .checked(s.view_mode == m)
-                        .disabled(s.form_view())
+                        .disabled(s.no_pages())
                 };
                 menu.item(mode(ViewMode::Continuous, "Continuous", "continuous")).item(mode(
                     ViewMode::SinglePage,
@@ -477,9 +477,9 @@ fn more_menu(s: &State, moved: &[Group], pages: usize, t: &tok::Theme, k: &Kit, 
                 .group_label(format!("Page {} of {pages}", s.page + 1))
                 .item(
                     more_item("Previous page", "prev", |s, tx| s.go_to_page(s.page.saturating_sub(1), tx))
-                        .disabled(s.form_view()),
+                        .disabled(s.no_pages()),
                 )
-                .item(more_item("Next page", "next", |s, tx| s.go_to_page(s.page + 1, tx)).disabled(s.form_view())),
+                .item(more_item("Next page", "next", |s, tx| s.go_to_page(s.page + 1, tx)).disabled(s.no_pages())),
             Group::Zoom => menu
                 .group_label(format!("Zoom {:.0} %", s.zoom * 100.0))
                 .item(more_item("Zoom out", "zoomout", |s, tx| s.zoom_step(false, tx)).shortcut("Ctrl+−"))
@@ -488,7 +488,7 @@ fn more_menu(s: &State, moved: &[Group], pages: usize, t: &tok::Theme, k: &Kit, 
                 let fit = |f: Fit, label: &str, key: &str| {
                     more_item(label, key, move |s, _| s.set_fit(f))
                         .checked(s.fit == Some(f))
-                        .disabled(s.form_view() && f == Fit::Height)
+                        .disabled(s.no_pages() && f == Fit::Height)
                 };
                 menu.item(fit(Fit::Width, "Fit width", "fitwidth")).item(fit(Fit::Height, "Fit height", "fitheight"))
             }
