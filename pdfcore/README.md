@@ -5,7 +5,8 @@ and where they lead in `links`: destinations, or http, https and mailto web addr
 outline in `outline`, and whether the document asks to show it; what it allows to change,
 `EditRestrictions`: only filling in forms if encrypted, little if certified by a signature), `apply_edits`
 (the edit list: rotating, deleting, reordering and inserting pages from other PDFs, written as one
-incremental update by our own writer in `writer.rs`, ADR 0003; structural edits flatten the page
+incremental update by our own writer in `writer.rs`, ADR 0003; `apply_edits_with_password` for an
+encrypted document, whose update `encrypt.rs` encrypts; structural edits flatten the page
 tree, `page_tree.rs`; inserted pages' object graphs are copied by `insert.rs`), `compact` (the
 document written anew with only what it still uses, as one revision, ADR 0007; `compact.rs`),
 `Document::form_packets` (a dynamic form's XML packets, which the `xfa` crate reads;

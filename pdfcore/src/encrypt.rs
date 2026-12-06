@@ -10,8 +10,8 @@
 
 use aes::cipher::{Block, BlockCipherDecrypt, BlockCipherEncrypt, KeyInit};
 use aes::{Aes128, Aes256};
+use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::object::{self, FromBytes, ObjectIdentifier};
-use hayro::hayro_syntax::xref::XRef;
 use md5::{Digest, Md5};
 use rc4::{Rc4, StreamCipher};
 use sha2::{Sha256, Sha384, Sha512};
@@ -45,7 +45,6 @@ enum Cipher {
 
 /// The standard security handler's entries in an `/Encrypt` dictionary, as written.
 struct Handler {
-    version: i64,
     revision: u8,
     /// The file key's length in bytes.
     key_length: usize,
@@ -84,7 +83,9 @@ impl Handler {
         let (key_length, (strings, streams)) = match version {
             1 => (5, (Cipher::Rc4, Cipher::Rc4)),
             2 => (length(40)?, (Cipher::Rc4, Cipher::Rc4)),
-            4 => (length(128)?, crypt_filters(dict)?),
+            // A shorter key hayro reads as 16 bytes, zeros after it (pdf.js issue 19484), where
+            // other readers take it as it is: which one the file was written with is unknown.
+            4 => (length(128)?.eq(&16).then_some(16)?, crypt_filters(dict)?),
             5 => (32, crypt_filters(dict)?),
             _ => return None,
         };
@@ -93,7 +94,6 @@ impl Handler {
         }
         let encrypt_metadata = !matches!(dict.get(b"EncryptMetadata"), Some(Value::Bool(false)));
         Some(Handler {
-            version,
             revision,
             key_length,
             owner: string(b"O")?,
@@ -122,15 +122,7 @@ impl Handler {
         let password: Vec<u8> = password.chars().map(pdf_doc_byte).collect::<Option<_>>()?;
         // The key from an owner password is the user password's, which the owner entry holds.
         let user_password = self.user_password_from_owner(&password);
-        let mut key = [user_password, password]
-            .into_iter()
-            .map(|p| self.key_rev234(&p, id))
-            .find(|key| self.authenticates(key, id))?;
-        // hayro takes a shorter version 4 key as 16 bytes, zeros after it (pdf.js issue 19484).
-        if self.version == 4 {
-            key.resize(key.len().max(16), 0);
-        }
-        Some(key)
+        [user_password, password].into_iter().map(|p| self.key_rev234(&p, id)).find(|key| self.authenticates(key, id))
     }
 
     /// Algorithm 2: the file key from user password `password`, before checking it.
@@ -191,6 +183,7 @@ impl Handler {
         };
         let encrypted: &[u8; 32] = encrypted.as_slice().try_into().ok()?;
         let cipher = Aes256::new_from_slice(&hash(salt, user_entry)).ok()?;
+        // AES-256 in CBC mode with a zero initialization vector, no padding.
         let mut key = Vec::with_capacity(32);
         let mut previous = [0u8; 16];
         for chunk in encrypted.as_chunks::<16>().0 {
@@ -246,34 +239,19 @@ pub(crate) struct Encryption {
     encrypt_metadata: bool,
 }
 
-/// May `base`, an encrypted document hayro reads through `xref`, be filled in, `owner` if its
-/// owner password opened it: do its permissions allow filling in (or the owner password lift
-/// them), and is its encryption one an update can be written in?
-pub(crate) fn allows_filling(base: &[u8], xref: &XRef, owner: bool) -> bool {
-    encrypt_dict(base, xref).as_ref().and_then(Handler::read).is_some_and(|h| owner || h.allows_filling())
+/// May `pdf`, an encrypted document, be filled in, `owner` if its owner password opened it: do
+/// its permissions allow filling in (or the owner password lift them), and is its encryption
+/// one an update can be written in?
+pub(crate) fn allows_filling(pdf: &Pdf, owner: bool) -> bool {
+    encrypt_dict(pdf).as_ref().and_then(Handler::read).is_some_and(|h| owner || h.allows_filling())
 }
 
-/// The encryption of `base`, an encrypted document hayro reads through `xref`, with the key
-/// from `password`, as hayro opens it: the empty password if `password` is neither the user's
-/// nor the owner's. None if the encryption isn't one an update can be written in.
-pub(crate) fn of(base: &[u8], xref: &XRef, password: &str) -> Option<Encryption> {
-    let handler = Handler::read(&encrypt_dict(base, xref)?)?;
-    let id = writer::file_id(base).unwrap_or_default();
-    let key = handler.file_key(password, &id).or_else(|| handler.file_key("", &id))?;
-    Some(Encryption {
-        key,
-        strings: handler.strings,
-        streams: handler.streams,
-        encrypt_metadata: handler.encrypt_metadata,
-    })
-}
-
-/// `base`'s `/Encrypt` dictionary as written, its strings not decrypted.
-fn encrypt_dict(base: &[u8], xref: &XRef) -> Option<Dict> {
-    match writer::encrypt(base)? {
+/// `pdf`'s `/Encrypt` dictionary as written, its strings not decrypted.
+fn encrypt_dict(pdf: &Pdf) -> Option<Dict> {
+    match writer::encrypt(pdf.data().as_ref())? {
         Value::Dict(d) => Some(d),
         Value::Ref(id) => {
-            let read = xref.get::<object::Dict<'_>>(id)?;
+            let read = pdf.xref().get::<object::Dict<'_>>(id)?;
             object::Dict::from_bytes(read.data()).map(|d| Dict::from_hayro(&d))
         }
         _ => None,
@@ -281,6 +259,21 @@ fn encrypt_dict(base: &[u8], xref: &XRef) -> Option<Dict> {
 }
 
 impl Encryption {
+    /// The encryption of `pdf`, an encrypted document, with the key from `password`, as hayro
+    /// opens it: the empty password if `password` is neither the user's nor the owner's. None if
+    /// the encryption isn't one an update can be written in.
+    pub(crate) fn of(pdf: &Pdf, password: &str) -> Option<Encryption> {
+        let handler = Handler::read(&encrypt_dict(pdf)?)?;
+        let id = writer::file_id(pdf.data().as_ref()).unwrap_or_default();
+        let key = handler.file_key(password, &id).or_else(|| handler.file_key("", &id))?;
+        Some(Encryption {
+            key,
+            strings: handler.strings,
+            streams: handler.streams,
+            encrypt_metadata: handler.encrypt_metadata,
+        })
+    }
+
     /// `obj`, object `id`, with its strings and its stream's data encrypted; None if its stream
     /// says how it's encrypted itself (a `/Crypt` filter), which isn't supported.
     pub(crate) fn seal(&self, id: ObjectIdentifier, obj: &Obj) -> Option<Obj> {
@@ -354,9 +347,15 @@ fn aes_cbc<C: BlockCipherEncrypt>(cipher: &C, key: &[u8], data: &[u8]) -> Vec<u8
     let iv: [u8; 16] = Md5::digest([key, data].concat()).into();
     let padding = 16 - data.len() % 16;
     let padded = [data, &vec![padding as u8; padding]].concat();
-    let mut out = iv.to_vec();
+    [&iv[..], &cbc(cipher, iv, &padded)].concat()
+}
+
+/// `blocks` (whole 16-byte blocks; a rest is dropped) encrypted by `cipher` in CBC mode from
+/// initialization vector `iv`, without padding.
+fn cbc<C: BlockCipherEncrypt>(cipher: &C, iv: [u8; 16], blocks: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(blocks.len());
     let mut previous = iv;
-    for chunk in padded.as_chunks::<16>().0 {
+    for chunk in blocks.as_chunks::<16>().0 {
         let mut block = Block::<C>::try_from(&std::array::from_fn::<u8, 16, _>(|i| chunk[i] ^ previous[i])[..])
             .expect("16-byte blocks");
         cipher.encrypt_block(&mut block);
@@ -402,14 +401,7 @@ fn hash_rev56(password: &[u8], salt: &[u8], user: &[u8], revision: u8) -> [u8; 3
     loop {
         let k1 = [password, &k, user].concat().repeat(64);
         let aes = Aes128::new_from_slice(&k[..16]).expect("16 bytes");
-        let mut e = Vec::with_capacity(k1.len());
-        let mut previous: [u8; 16] = k[16..32].try_into().expect("16 bytes");
-        for chunk in k1.as_chunks::<16>().0 {
-            let mut block = Block::<Aes128>::from(std::array::from_fn::<u8, 16, _>(|i| chunk[i] ^ previous[i]));
-            aes.encrypt_block(&mut block);
-            previous = block.into();
-            e.extend_from_slice(&previous);
-        }
+        let e = cbc(&aes, k[16..32].try_into().expect("16 bytes"), &k1);
         // The first 16 bytes as a number modulo 3, which is their sum's (256 is 1 modulo 3).
         k = match e[..16].iter().map(|&b| u32::from(b)).sum::<u32>() % 3 {
             0 => Sha256::digest(&e).to_vec(),
@@ -422,4 +414,49 @@ fn hash_rev56(password: &[u8], salt: &[u8], user: &[u8], revision: u8) -> [u8; 3
         }
     }
     k[..32].try_into().expect("at least 32 bytes")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An `/Encrypt` dictionary of version `v` and revision `r`, with `rest` added.
+    fn dict(v: i64, r: i64, rest: &[(&[u8], Value)]) -> Dict {
+        let mut d = Dict::default();
+        d.set(b"Filter", Value::Name(b"Standard".to_vec()));
+        d.set(b"V", Value::Int(v));
+        d.set(b"R", Value::Int(r));
+        d.set(b"O", Value::String(vec![0; 32]));
+        d.set(b"U", Value::String(vec![0; 32]));
+        d.set(b"P", Value::Int(-3904));
+        for (k, v) in rest {
+            d.set(k, v.clone());
+        }
+        d
+    }
+
+    #[test]
+    fn a_version_4_key_shorter_than_128_bits_is_refused_as_readers_take_it_differently() {
+        let mut cf = Dict::default();
+        let mut std_cf = Dict::default();
+        std_cf.set(b"CFM", Value::Name(b"AESV2".to_vec()));
+        cf.set(b"StdCF", Value::Dict(std_cf));
+        let filters = [
+            (&b"CF"[..], Value::Dict(cf)),
+            (b"StmF", Value::Name(b"StdCF".to_vec())),
+            (b"StrF", Value::Name(b"StdCF".to_vec())),
+        ];
+        assert!(Handler::read(&dict(4, 4, &filters)).is_some(), "128 bits by default");
+        let short = [filters.as_slice(), &[(b"Length", Value::Int(40))]].concat();
+        assert!(Handler::read(&dict(4, 4, &short)).is_none());
+    }
+
+    #[test]
+    fn filling_in_is_allowed_by_bit_6_or_from_revision_3_by_bit_9() {
+        let with = |r: i64, p: i64| Handler::read(&dict(2, r, &[(b"P", Value::Int(p))])).unwrap().allows_filling();
+        assert!(with(2, -3904 + 32) && with(3, -3904 + 32));
+        assert!(with(3, -3904 + 256));
+        assert!(!with(2, -3904 + 256), "bit 9 means nothing at revision 2");
+        assert!(!with(3, -3904));
+    }
 }
