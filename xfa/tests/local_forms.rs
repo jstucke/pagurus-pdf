@@ -8,7 +8,7 @@ mod common;
 
 use common::{opened, snapshot};
 use pdfcore::{Document, FormPackets};
-use xfa::{Form, NodeId, Packets, Presence, ReadError, Scripts};
+use xfa::{Form, NodeId, Packets, Presence, Problem, ReadError, Scripts};
 
 /// The stored checksum of the first target form (the travel-expense form analyzed in
 /// `sample-PDFs/XFA-test/`), which identifies it whatever its file is called.
@@ -385,5 +385,30 @@ fn forms_with_a_matching_form_state_reopen_as_they_were_saved() {
         assert_eq!(snapshot(&again), snapshot(&form), "{name}");
         assert_eq!(again.datasets(), form.datasets(), "{name}");
         eprintln!("{name}: reopens as it was saved");
+    }
+}
+
+#[test]
+fn the_target_forms_open_with_no_value_taken_for_invalid() {
+    let targets: Vec<(PathBuf, FormPackets)> = sample_forms()
+        .into_iter()
+        .filter(|(path, p)| {
+            let stored = stored_checksum(p);
+            path.ends_with("Beispiel_Projekt_2018.pdf")
+                || [Some(FIRST_TARGET), Some(SAVED_BY_READER)].contains(&stored.as_deref())
+        })
+        .collect();
+    if targets.is_empty() {
+        return eprintln!("skipped: no target form under sample-PDFs/");
+    }
+    for (path, p) in &targets {
+        let (form, mut scripts) = open_target(p);
+        let problems = form.problems();
+        eprintln!("{}: {problems:?}", path.display());
+        assert!(problems.iter().all(|&(_, p)| p == Problem::Missing), "{}: {problems:?}", path.display());
+        if path.ends_with("Beispiel_Projekt_2018.pdf") {
+            assert!(scripts.take_validated(), "its docReady validates");
+            assert!(!problems.is_empty(), "its required fields are empty");
+        }
     }
 }

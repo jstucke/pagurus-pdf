@@ -95,7 +95,19 @@ impl Locale {
 /// has (for a picture that doesn't say); None if the picture doesn't fit the value.
 pub(crate) fn format(picture: &str, value: &str, category: Category, locale: &Locale) -> Option<String> {
     // Of alternatives (`date{DD.MM.YY}|date{DD/MM/YY}`), the first formats.
-    let first = split_alternatives(picture).into_iter().next()?.trim();
+    let first = split_alternatives(picture).into_iter().next()?;
+    format_one(first, value, category, locale)
+}
+
+/// Does `value` fit `picture` (a field's validate, display or edit picture): does one of its
+/// alternatives format it?
+pub(crate) fn fits(picture: &str, value: &str, category: Category, locale: &Locale) -> bool {
+    split_alternatives(picture).into_iter().any(|p| format_one(p, value, category, locale).is_some())
+}
+
+/// `value` shown through `picture`, one alternative (see [`format`]).
+fn format_one(picture: &str, value: &str, category: Category, locale: &Locale) -> Option<String> {
+    let first = picture.trim();
     let (category, body) = match first.find('{') {
         Some(open) if first.ends_with('}') => {
             // `date(de_DE){…}`: the locale named is the form's here.

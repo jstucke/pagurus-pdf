@@ -10,7 +10,8 @@
 //!   `addInstance`, `removeInstance`, `moveInstance` and `setInstances`. A new instance's
 //!   `initialize` and the moved ones' `indexChange` run after the script that caused them.
 //! - `xfa.resolveNode(s)`, `xfa.event` (`newText`, `prevText`, `change`, `target`),
-//!   `xfa.form.recalculate`/`execValidate`/`execCalculate`, `xfa.host.messageBox` and
+//!   `xfa.form.recalculate`/`execValidate` (the form's problems: see [`Scripts::take_validated`])/
+//!   `execCalculate`, `xfa.host.messageBox` and
 //!   `app.alert` (collected as [`Message`]s for the view to show), `xfa.host.version`/`name`
 //!   ("Acrobat" 11), and no-ops: `xfa.layout.page`/`pageCount` (1), `app.runtimeHighlight`,
 //!   `event.target.zoom`.
@@ -112,6 +113,8 @@ struct Host {
     nodes: HashMap<NodeId, JsObject>,
     /// What `xfa.event` holds for the scripts run next.
     event: Event,
+    /// Did a script call `xfa.form.execValidate`?
+    validated: bool,
 }
 
 /// An event's `xfa.event`.
@@ -194,6 +197,12 @@ impl Scripts {
     /// the script's place in the template.
     pub fn take_errors(&mut self) -> Vec<String> {
         std::mem::take(&mut self.host.borrow_mut().errors)
+    }
+
+    /// Did a script call `xfa.form.execValidate` since the last call? The form view then
+    /// flags every problem ([`Form::problems`]), as after a save.
+    pub fn take_validated(&mut self) -> bool {
+        std::mem::take(&mut self.host.borrow_mut().validated)
     }
 
     /// When `form` opens (after the merge and the form state): every node's `initialize`, the
@@ -703,7 +712,7 @@ fn install(ctx: &mut Context) -> JsObject {
     let event = ObjectInitializer::new(ctx).build();
     let form = ObjectInitializer::new(ctx)
         .function(f(nothing), js_string!("recalculate"), 1)
-        .function(f(yes), js_string!("execValidate"), 0)
+        .function(f(exec_validate), js_string!("execValidate"), 0)
         .function(f(nothing), js_string!("execCalculate"), 0)
         .function(f(nothing), js_string!("execInitialize"), 0)
         .function(f(xfa_resolve_node), js_string!("resolveNode"), 1)
@@ -758,8 +767,12 @@ fn nothing(_: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
     Ok(JsValue::undefined())
 }
 
-fn yes(_: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
-    Ok(JsValue::from(true))
+/// `xfa.form.execValidate()`: whether the form has no problems ([`Form::problems`]); the form
+/// view is asked to flag them.
+fn exec_validate(_: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let valid = with_form(ctx, |form, _| form.problems().is_empty())?;
+    host(ctx).borrow_mut().validated = true;
+    Ok(JsValue::from(valid))
 }
 
 fn one(_: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {

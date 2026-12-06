@@ -19,7 +19,9 @@ mod subset;
 pub mod xml;
 
 pub use checksum::checksum;
-pub use form::{DATA_NAMESPACE, Form, FormState, Kind, Node, NodeId, Packets, Presence, ReadError, SavedPackets};
+pub use form::{
+    DATA_NAMESPACE, Form, FormState, Kind, Node, NodeId, Packets, Presence, Problem, ReadError, SavedPackets,
+};
 pub use look::{
     Align, Caption, Content, Control, DEFAULT_FONT_SIZE, Font, Header, Layout, Look, Margin, Placement, RichText, Run,
 };

@@ -27,19 +27,25 @@
 //! undo and redo take the form view's model back to the state before or after it, without
 //! merging the form again or running scripts.
 //!
+//! Required fields (`nullTest="error"`) carry a mark. A field's problem ([`Form::problems`]: a
+//! required one empty, a value that doesn't fit its picture) is flagged in place once the field
+//! has been left, and every problem is after a save or when a script calls
+//! `xfa.form.execValidate`; a note above the form says how many are flagged, and after a save a
+//! toast does. Saving is never blocked.
+//!
 //! A document in the form view can only have its form filled in: page edits, comments and
 //! attached files are blocked, saying why, and so are printing (it would print the placeholder
 //! page), the view modes, the tools and page navigation. Zoom works; Fit width fits the form.
 //! A dynamic form outside the subset shows its pages, as before.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use pdfcore::{Document, Edit};
 use rune::{Pixels, TextEdit, Tx};
 use xfa::xml::XmlId;
-use xfa::{Content, Control, Form, FormState, Kind, Look, Message, NodeId, Packets, Presence, Scripts};
+use xfa::{Content, Control, Form, FormState, Kind, Look, Message, NodeId, Packets, Presence, Problem, Scripts};
 
 use crate::layout::PAD;
 use crate::state::State;
@@ -54,6 +60,12 @@ pub(crate) const FILES_BLOCKED: &str = "Can't change attached files of a form in
 pub(crate) const PRINT_BLOCKED: &str = "Print this form from Adobe Reader";
 /// Why the view modes, the tools and page navigation are disabled.
 pub(crate) const NO_PAGES: &str = "The form view has no pages";
+
+/// What a required field's tooltip says.
+pub(crate) const REQUIRED_HELP: &str = "Required";
+/// What a flagged field's says: a required one empty, or a value that doesn't fit.
+pub(crate) const MISSING_HELP: &str = "Required: this field is empty";
+pub(crate) const INVALID_HELP: &str = "This value doesn't fit the field";
 
 /// The white margin around the form, in form points.
 pub(crate) const SHEET_MARGIN: f32 = 24.0;
@@ -86,6 +98,12 @@ pub(crate) struct FormView {
     pub(crate) catalog_bound: bool,
     /// The form state it opened with, which undoing every form edit takes it back to.
     opened: FormState,
+    /// What's wrong with each field's value now (none on a form that can't be filled in).
+    problems: HashMap<NodeId, Problem>,
+    /// The fields left since the form opened, whose problems are flagged.
+    left: HashSet<NodeId>,
+    /// Are all problems flagged (after a save, or a script's `execValidate`)?
+    flag_all: bool,
 }
 
 impl FormView {
@@ -118,7 +136,11 @@ impl FormView {
             fillable: allowed && saves,
             catalog_bound: allowed && !saves,
             opened,
+            problems: HashMap::new(),
+            left: HashSet::new(),
+            flag_all: false,
         };
+        fv.flag_all = fv.scripts.take_validated();
         fv.refresh();
         Some(fv)
     }
@@ -135,6 +157,7 @@ impl FormView {
             .map(|(&id, _)| id)
             .collect();
         for id in stale {
+            self.left.remove(&id);
             self.made_from.remove(&id);
             self.looks.remove(&id);
             self.images.remove(&id);
@@ -162,6 +185,50 @@ impl FormView {
             self.texts.entry(id).or_default();
         }
         self.sync_texts();
+        self.problems = if self.fillable { self.form.problems().into_iter().collect() } else { HashMap::new() };
+    }
+
+    /// Is field or exclusion group `id` marked as required (on a form that can be filled in)?
+    pub(crate) fn required(&self, id: NodeId) -> bool {
+        self.fillable && self.form.is_required(id) && !self.form.is_read_only(id)
+    }
+
+    /// The problem flagged on field or exclusion group `id`, if any: it has one, and it's been
+    /// left or all are flagged.
+    pub(crate) fn flag(&self, id: NodeId) -> Option<Problem> {
+        self.problems.get(&id).copied().filter(|_| self.flag_all || self.left.contains(&id))
+    }
+
+    /// What the flags say, as a sentence: how many required fields are empty and how many
+    /// values don't fit; None if nothing is flagged.
+    pub(crate) fn flags_note(&self) -> Option<String> {
+        let flags: Vec<Problem> = self.problems.keys().filter_map(|&id| self.flag(id)).collect();
+        let missing = flags.iter().filter(|&&p| p == Problem::Missing).count();
+        let invalid = flags.len() - missing;
+        let empty = match missing {
+            1 => "1 required field is empty".to_string(),
+            n => format!("{n} required fields are empty"),
+        };
+        let unfit = match invalid {
+            1 => "1 field has a value that doesn't fit".to_string(),
+            n => format!("{n} fields have values that don't fit"),
+        };
+        match (missing, invalid) {
+            (0, 0) => None,
+            (_, 0) => Some(format!("{empty}.")),
+            (0, _) => Some(format!("{unfit}.")),
+            _ => Some(format!("{empty}, and {unfit}.")),
+        }
+    }
+
+    /// Field or exclusion group `id` was left: its problem, if it has one, is flagged.
+    fn leave(&mut self, id: NodeId) {
+        self.left.insert(id);
+    }
+
+    /// Flags every problem (after a save).
+    pub(crate) fn flag_all(&mut self) {
+        self.flag_all = true;
     }
 
     /// Does field `id` take input: the form can be filled in, the template doesn't make it (or
@@ -378,9 +445,10 @@ impl State {
 
     /// Leaves field `id`: commits its typing, if there is any, storing it through the field's
     /// picture (the field then shows the value stored), and runs its scripts (`change` if it
-    /// changed, `exit`); one edit if anything changed.
+    /// changed, `exit`); one edit if anything changed. Its problem, if it has one, is flagged.
     pub(crate) fn commit_form_text(&mut self, id: NodeId, tx: &mut Tx) {
-        let Some(fv) = self.form_view_ref().filter(|fv| fv.form.is_attached(id)) else { return };
+        let Some(fv) = self.form_view_mut().filter(|fv| fv.form.is_attached(id)) else { return };
+        fv.leave(id);
         let typed = fv.texts.get(&id).filter(|t| t.text != fv.shown(id));
         let value = match typed {
             Some(text) => fv.form.input_value(id, &text.text),
@@ -437,6 +505,7 @@ impl State {
         self.commit_form_texts(tx);
         if let Some(fv) = self.form_view_mut() {
             fv.open_list = None;
+            fv.leave(id);
         }
         // An edit before may have removed it (`Scripts::choose` then does nothing).
         self.fill(|form, scripts| scripts.choose(form, id, Some(saved)), tx);
@@ -459,6 +528,11 @@ impl State {
     /// Toggles checkbox `id`, or turns radio button `id` on, as one edit after any typing's.
     pub(crate) fn press_form_check(&mut self, id: NodeId, tx: &mut Tx) {
         self.commit_form_texts(tx);
+        if let Some(fv) = self.form_view_mut().filter(|fv| fv.form.is_attached(id)) {
+            // A radio button's problem is its group's.
+            let group = fv.form.node(id).parent.filter(|&p| fv.form.node(p).kind == Kind::ExclGroup);
+            fv.leave(group.unwrap_or(id));
+        }
         self.fill(
             |form, scripts| {
                 // An edit before may have removed it.
@@ -483,6 +557,9 @@ impl State {
         let before = fv.form.state();
         let revision = fv.form.revision();
         change(&mut fv.form, &mut fv.scripts);
+        if fv.scripts.take_validated() {
+            fv.flag_all = true;
+        }
         let messages: Vec<Message> = fv.scripts.take_messages();
         let changed = fv.form.revision() != revision;
         self.form_messages.extend(messages);
