@@ -21,9 +21,9 @@
 
 use std::collections::HashSet;
 
-use crate::checksum::checksum;
+use crate::checksum::TemplateDigest;
 use crate::picture::{Category, Locale};
-use crate::xml::{Xml, XmlId};
+use crate::xml::{Xml, XmlId, escape};
 
 /// A number picture that fits any number a reader types (up to 19 digits before the point and
 /// 10 after it), for a number field without a picture.
@@ -32,6 +32,9 @@ const ANY_NUMBER: &str = "zzzzzzzzzzzzzzzzzz9.zzzzzzzzzz";
 /// The namespace of the data packet's own elements and attributes (`xfa:data`,
 /// `xfa:dataNode`).
 pub const DATA_NAMESPACE: &str = "http://www.xfa.org/schema/xfa-data/1.0/";
+
+/// The form packet's namespace, as Reader writes it, for a form that has no form packet yet.
+const FORM_NAMESPACE: &str = "http://www.xfa.org/schema/xfa-form/2.8/";
 
 /// A node of the merged form.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -179,6 +182,10 @@ pub struct Form {
     /// Data groups the merge added (empty ones would look like values).
     added_groups: HashSet<XmlId>,
     state_applied: bool,
+    /// N(template) hashed, for the checksum of the form packet saved.
+    digest: TemplateDigest,
+    /// The namespace of the form packet the form was read with, the one saved goes in.
+    state_namespace: String,
     /// The locale the form's pictures format in.
     locale: Locale,
     /// Counts the changes to values, presence and instances, to tell whether something (a
@@ -213,9 +220,13 @@ impl Form {
             let name = root.and_then(|r| form.template.attr(r, "locale"));
             form.locale = Locale::read(locales, name);
         }
+        form.digest = TemplateDigest::new(packets.template);
         if let Some(state) = state {
+            if let Some(namespace) = state.get(state.root()).namespace.as_deref().filter(|n| !n.is_empty()) {
+                form.state_namespace = namespace.into();
+            }
             let stored = state.attr(state.root(), "checksum");
-            if stored.is_some_and(|s| s == checksum(packets.template, packets.datasets.unwrap_or_default())) {
+            if stored.is_some_and(|s| s == form.digest.checksum(packets.datasets.unwrap_or_default())) {
                 form.apply_state(&state);
                 form.state_applied = true;
             }
@@ -413,6 +424,119 @@ impl Form {
     /// The datasets packet holding the form's data as it is now.
     pub fn datasets(&self) -> Vec<u8> {
         self.data.write()
+    }
+
+    /// The packets that save the form as it is now: its data, and its form state (which
+    /// sections show, how many instances each repeating subform has, the values of unbound
+    /// fields) with the checksum that makes Reader, and [`Form::read`], apply it to this
+    /// template and data.
+    ///
+    /// The form packet is written as Reader writes it: the root subform, then every subform,
+    /// page set and page area in the template's order, each named subform's instances after an
+    /// `instanceManager` (`_Name`, also when there are none); `presence` where it differs from
+    /// the template's; an unbound field's (or exclusion group's) value, where it differs from
+    /// its default, as `<value override="1">`. A field, exclusion group or draw is written only
+    /// with something to say, or when a later one of its kind and name has (the form state
+    /// is matched by kind, name and place).
+    pub fn saved_packets(&self) -> SavedPackets {
+        let datasets = self.datasets();
+        let checksum = self.digest.checksum(&datasets);
+        let mut out = format!(
+            "<form checksum=\"{}\" xmlns=\"{}\">",
+            escape(&checksum, true),
+            escape(&self.state_namespace, true)
+        );
+        self.write_state(self.root, &mut out);
+        out.push_str("</form>");
+        SavedPackets { datasets, form: out.into_bytes() }
+    }
+
+    /// Writes node `id`'s element of the form packet, with what it holds.
+    fn write_state(&self, id: NodeId, out: &mut String) {
+        let node = &self.nodes[id.0];
+        let t = &self.template;
+        let element = node.kind.element();
+        out.push('<');
+        out.push_str(element);
+        if let Some(name) = &node.name {
+            out.push_str(&format!(" name=\"{}\"", escape(name, true)));
+        }
+        if node.presence != Presence::parse(t.attr(node.template, "presence")) {
+            out.push_str(&format!(" presence=\"{}\"", node.presence.as_str()));
+        }
+        let mut body = String::new();
+        if let Some(value) = self.overriding_value(id) {
+            let content = t.child(node.template, "value").and_then(|v| t.children(v).next());
+            let content = content.map_or("text", |c| t.name(c));
+            match value {
+                Some(v) => {
+                    body += &format!("<value override=\"1\"><{content}>{}</{content}></value>", escape(v, false))
+                }
+                None => body += "<value override=\"1\"/>",
+            }
+        }
+        // What it holds, in the template's order: each template element's nodes (a repeating
+        // subform's instances), whether each is written.
+        let mut entries: Vec<(Option<String>, NodeId, bool)> = Vec::new();
+        for tc in t.children(node.template) {
+            let Some(kind) = Kind::of(t.name(tc)) else { continue };
+            if kind == Kind::Subform
+                && let Some(name) = t.attr(tc, "name")
+            {
+                entries.push((Some(format!("_{name}")), id, true));
+            }
+            for &c in node.children.iter().filter(|&&c| self.nodes[c.0].template == tc) {
+                entries.push((None, c, self.has_state(c)));
+            }
+        }
+        // Each (kind, name) is written up to its last one that has something to say.
+        let key = |c: NodeId| (self.nodes[c.0].kind, self.nodes[c.0].name.as_deref());
+        for (i, &(ref manager, c, _)) in entries.iter().enumerate() {
+            let written = manager.is_some()
+                || entries[i..].iter().any(|&(ref m, later, has)| m.is_none() && has && key(later) == key(c));
+            match manager {
+                Some(name) => body += &format!("<instanceManager name=\"{}\"/>", escape(name, true)),
+                None if written => self.write_state(c, &mut body),
+                None => {}
+            }
+        }
+        if body.is_empty() {
+            out.push_str("/>");
+        } else {
+            out.push('>');
+            out.push_str(&body);
+            out.push_str("</");
+            out.push_str(element);
+            out.push('>');
+        }
+    }
+
+    /// Does node `id` have something to say in the form packet? Subforms, page sets and page
+    /// areas always do (their instances count); a field, exclusion group or draw if its
+    /// presence differs from the template's, its value is unbound and not its default, or (an
+    /// exclusion group) one of its fields has something to say.
+    fn has_state(&self, id: NodeId) -> bool {
+        let node = &self.nodes[id.0];
+        match node.kind {
+            Kind::Subform | Kind::PageSet | Kind::PageArea => true,
+            Kind::Field | Kind::ExclGroup | Kind::Draw => {
+                node.presence != Presence::parse(self.template.attr(node.template, "presence"))
+                    || self.overriding_value(id).is_some()
+                    || node.children.iter().any(|&c| self.has_state(c))
+            }
+        }
+    }
+
+    /// The value the form packet must give field or exclusion group `id` (Some(None) clears
+    /// it): an unbound one's, if it isn't the default. A field of an exclusion group has none
+    /// of its own (the group holds it).
+    fn overriding_value(&self, id: NodeId) -> Option<Option<&str>> {
+        let node = &self.nodes[id.0];
+        let Value::Own(value) = &node.value else { return None };
+        if node.parent.is_some_and(|p| self.nodes[p.0].kind == Kind::ExclGroup) {
+            return None;
+        }
+        (*value != self.default_value(node.template)).then_some(value.as_deref())
     }
 
     /// Does the template keep the reader from changing field `id`: its `access`, or a
@@ -699,6 +823,8 @@ impl Form {
             bound: HashSet::new(),
             added_groups: HashSet::new(),
             state_applied: false,
+            digest: TemplateDigest::new(b""),
+            state_namespace: FORM_NAMESPACE.into(),
             locale: Locale::default(),
             revision: 0,
         };
@@ -1120,6 +1246,15 @@ impl Form {
     }
 }
 
+/// The packets that save a form ([`Form::saved_packets`]): each one's XML, UTF-8 without a
+/// declaration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedPackets {
+    pub datasets: Vec<u8>,
+    /// The form state, with its checksum over the template and `datasets`.
+    pub form: Vec<u8>,
+}
+
 /// What a [`Form`] holds at one time, taken by [`Form::state`]: its data, its nodes with their
 /// values and presence, and what of the data is bound.
 #[derive(Debug, Clone)]
@@ -1197,7 +1332,7 @@ mod tests {
         let datasets =
             format!(r#"<xfa:datasets xmlns:xfa="{DATA_NAMESPACE}"><xfa:data>{data}</xfa:data></xfa:datasets>"#);
         let state = state.map(|s| {
-            let sum = checksum(template.as_bytes(), datasets.as_bytes());
+            let sum = crate::checksum(template.as_bytes(), datasets.as_bytes());
             format!(r#"<form checksum="{sum}" xmlns="http://www.xfa.org/schema/xfa-form/2.8/"><subform name="F">{s}</subform></form>"#)
         });
         let packets = Packets {

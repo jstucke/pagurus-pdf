@@ -26,7 +26,9 @@ A fast, native PDF viewer for Linux, written purely in Rust: view, comment on an
   number and comb fields, dropdowns, checkboxes and radio buttons can be filled in, dates and
   times in the form's own format. The form's own scripts run: its buttons add and remove
   sections and table rows, sections show and hide, fields fill themselves in, and its messages
-  show. Each change, with what the scripts did because of it, can be undone.
+  show. Each change, with what the scripts did because of it, can be undone. A save writes the
+  data and the form state (which sections and rows show, values of fields without data), so
+  Adobe Reader opens the form filled in as it was left; its usage rights stay valid.
 - **Printing** through the desktop's print dialog.
 - **Password-protected PDFs** open with their user or owner password, which is never stored.
   They are read-only.
@@ -84,9 +86,8 @@ has the details, the tests, and how the code is laid out.
 - Dynamic forms show without borders or the form's own fonts, and can't be printed (print them
   from Adobe Reader). Their scripts can use only part of what Adobe Reader offers: a script that
   uses more stops, and the form stays as it left it; scripts that run on layout or printing (page
-  numbers) don't run. A save keeps the data but not yet the form state (which sections and rows
-  show, values of fields without data). A dynamic form stored inline in the document's catalog
-  without data is read-only, as saving it would change the catalog. Forms drawn on the pages can't
+  numbers) don't run. A dynamic form stored inline in the document's catalog without data or
+  form state is read-only, as saving it would change the catalog. Forms drawn on the pages can't
   be filled.
 - Signatures aren't checked yet.
 - Scanned pages without OCR text have nothing to select.

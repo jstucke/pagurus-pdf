@@ -298,7 +298,7 @@ const DATA_DESCRIPTION: &str = "http://ns.adobe.com/data-description/";
 const XML: &str = "http://www.w3.org/XML/1998/namespace";
 
 /// `text` with the characters XML gives a meaning escaped, quotes too in an attribute.
-fn escape(text: &str, attribute: bool) -> String {
+pub(crate) fn escape(text: &str, attribute: bool) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {

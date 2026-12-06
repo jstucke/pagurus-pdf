@@ -64,10 +64,11 @@ pub enum Edit {
     /// took. Their objects stay in the earlier revision, unreferenced; one an edit before it
     /// made isn't written at all. Changes no other page.
     DeleteComment { page: usize, order: usize },
-    /// Fill in the document's dynamic form (ADR 0008): `datasets` is the new datasets packet,
-    /// written as a new version of the packet's stream (added to `/XFA` if it has none). Of
-    /// several, the last counts. Changes no page.
-    FillForm { datasets: Bytes },
+    /// Fill in the document's dynamic form (ADR 0008): `datasets` and `form` are the new
+    /// datasets and form packets (the form state, its checksum matching the template and
+    /// `datasets`), each written as a new version of its packet's stream (added to `/XFA` if it
+    /// has none). Of several, the last counts. Changes no page.
+    FillForm { datasets: Bytes, form: Bytes },
 }
 
 /// What each kind of edit is, for the code that keeps the edit list: everything that differs
@@ -290,8 +291,8 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
     // The changes to the pages' comments, a page at a time, in edit order: a comment's place in
     // its page's annotations counts the marks the edits before it added.
     let mut comments: Vec<CommentChange<'_>> = Vec::new();
-    // The datasets packet the last form edit leaves.
-    let mut datasets: Option<&Bytes> = None;
+    // The datasets and form packets the last form edit leaves.
+    let mut form_packets: Option<(&Bytes, &Bytes)> = None;
     for edit in edits {
         match edit {
             Edit::RotatePages { pages: which, delta_deg } => {
@@ -368,7 +369,7 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
                 let page = *order.get(p).ok_or(EditError::NoSuchPage(p))?;
                 comments.push(CommentChange { page, change: Change::Delete { page_number: p, order: place } });
             }
-            Edit::FillForm { datasets: d } => datasets = Some(d),
+            Edit::FillForm { datasets, form } => form_packets = Some((datasets, form)),
         }
     }
     let structural = !order.iter().copied().eq((0..pages.len()).map(PageKey::Base));
@@ -486,8 +487,8 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
         files.write(pdf.xref(), &mut next, &mut update)?;
     }
     // After the outline and the files, which may have changed the catalog.
-    if let Some(datasets) = datasets {
-        crate::form_packets::write(pdf.xref(), &[("datasets", datasets)], &mut next, &mut update)?;
+    if let Some((datasets, form)) = form_packets {
+        crate::form_packets::write(pdf.xref(), &[("datasets", datasets), ("form", form)], &mut next, &mut update)?;
     }
     update.drop_unreferenced(first);
     Ok(Arc::new(writer::append(base, &update)?))

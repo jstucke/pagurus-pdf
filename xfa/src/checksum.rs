@@ -26,11 +26,27 @@ use sha1::{Digest, Sha1};
 /// Base64(SHA-1(N(`template`) ∥ N(`datasets`))): the checksum a form packet must carry to be
 /// applied to this template and data. Both are a packet's decoded stream bytes.
 pub fn checksum(template: &[u8], datasets: &[u8]) -> String {
-    let mut sha = Sha1::new();
-    for packet in [template, datasets] {
-        normalize(packet, &mut |b| sha.update(b));
+    TemplateDigest::new(template).checksum(datasets)
+}
+
+/// N(template) hashed once, for the checksums of a form's data as it changes (a template may
+/// be a few hundred kilobytes).
+#[derive(Debug, Clone)]
+pub(crate) struct TemplateDigest(Sha1);
+
+impl TemplateDigest {
+    pub(crate) fn new(template: &[u8]) -> TemplateDigest {
+        let mut sha = Sha1::new();
+        normalize(template, &mut |b| sha.update(b));
+        TemplateDigest(sha)
     }
-    STANDARD.encode(sha.finalize())
+
+    /// [`checksum`] of the template and `datasets`.
+    pub(crate) fn checksum(&self, datasets: &[u8]) -> String {
+        let mut sha = self.0.clone();
+        normalize(datasets, &mut |b| sha.update(b));
+        STANDARD.encode(sha.finalize())
+    }
 }
 
 /// One markup token, as N reads it.

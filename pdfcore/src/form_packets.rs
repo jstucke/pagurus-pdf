@@ -234,6 +234,12 @@ mod tests {
         pdf_with(catalog, objects, &[] as &[&str], 0).form_packets()
     }
 
+    /// A form edit with datasets packet `datasets` and a form packet of its own.
+    fn fill(datasets: &[u8]) -> crate::Edit {
+        let form = std::sync::Arc::new(b"<form/>".to_vec());
+        crate::Edit::FillForm { datasets: std::sync::Arc::new(datasets.to_vec()), form }
+    }
+
     /// A stream object holding `data`.
     fn stream(data: &str) -> String {
         format!("<< /Length {} >>\nstream\n{data}\nendstream", data.len())
@@ -302,7 +308,7 @@ mod tests {
             let base = crate::links::tests::pdf_bytes_with(&catalog, &objects, &[] as &[&str], 0);
             let before = crate::Document::open(base.clone()).unwrap();
             assert!(before.form_packets().unwrap().unwrap().can_write(&["datasets"]), "{catalog}");
-            let edit = crate::Edit::FillForm { datasets: std::sync::Arc::new(b"<data/>".to_vec()) };
+            let edit = fill(b"<data/>");
             let out = crate::apply_edits(&base, &[edit]).unwrap();
             let packets = crate::Document::open(out).unwrap().form_packets().unwrap().unwrap();
             let names: Vec<&str> = packets.packets.iter().map(|(n, _)| n.as_str()).collect();
@@ -312,19 +318,46 @@ mod tests {
     }
 
     #[test]
+    fn a_fill_writes_both_packets_as_new_versions_and_adds_a_form_where_there_is_none() {
+        let (t, d, f, post) = (stream("<template/>"), stream("<old/>"), stream("<oldform/>"), stream("</xdp:xdp>"));
+        let catalog = "/NeedsRendering true /AcroForm 11 0 R";
+        let with_form = "<< /XFA [(template) 7 0 R (datasets) 8 0 R (form) 9 0 R (postamble) 10 0 R] >>";
+        let base = crate::links::tests::pdf_bytes_with(catalog, &[&t, &d, &f, &post, with_form], &[] as &[&str], 0);
+        let edit = crate::Edit::FillForm {
+            datasets: std::sync::Arc::new(b"<new/>".to_vec()),
+            form: std::sync::Arc::new(b"<form checksum=\"x\"/>".to_vec()),
+        };
+        let out = crate::apply_edits(&base, std::slice::from_ref(&edit)).unwrap();
+        assert!(out.starts_with(&base), "an incremental update");
+        let packets = crate::Document::open(out.clone()).unwrap().form_packets().unwrap().unwrap();
+        assert_eq!(packets.get("datasets"), Some(&b"<new/>"[..]));
+        assert_eq!(packets.get("form"), Some(&b"<form checksum=\"x\"/>"[..]));
+        let tail = &out[base.len()..];
+        assert!(!tail.windows(5).any(|w| w == b"/XFA "), "the /XFA array stays as it was");
+        let without_form = "<< /XFA [(template) 7 0 R (datasets) 8 0 R (postamble) 10 0 R] >>";
+        let base = crate::links::tests::pdf_bytes_with(catalog, &[&t, &d, &f, &post, without_form], &[] as &[&str], 0);
+        let out = crate::apply_edits(&base, &[edit]).unwrap();
+        let packets = crate::Document::open(out).unwrap().form_packets().unwrap().unwrap();
+        let names: Vec<&str> = packets.packets.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["template", "datasets", "form", "postamble"]);
+        assert_eq!(packets.get("form"), Some(&b"<form checksum=\"x\"/>"[..]));
+    }
+
+    #[test]
     fn a_fill_that_would_change_the_catalog_fails() {
         let (t, d) = (stream("<template/>"), stream("<old/>"));
         let catalog = "/NeedsRendering true /AcroForm << /XFA [(template) 7 0 R] >>";
         let base = crate::links::tests::pdf_bytes_with(catalog, &[&t], &[] as &[&str], 0);
         let packets = crate::Document::open(base.clone()).unwrap().form_packets().unwrap().unwrap();
         assert!(!packets.can_write(&["datasets"]), "a packet to add to the inline array");
-        let edit = crate::Edit::FillForm { datasets: std::sync::Arc::new(b"<data/>".to_vec()) };
+        let edit = fill(b"<data/>");
         assert_eq!(crate::apply_edits(&base, &[edit]), Err(crate::EditError::FormInCatalog));
-        let catalog = "/NeedsRendering true /AcroForm << /XFA [(template) 7 0 R (datasets) 8 0 R] >>";
-        let base = crate::links::tests::pdf_bytes_with(catalog, &[&t, &d], &[] as &[&str], 0);
+        let f = stream("<form/>");
+        let catalog = "/NeedsRendering true /AcroForm << /XFA [(template) 7 0 R (datasets) 8 0 R (form) 9 0 R] >>";
+        let base = crate::links::tests::pdf_bytes_with(catalog, &[&t, &d, &f], &[] as &[&str], 0);
         let packets = crate::Document::open(base.clone()).unwrap().form_packets().unwrap().unwrap();
-        assert!(packets.can_write(&["datasets"]), "one there already takes a new version");
-        let edit = crate::Edit::FillForm { datasets: std::sync::Arc::new(b"<new/>".to_vec()) };
+        assert!(packets.can_write(&["datasets", "form"]), "those there already take a new version");
+        let edit = fill(b"<new/>");
         assert!(crate::apply_edits(&base, &[edit]).is_ok());
     }
 
@@ -332,15 +365,15 @@ mod tests {
     fn a_fill_replaces_a_packet_whose_name_is_an_indirect_string() {
         let (t, d) = (stream("<template/>"), stream("<old/>"));
         let base = crate::links::tests::pdf_bytes_with(
-            "/NeedsRendering true /AcroForm << /XFA [(template) 7 0 R 9 0 R 8 0 R] >>",
-            &[&t, &d, "(datasets)"],
+            "/NeedsRendering true /AcroForm << /XFA [(template) 7 0 R 9 0 R 8 0 R (form) 10 0 R] >>",
+            &[&t, &d, "(datasets)", &stream("<form/>")],
             &[] as &[&str],
             0,
         );
-        let edit = crate::Edit::FillForm { datasets: std::sync::Arc::new(b"<new/>".to_vec()) };
+        let edit = fill(b"<new/>");
         let out = crate::apply_edits(&base, &[edit]).unwrap();
         let packets = crate::Document::open(out).unwrap().form_packets().unwrap().unwrap();
-        assert_eq!(packets.packets.len(), 2, "no second datasets packet");
+        assert_eq!(packets.packets.len(), 3, "no second datasets packet");
         assert_eq!(packets.get("datasets"), Some(&b"<new/>"[..]));
     }
 
@@ -353,14 +386,14 @@ mod tests {
             &[] as &[&str],
             0,
         );
-        let edit = crate::Edit::FillForm { datasets: std::sync::Arc::new(b"<new/>".to_vec()) };
+        let edit = fill(b"<new/>");
         assert_eq!(crate::apply_edits(&base, &[edit]), Err(crate::EditError::NoForm));
     }
 
     #[test]
     fn a_fill_on_a_document_without_a_form_fails() {
         let base = crate::links::tests::pdf_bytes_with("", &[], &[] as &[&str], 0);
-        let edit = crate::Edit::FillForm { datasets: std::sync::Arc::new(b"<data/>".to_vec()) };
+        let edit = fill(b"<data/>");
         assert_eq!(crate::apply_edits(&base, &[edit]), Err(crate::EditError::NoForm));
     }
 
