@@ -1,7 +1,7 @@
 //! App tests for filling in the form view (see `form`): typing committed by leaving a field and
 //! stored through its picture, Esc, the limits on what a field takes, checkboxes, dropdowns, Tab
-//! order, undo and redo of each change, and a form that is read-only because saving it would
-//! change the catalog.
+//! order, undo and redo of each change, a form that is read-only because saving it would
+//! change the catalog, and encrypted forms, filled in where their permissions allow it.
 
 use super::*;
 
@@ -271,4 +271,72 @@ fn a_form_that_cant_be_saved_without_changing_the_catalog_opens_read_only_saying
     assert_eq!(shows(&rt, "Form1.Person.Name"), before);
     assert!(!rt.state.can_undo() && !rt.state.dirty());
     assert!(app_on(FORM).presented("form-read-only").is_none(), "not on a form that saves");
+}
+
+/// [`FORM`] encrypted with AES-128 and an empty user password, its permissions allowing filling
+/// in (bit 9 of `/P`).
+const ENCRYPTED_FORM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-form-encrypted.pdf");
+/// [`FORM`] encrypted with RC4, user password `user`, owner password `owner`, its permissions
+/// forbidding filling in.
+const ENCRYPTED_FORM_RC4: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-form-encrypted-rc4.pdf");
+
+/// The datasets packet of `bytes`, which open with `password`.
+fn data_of(bytes: &[u8], password: &str) -> String {
+    let doc = pdfcore::Document::open_with_password(Arc::new(bytes.to_vec()), password).unwrap();
+    String::from_utf8(doc.form_packets().unwrap().unwrap().get("datasets").unwrap().to_vec()).unwrap()
+}
+
+/// Types `name` into the name field and leaves it.
+fn fill_in_name(rt: &mut Runtime<State>, name: &str) {
+    typing_over(rt, "Form1.Person.Name");
+    type_text(rt, name);
+    key(rt, Key::Tab);
+    settle(rt);
+}
+
+#[test]
+fn an_encrypted_form_whose_permissions_allow_it_is_filled_in_and_saved_encrypted() {
+    let dir = super::save::TempDir::new("encrypted-form");
+    let file = dir.copy_fixture(ENCRYPTED_FORM, "encrypted-form.pdf");
+    let original = std::fs::read(&file).unwrap();
+    let mut rt = app_on(file.to_str().unwrap());
+    assert!(rt.state.doc.as_ref().unwrap().form.as_ref().unwrap().fillable());
+    assert!(rt.state.page_edits_blocked().is_some() && rt.state.comment_edits_blocked().is_some(), "only the form");
+    fill_in_name(&mut rt, "Grace Hopper");
+    assert_eq!(value(&rt, "Form1.Person.Name").as_deref(), Some("Grace Hopper"));
+    assert!(data_of(&rt.state.doc.as_ref().unwrap().bytes, "").contains("<Name>Grace Hopper</Name>"));
+    undo(&mut rt);
+    assert_eq!(shows(&rt, "Form1.Person.Name"), "Ada Lovelace");
+    assert!(!rt.state.dirty());
+    redo(&mut rt);
+    assert!(rt.state.dirty());
+
+    super::save::ctrl_s(&mut rt);
+    super::edits::press(&mut rt, "saveprompt-save");
+    assert!(!rt.state.dirty(), "saved");
+    let saved = std::fs::read(&file).unwrap();
+    assert!(saved.starts_with(&original), "an incremental update");
+    let doc = pdfcore::Document::open(Arc::new(saved.clone())).unwrap();
+    assert_eq!(doc.restrictions(), pdfcore::EditRestrictions::Encrypted { fill_forms: true }, "still encrypted");
+    assert!(data_of(&saved, "").contains("<Name>Grace Hopper</Name>"));
+    let again = app_on(file.to_str().unwrap());
+    assert_eq!(value(&again, "Form1.Person.Name").as_deref(), Some("Grace Hopper"), "and reopens filled in");
+}
+
+#[test]
+fn an_encrypted_form_is_filled_in_with_its_owner_password_where_its_permissions_forbid_it() {
+    let mut rt = started_with(ENCRYPTED_FORM_RC4);
+    super::password::enter(&mut rt, "user");
+    assert!(!rt.state.doc.as_ref().unwrap().form.as_ref().unwrap().fillable(), "read-only with the user password");
+    fill_in_name(&mut rt, "Grace Hopper");
+    assert_eq!(shows(&rt, "Form1.Person.Name"), "Ada Lovelace");
+    assert!(!rt.state.can_undo() && !rt.state.dirty());
+
+    let mut rt = started_with(ENCRYPTED_FORM_RC4);
+    super::password::enter(&mut rt, "owner");
+    assert!(rt.state.doc.as_ref().unwrap().form.as_ref().unwrap().fillable());
+    fill_in_name(&mut rt, "Grace Hopper");
+    assert_eq!(value(&rt, "Form1.Person.Name").as_deref(), Some("Grace Hopper"));
+    assert!(rt.state.dirty());
+    assert!(data_of(&rt.state.doc.as_ref().unwrap().bytes, "user").contains("<Name>Grace Hopper</Name>"));
 }

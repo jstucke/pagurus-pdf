@@ -286,7 +286,7 @@ impl State {
         match restrictions {
             _ if doc.form.is_some() => Some(form),
             _ if can(restrictions) => None,
-            EditRestrictions::Encrypted => Some(encrypted),
+            EditRestrictions::Encrypted { .. } => Some(encrypted),
             _ => Some(signed),
         }
     }
@@ -462,7 +462,8 @@ impl State {
         let changed = edit.changed_pages();
         let gone = match edit {
             Edit::DeleteComment { page, order } => {
-                Document::open(doc.bytes.clone()).map(|d| d.deleted_with(page, order)).unwrap_or_default()
+                let opened = Document::open_with_password(doc.bytes.clone(), doc.password.as_str());
+                opened.map(|d| d.deleted_with(page, order)).unwrap_or_default()
             }
             _ => Vec::new(),
         };
@@ -481,8 +482,12 @@ impl State {
     /// back). Returns whether the rebuild succeeded.
     fn rebuild(&mut self, applied: usize, changed: &[usize], tx: &mut Tx) -> bool {
         let Some(doc) = &self.doc else { return false };
-        let rebuilt = pdfcore::apply_edits(&doc.base_bytes, doc.edits.prefix(applied))
-            .and_then(|bytes| Ok((Document::open(bytes.clone()).map_err(pdfcore::EditError::Open)?, bytes)));
+        let password = doc.password.as_str();
+        let rebuilt = pdfcore::apply_edits_with_password(&doc.base_bytes, password, doc.edits.prefix(applied))
+            .and_then(|bytes| {
+                let document = Document::open_with_password(bytes.clone(), password);
+                Ok((document.map_err(pdfcore::EditError::Open)?, bytes))
+            });
         let (document, bytes) = match rebuilt {
             Ok(r) => r,
             Err(e) => {

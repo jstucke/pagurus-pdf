@@ -10,9 +10,10 @@
 //! rights, the compacted rewrite of its bytes, once reading it back shows the same pages,
 //! comments on each page and attached files; if it doesn't, the incremental bytes and a toast
 //! saying removed content may still be recoverable. For a signed document, or one with usage
-//! rights (which a compacted rewrite would break, ADR 0008), the incremental bytes. An encrypted
-//! document is written as opened, as is a damaged one (one whose xref hayro rebuilt), since
-//! neither takes edits.
+//! rights (which a compacted rewrite would break, ADR 0008), the incremental bytes. So is an
+//! encrypted one, whose one edit, a filled-in form, is encrypted as the document is (see
+//! `pdfcore::apply_edits_with_password`); a damaged one (one whose xref hayro rebuilt) takes no
+//! edits and is written as opened.
 //!
 //! The first in-place save in a session asks before overwriting the original file (with a
 //! `Save As…` escape hatch), adding a signed-document note for approval-signed files (saying

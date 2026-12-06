@@ -860,7 +860,7 @@ mod tests {
         let edit = highlight(&doc, None, &[(2, "Page 3")]);
         for r in [
             EditRestrictions::None,
-            EditRestrictions::Encrypted,
+            EditRestrictions::Encrypted { fill_forms: true },
             EditRestrictions::CertifiedDocMdp { p: 1 },
             EditRestrictions::CertifiedDocMdp { p: 3 },
             EditRestrictions::HasApprovalSignature,

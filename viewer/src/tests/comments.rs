@@ -329,7 +329,7 @@ fn a_card_taller_than_the_window_stays_inside_it_and_scrolls() {
     let text = elements[field_at..].iter().find(|e| e.key.as_deref() == Some("input")).expect("its text laid out").rect;
     assert!(field[3] < card[3] && text[3] > 10.0 * field[3], "the text runs on, to scroll to: {text:?} in {field:?}");
     // Where comments can't change, its text is in the card, which scrolls.
-    rt.state.doc.as_mut().unwrap().restrictions = pdfcore::EditRestrictions::Encrypted;
+    rt.state.doc.as_mut().unwrap().restrictions = pdfcore::EditRestrictions::Encrypted { fill_forms: false };
     leave_card_text(&mut rt);
     let card = rt.presented("card-surface").expect("the card drawn").0;
     let text = rt.presented("card-text").expect("its text laid out").0;
@@ -695,7 +695,7 @@ fn the_card_shows_the_text_then_the_review_states_then_the_replies_in_date_order
     assert_eq!(card_lines(&rt), want);
     // A reply's text can be selected, and on a read-only document the comment's can; a drag
     // from one into the next selects across them.
-    rt.state.doc.as_mut().unwrap().restrictions = pdfcore::EditRestrictions::Encrypted;
+    rt.state.doc.as_mut().unwrap().restrictions = pdfcore::EditRestrictions::Encrypted { fill_forms: false };
     leave_card_text(&mut rt);
     assert_eq!(card_lines(&rt), want);
     let middle = |rt: &Runtime<State>, key: &str, x: f32| {

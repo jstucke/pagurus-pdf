@@ -1,5 +1,5 @@
 //! What a document allows the viewer to change ([`EditRestrictions`]; see "Read-only" in the
-//! glossary): an encrypted document nothing (writing encrypted objects isn't supported), one
+//! glossary): an encrypted document only a filled-in form, where its permissions allow it, one
 //! certified by a DocMDP signature only what its level allows, one with approval signatures
 //! anything, though readers will see the change came after signing, and one with usage rights
 //! anything too.
@@ -26,8 +26,10 @@ pub enum EditRestrictions {
     /// Nothing stands in the way.
     None,
     /// Encrypted (even with an empty user password, as files protected by an owner password
-    /// only are): no changes.
-    Encrypted,
+    /// only are): no changes but filling in forms, where `fill_forms`: its permissions allow it
+    /// (`/P` bit 6, or 9 from revision 3) or its owner password opened it, an update can be
+    /// encrypted as it is, and a certifying signature doesn't forbid it.
+    Encrypted { fill_forms: bool },
     /// Certified by a DocMDP signature allowing changes of level `p`: 1 none, 2 filling in
     /// forms (the default), 3 forms and comments.
     CertifiedDocMdp { p: u8 },
@@ -51,7 +53,7 @@ impl EditRestrictions {
     pub fn can_edit_attached_files(self) -> bool {
         match self {
             EditRestrictions::None | EditRestrictions::HasApprovalSignature | EditRestrictions::UsageRights => true,
-            EditRestrictions::Encrypted | EditRestrictions::CertifiedDocMdp { .. } => false,
+            EditRestrictions::Encrypted { .. } | EditRestrictions::CertifiedDocMdp { .. } => false,
         }
     }
 
@@ -59,16 +61,17 @@ impl EditRestrictions {
     pub fn can_edit_comments(self) -> bool {
         match self {
             EditRestrictions::None | EditRestrictions::HasApprovalSignature | EditRestrictions::UsageRights => true,
-            EditRestrictions::Encrypted => false,
+            EditRestrictions::Encrypted { .. } => false,
             EditRestrictions::CertifiedDocMdp { p } => p >= 3,
         }
     }
 
-    /// May a form be filled in? Not on an encrypted document, nor one certified at level 1.
+    /// May a form be filled in? Not on an encrypted document whose permissions forbid it, nor
+    /// one certified at level 1.
     pub fn can_fill_forms(self) -> bool {
         match self {
             EditRestrictions::None | EditRestrictions::HasApprovalSignature | EditRestrictions::UsageRights => true,
-            EditRestrictions::Encrypted => false,
+            EditRestrictions::Encrypted { fill_forms } => fill_forms,
             EditRestrictions::CertifiedDocMdp { p } => p >= 2,
         }
     }
@@ -81,11 +84,18 @@ impl EditRestrictions {
     }
 }
 
-/// The restrictions of a document with cross-reference data `xref`, `encrypted` or not.
-pub(crate) fn read(encrypted: bool, xref: &XRef) -> EditRestrictions {
-    if encrypted {
-        return EditRestrictions::Encrypted;
+/// The restrictions of a document with cross-reference data `xref`: if it's encrypted,
+/// `fill_forms` says whether its encryption allows filling in forms.
+pub(crate) fn read(fill_forms: Option<bool>, xref: &XRef) -> EditRestrictions {
+    let unencrypted = unencrypted(xref);
+    match fill_forms {
+        Some(fill_forms) => EditRestrictions::Encrypted { fill_forms: fill_forms && unencrypted.can_fill_forms() },
+        None => unencrypted,
     }
+}
+
+/// The restrictions of a document with cross-reference data `xref` were it not encrypted.
+fn unencrypted(xref: &XRef) -> EditRestrictions {
     let Some(catalog) = xref.get::<Dict<'_>>(xref.root_id()) else { return EditRestrictions::None };
     let perms = catalog.get::<Dict<'_>>(b"Perms");
     if let Some(sig) = perms.as_ref().and_then(|p| p.get::<Dict<'_>>(b"DocMDP")) {

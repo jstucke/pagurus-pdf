@@ -167,7 +167,8 @@ pub enum EditError {
     NoPagesLeft,
     /// A reorder isn't a permutation of the document's pages.
     BadOrder,
-    /// The document is encrypted; editing encrypted documents isn't supported.
+    /// The document is encrypted, and the edit isn't one that its permissions allow (only
+    /// filling in forms can be), or the password that opens it wasn't given.
     Encrypted,
     /// The document's cross-reference data is damaged, so an update can't be appended to it.
     Damaged,
@@ -198,7 +199,7 @@ impl fmt::Display for EditError {
             EditError::BadRotation(d) => write!(f, "Pages turn in quarter turns, not by {d}°."),
             EditError::NoPagesLeft => f.write_str("A document keeps at least one page."),
             EditError::BadOrder => f.write_str("A page reorder must list every page once."),
-            EditError::Encrypted => f.write_str("Editing encrypted PDFs isn't supported yet."),
+            EditError::Encrypted => f.write_str("This encrypted PDF can't be changed this way."),
             EditError::Damaged => f.write_str("This PDF is too damaged to change."),
             EditError::SourceEncrypted => {
                 f.write_str("It is password-protected; inserting pages from encrypted PDFs isn't supported yet.")
@@ -268,15 +269,33 @@ enum Change<'e> {
 }
 
 /// `base` with `edits` applied, as `base` plus one incremental update holding them all; `base`
-/// itself if there are none.
+/// itself if there are none. `base` opens without a password (see [`apply_edits_with_password`]).
 pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
+    apply_edits_with_password(base, "", edits)
+}
+
+/// [`apply_edits`] on `base`, which opens with `password` (its user or owner password; one
+/// that opens without a password opens with any). Of an encrypted document only edits its
+/// [`EditRestrictions`] allow are taken (filling in forms, where its permissions allow it), and
+/// the update is encrypted as the document is, with the key from `password`.
+pub fn apply_edits_with_password(base: &Bytes, password: &str, edits: &[Edit]) -> Result<Bytes, EditError> {
     if edits.iter().all(Edit::is_empty) {
         return Ok(base.clone());
     }
-    let pdf = crate::load(base.clone()).map_err(|e| match e {
+    let doc = crate::Document::open_with_password(base.clone(), password).map_err(|e| match e {
         e if e.is_encryption() => EditError::Encrypted,
         e => EditError::Open(e),
     })?;
+    let encryption = if crate::restrictions::is_encrypted(&doc.pdf) {
+        let restrictions = doc.restrictions();
+        if !edits.iter().all(|e| e.is_empty() || e.allowed_by(restrictions)) {
+            return Err(EditError::Encrypted);
+        }
+        Some(crate::encrypt::of(base, doc.pdf.xref(), password).ok_or(EditError::Encrypted)?)
+    } else {
+        None
+    };
+    let pdf = doc.pdf;
     let pages = pdf.pages();
     // The inserted PDFs, in edit order.
     let mut sources: Vec<Pdf> = Vec::new();
@@ -491,7 +510,10 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
         crate::form_packets::write(pdf.xref(), &[("datasets", datasets), ("form", form)], &mut next, &mut update)?;
     }
     update.drop_unreferenced(first);
-    Ok(Arc::new(writer::append(base, &update)?))
+    Ok(Arc::new(match &encryption {
+        Some(encryption) => writer::append_encrypted(base, &update, encryption)?,
+        None => writer::append(base, &update)?,
+    }))
 }
 
 /// The error for a change to the comment at place `order` of page `page`'s annotations that
@@ -562,7 +584,7 @@ mod tests {
         assert_eq!(Edit::RotatePages { pages: vec![2], delta_deg: 90 }.changed_pages(), [2]);
         for r in [
             EditRestrictions::None,
-            EditRestrictions::Encrypted,
+            EditRestrictions::Encrypted { fill_forms: true },
             EditRestrictions::CertifiedDocMdp { p: 3 },
             EditRestrictions::HasApprovalSignature,
             EditRestrictions::UsageRights,
