@@ -2782,7 +2782,7 @@ dependencies = [
 
 [[package]]
 name = "pagurus-pdf"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "image",
  "jiff",
