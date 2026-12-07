@@ -19,6 +19,7 @@ mod history;
 mod insert;
 mod layout;
 mod links;
+mod mail;
 mod marks;
 mod navigation;
 mod opener;
@@ -116,6 +117,12 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if s.form_asks_add_file && !s.dialog_open() {
         s.form_asks_add_file = false;
         s.ask_add_file_for_form(tx);
+        changed = true;
+    }
+    if s.form_asks_mail.is_some() && !s.dialog_open() {
+        if let Some(mail) = s.form_asks_mail.take() {
+            s.mail_form(mail, tx);
+        }
         changed = true;
     }
     if s.copy_pending && s.missing_text().is_empty() {

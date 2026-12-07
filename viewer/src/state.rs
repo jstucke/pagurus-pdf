@@ -254,6 +254,11 @@ pub(crate) struct State {
     pub(crate) copy_pending: bool,
     /// A form's script asked for Add file…, which opens once no dialog shows (see `attach`).
     pub(crate) form_asks_add_file: bool,
+    /// A form's script asked to mail the form, which a new email does once no dialog shows
+    /// (see `mail`).
+    pub(crate) form_asks_mail: Option<xfa::Mail>,
+    /// Where copies of the form to mail go, each in a folder of its own (see `mail`).
+    pub(crate) mail_root: PathBuf,
     /// A text mark waits for it likewise (see `marks`).
     pub(crate) mark_pending: Option<PendingMark>,
     /// The kind of text mark the Mark button makes (see `marks`): the last one picked this
@@ -343,6 +348,8 @@ pub(crate) fn new_state(headless: bool) -> State {
         submitted: Vec::new(),
         copy_pending: false,
         form_asks_add_file: false,
+        form_asks_mail: None,
+        mail_root: crate::mail::default_root(),
         mark_pending: None,
         mark_kind: TextMarkKind::Highlight,
         mark_swatch: Swatch::Yellow,
@@ -467,6 +474,7 @@ impl State {
         self.card = None;
         self.copy_pending = false;
         self.form_asks_add_file = false;
+        self.form_asks_mail = None;
         self.mark_pending = None;
         self.mark_menu = None;
         self.comment_menu = None;

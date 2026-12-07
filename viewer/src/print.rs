@@ -101,7 +101,7 @@ impl State {
 
 /// Rune's reason `why` (`a print dialog is already open`) as a sentence, as the other toasts say
 /// theirs.
-fn sentence(why: &str) -> String {
+pub(crate) fn sentence(why: &str) -> String {
     let mut chars = why.trim().chars();
     let Some(first) = chars.next() else { return String::new() };
     let mut out: String = first.to_uppercase().chain(chars).collect();

@@ -167,3 +167,88 @@ fn a_button_asking_for_add_file_where_files_cant_change_says_why() {
     let texts = overlay_texts(&rt, "attachfailed");
     assert!(texts.iter().any(|t| t.contains("don't allow changes to attached files")), "{texts:?}");
 }
+
+/// The new email the form's Send button asked for, and the copy of the form it attaches.
+fn email_asked(rt: &Runtime<State>) -> (rune::EmailMessage, Vec<u8>) {
+    let Some(rune::PrintRequest::Email(message)) = rt.print_request() else { panic!("a new email") };
+    assert_eq!(message.attachments.len(), 1, "{message:?}");
+    let copy = std::fs::read(&message.attachments[0]).expect("the copy is written");
+    (message.clone(), copy)
+}
+
+#[test]
+fn a_button_mailing_the_form_opens_a_new_email_with_a_copy_of_it_as_it_is_now() {
+    let dir = super::save::TempDir::new("mail-doc");
+    let mut rt = app_on(FORM);
+    rt.state.mail_root = dir.path("mail");
+    super::form_fill::typing_over(&mut rt, "Form1.Person.Name");
+    type_text(&mut rt, "Grace");
+    key(&mut rt, Key::Tab);
+    settle(&mut rt);
+    click_key(&mut rt, "xfa:Form1.Send");
+    let (message, copy) = email_asked(&rt);
+    assert_eq!(message.subject, "Trip 10. Dezember 1815 Berlin", "from the date's formattedValue");
+    assert_eq!(message.body, "The form is attached.");
+    assert_eq!(message.to, ["office@example.com", "not an address"], "the portal client leaves out what it refuses");
+    let path = &message.attachments[0];
+    assert_eq!(path.file_name().unwrap(), "viewer-test-form.pdf", "named as the document");
+    assert!(path.starts_with(dir.path("mail")));
+    let doc = rt.state.doc.as_ref().unwrap();
+    assert_eq!(copy, doc.bytes.to_vec(), "what Save would write: the incremental bytes, with the name typed");
+    assert!(super::form_fill::data_of(&copy, "").contains("Grace"));
+    assert!(rt.state.dirty(), "the document stays unsaved");
+    rt.resolve_email(rune::EmailComposed::Opened).unwrap();
+    settle(&mut rt);
+    assert!(path.exists(), "the copy stays for the mail program to read");
+    assert!(rt.state.failure_toast.is_none(), "no toast");
+}
+
+#[test]
+fn without_an_email_service_a_toast_says_so_and_the_copy_goes() {
+    let dir = super::save::TempDir::new("mail-doc-none");
+    let mut rt = app_on(FORM);
+    rt.state.mail_root = dir.path("mail");
+    click_key(&mut rt, "xfa:Form1.Send");
+    let (message, _) = email_asked(&rt);
+    rt.resolve_email(rune::EmailComposed::NoService).unwrap();
+    settle(&mut rt);
+    assert_eq!(
+        overlay_texts(&rt, "mailfailed"),
+        ["Couldn't email the form", "No email service found (xdg-desktop-portal)."]
+    );
+    assert!(!message.attachments[0].exists(), "removed: no mail program has it");
+    click_key(&mut rt, "xfa:Form1.Send");
+    rt.resolve_email(rune::EmailComposed::Unavailable("an email is being composed".into())).unwrap();
+    settle(&mut rt);
+    assert_eq!(overlay_texts(&rt, "mailfailed"), ["Couldn't email the form", "An email is being composed."]);
+}
+
+#[test]
+fn an_encrypted_form_is_mailed_encrypted() {
+    let dir = super::save::TempDir::new("mail-doc-encrypted");
+    let mut rt = app_on(super::form_fill::ENCRYPTED_FORM);
+    rt.state.mail_root = dir.path("mail");
+    click_key(&mut rt, "xfa:Form1.Send");
+    let (message, copy) = email_asked(&rt);
+    assert_eq!(message.attachments[0].file_name().unwrap(), "viewer-test-form-encrypted.pdf");
+    assert_eq!(copy, rt.state.doc.as_ref().unwrap().bytes.to_vec(), "the bytes Save would write");
+    assert!(copy.windows(b"/Encrypt".len()).any(|w| w == b"/Encrypt"), "still encrypted");
+}
+
+#[test]
+fn mailing_waits_for_the_scripts_messages_to_close() {
+    let dir = super::save::TempDir::new("mail-doc-message");
+    let mut rt = app_on(FORM);
+    rt.state.mail_root = dir.path("mail");
+    let message = xfa::Message { title: String::new(), text: "Check the dates.".into() };
+    rt.update(|s, _| {
+        s.form_messages.push(message.clone());
+        s.form_asks_mail = Some(xfa::Mail { subject: "Trip".into(), ..Default::default() });
+    });
+    settle(&mut rt);
+    assert!(rt.print_request().is_none(), "not over the message");
+    click_key(&mut rt, "formmessage-ok");
+    let (message, _) = email_asked(&rt);
+    assert_eq!(message.subject, "Trip");
+    assert!(rt.state.form_asks_mail.is_none(), "asked once");
+}

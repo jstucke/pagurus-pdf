@@ -16,6 +16,7 @@
 //!   `execCalculate`, `xfa.host.messageBox` and
 //!   `app.alert` (collected as [`Message`]s for the view to show), `app.execMenuItem` with
 //!   `"AddFileAttachment"` (a [`Request`] for the view; any other item is an error),
+//!   `event.target.mailDoc` (a [`Request`] too),
 //!   `xfa.host.version`/`name`
 //!   ("Acrobat" 11), and no-ops: `xfa.layout.page`/`pageCount` (1), `app.runtimeHighlight`,
 //!   `event.target.zoom`.
@@ -101,11 +102,25 @@ pub struct Message {
     pub text: String,
 }
 
-/// What a script asks the viewer to do once it has run (`app.execMenuItem`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What a script asks the viewer to do once it has run (`app.execMenuItem`,
+/// `event.target.mailDoc`).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
     /// Add file…: ask for a file to attach to the document.
     AddFileAttachment,
+    /// Mail the document: a new message in the mail program with a copy of it attached.
+    MailDoc(Mail),
+}
+
+/// `event.target.mailDoc`'s message. Its `bUI` isn't kept: the reader always sees the message
+/// before it's sent.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Mail {
+    pub to: Vec<String>,
+    pub cc: Vec<String>,
+    pub bcc: Vec<String>,
+    pub subject: String,
+    pub body: String,
 }
 
 /// The scripts of one open form, in their own Boa context. Each call takes the form the
@@ -826,7 +841,10 @@ fn install(ctx: &mut Context) -> JsObject {
         .property(js_string!("runtimeHighlight"), false, Attribute::all())
         .property(js_string!("viewerVersion"), 11, Attribute::all())
         .build();
-    let target = ObjectInitializer::new(ctx).property(js_string!("zoom"), 100, Attribute::all()).build();
+    let target = ObjectInitializer::new(ctx)
+        .property(js_string!("zoom"), 100, Attribute::all())
+        .function(f(mail_doc), js_string!("mailDoc"), 6)
+        .build();
     let acro_event = ObjectInitializer::new(ctx).property(js_string!("target"), target, Attribute::all()).build();
     let scope = proxy(Handle::Scope, ctx);
     let globals: [(&str, JsValue); 5] = [
@@ -912,6 +930,36 @@ fn exec_menu_item(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<
         _ => return Err(JsNativeError::typ().with_message(format!("no menu item {name:?}")).into()),
     };
     host(ctx).borrow_mut().requests.push(request);
+    Ok(JsValue::undefined())
+}
+
+/// `event.target.mailDoc(bUI, cTo, cCc, cBcc, cSubject, cMsg)`, or with one object holding those
+/// names: a [`Request::MailDoc`]. The address lists are split at `;` and `,`.
+fn mail_doc(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    const NAMES: [&str; 5] = ["cTo", "cCc", "cBcc", "cSubject", "cMsg"];
+    let mut texts = Vec::with_capacity(NAMES.len());
+    match args.first().and_then(JsValue::as_object) {
+        Some(o) => {
+            for name in NAMES {
+                let v = o.get(js_string!(name), ctx)?;
+                texts.push(text_arg(&[v], 0, ctx)?);
+            }
+        }
+        None => {
+            for i in 1..=NAMES.len() {
+                texts.push(text_arg(args, i, ctx)?);
+            }
+        }
+    }
+    let list = |t: &str| t.split([';', ',']).map(str::trim).filter(|a| !a.is_empty()).map(String::from).collect();
+    let mail = Mail {
+        to: list(&texts[0]),
+        cc: list(&texts[1]),
+        bcc: list(&texts[2]),
+        subject: std::mem::take(&mut texts[3]),
+        body: std::mem::take(&mut texts[4]),
+    };
+    host(ctx).borrow_mut().requests.push(Request::MailDoc(mail));
     Ok(JsValue::undefined())
 }
 
