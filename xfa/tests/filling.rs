@@ -101,11 +101,13 @@ fn the_datasets_packet_written_reads_back_with_the_values_set() {
 }
 
 #[test]
-fn read_only_fields_and_character_limits_come_from_the_template() {
+fn read_only_fields_and_what_a_field_takes_come_from_the_template() {
     let form = read(None);
     assert!(form.is_read_only(at(&form, "Form1.Travel.Documents")), "access=\"readOnly\"");
     assert!(form.is_read_only(at(&form, "Form1.Page1.Title")));
     assert!(!form.is_read_only(at(&form, "Form1.Person.Name")));
-    assert_eq!(form.max_chars(at(&form, "Form1.Person.Code")), Some(5));
-    assert_eq!(form.max_chars(at(&form, "Form1.Person.Name")), None);
+    let kept = |path, typed| form.limit_typed(at(&form, path), typed).into_iter().map(|(_, c)| c).collect::<String>();
+    assert_eq!(kept("Form1.Person.Code", "1234567"), "12345", "its comb's cells, and maxChars");
+    assert_eq!(kept("Form1.Person.Name", "Ada Lovelace"), "Ada Lovelace", "no limit");
+    assert_eq!(kept("Form1.Person.Count", "3 Tage"), "3 ", "a number");
 }

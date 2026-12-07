@@ -26,9 +26,9 @@ use rune::{
     WheelEvent, col, el, rich, row, text, text_input,
 };
 use rune_kit::{Kit, ScrollBar, ScrollBarStyle, Select, SelectAppearance};
-use xfa::{Align, Content, Control, Font, Kind, Layout, Look, NodeId, Placement, Presence, Problem, RichText};
+use xfa::{Align, Control, Font, Kind, Layout, Look, NodeId, Placement, Presence, Problem, RichText};
 
-use crate::form::{FLAGS_SAVE, FormView, INVALID_HELP, MISSING_HELP, REQUIRED_HELP, SHEET_MARGIN};
+use crate::form::{Drawn, FLAGS_SAVE, FormView, INVALID_HELP, MISSING_HELP, REQUIRED_HELP, SHEET_MARGIN};
 use crate::layout::PAD;
 use crate::state::State;
 
@@ -89,17 +89,16 @@ pub(super) fn form_document(s: &State, fv: &FormView, k: &Kit, layer: &mut Vec<E
     let light = super::kit::form_kit(FIELD);
     let c = Ctx { fv, zoom: s.zoom, scale: s.scale.get().max(1.0), k: &light, layer: RefCell::new(layer) };
     let z = s.zoom;
-    let form = &fv.form;
-    let width = form.width() * z;
+    let width = fv.width() * z;
     let mut sheet = col()
         .key("form-sheet")
         .w(fv.sheet_width() * z)
         .padding(SHEET_MARGIN * z)
         .fill(Color::WHITE)
         .shadow(1.0, 6.0, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.28 });
-    if let Some(header) = form.header() {
+    if let Some(header) = fv.header() {
         let mut band = el().key("form-header").w(width).h(header.height * z);
-        for (id, at) in header.items {
+        for &(id, at) in &header.items {
             if let Some(e) = node(&c, id, Slot::At(at), None) {
                 band = band.child(e);
             }
@@ -107,7 +106,7 @@ pub(super) fn form_document(s: &State, fv: &FormView, k: &Kit, layer: &mut Vec<E
         sheet = sheet.child(band);
     }
     let mut body = col().key("form-body").w(width);
-    if let Some(root) = node(&c, form.root(), Slot::Flow, None) {
+    if let Some(root) = node(&c, fv.root(), Slot::Flow, None) {
         body = body.child(root);
     }
     sheet = sheet.child(body);
@@ -119,7 +118,7 @@ pub(super) fn form_document(s: &State, fv: &FormView, k: &Kit, layer: &mut Vec<E
         .items_center();
     // What's above the sheet (zooming keeps the point under the pointer by its height).
     let mut above = col().key("form-above").gap(PAD).items_center().on_layout(|s: &mut State, r| s.form_above = r[3]);
-    if fv.catalog_bound {
+    if fv.catalog_bound() {
         let why = text(CATALOG_BOUND).key("form-read-only").font(k.ty.body).color(k.c.text_muted);
         above = above.child(why.wrap().max_w(width.max(320.0)));
     }
@@ -135,7 +134,7 @@ pub(super) fn form_document(s: &State, fv: &FormView, k: &Kit, layer: &mut Vec<E
             None => slot,
         });
     }
-    if fv.catalog_bound || fv.fillable() {
+    if fv.catalog_bound() || fv.fillable() {
         above = above.pb(PAD);
     }
     let content = content.child(above).child(sheet);
@@ -160,8 +159,7 @@ pub(super) fn form_document(s: &State, fv: &FormView, k: &Kit, layer: &mut Vec<E
 /// Node `id`'s element, placed in its container as `slot` says (a row's cells in `columns`);
 /// None if it doesn't show.
 fn node(c: &Ctx, id: NodeId, slot: Slot, columns: Option<&[Option<f32>]>) -> Option<El> {
-    let form = &c.fv.form;
-    let n = form.node(id);
+    let n = c.fv.node(id);
     if !n.presence.takes_room() {
         return None;
     }
@@ -172,7 +170,7 @@ fn node(c: &Ctx, id: NodeId, slot: Slot, columns: Option<&[Option<f32>]>) -> Opt
         Kind::Draw => draw(c, id, &look),
         Kind::PageSet | Kind::PageArea => return None,
     };
-    let e = place(e, &look, slot, c.zoom, n.kind).key(c.fv.keys[&id].clone());
+    let e = place(e, &look, slot, c.zoom, n.kind).key(c.fv.key(id));
     Some(if n.presence == Presence::Invisible { e.opacity(0.0).a11y_hidden() } else { e })
 }
 
@@ -214,9 +212,8 @@ fn padded(e: El, look: &Look, z: f32) -> El {
 
 /// A subform or exclusion group, laying out what it holds (a table row's cells in `columns`).
 fn container(c: &Ctx, id: NodeId, look: &Look, columns: Option<&[Option<f32>]>) -> El {
-    let form = &c.fv.form;
     let z = c.zoom;
-    let children = form.node(id).children.clone();
+    let children = c.fv.node(id).children.clone();
     let flow = |e: El, slot: Slot| children.iter().filter_map(|&ch| node(c, ch, slot, None)).fold(e, El::child);
     let e = match &look.layout {
         Layout::Tb => flow(col(), Slot::Flow),
@@ -244,7 +241,7 @@ fn container(c: &Ctx, id: NodeId, look: &Look, columns: Option<&[Option<f32>]>) 
                 t = t.w_full();
             }
             for &ch in &children {
-                let is_row = form.node(ch).kind == Kind::Subform && c.fv.look(ch).layout == Layout::Row;
+                let is_row = c.fv.node(ch).kind == Kind::Subform && c.fv.look(ch).layout == Layout::Row;
                 if let Some(e) = node(c, ch, Slot::Flow, is_row.then_some(columns.as_slice())) {
                     t = t.child(e);
                 }
@@ -257,7 +254,7 @@ fn container(c: &Ctx, id: NodeId, look: &Look, columns: Option<&[Option<f32>]>) 
                 // As tall as what it holds reaches.
                 let bottom = children
                     .iter()
-                    .filter(|&&ch| form.node(ch).presence.takes_room())
+                    .filter(|&&ch| c.fv.node(ch).presence.takes_room())
                     .map(|&ch| {
                         let l = c.fv.look(ch);
                         l.start()[1] + l.h.or(l.min_h).unwrap_or(0.0)
@@ -268,7 +265,7 @@ fn container(c: &Ctx, id: NodeId, look: &Look, columns: Option<&[Option<f32>]>) 
             b
         }
     };
-    let e = if form.node(id).kind == Kind::ExclGroup { captioned(c, id, look, marked(c, id, e)) } else { e };
+    let e = if c.fv.node(id).kind == Kind::ExclGroup { captioned(c, id, look, marked(c, id, e)) } else { e };
     padded(e, look, z)
 }
 
@@ -292,7 +289,7 @@ fn ink(font: Font) -> Color {
 /// The box of field `id`: the highlight where it can be filled in, else its own fill (none if it
 /// has none). A field only the document's permissions keep from being filled in is highlighted.
 fn field_fill(c: &Ctx, id: NodeId, look: &Look) -> Color {
-    if c.fv.form.is_read_only(id) { look.fill.map_or(Color::TRANSPARENT, srgb) } else { FIELD }
+    if c.fv.is_read_only(id) { look.fill.map_or(Color::TRANSPARENT, srgb) } else { FIELD }
 }
 
 /// Rich text `t` as an element in `font` at zoom `z`.
@@ -325,12 +322,11 @@ fn text_align(a: Align) -> TextAlign {
 /// A field: its caption beside (or above, or below) its value's box; a button's caption is
 /// the button.
 fn field(c: &Ctx, id: NodeId, look: &Look) -> El {
-    let form = &c.fv.form;
     let z = c.zoom;
-    let key = &c.fv.keys[&id];
-    let control = form.control(id).unwrap_or(Control::Text { multi_line: false, comb: None });
+    let key = c.fv.key(id);
+    let control = c.fv.control(id).unwrap_or(Control::Text { multi_line: false, comb: None });
     let caption = look.caption.as_ref().filter(|cap| cap.presence.takes_room());
-    let name = caption.map(|cap| cap.text.text.clone()).or_else(|| form.node(id).name.clone()).unwrap_or_default();
+    let name = caption.map(|cap| cap.text.text.clone()).or_else(|| c.fv.node(id).name.clone()).unwrap_or_default();
     if control == Control::Button {
         // Its own fill and text color, or ours where it has no fill (its text color alone could be
         // the white of a button meant to be dark).
@@ -367,7 +363,7 @@ fn field(c: &Ctx, id: NodeId, look: &Look) -> El {
 /// flagged if it has a problem flagged (see `crate::form`).
 fn marked(c: &Ctx, id: NodeId, e: El) -> El {
     let z = c.zoom;
-    let e = e.key(format!("{}/field", c.fv.keys[&id]));
+    let e = e.key(format!("{}/field", c.fv.key(id)));
     match c.fv.flag(id) {
         Some(problem) => {
             let help = if problem == Problem::Missing { MISSING_HELP } else { INVALID_HELP };
@@ -383,7 +379,7 @@ fn marked(c: &Ctx, id: NodeId, e: El) -> El {
 fn captioned(c: &Ctx, id: NodeId, look: &Look, inner: El) -> El {
     let z = c.zoom;
     let Some(cap) = look.caption.as_ref().filter(|cap| cap.presence.takes_room()) else { return inner };
-    let mut label = rich_el(&cap.text, cap.font, z).key(format!("{}/caption", c.fv.keys[&id])).wrap();
+    let mut label = rich_el(&cap.text, cap.font, z).key(format!("{}/caption", c.fv.key(id))).wrap();
     if cap.presence == Presence::Invisible {
         label = label.opacity(0.0);
     }
@@ -417,10 +413,9 @@ fn captioned(c: &Ctx, id: NodeId, look: &Look, inner: El) -> El {
 
 /// Field `id`'s value as its control shows it.
 fn value(c: &Ctx, id: NodeId, look: &Look, control: Control) -> El {
-    let form = &c.fv.form;
     let z = c.zoom;
-    let key = &c.fv.keys[&id];
-    let shown = form.formatted_value(id).unwrap_or_default();
+    let key = c.fv.key(id);
+    let shown = c.fv.shown(id);
     let font = style(look.font, z);
     let color = ink(look.font);
     let value_text = |s: String| text(s).key(format!("{key}/value")).font(font).color(color);
@@ -438,7 +433,7 @@ fn value(c: &Ctx, id: NodeId, look: &Look, control: Control) -> El {
                 let fill = if c.fv.flag(id).is_some() { FLAGGED } else { field };
                 return el()
                     .w_full()
-                    .child(comb_cells(&c.fv.texts[&id], cells, font, color, fill, z).key(format!("{key}/cells")))
+                    .child(comb_cells(c.fv.text(id).unwrap(), cells, font, color, fill, z).key(format!("{key}/cells")))
                     .child(input);
             }
             Control::Text { .. } | Control::DateTime | Control::Numeric => {
@@ -489,7 +484,7 @@ fn value(c: &Ctx, id: NodeId, look: &Look, control: Control) -> El {
             .child(value_text(shown).truncate().grow(1.0).min_w(0.0))
             .child(text("▾").font(font).color(MUTED).a11y_hidden()),
         Control::Check { round } => {
-            let on = form.is_on(id);
+            let on = c.fv.is_on(id);
             let size = look.font.size * 1.1 * z;
             let mut mark = el()
                 .key(format!("{key}/box"))
@@ -504,7 +499,7 @@ fn value(c: &Ctx, id: NodeId, look: &Look, control: Control) -> El {
                 mark = mark
                     .focusable(true)
                     .focus_ring(1.5 * z, 1.0 * z, FOCUS)
-                    .label(form.node(id).name.clone().unwrap_or_default())
+                    .label(c.fv.node(id).name.clone().unwrap_or_default())
                     .on_press_tx(move |s: &mut State, tx| s.press_form_check(id, tx));
             }
             if on {
@@ -530,9 +525,9 @@ fn value(c: &Ctx, id: NodeId, look: &Look, control: Control) -> El {
 /// Field `id`'s text input (see `crate::form`): what's typed, or its value through its picture.
 fn input(c: &Ctx, id: NodeId, look: &Look, control: Control) -> El {
     let z = c.zoom;
-    let key = &c.fv.keys[&id];
+    let key = c.fv.key(id);
     let multi = matches!(control, Control::Text { multi_line: true, .. });
-    let e = text_input(&c.fv.texts[&id], style(look.font, z))
+    let e = text_input(c.fv.text(id).unwrap(), style(look.font, z))
         .key(format!("{key}/value"))
         .label(field_name(c, id, look))
         .color(ink(look.font))
@@ -566,7 +561,7 @@ fn input(c: &Ctx, id: NodeId, look: &Look, control: Control) -> El {
 /// What a screen reader calls field `id`: its caption's text, else its name.
 fn field_name(c: &Ctx, id: NodeId, look: &Look) -> String {
     let caption = look.caption.as_ref().map(|cap| cap.text.text.clone()).filter(|t| !t.trim().is_empty());
-    caption.or_else(|| c.fv.form.node(id).name.clone()).unwrap_or_default()
+    caption.or_else(|| c.fv.node(id).name.clone()).unwrap_or_default()
 }
 
 /// A comb's cells on `fill`, under its input `edit`: a character of it in each, a line between
@@ -601,17 +596,16 @@ fn comb_cells(edit: &TextEdit, cells: usize, font: TextStyle, color: Color, fill
 
 /// Dropdown `id`: the kit's select, showing the display items and saving the saved one.
 fn choice(c: &Ctx, id: NodeId, look: &Look) -> El {
-    let form = &c.fv.form;
-    let key = &c.fv.keys[&id];
-    let items = form.items(id);
+    let key = c.fv.key(id);
+    let items = c.fv.items(id);
     let shown: Vec<String> = items.iter().map(|(display, _)| display.clone()).collect();
     let name = field_name(c, id, look);
     let select = Select::new(format!("{key}/list"), &shown)
         .appearance(SelectAppearance::Field)
         .fill()
         .label(name)
-        .current(form.formatted_value(id).as_deref())
-        .open(c.fv.open_list == Some(id))
+        .current(Some(c.fv.shown(id)).filter(|s| !s.is_empty()).as_deref())
+        .open(c.fv.open_list() == Some(id))
         .on_toggle(move |s: &mut State| s.toggle_form_list(id))
         .on_close(move |s: &mut State| s.close_form_list())
         .on_choose(move |s: &mut State, display: &str, tx: &mut Tx| {
@@ -626,38 +620,32 @@ fn choice(c: &Ctx, id: NodeId, look: &Look) -> El {
 /// A draw: its text, image or line.
 fn draw(c: &Ctx, id: NodeId, look: &Look) -> El {
     let z = c.zoom;
-    let key = &c.fv.keys[&id];
-    // Decoded once, when the form opened; None for one that didn't decode.
-    match c.fv.images.get(&id) {
-        Some(Some(image)) => {
-            // Its box's width on screen, in device pixels (the fit may draw it narrower).
-            let width = look.w.unwrap_or(0.0) * z * c.scale;
-            let image = el().grow(1.0).min_w(0.0).pixels_fit(image.at_least(width), SurfaceFit::Fit);
-            return padded(el().child(image), look, z);
-        }
-        Some(None) => return padded(el(), look, z),
-        None => {}
-    }
-    let e = match c.fv.form.content(id) {
-        Content::Text(t) => el().child(
-            rich_el(&t, look.font, z)
+    let key = c.fv.key(id);
+    let e = match c.fv.drawn(id) {
+        Some(Drawn::Text(t)) => el().child(
+            rich_el(t, look.font, z)
                 .key(format!("{key}/value"))
                 .wrap()
                 .align(text_align(look.align))
                 .grow(1.0)
                 .min_w(0.0),
         ),
-        Content::Image(_) => el(),
-        Content::Line { rising } => {
+        Some(Drawn::Image(Some(image))) => {
+            // Its box's width on screen, in device pixels (the fit may draw it narrower).
+            let width = look.w.unwrap_or(0.0) * z * c.scale;
+            el().child(el().grow(1.0).min_w(0.0).pixels_fit(image.at_least(width), SurfaceFit::Fit))
+        }
+        Some(Drawn::Line { rising }) => {
             let m = look.margin;
             let (w, h) = (look.w.unwrap_or(0.0), look.h.unwrap_or(0.0));
             let (x0, x1) = (m.left, (w - m.right).max(m.left));
             let (top, bottom) = (m.top, (h - m.bottom).max(m.top));
-            let (y0, y1) = if rising { (bottom, top) } else { (top, bottom) };
+            let (y0, y1) = if *rising { (bottom, top) } else { (top, bottom) };
             let shape = Shape::new().stroke(vec![[x0 * z, y0 * z], [x1 * z, y1 * z]], (0.7 * z).max(1.0), INK);
             return el().shape(shape);
         }
-        Content::None => el(),
+        // One whose image doesn't decode shows nothing in its box.
+        Some(Drawn::Image(None) | Drawn::Nothing) | None => el(),
     };
     padded(e, look, z)
 }

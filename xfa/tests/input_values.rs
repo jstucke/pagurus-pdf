@@ -1,7 +1,8 @@
 //! What fields store for what the reader types: read back through their pictures (the edit
 //! picture, `<ui><picture>`, then the display picture, `<format><picture>`), the inverse of
 //! what they show. Dates are stored `YYYY-MM-DD`, times `HH:MM`, numbers and patterns as plain
-//! digits; typing that fits no picture is stored as typed.
+//! digits; typing that fits no picture is stored as typed. And what a field takes as it's typed:
+//! a number field what numbers are written with and its pictures' literals as they show.
 
 use xfa::{DATA_NAMESPACE, Form, Packets};
 
@@ -146,4 +147,41 @@ fn a_number_is_read_with_or_without_the_locales_currency_symbol() {
     assert_eq!(num("num{z,zzz,zz9.99 $}", "12,50 €").as_deref(), Some("12.50"));
     assert_eq!(num("num{$z,zz9.99}", "€12,50").as_deref(), Some("12.50"));
     assert_eq!(num("num{z,zz9.99 $$}", "12,50 EUR").as_deref(), Some("12.50"));
+}
+
+/// What `F.X`, holding `field`, keeps of `typed` as it's typed (see [`Form::limit_typed`]).
+fn kept(field: &str, typed: &str) -> String {
+    let form = form_of(field);
+    let x = form.resolve("F.X").unwrap();
+    let kept = form.limit_typed(x, typed);
+    for &(at, c) in &kept {
+        assert_eq!(typed[at..].chars().next(), Some(c), "each with its byte offset in {typed:?}");
+    }
+    kept.into_iter().map(|(_, c)| c).collect()
+}
+
+#[test]
+fn a_currency_field_takes_the_locales_symbol_and_not_its_pictures_syntax() {
+    let currency =
+        "<ui><numericEdit/></ui><format><picture>num{$ z,zz9.99}</picture></format><value><decimal/></value>";
+    assert_eq!(kept(currency, "€ 1.234,56"), "€ 1.234,56", "the symbol `$` shows in de_DE, digits and separators");
+    assert_eq!(kept(currency, "-12,5"), "-12,5");
+    assert_eq!(kept(currency, "num{z}$ 3"), " 3", "the picture's syntax isn't what's typed");
+    let iso = "<ui><numericEdit/></ui><format><picture>num{z,zz9.99 $$}</picture></format><value><decimal/></value>";
+    assert_eq!(kept(iso, "12,50 EUR"), "12,50 EUR", "`$$` is the ISO name");
+    assert_eq!(kept(iso, "12,50 CHF"), "12,50 ", "not another's");
+    let quoted = "<ui><numericEdit/></ui><format><picture>num{'Fr. 'z9}</picture></format><value><decimal/></value>";
+    assert_eq!(kept(quoted, "Fr. 12x"), "Fr. 12", "a quoted literal's characters");
+    assert_eq!(kept("<ui><numericEdit/></ui><value><decimal/></value>", "3,5 kg"), "3,5 ", "only a number");
+}
+
+#[test]
+fn a_text_field_takes_what_its_comb_or_max_chars_allows() {
+    let comb = r#"<ui><textEdit><comb numberOfCells="3"/></textEdit></ui><value><text maxChars="5"/></value>"#;
+    assert_eq!(kept(comb, "abcdef"), "abc", "a comb's cells");
+    let max = r#"<ui><textEdit/></ui><value><text maxChars="4"/></value>"#;
+    assert_eq!(kept(max, "num{z}€"), "num{", "any character, at most maxChars");
+    let pictured =
+        r#"<ui><textEdit/></ui><format><picture>text{99-99}</picture></format><value><text maxChars="4"/></value>"#;
+    assert_eq!(kept(pictured, "12-34"), "12-34", "a display picture's literals don't count");
 }

@@ -1039,8 +1039,8 @@ fn a_filled_form_saved_and_reopened_shows_the_sections_it_was_left_with() {
     let original = fs::read(&file).unwrap();
     let mut rt = app_on_path(&file);
     let presence = |rt: &Runtime<State>, path: &str| {
-        let form = &rt.state.doc.as_ref().unwrap().form.as_ref().unwrap().form;
-        form.node(form.resolve(path).unwrap()).presence
+        let fv = form_view(rt);
+        fv.node(fv.at(path)).presence
     };
     assert_eq!(presence(&rt, "Form1.Travel.Address"), xfa::Presence::Visible, "shown by the form state");
 
@@ -1063,9 +1063,8 @@ fn a_filled_form_saved_and_reopened_shows_the_sections_it_was_left_with() {
     qpdf_check(&file);
 
     let rt = app_on_path(&file);
-    let form = &rt.state.doc.as_ref().unwrap().form.as_ref().unwrap().form;
-    assert!(form.state_applied(), "the saved form state's checksum matches");
-    assert_eq!(form.value(form.resolve("Form1.Travel.Mode").unwrap()).as_deref(), Some("car"));
+    assert!(form_view(&rt).state_applied(), "the saved form state's checksum matches");
+    assert_eq!(form_view(&rt).value_at("Form1.Travel.Mode").as_deref(), Some("car"));
     assert_eq!(presence(&rt, "Form1.Travel.Address"), xfa::Presence::Hidden, "hidden as it was left");
 }
 
@@ -1081,8 +1080,7 @@ fn a_form_whose_form_state_doesnt_match_its_checksum_opens_with_hidden_sections_
     let file = dir.path("form.pdf");
     fs::write(&file, &bytes).unwrap();
     let rt = app_on_path(&file);
-    let form = &rt.state.doc.as_ref().unwrap().form.as_ref().unwrap().form;
-    assert!(!form.state_applied());
+    assert!(!form_view(&rt).state_applied());
     assert!(rt.presented("xfa:Form1.Person.Name").is_some(), "in the form view");
     assert!(rt.presented("xfa:Form1.Travel.Address").is_none(), "hidden until a change shows it");
     assert!(rt.presented("xfa:Form1.Hint").is_none());
