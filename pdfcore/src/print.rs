@@ -91,19 +91,20 @@ pub fn pages_to_print(base: &Bytes, password: &str, ranges: &[RangeInclusive<usi
     if !doc.security.trailer_matches_encryption() {
         return Err(PrintError::NotDecrypted);
     }
-    let copy = print_copy(base, password, page_count)?;
+    let copy = print_copy(base, &doc, page_count)?;
     if chosen.len() == page_count {
         return Ok(copy);
     }
     // Cut once decrypted, as page tree nodes may hold strings; then written anew once more, so
     // that nothing of the other pages is left.
-    let plain = Document::open(copy.clone()).map_err(|_| PrintError::NotDecrypted)?;
-    print_copy(&cut(&copy, &plain, &chosen)?, "", chosen.len())
+    let open = |bytes: &Bytes| Document::open(bytes.clone()).map_err(|_| PrintError::NotDecrypted);
+    let cut = cut(&copy, &open(&copy)?, &chosen)?;
+    print_copy(&cut, &open(&cut)?, chosen.len())
 }
 
-/// The copy for printing of `bytes`, which open with `password` and have `page_count` pages.
-fn print_copy(bytes: &Bytes, password: &str, page_count: usize) -> Result<Bytes, PrintError> {
-    match compact::decrypt_to_print(bytes, password) {
+/// The copy for printing of `doc`, opened from `bytes`, which has `page_count` pages.
+fn print_copy(bytes: &Bytes, doc: &Document, page_count: usize) -> Result<Bytes, PrintError> {
+    match compact::decrypt_to_print(bytes, doc) {
         Ok(copy) if copy.inventory.pages == page_count => Ok(copy.bytes),
         _ => Err(PrintError::NotDecrypted),
     }
