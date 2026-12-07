@@ -1,9 +1,8 @@
 //! What a document allows the viewer to change ([`EditRestrictions`]; see "Read-only" in the
 //! glossary): an encrypted document only a filled-in form and its attached files, where its
-//! permissions allow it, one
-//! certified by a DocMDP signature only what its level allows, one with approval signatures
-//! anything, though readers will see the change came after signing, and one with usage rights
-//! anything too.
+//! permissions allow it, one certified by a DocMDP signature only what its level allows, one
+//! with approval signatures anything, though readers will see the change came after signing,
+//! and one with usage rights anything too.
 
 use std::collections::HashSet;
 

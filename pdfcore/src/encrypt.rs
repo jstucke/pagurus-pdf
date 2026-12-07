@@ -2,8 +2,9 @@
 //! dynamic form, or files attached or removed, can be saved into one whose permissions allow it
 //! (ADR 0008): the standard security handler's file key from the password that opened it, and
 //! with it each string and stream of a written object encrypted for that object, by RC4, AES-128
-//! (AESV2) or AES-256 (AESV3) as the crypt filters say (`/EFF` for embedded files). hayro decrypts what it reads but doesn't encrypt,
-//! so this mirrors its key derivation, which also tells which documents it opens.
+//! (AESV2) or AES-256 (AESV3) as the crypt filters say (`/EFF` for embedded files). hayro
+//! decrypts what it reads but doesn't encrypt, so this mirrors its key derivation, which also
+//! tells which documents it opens.
 //!
 //! The `/Encrypt` dictionary is read as written: hayro would decrypt its `/O` and `/U` strings,
 //! which the encryption leaves out, when read through a document it decrypts.
@@ -122,6 +123,16 @@ impl Handler {
     /// Do the permissions allow changing the document (bit 4)?
     fn allows_changes(&self) -> bool {
         self.permissions & MODIFY_BIT != 0
+    }
+
+    /// What the document allows to change, `owner` if its owner password opened it. No attached
+    /// files where embedded files are encrypted otherwise than other streams: hayro decrypts
+    /// them all as streams (it doesn't read `/EFF`), so it couldn't read a file written back.
+    fn permissions(&self, owner: bool) -> Permissions {
+        Permissions {
+            fill_forms: owner || self.allows_filling(),
+            modify: (owner || self.allows_changes()) && self.files == self.streams,
+        }
     }
 
     /// The file key that `password` (its user or owner password) gives with file identifier
@@ -257,10 +268,7 @@ pub(crate) struct Encryption {
 /// what its permissions allow (all if the owner password lifts them), and nothing if its
 /// encryption isn't one an update can be written in.
 pub(crate) fn permissions(pdf: &Pdf, owner: bool) -> Permissions {
-    match writable(pdf) {
-        Some((h, _)) => Permissions { fill_forms: owner || h.allows_filling(), modify: owner || h.allows_changes() },
-        None => Permissions::default(),
-    }
+    writable(pdf).map_or_else(Permissions::default, |(h, _)| h.permissions(owner))
 }
 
 /// The security handler of `pdf`, an encrypted document, and its file identifier, if an update
@@ -515,6 +523,13 @@ mod tests {
         assert_eq!(files(&[]), Some((Cipher::Aes128, Cipher::Aes128)));
         assert_eq!(files(&[(b"EFF", Value::Name(b"Plain".to_vec()))]), Some((Cipher::Aes128, Cipher::Identity)));
         assert_eq!(files(&[(b"EFF", Value::Name(b"Identity".to_vec()))]), Some((Cipher::Aes128, Cipher::Identity)));
+        let modify = |rest: &[(&[u8], Value)], owner| {
+            let rest = [filters.as_slice(), rest, &[(b"P", Value::Int(-3904 + 8))]].concat();
+            Handler::read(&dict(4, 4, &rest)).unwrap().permissions(owner).modify
+        };
+        assert!(modify(&[], false) && modify(&[(b"EFF", Value::Name(b"StdCF".to_vec()))], false));
+        let plain = [(&b"EFF"[..], Value::Name(b"Plain".to_vec()))];
+        assert!(!modify(&plain, false) && !modify(&plain, true), "hayro would read them by /StmF");
 
         let encryption = Encryption {
             key: vec![7; 16],

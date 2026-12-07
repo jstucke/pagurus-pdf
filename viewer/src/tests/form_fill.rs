@@ -381,7 +381,13 @@ fn a_form_filled_in_and_a_file_attached_in_the_form_view_save_encrypted_and_reop
     undo(&mut rt);
     assert!(super::attached_files::names(&rt).is_empty());
     assert_eq!(value(&rt, "Form1.Person.Name").as_deref(), Some("Grace Hopper"));
+    undo(&mut rt);
+    assert_eq!(shows(&rt, "Form1.Person.Name"), "Ada Lovelace");
+    assert!(!rt.state.dirty());
     redo(&mut rt);
+    redo(&mut rt);
+    assert_eq!(super::attached_files::names(&rt), ["receipt.txt, 15 B"]);
+    assert_eq!(value(&rt, "Form1.Person.Name").as_deref(), Some("Grace Hopper"));
 
     super::save::ctrl_s(&mut rt);
     super::edits::press(&mut rt, "saveprompt-save");

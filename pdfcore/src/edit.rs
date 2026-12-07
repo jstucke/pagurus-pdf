@@ -277,8 +277,8 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
 /// [`apply_edits`] on `base`, which opens with `password` (its user or owner password; one
 /// that opens without a password opens with any). Of an encrypted document only edits its
 /// [`EditRestrictions`] allow are taken (filling in forms and attaching or removing files, where
-/// its permissions allow it), and
-/// the update is encrypted as the document is, with the key from `password`.
+/// its permissions allow it), and the update is encrypted as the document is, with the key from
+/// `password`.
 pub fn apply_edits_with_password(base: &Bytes, password: &str, edits: &[Edit]) -> Result<Bytes, EditError> {
     if edits.iter().all(Edit::is_empty) {
         return Ok(base.clone());

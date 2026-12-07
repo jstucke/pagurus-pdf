@@ -61,7 +61,9 @@ don't fill it partly, because that could save wrong data or a form state Reader 
   that opened it (ADR 0003), and it is never compacted. Files can be attached to and removed
   from an encrypted document likewise, where its permissions allow changing it (`/P` bit 4) or
   its owner password opened it: the embedded file streams are encrypted with the `/EFF` crypt
-  filter where the encryption names one, and their strings as any other.
+  filter where the encryption names one, and their strings as any other. Where `/EFF` encrypts
+  otherwise than `/StmF`, files stay read-only: hayro reads every stream by `/StmF`, so it
+  couldn't read a file written back.
 - The checksum normalization isn't documented by Adobe. If Reader rejects a checksum, it
   silently drops the form state (visibility, table rows, fields without a data binding), but
   the data is kept.
