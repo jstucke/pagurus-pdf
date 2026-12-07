@@ -238,13 +238,13 @@ stream
 endstream
 endobj
 11 0 obj
-<< /Length 665 >>
+<< /Length 663 >>
 stream
 <xfa:datasets xmlns:xfa="http://www.xfa.org/schema/xfa-data/1.0/">
 <xfa:data>
 <Form1>
 <Title>Test form</Title>
-<Person><Name>Ada Lovelace</Name><Born>1815-12-10</Born><Code>12345</Code><Count>3</Count><Fee>7.5</Fee></Person>
+<Person><Name>Ada Lovelace</Name><Born>1815-12-10</Born><Code>12345</Code><Count>3</Count><Fee>0</Fee></Person>
 <Travel><Mode>other</Mode><Address><Street>Main Street 1</Street></Address><Documents>Ticket</Documents></Travel>
 <Trip><Place>Berlin</Place></Trip>
 <Trip><Place>Paris</Place></Trip>
@@ -261,7 +261,7 @@ endobj
 12 0 obj
 << /Length 1311 >>
 stream
-<form checksum="hRjfchNwlAOV5zsJCAzEf5UWN3M=" xmlns="http://www.xfa.org/schema/xfa-form/2.8/">
+<form checksum="8jD4HpNes4RFwAayLQMQqf+u0yI=" xmlns="http://www.xfa.org/schema/xfa-form/2.8/">
 <subform name="Form1">
 <instanceManager name="_Person"/><subform name="Person"/>
 <instanceManager name="_Travel"/><subform name="Travel"><instanceManager name="_Address"/><subform name="Address" presence="visible"/></subform>
@@ -303,11 +303,11 @@ xref
 0000001461 00000 n 
 0000009721 00000 n 
 0000011021 00000 n 
-0000011738 00000 n 
-0000013102 00000 n 
-0000013163 00000 n 
+0000011736 00000 n 
+0000013100 00000 n 
+0000013161 00000 n 
 trailer
 << /Size 15 /Root 1 0 R >>
 startxref
-13524
+13522
 %%EOF

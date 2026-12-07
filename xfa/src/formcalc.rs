@@ -4,15 +4,17 @@
 //! The subset: numbers (`12`, `0.3`, `.5`, `1.5e2`), strings (`"…"`, `""` for a quote), `+ - * /`,
 //! unary `-` and `+`, parentheses, references and assignments to them. A reference is a
 //! bare name searched for from the script's node as JavaScript's names are, a dotted path
-//! (`Form1.Costs.Bahn`, with `[n]` and `#class` steps), `$` (the node itself), `$.…` or
-//! `$form.…` (`crate::som`). Expressions follow one another, on separate lines or not; `;` and
-//! `//` start a comment to the end of the line, as in FormCalc. Anything else (function calls,
-//! `if`, `var`, comparisons, `[*]`…) doesn't parse.
+//! (`Form1.Costs.Train`, with `[n]` and `#class` steps), `$` (the node itself), `$.…`,
+//! `$form.…` or `xfa.form.…` (`crate::som`), optionally ending in `.rawValue` (the same value).
+//! Expressions follow one another, on separate lines or not; `;` and `//` start a comment to the
+//! end of the line, as in FormCalc. Anything else (function calls, `if`, `var`, comparisons,
+//! other properties such as `presence`, relative indexes `[+1]`, `[*]`…) doesn't parse.
 //!
 //! A reference in arithmetic is its field's value as a number: a string that isn't one counts
 //! as 0, an empty field as 0 too unless every operand is empty (then the result is). A script's
 //! value is its last expression's; an assignment's is what it assigned. A result written to a
-//! field is rounded to 15 significant digits, so `12 * 0.3` gives `3.6`.
+//! field is rounded to 15 significant digits, so `12 * 0.3` gives `3.6`; one too large for a
+//! number stops the script.
 
 use crate::form::{Form, Kind, NodeId};
 use crate::scripts::{raw_value, set_raw_value};
@@ -28,6 +30,8 @@ enum Expr {
     Text(String),
     Ref(String),
     Negate(Box<Expr>),
+    /// Unary `+`: its operand as a number.
+    Plus(Box<Expr>),
     Binary(Op, Box<Expr>, Box<Expr>),
     Assign(String, Box<Expr>),
 }
@@ -109,7 +113,8 @@ fn lex(source: &str) -> Result<Vec<Token>, String> {
         if c.is_whitespace() {
             i += 1;
         } else if c == ';' || (c == '/' && next == Some('/')) {
-            while chars.get(i).is_some_and(|&c| c != '\n') {
+            // To the line's end: Designer writes line breaks as CR (`&#xD;`).
+            while chars.get(i).is_some_and(|&c| c != '\n' && c != '\r') {
                 i += 1;
             }
         } else if c.is_ascii_digit() || (c == '.' && next.is_some_and(|n| n.is_ascii_digit())) {
@@ -127,7 +132,8 @@ fn lex(source: &str) -> Result<Vec<Token>, String> {
                 }
             }
             let text: String = chars[start..i].iter().collect();
-            out.push(Token::Number(text.parse().map_err(|_| format!("the number {text}"))?));
+            let number = text.parse().ok().filter(|n: &f64| n.is_finite());
+            out.push(Token::Number(number.ok_or_else(|| format!("the number {text}"))?));
         } else if c == '"' {
             let mut text = String::new();
             i += 1;
@@ -150,11 +156,11 @@ fn lex(source: &str) -> Result<Vec<Token>, String> {
         } else if is_name_start(c) || c == '$' {
             let start = i;
             i = reference_end(&chars, i);
-            let reference: String = chars[start..i].iter().collect();
-            check_reference(&reference)?;
+            let written: String = chars[start..i].iter().collect();
+            let reference = checked_reference(&written)?;
             let after = chars[i..].iter().find(|c| !c.is_whitespace());
             if after == Some(&'(') {
-                return Err(format!("calling {reference}"));
+                return Err(format!("calling {written}"));
             }
             out.push(Token::Ref(reference));
         } else if "+-*/()".contains(c) || (c == '=' && next != Some('=')) {
@@ -188,15 +194,39 @@ fn reference_end(chars: &[char], start: usize) -> usize {
     }
 }
 
-/// Is `reference` one the subset resolves: `$`, `$.…`, `$form.…`, or names, with only `[n]`
-/// indexes, none a keyword?
-fn check_reference(reference: &str) -> Result<(), String> {
-    let rest = match reference {
-        "$" => return Ok(()),
-        r if r.starts_with('$') => r
-            .strip_prefix("$.")
-            .or_else(|| r.strip_prefix("$form."))
-            .ok_or_else(|| format!("the reference {reference}"))?,
+/// Properties of a node in FormCalc, never names of its children. Only `rawValue`, as the last
+/// step, is in the subset: it's the field's value, as the reference alone.
+const PROPERTIES: &[&str] = &[
+    "rawValue",
+    "formattedValue",
+    "value",
+    "presence",
+    "parent",
+    "index",
+    "name",
+    "className",
+    "somExpression",
+    "isNull",
+    "mandatory",
+    "access",
+    "instanceManager",
+    "all",
+    "nodes",
+    "length",
+    "boundItem",
+];
+
+/// `reference` as the subset resolves it (without a last `.rawValue`): `$`, `$.…`, `$form.…`,
+/// `xfa.form.…`, or names, with only `[n]` indexes, none a keyword or a property.
+fn checked_reference(reference: &str) -> Result<String, String> {
+    let bad = || format!("the reference {reference}");
+    let full = reference.strip_suffix(".rawValue").unwrap_or(reference);
+    let rest = match full {
+        "$" => return Ok(full.into()),
+        r if r.starts_with('$') => r.strip_prefix("$.").or_else(|| r.strip_prefix("$form.")).ok_or_else(bad)?,
+        r if r == "xfa" || r.starts_with("xfa.") || r.starts_with("xfa[") => {
+            r.strip_prefix("xfa.form.").or_else(|| r.strip_prefix("xfa[0].form[0].")).ok_or_else(bad)?
+        }
         r => r,
     };
     for step in rest.split('.') {
@@ -207,13 +237,15 @@ fn check_reference(reference: &str) -> Result<(), String> {
         let plain = name.strip_prefix('#').unwrap_or(name);
         let bad_name = plain.is_empty()
             || plain.contains(['$', '#', '[', ']'])
-            || KEYWORDS.iter().any(|k| k.eq_ignore_ascii_case(name));
-        let bad_index = index.is_some_and(|i| i.trim().parse::<usize>().is_err());
+            || KEYWORDS.iter().any(|k| k.eq_ignore_ascii_case(name))
+            || PROPERTIES.contains(&name);
+        // Digits only: `[+1]` and `[-1]` are relative to the script's own instance.
+        let bad_index = index.is_some_and(|i| i.trim().is_empty() || !i.trim().bytes().all(|b| b.is_ascii_digit()));
         if bad_name || bad_index {
-            return Err(format!("the reference {reference}"));
+            return Err(bad());
         }
     }
-    Ok(())
+    Ok(full.into())
 }
 
 struct Parser {
@@ -281,7 +313,7 @@ impl Parser {
             return Ok(Expr::Negate(Box::new(self.unary()?)));
         }
         if self.eat('+') {
-            return self.unary();
+            return Ok(Expr::Plus(Box::new(self.unary()?)));
         }
         match self.next() {
             Some(Token::Number(n)) => Ok(Expr::Number(n)),
@@ -324,19 +356,24 @@ fn evaluate(expr: &Expr, form: &mut Form, node: NodeId) -> Result<Value, String>
             Some(n) => Value::Number(-n),
             None => Value::Null,
         },
+        Expr::Plus(inner) => evaluate(inner, form, node)?.number().map_or(Value::Null, Value::Number),
         Expr::Binary(op, left, right) => {
             let (left, right) = (evaluate(left, form, node)?.number(), evaluate(right, form, node)?.number());
             if left.is_none() && right.is_none() {
                 return Ok(Value::Null);
             }
             let (a, b) = (left.unwrap_or(0.0), right.unwrap_or(0.0));
-            Value::Number(match op {
+            let n = match op {
                 Op::Add => a + b,
                 Op::Subtract => a - b,
                 Op::Multiply => a * b,
                 Op::Divide if b == 0.0 => return Err("division by zero".into()),
                 Op::Divide => a / b,
-            })
+            };
+            if !n.is_finite() {
+                return Err("a number too large".into());
+            }
+            Value::Number(n)
         }
         Expr::Assign(r, inner) => {
             let value = evaluate(inner, form, node)?;
