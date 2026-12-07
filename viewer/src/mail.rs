@@ -2,7 +2,7 @@
 //! script has run and no dialog shows, a new email opens in the desktop's mail program (Rune's
 //! `Tx::compose_email`, the XDG desktop portal's Email interface) with the script's addresses,
 //! subject and body, and a copy of the form as it is now attached: the bytes Save would write
-//! (`save::bytes_to_save`), encrypted as the document is, unsaved changes included and the
+//! (`State::bytes_to_save`), encrypted as the document is, unsaved changes included and the
 //! document left unsaved, as Acrobat does. The reader always sees the message before it's sent
 //! (`bUI: false` is no different).
 //!
@@ -82,9 +82,11 @@ impl State {
     /// Opens a new email with `mail`'s addresses, subject and body and a copy of the open form
     /// attached, or a toast saying why not.
     pub(crate) fn mail_form(&mut self, mail: xfa::Mail, tx: &mut Tx) {
-        let Some(doc) = &self.doc else { return };
-        let (bytes, _) = crate::save::bytes_to_save(doc);
-        let path = match write_copy(&self.mail_root, &doc.name, &bytes) {
+        let (Some(doc), Some(saving)) = (&self.doc, self.bytes_to_save()) else { return };
+        if let pdfcore::SaveOutcome::Fallback { reason } = &saving.outcome {
+            eprintln!("Mailing a copy of {} without compacting it: {reason}", doc.name);
+        }
+        let path = match write_copy(&self.mail_root, &doc.name, &saving.bytes) {
             Ok(path) => path,
             Err(e) => return self.show_mail_error(format!("Couldn't write a copy of the form: {e}.")),
         };

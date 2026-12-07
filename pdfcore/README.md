@@ -7,8 +7,9 @@ outline in `outline`, and whether the document asks to show it; what it allows t
 (the edit list: rotating, deleting, reordering and inserting pages from other PDFs, written as one
 incremental update by our own writer in `writer.rs`, ADR 0003; `apply_edits_with_password` for an
 encrypted document, whose update `encrypt.rs` encrypts; structural edits flatten the page
-tree, `page_tree.rs`; inserted pages' object graphs are copied by `insert.rs`), `compact` (the
-document written anew with only what it still uses, as one revision, ADR 0007; `compact.rs`),
+tree, `page_tree.rs`; inserted pages' object graphs are copied by `insert.rs`), `prepare_save`
+(what a save writes: the document written anew with only what it still uses, as one revision,
+once it reads back the same, ADR 0007, or as given if signed, encrypted or the like; `compact.rs`),
 `Document::form_packets` (a dynamic form's XML packets, which the `xfa` crate reads;
 `form_packets.rs`) and `text::TextPage` (glyph boxes → lines → blocks → reading order (XY-cut) →
 carets, words, lines, highlight quads, text). The only crate that depends on hayro.

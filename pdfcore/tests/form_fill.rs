@@ -1,7 +1,7 @@
 //! Filling in a dynamic form ([`Edit::FillForm`]): the new datasets and form packets go in as
 //! new versions of the packets' streams, in an incremental update over the unchanged original,
-//! so its usage rights stay valid; a compacted rewrite (of a form without them) keeps every
-//! packet.
+//! so its usage rights stay valid, and a save keeps it so; a compacted rewrite (of a form
+//! without them) keeps every packet.
 
 use std::sync::Arc;
 
@@ -46,17 +46,27 @@ fn the_new_datasets_and_form_packets_replace_the_old_and_the_rest_stays() {
     qpdf_check(&out, "form-filled.pdf");
 }
 
+/// `bytes`, the form fixture or an update of it, without its usage rights: the catalog's
+/// `/Perms` names its signature by another key (the same length, so the offsets hold).
+fn without_usage_rights(bytes: &Bytes) -> Bytes {
+    let (from, to) = (b"/Perms << /UR3".as_slice(), b"/Perms << /UR0".as_slice());
+    let at = bytes.windows(from.len()).position(|w| w == from).expect("usage rights");
+    let out: Bytes = Arc::new([&bytes[..at], to, &bytes[at + from.len()..]].concat());
+    assert_eq!(Document::open(out.clone()).unwrap().restrictions(), EditRestrictions::None);
+    out
+}
+
 #[test]
 fn a_compacted_rewrite_of_a_filled_form_keeps_every_packet() {
     let filled = apply_edits(&fixture("viewer-test-form.pdf"), &[fill(NEW_DATA)]).unwrap();
     let before = Document::open(filled.clone()).unwrap().form_packets().unwrap().unwrap();
-    let compacted = pdfcore::compact(&filled).unwrap();
-    let after = Document::open(compacted.bytes.clone()).unwrap().form_packets().unwrap().unwrap();
+    let saved = pdfcore::prepare_save(&without_usage_rights(&filled));
+    assert_eq!(saved.outcome, pdfcore::SaveOutcome::Compacted);
+    let after = Document::open(saved.bytes.clone()).unwrap().form_packets().unwrap().unwrap();
     assert_eq!(after, before);
-    let names: Vec<&str> = compacted.inventory.form_packets.iter().map(|(n, _)| n.as_str()).collect();
+    let names: Vec<&str> = after.packets.iter().map(|(n, _)| n.as_str()).collect();
     assert_eq!(names, ["preamble", "config", "template", "localeSet", "datasets", "form", "postamble"]);
-    assert_eq!(compacted.inventory, Document::open(filled).unwrap().inventory(), "what a save checks");
-    qpdf_check(&compacted.bytes, "form-filled-compacted.pdf");
+    qpdf_check(&saved.bytes, "form-filled-compacted.pdf");
 }
 
 #[test]
