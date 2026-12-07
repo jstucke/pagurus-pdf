@@ -83,9 +83,6 @@ impl State {
     /// attached, or a toast saying why not.
     pub(crate) fn mail_form(&mut self, mail: xfa::Mail, tx: &mut Tx) {
         let (Some(doc), Some(saving)) = (&self.doc, self.bytes_to_save()) else { return };
-        if let pdfcore::SaveOutcome::Fallback { reason } = &saving.outcome {
-            eprintln!("Mailing a copy of {} without compacting it: {reason}", doc.name);
-        }
         let path = match write_copy(&self.mail_root, &doc.name, &saving.bytes) {
             Ok(path) => path,
             Err(e) => return self.show_mail_error(format!("Couldn't write a copy of the form: {e}.")),

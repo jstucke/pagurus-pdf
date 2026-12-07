@@ -7,10 +7,12 @@
 //! failure, the document stays open and dirty and an error toast explains why.
 //!
 //! What's written is what `pdfcore::prepare_save` says (ADR 0007, 0008): for a document that's
-//! neither signed, encrypted nor carries usage rights, the compacted rewrite of its bytes, once
-//! it reads back as the document did; for the others, the incremental bytes (an encrypted
-//! document's one edit, a filled-in form, encrypted as the document is). When the rewrite fails,
-//! the incremental bytes and a toast saying removed content may still be recoverable.
+//! neither signed, certified, encrypted nor carries usage rights, the compacted rewrite of its
+//! bytes, once it reads back as the document did; for the others, its bytes as they are (the
+//! original plus an incremental update, an encrypted document's one edit, a filled-in form,
+//! encrypted as the document is). So is a damaged one (whose xref hayro rebuilt), which takes no
+//! edits. When the rewrite fails, the incremental bytes and a toast saying removed content may
+//! still be recoverable.
 //!
 //! The first in-place save in a session asks before overwriting the original file (with a
 //! `Save As…` escape hatch), adding a signed-document note for approval-signed files (saying
@@ -139,12 +141,17 @@ pub(crate) fn write_atomic(target: &Path, bytes: &[u8]) -> io::Result<()> {
 
 impl State {
     /// What a save of the open document writes (see the module's documentation), noting in the
-    /// log when it's written as opened because it's damaged.
+    /// log when it isn't compacted though it should be, or is written as opened because it's
+    /// damaged.
     pub(crate) fn bytes_to_save(&self) -> Option<SaveBytes> {
         let doc = self.doc.as_ref()?;
         let saving = (self.prepare_save)(&doc.bytes);
-        if saving.outcome == SaveOutcome::Damaged {
-            eprintln!("Saving {} as it was opened: its cross-reference data is damaged.", doc.name);
+        match &saving.outcome {
+            SaveOutcome::Fallback { reason } => eprintln!("Saving {} without compacting it: {reason}", doc.name),
+            SaveOutcome::Damaged => {
+                eprintln!("Saving {} as it was opened: its cross-reference data is damaged.", doc.name)
+            }
+            SaveOutcome::Compacted | SaveOutcome::Incremental => {}
         }
         Some(saving)
     }
@@ -261,8 +268,7 @@ impl State {
             fv.flag_all();
             fv.flags_note()
         });
-        if let SaveOutcome::Fallback { reason } = outcome {
-            eprintln!("Saved {} without compacting it: {reason}", path.display());
+        if let SaveOutcome::Fallback { .. } = outcome {
             self.show_saved_uncompacted(file_name(path));
             return Saved::NotCompacted;
         }

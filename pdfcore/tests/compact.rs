@@ -25,6 +25,14 @@ fn compacted(bytes: &Bytes) -> Bytes {
     saved.bytes
 }
 
+/// Asserts that a save of `bytes` writes them as given, for `outcome`'s reason.
+#[track_caller]
+fn assert_saved_as_given(bytes: &Bytes, outcome: SaveOutcome) {
+    let saved = prepare_save(bytes);
+    assert_eq!(saved.outcome, outcome);
+    assert!(Arc::ptr_eq(&saved.bytes, bytes), "the bytes as given");
+}
+
 /// Three pages; page 2's text, a note on page 1 and the attached file `secret.txt` each hold a
 /// marker, and an object nothing names holds one too.
 const REMOVAL: &str = "viewer-test-removal.pdf";
@@ -295,10 +303,7 @@ fn an_encrypted_signed_certified_or_usage_rights_document_is_saved_as_given() {
         "viewer-test-usage-rights.pdf",
         "viewer-test-form.pdf",
     ] {
-        let base = fixture(name);
-        let saved = prepare_save(&base);
-        assert_eq!(saved.outcome, SaveOutcome::Incremental, "{name}");
-        assert!(Arc::ptr_eq(&saved.bytes, &base), "{name}");
+        assert_saved_as_given(&fixture(name), SaveOutcome::Incremental);
     }
 }
 
@@ -314,9 +319,7 @@ fn with_damaged_xref_offset(name: &str) -> Bytes {
 fn a_document_whose_cross_reference_data_is_damaged_is_saved_as_opened() {
     let base = with_damaged_xref_offset("viewer-test.pdf");
     assert!(Document::open(base.clone()).is_ok(), "hayro rebuilds it");
-    let saved = prepare_save(&base);
-    assert_eq!(saved.outcome, SaveOutcome::Damaged);
-    assert!(Arc::ptr_eq(&saved.bytes, &base));
+    assert_saved_as_given(&base, SaveOutcome::Damaged);
 }
 
 #[test]
@@ -396,7 +399,5 @@ fn the_header_line_is_the_version_only() {
 #[test]
 fn a_document_without_pages_is_saved_as_given_with_the_reason() {
     let base = pdf(b"%PDF-1.7\n", &[CATALOG, "<< /Type /Pages /Kids [] /Count 0 >>"]);
-    let saved = prepare_save(&base);
-    assert_eq!(saved.outcome, SaveOutcome::Fallback { reason: "This PDF has no pages.".into() });
-    assert!(Arc::ptr_eq(&saved.bytes, &base));
+    assert_saved_as_given(&base, SaveOutcome::Fallback { reason: "This PDF has no pages.".into() });
 }
