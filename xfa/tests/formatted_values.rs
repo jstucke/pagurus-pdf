@@ -105,6 +105,9 @@ fn a_currency_sign_is_the_locales_symbol_where_the_picture_puts_it() {
     assert_eq!(num("num{z,zzz,zz9.99 $}", "0", Some(DE)).as_deref(), Some("0,00 €"));
     assert_eq!(num("num{z,zzz,zz9.99 $}", "1234.5", None).as_deref(), Some("1,234.50 $"), "built in: US dollars");
     assert_eq!(num("num{$z,zz9.99}", "1234.5", Some(DE)).as_deref(), Some("€1.234,50"), "before the digits");
+    assert_eq!(num("num{$ z,zzz,zz9.99}", "0", Some(DE)).as_deref(), Some("€ 0,00"), "a space isn't Z padding");
+    assert_eq!(num("num{$$ z,zz9.99}", "12.5", Some(DE)).as_deref(), Some("EUR 12,50"));
+    assert_eq!(num("num{s$z,zz9.99}", "12.5", Some(DE)).as_deref(), Some(" €12,50"), "nor a plus sign's space");
     assert_eq!(num("num{z,zz9.99 $$}", "12.5", Some(DE)).as_deref(), Some("12,50 EUR"), "$$: the ISO name");
     assert_eq!(num("num{z,zz9.99 $$}", "12.5", None).as_deref(), Some("12.50 USD"));
     assert_eq!(num("num{z,zz9.99' $'}", "12.5", Some(DE)).as_deref(), Some("12,50 $"), "a quoted $ is a dollar");

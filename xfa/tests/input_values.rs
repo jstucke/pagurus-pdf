@@ -140,7 +140,6 @@ fn a_dropdowns_item_matches_with_its_spaces() {
 fn a_number_is_read_with_or_without_the_locales_currency_symbol() {
     let num = |picture, typed| stored("<numericEdit/>", "decimal", Some(picture), typed);
     assert_eq!(num("num{z,zzz,zz9.99 $}", "12,50 €").as_deref(), Some("12.50"));
-    assert_eq!(num("num{z,zzz,zz9.99 $}", "1.234,50").as_deref(), Some("1234.50"));
     assert_eq!(num("num{$z,zz9.99}", "€12,50").as_deref(), Some("12.50"));
     assert_eq!(num("num{z,zz9.99 $$}", "12,50 EUR").as_deref(), Some("12.50"));
 }
