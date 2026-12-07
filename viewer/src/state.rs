@@ -257,6 +257,8 @@ pub(crate) struct State {
     /// A form's script asked to mail the form, which a new email does once no dialog shows
     /// (see `mail`).
     pub(crate) form_asks_mail: Option<xfa::Mail>,
+    /// The Open dialog of an Add file… a form's script asked for shows (see `attach`).
+    pub(crate) form_adding_file: bool,
     /// Where copies of the form to mail go, each in a folder of its own (see `mail`).
     pub(crate) mail_root: PathBuf,
     /// A text mark waits for it likewise (see `marks`).
@@ -349,6 +351,7 @@ pub(crate) fn new_state(headless: bool) -> State {
         copy_pending: false,
         form_asks_add_file: false,
         form_asks_mail: None,
+        form_adding_file: false,
         mail_root: crate::mail::default_root(),
         mark_pending: None,
         mark_kind: TextMarkKind::Highlight,
@@ -475,6 +478,7 @@ impl State {
         self.copy_pending = false;
         self.form_asks_add_file = false;
         self.form_asks_mail = None;
+        self.form_adding_file = false;
         self.mark_pending = None;
         self.mark_menu = None;
         self.comment_menu = None;

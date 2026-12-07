@@ -252,3 +252,50 @@ fn mailing_waits_for_the_scripts_messages_to_close() {
     assert_eq!(message.subject, "Trip");
     assert!(rt.state.form_asks_mail.is_none(), "asked once");
 }
+
+#[test]
+fn a_cancelled_email_keeps_its_copy_as_the_mail_program_may_have_it() {
+    let dir = super::save::TempDir::new("mail-doc-cancel");
+    let mut rt = app_on(FORM);
+    rt.state.mail_root = dir.path("mail");
+    click_key(&mut rt, "xfa:Form1.Send");
+    let (message, _) = email_asked(&rt);
+    rt.resolve_email(rune::EmailComposed::Cancelled).unwrap();
+    settle(&mut rt);
+    assert!(message.attachments[0].exists(), "a window closing mid-request answers so too");
+    assert!(rt.state.failure_toast.is_none());
+}
+
+#[test]
+fn mailing_waits_for_an_add_file_the_script_asked_for_too() {
+    let dir = super::save::TempDir::new("mail-doc-add-file");
+    let receipt = dir.path("receipt.txt");
+    std::fs::write(&receipt, "12 km").unwrap();
+    let mut rt = app_on(FORM);
+    rt.state.mail_root = dir.path("mail");
+    rt.update(|s, _| {
+        s.form_asks_add_file = true;
+        s.form_asks_mail = Some(xfa::Mail { subject: "Trip".into(), ..Default::default() });
+    });
+    settle(&mut rt);
+    assert!(rt.print_request().is_none(), "not while the Add file dialog shows");
+    answer_add_file(&mut rt, Some(receipt));
+    settle(&mut rt);
+    let (_, copy) = email_asked(&rt);
+    let doc = pdfcore::Document::open(Arc::new(copy)).unwrap();
+    assert!(doc.attached_files().iter().any(|f| f.name == "receipt.txt"), "the copy has the file added");
+}
+
+#[test]
+fn opening_another_document_drops_an_email_still_waiting() {
+    let mut rt = app_on(FORM);
+    let message = xfa::Message { title: String::new(), text: "Check the dates.".into() };
+    rt.update(|s, _| {
+        s.form_messages.push(message.clone());
+        s.form_asks_mail = Some(xfa::Mail { subject: "Trip".into(), ..Default::default() });
+    });
+    settle(&mut rt);
+    rt.update(|s, _| s.open(std::path::Path::new(SAMPLE), None));
+    settle(&mut rt);
+    assert!(rt.state.form_asks_mail.is_none() && rt.print_request().is_none(), "nothing mailed for the new one");
+}

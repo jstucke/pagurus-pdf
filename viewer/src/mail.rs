@@ -15,7 +15,7 @@
 
 use std::fs::{self, DirBuilder};
 use std::io;
-use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -32,10 +32,15 @@ pub(crate) fn default_root() -> PathBuf {
     match std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty()) {
         Some(dir) => PathBuf::from(dir).join("pagurus-pdf").join("mail"),
         None => {
-            let user = std::env::var("USER").unwrap_or_else(|_| "user".into());
-            std::env::temp_dir().join(format!("pagurus-pdf-mail-{user}"))
+            let uid = own_uid().map_or_else(|_| "user".to_string(), |uid| uid.to_string());
+            std::env::temp_dir().join(format!("pagurus-pdf-mail-{uid}"))
         }
     }
+}
+
+/// The user this process runs as: the owner of its `/proc/self`.
+fn own_uid() -> io::Result<u32> {
+    Ok(fs::metadata("/proc/self")?.uid())
 }
 
 /// Counter so copies made in the same process never pick the same folder.
@@ -45,8 +50,10 @@ static NEXT_FOLDER: AtomicU64 = AtomicU64::new(0);
 /// reader); returns the file's path.
 fn write_copy(root: &Path, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
     DirBuilder::new().recursive(true).mode(0o700).create(root)?;
-    if fs::metadata(root)?.permissions().mode() & 0o077 != 0 {
-        return Err(io::Error::other(format!("{} can be read by others", root.display())));
+    // In a shared temporary folder another user may have made it first, or as a link.
+    let meta = fs::symlink_metadata(root)?;
+    if !meta.is_dir() || meta.uid() != own_uid()? || meta.mode() & 0o077 != 0 {
+        return Err(io::Error::other(format!("{} isn't a folder only you can read", root.display())));
     }
     let folder = loop {
         let n = NEXT_FOLDER.fetch_add(1, Ordering::Relaxed);
@@ -110,6 +117,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt as _;
 
     #[test]
     fn copies_go_in_folders_of_their_own_readable_only_by_the_reader() {
@@ -124,6 +132,11 @@ mod tests {
         }
         fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
         assert!(write_copy(&root, "form.pdf", b"three").is_err(), "a root others can read");
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+        let link = root.with_extension("link");
+        std::os::unix::fs::symlink(&root, &link).unwrap();
+        assert!(write_copy(&link, "form.pdf", b"four").is_err(), "a link, which another user could make");
+        fs::remove_file(&link).unwrap();
         fs::remove_dir_all(&root).unwrap();
     }
 

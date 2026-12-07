@@ -938,7 +938,8 @@ fn exec_menu_item(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<
 fn mail_doc(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     const NAMES: [&str; 5] = ["cTo", "cCc", "cBcc", "cSubject", "cMsg"];
     let mut texts = Vec::with_capacity(NAMES.len());
-    match args.first().and_then(JsValue::as_object) {
+    // Named parameters come as the one argument (`bUI` may be an object too).
+    match args.first().and_then(JsValue::as_object).filter(|_| args.len() == 1) {
         Some(o) => {
             for name in NAMES {
                 let v = o.get(js_string!(name), ctx)?;
