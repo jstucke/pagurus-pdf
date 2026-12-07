@@ -633,7 +633,8 @@ impl State {
         let changed = fv.form.revision() != revision;
         self.form_messages.extend(messages);
         let made = changed && self.fill_edit(before, tx);
-        if add_file {
+        // Not after an edit that couldn't be made: the form went back.
+        if add_file && (made || !changed) {
             self.ask_add_file_for_form(tx);
         }
         made

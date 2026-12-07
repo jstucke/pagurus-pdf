@@ -25,16 +25,17 @@ A fast, native PDF viewer for Linux, written purely in Rust: view, comment on an
   sections in the form's own flow, the first page's header at the top, in its text and field
   colors; what can be filled in is light blue, as in Adobe Reader. Text, date, time,
   number and comb fields, dropdowns, checkboxes and radio buttons can be filled in, dates and
-  times in the form's own format. The form's own scripts run: its buttons add and remove
-  sections and table rows, sections show and hide, fields fill themselves in, its messages
-  show, and a button can ask for a file to attach (Add file…). Required fields are marked; an empty required field, or a value that doesn't fit its
-  field's format, is flagged once the field is left and after a save, with a note counting them,
-  and a half-filled form can still be saved. Each change, with what the scripts did because of
-  it, can be undone. A save writes the data and the form state (which sections and rows show,
-  values of fields without data), so the form reopens filled in as it was left, here and in
-  Adobe Reader; its usage rights stay valid. A form state that no longer matches the form's data
-  is ignored, as Adobe Reader does. A dynamic form that uses more than the form view supports says
-  so, and what it uses, in place of the "Please wait…" page.
+  times in the form's own format. The form's own scripts run: its buttons add and remove sections
+  and table rows, sections show and hide, fields fill themselves in, its messages show, and a
+  button can ask for a file to attach (Add file…). Required fields are marked; an empty required
+  field, or a value that doesn't fit its field's format, is flagged once the field is left and
+  after a save, with a note counting them, and a half-filled form can still be saved. Each
+  change, with what the scripts did because of it, can be undone. A save writes the data and the
+  form state (which sections and rows show, values of fields without data), so the form reopens
+  filled in as it was left, here and in Adobe Reader; its usage rights stay valid. A form state
+  that no longer matches the form's data is ignored, as Adobe Reader does. A dynamic form that
+  uses more than the form view supports says so, and what it uses, in place of the "Please wait…"
+  page.
 - **Printing** through the desktop's print dialog.
 - **Password-protected PDFs** open with their user or owner password, which is never stored.
   They are read-only, but for a dynamic form whose permissions (or owner password) allow filling in,
@@ -102,12 +103,11 @@ has the details, the tests, and how the code is laid out.
   breaks show a message naming what they use; their outline and attached files still open.
 - Dynamic forms show without borders or the form's own fonts, and can't be printed (print them
   from Adobe Reader). Their scripts can use only part of what Adobe Reader offers: a script that
-  uses more stops, and the form stays as it left it (of Adobe Reader's menu items, a script
-  can only open Add file…); scripts that run on layout or printing (page
-  numbers) don't run, nor do validation scripts (only required fields and values that don't fit
-  their format are flagged). A dynamic form stored inline in the document's catalog without data
-  or form state is read-only, as saving it would change the catalog. Forms drawn on the pages
-  can't be filled.
+  uses more stops, and the form stays as it left it (of Adobe Reader's menu items, a script can
+  only open Add file…); scripts that run on layout or printing (page numbers) don't run, nor do
+  validation scripts (only required fields and values that don't fit their format are flagged). A
+  dynamic form stored inline in the document's catalog without data or form state is read-only,
+  as saving it would change the catalog. Forms drawn on the pages can't be filled.
 - Signatures aren't checked yet.
 - Scanned pages without OCR text have nothing to select.
 

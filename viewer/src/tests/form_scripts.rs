@@ -109,12 +109,17 @@ fn a_button_asking_for_add_file_opens_the_dialog_and_shows_the_file_added() {
     assert!(!super::attached_files::files_shown(&rt));
     click_key(&mut rt, "xfa:Form1.AddFile");
     assert!(!rt.state.can_undo(), "the press itself is no edit");
+    // As if the script had also shown a message: it doesn't hold the file back, and stays.
+    let message = xfa::Message { title: String::new(), text: "Attach the receipts.".into() };
+    rt.update(|s, _| s.form_messages.push(message.clone()));
     let opts = super::save::answer_file_dialog(
         &mut rt,
         rune::ScriptedFileDialog { kind: rune::FileDialogKind::Open, path: Some(receipt) },
     );
     assert_eq!(opts.title, "Add file");
     assert!(super::attached_files::files_shown(&rt), "the Files tab opens");
+    assert_eq!(rt.state.form_messages, [message]);
+    click_key(&mut rt, "formmessage-ok");
     assert_eq!(super::attached_files::names(&rt), ["receipt.txt, 5 B"], "showing the file");
     undo(&mut rt);
     assert!(super::attached_files::names(&rt).is_empty(), "one edit, undone");
