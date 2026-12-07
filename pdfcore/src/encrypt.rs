@@ -67,7 +67,8 @@ struct Handler {
     /// From revision 5: the file key encrypted with the owner's and the user's password.
     owner_key: Option<Vec<u8>>,
     user_key: Option<Vec<u8>>,
-    permissions: u32,
+    /// The permissions (`/P`).
+    permission_bits: u32,
     encrypt_metadata: bool,
     strings: Cipher,
     streams: Cipher,
@@ -116,8 +117,7 @@ impl Handler {
             user: string(b"U")?,
             owner_key: string(b"OE"),
             user_key: string(b"UE"),
-            // The bits as a 32-bit two's complement number, however it's written.
-            permissions: int(b"P")? as u32,
+            permission_bits: permission_bits(dict)?,
             encrypt_metadata,
             strings,
             streams,
@@ -127,12 +127,12 @@ impl Handler {
 
     /// Do the permissions allow filling in forms?
     fn allows_filling(&self) -> bool {
-        self.permissions & ANNOTATIONS_BIT != 0 || self.revision >= 3 && self.permissions & FILL_IN_BIT != 0
+        self.permission_bits & ANNOTATIONS_BIT != 0 || self.revision >= 3 && self.permission_bits & FILL_IN_BIT != 0
     }
 
     /// Do the permissions allow changing the document (bit 4)?
     fn allows_changes(&self) -> bool {
-        self.permissions & MODIFY_BIT != 0
+        self.permission_bits & MODIFY_BIT != 0
     }
 
     /// What the document allows to change, `owner` if its owner password opened it. No attached
@@ -162,7 +162,7 @@ impl Handler {
         let mut md5 = Md5::new();
         md5.update(pad(password));
         md5.update(&self.owner);
-        md5.update(self.permissions.to_le_bytes());
+        md5.update(self.permission_bits.to_le_bytes());
         md5.update(id);
         if self.revision >= 4 && !self.encrypt_metadata {
             md5.update([0xFF; 4]);
@@ -286,16 +286,16 @@ pub(crate) struct Encryption {
 pub(crate) struct Security {
     /// Did hayro open it encrypted (even with an empty user password)?
     encrypted: bool,
-    /// Does its last trailer name an encryption? A damaged or unusual file's may not name the one
-    /// hayro found, nor may a damaged one's trailer be read at all.
-    trailer_names_encryption: bool,
+    /// Does its last trailer have an `/Encrypt`? A damaged or unusual file's may not name the
+    /// encryption hayro found, nor may a damaged one's trailer be read at all.
+    trailer_has_encrypt: bool,
     /// See [`Security::is_password_protected`].
     password_protected: bool,
     /// Was it opened with its owner password, and that isn't empty?
     owner_password_given: bool,
     /// An encrypted document's permissions (`/P`), as the last trailer's `/Encrypt` gives them;
-    /// None if they can't be read.
-    permissions: Option<u32>,
+    /// None if they can't be read. The handler's, if it's read, are the same.
+    permission_bits: Option<u32>,
     /// An encrypted document's security handler and file identifier, if an update can be
     /// encrypted as it is: a handler hayro reads too, and an identifier read as written
     /// (revisions 2 to 4 take it into the key).
@@ -317,11 +317,7 @@ impl Security {
             opened_as_owner(pdf) && without_password.is_some_and(|p| !p.is_ok_and(|p| opened_as_owner(&p)));
         let trailer_encrypt = last_xref.and_then(BaseXref::encrypt);
         let dict = trailer_encrypt.filter(|_| encrypted).and_then(|e| encrypt_dict(e, pdf.xref()));
-        let permissions = dict.as_ref().and_then(|d| match d.get(b"P") {
-            // The bits as a 32-bit two's complement number, however it's written.
-            Some(&Value::Int(p)) => Some(p as u32),
-            _ => None,
-        });
+        let bits = dict.as_ref().and_then(permission_bits);
         let writable = dict.as_ref().and_then(Handler::read).and_then(|handler| {
             let id = last_xref.and_then(BaseXref::file_id);
             let id = if handler.revision >= 5 { id.unwrap_or_default() } else { id? };
@@ -329,10 +325,10 @@ impl Security {
         });
         Security {
             encrypted,
-            trailer_names_encryption: trailer_encrypt.is_some(),
+            trailer_has_encrypt: trailer_encrypt.is_some(),
             password_protected,
             owner_password_given,
-            permissions,
+            permission_bits: bits,
             writable,
         }
     }
@@ -345,8 +341,8 @@ impl Security {
     /// Does the last trailer name the encryption the document has, or none if it has none? Not in
     /// a damaged or unusual file whose last trailer doesn't say what hayro found, so that an
     /// update appended to it would lose or misname its encryption.
-    pub(crate) fn trailer_names_its_encryption(&self) -> bool {
-        self.encrypted == self.trailer_names_encryption
+    pub(crate) fn trailer_matches_encryption(&self) -> bool {
+        self.encrypted == self.trailer_has_encrypt
     }
 
     /// Did the document need a password (a non-empty one) to open? An encrypted one may not.
@@ -364,14 +360,14 @@ impl Security {
 
     /// Do the document's permissions allow printing (`/P` bit 3)? Not if they can't be read;
     /// an unencrypted document's always do.
-    pub(crate) fn permits_printing(&self) -> bool {
-        !self.encrypted || self.permissions.is_some_and(|p| p & PRINT_BIT != 0)
+    pub(crate) fn permissions_allow_printing(&self) -> bool {
+        !self.encrypted || self.permission_bits.is_some_and(|p| p & PRINT_BIT != 0)
     }
 
     /// May the document be printed: do its permissions allow it, or did its owner password open
     /// it?
     pub(crate) fn allows_printing(&self) -> bool {
-        self.owner_password_given || self.permits_printing()
+        self.owner_password_given || self.permissions_allow_printing()
     }
 
     /// The encryption of an encrypted document's update, with the key from `password`, as hayro
@@ -387,6 +383,15 @@ impl Security {
             files: handler.files,
             encrypt_metadata: handler.encrypt_metadata,
         })
+    }
+}
+
+/// The permissions (`/P`) of `/Encrypt` dictionary `dict`, as a 32-bit two's complement number,
+/// however it's written (resolved by [`encrypt_dict`] if it's given by reference).
+fn permission_bits(dict: &Dict) -> Option<u32> {
+    match dict.get(b"P") {
+        Some(&Value::Int(p)) => Some(p as u32),
+        _ => None,
     }
 }
 
