@@ -93,8 +93,8 @@ has the details, the tests, and how the code is laid out.
 - Only dynamic forms built from common parts show in the form view: text, date, time, number,
   dropdown, checkbox, radio and button fields, sections, tables, text, images and lines, with
   JavaScript scripts. Forms with barcodes, submit buttons, data connections, FormCalc scripts,
-  password fields, drawn shapes, linked fragments, custom validation messages or breaks before
-  or after a section show a message naming what they use; their outline and attached files still open.
+  password fields, drawn shapes, linked fragments, custom validation messages or content added
+  at page breaks show a message naming what they use; their outline and attached files still open.
 - Dynamic forms show without borders or the form's own fonts, and can't be printed (print them
   from Adobe Reader). Their scripts can use only part of what Adobe Reader offers: a script that
   uses more stops, and the form stays as it left it; scripts that run on layout or printing (page
