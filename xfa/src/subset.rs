@@ -120,6 +120,17 @@ const IGNORED: &[&str] = &[
     "signature",
 ];
 
+/// Page breaks, ignored like `break` since the form view has no pages, unless they add content
+/// or run code at the break (see [`has_page_break_content`]).
+const PAGE_BREAKS: &[&str] = &["breakBefore", "breakAfter"];
+
+/// Does the page break `id` add content at the break (a `leader` or `trailer`, given as an
+/// attribute naming a subform or as a child) or run a script there?
+fn has_page_break_content(xml: &Xml, id: XmlId) -> bool {
+    ["leader", "trailer"].iter().any(|a| xml.attr(id, a).is_some_and(|v| !v.trim().is_empty()))
+        || xml.children(id).into_iter().any(|c| matches!(xml.name(c), "leader" | "trailer" | "script"))
+}
+
 /// Elements of the rich text in `exData`.
 const RICH_TEXT: &[&str] = &["body", "p", "span", "br"];
 
@@ -167,6 +178,12 @@ impl Gaps {
 fn check(xml: &Xml, id: XmlId, gaps: &mut Gaps) {
     let name = xml.name(id);
     if IGNORED.contains(&name) {
+        return;
+    }
+    if PAGE_BREAKS.contains(&name) {
+        if has_page_break_content(xml, id) {
+            gaps.add("page break content".into());
+        }
         return;
     }
     let Some((_, allowed)) = ALLOWED.iter().find(|(n, _)| *n == name) else {
@@ -303,6 +320,26 @@ mod tests {
             <field name="C" usehref="lib.xdp#som($template.C)"/>
             <subform name="R" layout="rl-tb"/>"#;
         assert_eq!(of(body), ["FormCalc scripts", "complex data bindings", "linked fragments", "right-to-left layout"]);
+    }
+
+    #[test]
+    fn page_breaks_are_ignored() {
+        let body = r##"<subform name="A"><breakBefore/><breakAfter/></subform>
+            <subform name="B"><breakBefore targetType="pageArea" startNew="1"/><breakAfter targetType="contentArea" target="#C"/></subform>"##;
+        assert_eq!(of(body), Vec::<String>::new());
+    }
+
+    #[test]
+    fn page_breaks_with_content_or_scripts_are_outside() {
+        for brk in [
+            r##"<breakBefore targetType="pageArea" leader="#Header"/>"##,
+            r##"<breakAfter trailer="#Footer"/>"##,
+            r#"<breakBefore><leader/></breakBefore>"#,
+            r#"<breakAfter><trailer/></breakAfter>"#,
+            r#"<breakBefore><script contentType="application/x-javascript">x()</script></breakBefore>"#,
+        ] {
+            assert_eq!(of(&format!(r#"<subform name="A">{brk}</subform>"#)), ["page break content"], "{brk}");
+        }
     }
 
     #[test]
