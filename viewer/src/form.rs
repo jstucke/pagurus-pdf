@@ -8,7 +8,8 @@
 //! ([`Form::commit_text`]: a date as `YYYY-MM-DD`), and the field then shows the stored value
 //! through its picture again. Esc throws the typing away. A comb field takes at most its
 //! cells, a field with `maxChars` at most that many characters, and a number field only what a
-//! number is written with. A dropdown's choice, a checkbox's press and a radio button's are
+//! number is written with and its pictures' literals as they show (`€` for a `$` in German; see
+//! [`Form::limit_typed`]). A dropdown's choice, a checkbox's press and a radio button's are
 //! edits at once, and so is a press on a button that has a script. Fields the template makes
 //! read-only (`access`), buttons without scripts, image and signature fields, and every field of
 //! a form that can't be filled in (an encrypted one whose permissions forbid it) take no input.
@@ -45,15 +46,15 @@
 //! in the form view; its outline and attached files are there as usual.
 
 use std::borrow::Cow;
+use std::cell::Ref;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use pdfcore::{Document, Edit, FormPacketsError};
 use rune::{Pixels, TextEdit, Tx};
-use xfa::xml::XmlId;
 use xfa::{
-    Content, Control, Form, FormState, Kind, Look, Message, NodeId, Outcome, Packets, Presence, Problem, ReadError,
-    Request,
+    Content, Control, Form, FormState, Header, Kind, Look, Message, Node, NodeId, Outcome, Packets, Problem, ReadError,
+    Request, RichText,
 };
 
 use crate::layout::PAD;
@@ -91,30 +92,46 @@ pub(crate) const FLAGS_SAVE: &str = "The form can still be saved.";
 /// The white margin around the form, in form points.
 pub(crate) const SHEET_MARGIN: f32 = 24.0;
 
-/// A dynamic form as the form view shows it.
+/// What a draw shows, read once from the template (see [`Content`]), its image decoded.
+pub(crate) enum Drawn {
+    Text(RichText),
+    /// None for one that doesn't decode.
+    Image(Option<Image>),
+    Line {
+        rising: bool,
+    },
+    Nothing,
+}
+
+/// A dynamic form as the form view shows it. `view::form` builds the view often (each frame), so
+/// what it reads from the template is read here once, when the form opens or changes.
 pub(crate) struct FormView {
-    pub(crate) form: Form,
+    form: Form,
     /// Each node's element key: `xfa:` and its path (`xfa:Form1.Trip[1].Place`; see
     /// [`keys`]).
-    pub(crate) keys: HashMap<NodeId, String>,
-    /// The images of the draws that show one, decoded: None for one that doesn't decode.
-    pub(crate) images: HashMap<NodeId, Option<Image>>,
-    /// How each node looks, read once from the template (the view is built often).
+    keys: HashMap<NodeId, String>,
+    /// What each draw shows.
+    draws: HashMap<NodeId, Drawn>,
+    /// How each node looks.
     looks: HashMap<NodeId, Look>,
-    /// The template element each node of `looks` and `images` was read for: a node of an
-    /// instance taken away and one added later may share an id.
-    made_from: HashMap<NodeId, XmlId>,
+    /// The node ([`Form::uid`]) each id of `looks` and `draws` was read for: a node of an instance
+    /// taken away and one added later may share an id.
+    made_from: HashMap<NodeId, u64>,
+    /// The first page area's content above its content area.
+    header: Option<Header>,
+    /// The width of the form's body, in form points.
+    width: f32,
     /// The text inputs of the text, date, time and number fields that can take input (also
     /// those in hidden sections, which scripts may show), each showing its field's value through
     /// its picture or what's typed into it.
-    pub(crate) texts: HashMap<NodeId, TextEdit>,
+    texts: HashMap<NodeId, TextEdit>,
     /// The dropdown whose list is open.
-    pub(crate) open_list: Option<NodeId>,
+    open_list: Option<NodeId>,
     /// Can the form be filled in (the document allows it, and a filled-in form can be saved)?
     fillable: bool,
     /// Does the document allow filling in a form that can't be saved without changing the
     /// catalog (see [`pdfcore::FormPackets::can_write`])? The form view says why it's read-only.
-    pub(crate) catalog_bound: bool,
+    catalog_bound: bool,
     /// The form state it opened with, which undoing every form edit takes it back to.
     opened: FormState,
     /// What's wrong with each field's value now (none on a form that can't be filled in).
@@ -153,12 +170,15 @@ impl FormView {
         let opened = form.state();
         let allowed = doc.restrictions().can_fill_forms();
         let saves = packets.can_write(&["datasets", "form"]);
+        let width = form.width();
         let mut fv = FormView {
             form,
             keys: HashMap::new(),
-            images: HashMap::new(),
+            draws: HashMap::new(),
             looks: HashMap::new(),
             made_from: HashMap::new(),
+            header: None,
+            width,
             texts: HashMap::new(),
             open_list: None,
             fillable: allowed && saves,
@@ -172,34 +192,41 @@ impl FormView {
         Some(Ok((fv, opening.messages)))
     }
 
-    /// Takes in the nodes the form holds now (instances come and go): their keys, looks,
-    /// images and text inputs, each input showing its field's value.
+    /// Takes in the nodes the form holds now (instances come and go, sections show and hide):
+    /// their keys, looks, what draws show, the header and text inputs, each input showing its
+    /// field's value.
     fn refresh(&mut self) {
         self.keys = keys(&self.form);
         let form = &self.form;
         let stale: Vec<NodeId> = self
             .made_from
             .iter()
-            .filter(|&(id, &t)| !self.keys.contains_key(id) || form.node(*id).template != t)
+            .filter(|&(id, &uid)| !self.keys.contains_key(id) || form.uid(*id) != uid)
             .map(|(&id, _)| id)
             .collect();
         for id in stale {
             self.made_from.remove(&id);
             self.looks.remove(&id);
-            self.images.remove(&id);
+            self.draws.remove(&id);
             // Another node now, or none: its input goes, and a typed field gets a new one.
             self.texts.remove(&id);
         }
         let new: Vec<NodeId> = self.keys.keys().copied().filter(|id| !self.made_from.contains_key(id)).collect();
         for id in new {
-            self.made_from.insert(id, form.node(id).template);
+            self.made_from.insert(id, form.uid(id));
             self.looks.insert(id, form.look(id));
-            if form.node(id).kind == Kind::Draw
-                && let Content::Image(data) = form.content(id)
-            {
-                self.images.insert(id, decode(&data));
+            if form.node(id).kind == Kind::Draw {
+                let drawn = match form.content(id) {
+                    Content::Text(t) => Drawn::Text(t),
+                    Content::Image(data) => Drawn::Image(decode(&data)),
+                    Content::Line { rising } => Drawn::Line { rising },
+                    Content::None => Drawn::Nothing,
+                };
+                self.draws.insert(id, drawn);
             }
         }
+        // Its items' presence can change.
+        self.header = form.header();
         self.texts.retain(|id, _| self.keys.contains_key(id));
         let typed: Vec<NodeId> = self
             .keys
@@ -265,23 +292,10 @@ impl FormView {
         self.flag_all = true;
     }
 
-    /// Does field `id` take input: the form can be filled in, the template doesn't make it (or
-    /// a container of it) read-only, and its control takes a value?
+    /// Does field `id` take input: the form can be filled in, the field shows, and the reader can
+    /// give it a value ([`Form::takes_value`])?
     pub(crate) fn takes_input(&self, id: NodeId) -> bool {
-        let control = self.form.control(id);
-        self.fillable
-            && !self.form.is_read_only(id)
-            && self.shows(id)
-            && matches!(
-                control,
-                Some(
-                    Control::Text { .. }
-                        | Control::DateTime
-                        | Control::Numeric
-                        | Control::Choice
-                        | Control::Check { .. }
-                )
-            )
+        self.fillable && self.form.control(id).is_some() && self.form.takes_value(id) && self.form.is_visible(id)
     }
 
     /// Does button `id` take presses: the form can be filled in, the button is in it, not
@@ -290,21 +304,8 @@ impl FormView {
         self.fillable
             && self.form.is_attached(id)
             && !self.form.is_read_only(id)
-            && self.shows(id)
+            && self.form.is_visible(id)
             && ["click", "mouseDown", "mouseUp"].iter().any(|a| self.form.has_event(id, a))
-    }
-
-    /// Does node `id` show: it and every container of it visible (not invisible, which takes its
-    /// room unseen)?
-    fn shows(&self, id: NodeId) -> bool {
-        let mut at = Some(id);
-        while let Some(n) = at {
-            if self.form.node(n).presence != Presence::Visible {
-                return false;
-            }
-            at = self.form.node(n).parent;
-        }
-        true
     }
 
     /// Is field `id` one that's typed into (text, date, time, number)?
@@ -312,8 +313,8 @@ impl FormView {
         matches!(self.form.control(id), Some(Control::Text { .. } | Control::DateTime | Control::Numeric))
     }
 
-    /// What field `id`'s input shows while nothing is typed: its value through its picture.
-    fn shown(&self, id: NodeId) -> String {
+    /// What field `id` shows (its input while nothing is typed): its value through its picture.
+    pub(crate) fn shown(&self, id: NodeId) -> String {
         self.form.formatted_value(id).unwrap_or_default()
     }
 
@@ -337,28 +338,15 @@ impl FormView {
         self.refresh();
     }
 
-    /// Field `id`'s typing cut to what it takes: at most its comb's cells (or, without a display
-    /// picture whose literals would count, its `maxChars`), and in a number field only what
-    /// numbers are written with and its picture's literals. The caret keeps its place.
+    /// Field `id`'s typing cut to what it takes ([`Form::limit_typed`]). The caret keeps its
+    /// place.
     fn limit_text(&mut self, id: NodeId) {
         if !self.form.is_attached(id) {
             return;
         }
-        let numeric = self.form.control(id) == Some(Control::Numeric);
-        let picture = self.form.display_picture(id).unwrap_or_default();
-        let max = match self.form.control(id) {
-            Some(Control::Text { comb: Some(cells), .. }) if cells > 0 => Some(cells),
-            _ if picture.is_empty() => self.form.max_chars(id),
-            _ => None,
-        };
         let Some(text) = self.texts.get_mut(&id) else { return };
-        let takes =
-            |c: char| !numeric || c.is_ascii_digit() || c.is_whitespace() || ".,-+".contains(c) || picture.contains(c);
         // Kept characters, each with its byte offset in the typing.
-        let mut kept: Vec<(usize, char)> = text.text.char_indices().filter(|&(_, c)| takes(c)).collect();
-        if let Some(max) = max {
-            kept.truncate(max);
-        }
+        let kept = self.form.limit_typed(id, &text.text);
         if kept.len() == text.text.chars().count() {
             return;
         }
@@ -389,9 +377,99 @@ impl FormView {
         }
     }
 
+    /// The width of the form's body, in form points.
+    pub(crate) fn width(&self) -> f32 {
+        self.width
+    }
+
     /// The width of the white sheet the form shows on, in form points.
     pub(crate) fn sheet_width(&self) -> f32 {
-        self.form.width() + 2.0 * SHEET_MARGIN
+        self.width + 2.0 * SHEET_MARGIN
+    }
+
+    /// The first page area's content above its content area, shown once above the form.
+    pub(crate) fn header(&self) -> Option<&Header> {
+        self.header.as_ref()
+    }
+
+    /// The root subform.
+    pub(crate) fn root(&self) -> NodeId {
+        self.form.root()
+    }
+
+    /// Node `id`: its kind, name, presence, and what it holds.
+    pub(crate) fn node(&self, id: NodeId) -> Ref<'_, Node> {
+        self.form.node(id)
+    }
+
+    /// Node `id`'s element key (see [`FormView::keys`]).
+    pub(crate) fn key(&self, id: NodeId) -> &str {
+        &self.keys[&id]
+    }
+
+    /// What draw `id` shows; None for a node that isn't one.
+    pub(crate) fn drawn(&self, id: NodeId) -> Option<&Drawn> {
+        self.draws.get(&id)
+    }
+
+    /// What field `id` takes its value with; None for other nodes.
+    pub(crate) fn control(&self, id: NodeId) -> Option<Control> {
+        self.form.control(id)
+    }
+
+    /// Does the template keep the reader from changing field `id` (see [`Form::is_read_only`])?
+    pub(crate) fn is_read_only(&self, id: NodeId) -> bool {
+        self.form.is_read_only(id)
+    }
+
+    /// Is checkbox or radio button `id` on?
+    pub(crate) fn is_on(&self, id: NodeId) -> bool {
+        self.form.is_on(id)
+    }
+
+    /// Dropdown `id`'s items, each as shown and as saved.
+    pub(crate) fn items(&self, id: NodeId) -> Vec<(String, String)> {
+        self.form.items(id)
+    }
+
+    /// The text input of typed field `id` (see [`FormView::texts`]), if it has one.
+    pub(crate) fn text(&self, id: NodeId) -> Option<&TextEdit> {
+        self.texts.get(&id)
+    }
+
+    /// The dropdown whose list is open.
+    pub(crate) fn open_list(&self) -> Option<NodeId> {
+        self.open_list
+    }
+
+    /// Is the form read-only only because saving it would change the catalog (see
+    /// [`FormView::catalog_bound`])?
+    pub(crate) fn catalog_bound(&self) -> bool {
+        self.catalog_bound
+    }
+}
+
+/// What tests read of the form view's model.
+#[cfg(test)]
+impl FormView {
+    /// The node `path` names (see [`Form::resolve`]).
+    pub(crate) fn at(&self, path: &str) -> NodeId {
+        self.form.resolve(path).unwrap_or_else(|| panic!("no node {path}"))
+    }
+
+    /// What node `path` holds: None if it's null.
+    pub(crate) fn value_at(&self, path: &str) -> Option<String> {
+        self.form.value(self.at(path))
+    }
+
+    /// Was the form state applied when the form opened (its checksum matched)?
+    pub(crate) fn state_applied(&self) -> bool {
+        self.form.state_applied()
+    }
+
+    /// How many fields have a text input.
+    pub(crate) fn inputs(&self) -> usize {
+        self.texts.len()
     }
 }
 

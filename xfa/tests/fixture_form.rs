@@ -163,6 +163,9 @@ fn the_form_state_is_ignored_when_the_data_changed() {
     assert_eq!(value(&form, "Form1.Person.Name").as_deref(), Some("Grace Hopper"));
     assert_eq!(presence(&form, "Form1.Travel.Address"), Presence::Hidden);
     assert_eq!(presence(&form, "Form1.Hint"), Presence::Hidden);
+    let shows = |path| form.is_visible(form.resolve(path).unwrap());
+    assert!(!shows("Form1.Travel.Address.Street"), "in a hidden section, though visible itself");
+    assert!(shows("Form1.Travel.Mode"));
     assert_eq!(value(&form, "Form1.Note"), None);
     assert_eq!(count(&form, "Form1.Costs", "Cost"), 1, "one per receipt in the data");
     assert_eq!(value(&form, "Form1.Costs.Cost.Kind"), None);

@@ -1526,8 +1526,9 @@ const FORM_CONFIG: &str = r#"<config xmlns="http://www.xfa.org/schema/xci/3.0/">
 /// `Address`, and a field with a `calculate`;
 /// `Trip` (a required place), repeating 0 to 3 times from data groups, with "+"/"-" buttons in a
 /// positioned box (the "+" says so at the limit, in a message box) beside an "Add file" button
-/// (`app.execMenuItem("AddFileAttachment")`) and a "Send" button (`event.target.mailDoc`, its
-/// subject from a date's `formattedValue` and a place); `Meals`, a table whose rows (up to 5) are
+/// (`app.execMenuItem("AddFileAttachment")`), a "Send" button (`event.target.mailDoc`, its
+/// subject from a date's `formattedValue` and a place) and an unbound currency field (`Deposit`:
+/// `$`, the locale's `€`); `Meals`, a table whose rows (up to 5) are
 /// transparent, their fields flat in `Form1`'s data; `Costs`, a table of unbound rows (only in the
 /// form state) with a bound, required field each (the second empty), also flat; an unbound field
 /// (`Note`), radio buttons (`Choice`), a hidden draw (`Hint`), a line, rich text, and `Extra`,
@@ -1620,7 +1621,7 @@ const FORM_TEMPLATE: &str = r#"<template xmlns="http://www.xfa.org/schema/xfa-te
       <validate nullTest="error"/>
     </field>
   </subform>
-  <subform w="115mm" h="9mm">
+  <subform w="190mm" h="9mm">
     <field name="AddTrip" x="0mm" y="0mm" w="20mm" h="8mm">
       <ui><button highlight="inverted"/></ui>
       <caption><value><text>+</text></value></caption>
@@ -1652,6 +1653,13 @@ const FORM_TEMPLATE: &str = r#"<template xmlns="http://www.xfa.org/schema/xfa-te
       <event activity="click" name="event__click">
         <script contentType="application/x-javascript">event.target.mailDoc({bUI: true, cTo: "office@example.com; not an address", cSubject: "Trip " + xfa.resolveNode("Form1.Person.Born").formattedValue + " " + xfa.resolveNode("Form1.Trip.Place").rawValue, cMsg: "The form is attached."});</script>
       </event>
+    </field>
+    <field name="Deposit" x="115mm" y="0mm" w="75mm" h="8mm">
+      <ui><numericEdit/></ui>
+      <caption placement="left" reserve="20mm"><value><text>Deposit</text></value></caption>
+      <format><picture>num{$ z,zz9.99}</picture></format>
+      <value><decimal/></value>
+      <bind match="none"/>
     </field>
   </subform>
   <subform name="Meals" layout="table" columnWidths="40mm 30mm 30mm" w="100mm">
@@ -1739,8 +1747,8 @@ const FORM_TEMPLATE: &str = r#"<template xmlns="http://www.xfa.org/schema/xfa-te
 </subform>
 </template>"#;
 
-/// The test form's locale: German month and day names, and number symbols.
-const FORM_LOCALE_SET: &str = r#"<localeSet xmlns="http://www.xfa.org/schema/xfa-locale-set/2.7/"><locale name="de_DE" desc="German (Germany)"><calendarSymbols name="gregorian"><monthNames><month>Januar</month><month>Februar</month><month>März</month><month>April</month><month>Mai</month><month>Juni</month><month>Juli</month><month>August</month><month>September</month><month>Oktober</month><month>November</month><month>Dezember</month></monthNames><monthNames abbr="1"><month>Jan</month><month>Feb</month><month>Mrz</month><month>Apr</month><month>Mai</month><month>Jun</month><month>Jul</month><month>Aug</month><month>Sep</month><month>Okt</month><month>Nov</month><month>Dez</month></monthNames><dayNames><day>Sonntag</day><day>Montag</day><day>Dienstag</day><day>Mittwoch</day><day>Donnerstag</day><day>Freitag</day><day>Samstag</day></dayNames><meridiemNames><meridiem>AM</meridiem><meridiem>PM</meridiem></meridiemNames><eraNames><era>v. Chr.</era><era>n. Chr.</era></eraNames></calendarSymbols><numberSymbols><numberSymbol name="decimal">,</numberSymbol><numberSymbol name="grouping">.</numberSymbol><numberSymbol name="percent">%</numberSymbol><numberSymbol name="minus">-</numberSymbol><numberSymbol name="zero">0</numberSymbol></numberSymbols></locale></localeSet>"#;
+/// The test form's locale: German month and day names, and number and currency symbols.
+const FORM_LOCALE_SET: &str = r#"<localeSet xmlns="http://www.xfa.org/schema/xfa-locale-set/2.7/"><locale name="de_DE" desc="German (Germany)"><calendarSymbols name="gregorian"><monthNames><month>Januar</month><month>Februar</month><month>März</month><month>April</month><month>Mai</month><month>Juni</month><month>Juli</month><month>August</month><month>September</month><month>Oktober</month><month>November</month><month>Dezember</month></monthNames><monthNames abbr="1"><month>Jan</month><month>Feb</month><month>Mrz</month><month>Apr</month><month>Mai</month><month>Jun</month><month>Jul</month><month>Aug</month><month>Sep</month><month>Okt</month><month>Nov</month><month>Dez</month></monthNames><dayNames><day>Sonntag</day><day>Montag</day><day>Dienstag</day><day>Mittwoch</day><day>Donnerstag</day><day>Freitag</day><day>Samstag</day></dayNames><meridiemNames><meridiem>AM</meridiem><meridiem>PM</meridiem></meridiemNames><eraNames><era>v. Chr.</era><era>n. Chr.</era></eraNames></calendarSymbols><numberSymbols><numberSymbol name="decimal">,</numberSymbol><numberSymbol name="grouping">.</numberSymbol><numberSymbol name="percent">%</numberSymbol><numberSymbol name="minus">-</numberSymbol><numberSymbol name="zero">0</numberSymbol></numberSymbols><currencySymbols><currencySymbol name="symbol">€</currencySymbol><currencySymbol name="isoname">EUR</currencySymbol><currencySymbol name="decimal">,</currencySymbol></currencySymbols></locale></localeSet>"#;
 
 /// The test form's data: two trips, two meal rows lying flat in `Form1`, one cost row's
 /// receipt, and what the other fields hold.

@@ -114,22 +114,8 @@ pub(crate) fn fits(picture: &str, value: &str, category: Category, locale: &Loca
 
 /// `value` shown through `picture`, one alternative (see [`format`]).
 fn format_one(picture: &str, value: &str, category: Category, locale: &Locale) -> Option<String> {
-    let first = picture.trim();
-    let (category, body) = match first.find('{') {
-        Some(open) if first.ends_with('}') => {
-            // `date(de_DE){…}`: the locale named is the form's here.
-            let head = first[..open].split('(').next().unwrap_or_default().trim();
-            let category = match head {
-                "date" => Category::Date,
-                "time" => Category::Time,
-                "num" => Category::Num,
-                "text" => Category::Text,
-                _ => return None,
-            };
-            (category, &first[open + 1..first.len() - 1])
-        }
-        _ => (category, first),
-    };
+    // `date(de_DE){…}`: the locale named is the form's here.
+    let (category, body) = categorized(picture.trim(), category)?;
     match category {
         Category::Date => format_date(&tokens(body), value, locale),
         Category::Time => format_time(&tokens(body), value, locale),
@@ -425,15 +411,7 @@ fn format_text(picture: &[(char, bool)], value: &str) -> Option<String> {
     let mut chars = value.chars();
     let mut out = String::new();
     for &(c, q) in picture {
-        let fits: Option<fn(char) -> bool> = match c {
-            _ if q => None,
-            '9' => Some(|c: char| c.is_ascii_digit()),
-            'A' => Some(char::is_alphabetic),
-            'O' | '0' => Some(char::is_alphanumeric),
-            'X' => Some(|_| true),
-            _ => None,
-        };
-        match fits {
+        match text_place(c, q) {
             Some(fits) => out.push(chars.next().filter(|&v| fits(v))?),
             None => out.push(c),
         }
@@ -605,6 +583,44 @@ fn parse_time_typed(tokens: &[Token], typed: &str, locale: &Locale) -> Option<St
     })
 }
 
+/// Is character `c` of a number picture (quoted or not) a literal, shown and typed as it is, rather
+/// than a symbol for a digit, separator or sign?
+fn is_num_literal(c: char, quoted: bool) -> bool {
+    quoted || !matches!(c, '9' | 'z' | 'Z' | ',' | '.' | 'v' | 'V' | 's' | 'S' | 'E')
+}
+
+/// What character `c` of a text pattern (quoted or not) takes if it's a place for one (`9` a
+/// digit, `A` a letter, `O` or `0` either, `X` any); None if it's a literal.
+fn text_place(c: char, quoted: bool) -> Option<fn(char) -> bool> {
+    match c {
+        _ if quoted => None,
+        '9' => Some(|c: char| c.is_ascii_digit()),
+        'A' => Some(char::is_alphabetic),
+        'O' | '0' => Some(char::is_alphanumeric),
+        'X' => Some(|_| true),
+        _ => None,
+    }
+}
+
+/// What may be typed for a number read through `pictures` (a field's edit and display pictures,
+/// `category` the one its value has; see [`parse`]): digits, signs, spaces, `.` and `,`, the
+/// locale's decimal and grouping symbols, and each alternative's literals, as [`format`] shows
+/// them (its currency signs as `locale`'s: `€`, `EUR`), not the picture's syntax (`num{`, `z`).
+pub(crate) fn number_takes(pictures: &[String], category: Category, locale: &Locale) -> impl Fn(char) -> bool + use<> {
+    let mut literals: Vec<char> = locale.decimal.chars().chain(locale.grouping.chars()).collect();
+    for alternative in pictures.iter().flat_map(|p| split_alternatives(p)) {
+        match categorized(alternative.trim(), category) {
+            Some((Category::Num, body)) => literals
+                .extend(num_picture(body, locale).into_iter().filter(|&(c, q)| is_num_literal(c, q)).map(|(c, _)| c)),
+            Some((Category::Text, body)) => {
+                literals.extend(unquoted(body).into_iter().filter(|&(c, q)| text_place(c, q).is_none()).map(|(c, _)| c))
+            }
+            Some((Category::Date | Category::Time, _)) | None => {}
+        }
+    }
+    move |c: char| c.is_ascii_digit() || c.is_whitespace() || ".,-+".contains(c) || literals.contains(&c)
+}
+
 /// Typed number `typed` read through number picture `picture` (its characters, each with
 /// whether it was quoted): its digits with a point; None if it doesn't fit.
 fn parse_num(picture: &[(char, bool)], typed: &str, locale: &Locale) -> Option<String> {
@@ -613,7 +629,7 @@ fn parse_num(picture: &[(char, bool)], typed: &str, locale: &Locale) -> Option<S
     // too, and its decimal becomes a point.
     let mut runs: Vec<String> = vec![String::new()];
     for &(c, q) in picture {
-        if q || !matches!(c, '9' | 'z' | 'Z' | ',' | '.' | 'v' | 'V' | 's' | 'S' | 'E') {
+        if is_num_literal(c, q) {
             runs.last_mut().unwrap().push(c);
         } else if !runs.last().unwrap().is_empty() {
             runs.push(String::new());
@@ -656,20 +672,10 @@ fn parse_num(picture: &[(char, bool)], typed: &str, locale: &Locale) -> Option<S
 /// that go in its places, typed with its literals or without; None if it doesn't fit.
 fn parse_text(picture: &[(char, bool)], typed: &str) -> Option<String> {
     let typed = typed.trim();
-    let symbol = |c: char, q: bool| -> Option<fn(char) -> bool> {
-        match c {
-            _ if q => None,
-            '9' => Some(|c: char| c.is_ascii_digit()),
-            'A' => Some(char::is_alphabetic),
-            'O' | '0' => Some(char::is_alphanumeric),
-            'X' => Some(|_| true),
-            _ => None,
-        }
-    };
     // As the picture shows it, literals and all.
     let mut chars = typed.chars();
     let mut out = String::new();
-    let full = picture.iter().all(|&(c, q)| match symbol(c, q) {
+    let full = picture.iter().all(|&(c, q)| match text_place(c, q) {
         Some(fits) => chars.next().filter(|&v| fits(v)).map(|v| out.push(v)).is_some(),
         None => chars.next() == Some(c),
     }) && chars.next().is_none();
@@ -677,7 +683,7 @@ fn parse_text(picture: &[(char, bool)], typed: &str) -> Option<String> {
         return Some(out);
     }
     // Or only the characters that go in its places.
-    let places: Vec<fn(char) -> bool> = picture.iter().filter_map(|&(c, q)| symbol(c, q)).collect();
+    let places: Vec<fn(char) -> bool> = picture.iter().filter_map(|&(c, q)| text_place(c, q)).collect();
     let bare: Vec<char> = typed.chars().filter(|c| !c.is_whitespace()).collect();
     (bare.len() == places.len() && bare.iter().zip(&places).all(|(&c, fits)| fits(c)))
         .then(|| bare.into_iter().collect())

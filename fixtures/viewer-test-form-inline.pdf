@@ -37,7 +37,7 @@ stream
 endstream
 endobj
 9 0 obj
-<< /Length 9154 >>
+<< /Length 9469 >>
 stream
 <template xmlns="http://www.xfa.org/schema/xfa-template/2.8/"><?templateDesigner DefaultLanguage JavaScript?>
 <subform name="Form1" layout="tb" locale="de_DE" restoreState="auto" w="190mm">
@@ -127,7 +127,7 @@ stream
       <validate nullTest="error"/>
     </field>
   </subform>
-  <subform w="115mm" h="9mm">
+  <subform w="190mm" h="9mm">
     <field name="AddTrip" x="0mm" y="0mm" w="20mm" h="8mm">
       <ui><button highlight="inverted"/></ui>
       <caption><value><text>+</text></value></caption>
@@ -159,6 +159,13 @@ stream
       <event activity="click" name="event__click">
         <script contentType="application/x-javascript">event.target.mailDoc({bUI: true, cTo: "office@example.com; not an address", cSubject: "Trip " + xfa.resolveNode("Form1.Person.Born").formattedValue + " " + xfa.resolveNode("Form1.Trip.Place").rawValue, cMsg: "The form is attached."});</script>
       </event>
+    </field>
+    <field name="Deposit" x="115mm" y="0mm" w="75mm" h="8mm">
+      <ui><numericEdit/></ui>
+      <caption placement="left" reserve="20mm"><value><text>Deposit</text></value></caption>
+      <format><picture>num{$ z,zz9.99}</picture></format>
+      <value><decimal/></value>
+      <bind match="none"/>
     </field>
   </subform>
   <subform name="Meals" layout="table" columnWidths="40mm 30mm 30mm" w="100mm">
@@ -248,9 +255,9 @@ stream
 endstream
 endobj
 10 0 obj
-<< /Length 1247 >>
+<< /Length 1432 >>
 stream
-<localeSet xmlns="http://www.xfa.org/schema/xfa-locale-set/2.7/"><locale name="de_DE" desc="German (Germany)"><calendarSymbols name="gregorian"><monthNames><month>Januar</month><month>Februar</month><month>März</month><month>April</month><month>Mai</month><month>Juni</month><month>Juli</month><month>August</month><month>September</month><month>Oktober</month><month>November</month><month>Dezember</month></monthNames><monthNames abbr="1"><month>Jan</month><month>Feb</month><month>Mrz</month><month>Apr</month><month>Mai</month><month>Jun</month><month>Jul</month><month>Aug</month><month>Sep</month><month>Okt</month><month>Nov</month><month>Dez</month></monthNames><dayNames><day>Sonntag</day><day>Montag</day><day>Dienstag</day><day>Mittwoch</day><day>Donnerstag</day><day>Freitag</day><day>Samstag</day></dayNames><meridiemNames><meridiem>AM</meridiem><meridiem>PM</meridiem></meridiemNames><eraNames><era>v. Chr.</era><era>n. Chr.</era></eraNames></calendarSymbols><numberSymbols><numberSymbol name="decimal">,</numberSymbol><numberSymbol name="grouping">.</numberSymbol><numberSymbol name="percent">%</numberSymbol><numberSymbol name="minus">-</numberSymbol><numberSymbol name="zero">0</numberSymbol></numberSymbols></locale></localeSet>
+<localeSet xmlns="http://www.xfa.org/schema/xfa-locale-set/2.7/"><locale name="de_DE" desc="German (Germany)"><calendarSymbols name="gregorian"><monthNames><month>Januar</month><month>Februar</month><month>März</month><month>April</month><month>Mai</month><month>Juni</month><month>Juli</month><month>August</month><month>September</month><month>Oktober</month><month>November</month><month>Dezember</month></monthNames><monthNames abbr="1"><month>Jan</month><month>Feb</month><month>Mrz</month><month>Apr</month><month>Mai</month><month>Jun</month><month>Jul</month><month>Aug</month><month>Sep</month><month>Okt</month><month>Nov</month><month>Dez</month></monthNames><dayNames><day>Sonntag</day><day>Montag</day><day>Dienstag</day><day>Mittwoch</day><day>Donnerstag</day><day>Freitag</day><day>Samstag</day></dayNames><meridiemNames><meridiem>AM</meridiem><meridiem>PM</meridiem></meridiemNames><eraNames><era>v. Chr.</era><era>n. Chr.</era></eraNames></calendarSymbols><numberSymbols><numberSymbol name="decimal">,</numberSymbol><numberSymbol name="grouping">.</numberSymbol><numberSymbol name="percent">%</numberSymbol><numberSymbol name="minus">-</numberSymbol><numberSymbol name="zero">0</numberSymbol></numberSymbols><currencySymbols><currencySymbol name="symbol">€</currencySymbol><currencySymbol name="isoname">EUR</currencySymbol><currencySymbol name="decimal">,</currencySymbol></currencySymbols></locale></localeSet>
 endstream
 endobj
 11 0 obj
@@ -271,10 +278,10 @@ xref
 0000000674 00000 n 
 0000000848 00000 n 
 0000001403 00000 n 
-0000010609 00000 n 
-0000011909 00000 n 
+0000010924 00000 n 
+0000012409 00000 n 
 trailer
 << /Size 12 /Root 1 0 R >>
 startxref
-11970
+12470
 %%EOF

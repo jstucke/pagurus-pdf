@@ -27,8 +27,7 @@ pub(super) fn click_key(rt: &mut Runtime<State>, key: &str) {
 
 /// What form node `path` holds, as the form view's model has it.
 pub(super) fn value(rt: &Runtime<State>, path: &str) -> Option<String> {
-    let form = &rt.state.doc.as_ref().unwrap().form.as_ref().unwrap().form;
-    form.value(form.resolve(path).unwrap_or_else(|| panic!("no node {path}")))
+    form_view(rt).value_at(path)
 }
 
 /// The datasets packet of the document's bytes as they are now.
@@ -195,8 +194,7 @@ fn a_press_or_choice_elsewhere_keeps_the_typing_in_a_field() {
     typing_over(&mut rt, "Form1.Person.Name");
     type_text(&mut rt, "Grace Hopper");
     // As if the press reached the checkbox before the field's focus left.
-    let form = &rt.state.doc.as_ref().unwrap().form.as_ref().unwrap().form;
-    let lunch = form.resolve("Form1.Meals.Row[1].Lunch").unwrap();
+    let lunch = form_view(&rt).at("Form1.Meals.Row[1].Lunch");
     rt.update(|s, tx| s.press_form_check(lunch, tx));
     settle(&mut rt);
     assert_eq!(value(&rt, "Form1.Person.Name").as_deref(), Some("Grace Hopper"), "committed first");
@@ -218,8 +216,7 @@ fn an_edit_and_its_undo_keep_the_form_scrolled_where_it_was() {
     settle(&mut rt);
     let before = rt.state.scroll.get();
     assert!(before[1] > 0.0, "scrolled down: {before:?}");
-    let form = &rt.state.doc.as_ref().unwrap().form.as_ref().unwrap().form;
-    let yes = form.resolve("Form1.Choice.Yes").unwrap();
+    let yes = form_view(&rt).at("Form1.Choice.Yes");
     rt.update(|s, tx| s.press_form_check(yes, tx));
     settle(&mut rt);
     assert_eq!(value(&rt, "Form1.Choice").as_deref(), Some("yes"));
@@ -261,6 +258,19 @@ fn a_comb_field_is_a_named_text_box() {
 }
 
 #[test]
+fn a_currency_field_takes_the_locales_symbol_but_not_its_pictures_syntax() {
+    let mut rt = app_on(FORM);
+    typing_over(&mut rt, "Form1.Deposit");
+    // `num{$ z,zz9.99}` in German: `$` shows as `€`.
+    type_text(&mut rt, "€ 1.234,5num{z}$");
+    assert_eq!(shows(&rt, "Form1.Deposit"), "€ 1.234,5", "only what the field shows is typed");
+    key(&mut rt, Key::Tab);
+    settle(&mut rt);
+    assert_eq!(value(&rt, "Form1.Deposit").as_deref(), Some("1234.5"));
+    assert_eq!(shows(&rt, "Form1.Deposit"), "€ 1.234,50", "through its picture again");
+}
+
+#[test]
 fn a_number_field_takes_what_numbers_are_written_with_and_a_multi_line_field_breaks_lines() {
     let mut rt = app_on(FORM);
     typing_over(&mut rt, "Form1.Person.Count");
@@ -282,8 +292,7 @@ fn a_number_field_takes_what_numbers_are_written_with_and_a_multi_line_field_bre
 fn a_form_that_cant_be_saved_without_changing_the_catalog_opens_read_only_saying_why() {
     let mut rt = app_on(concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-form-inline.pdf"));
     assert!(rt.presented("form-read-only").is_some(), "the reason shown above the form");
-    let fv = rt.state.doc.as_ref().unwrap().form.as_ref().unwrap();
-    assert!(fv.texts.is_empty(), "no field takes typing");
+    assert_eq!(form_view(&rt).inputs(), 0, "no field takes typing");
     let before = shows(&rt, "Form1.Person.Name");
     click_value(&mut rt, "Form1.Person.Name");
     type_text(&mut rt, "Grace");
@@ -322,7 +331,7 @@ fn an_encrypted_form_whose_permissions_allow_it_is_filled_in_and_saved_encrypted
     let file = dir.copy_fixture(ENCRYPTED_FORM, "encrypted-form.pdf");
     let original = std::fs::read(&file).unwrap();
     let mut rt = app_on(file.to_str().unwrap());
-    assert!(rt.state.doc.as_ref().unwrap().form.as_ref().unwrap().fillable());
+    assert!(form_view(&rt).fillable());
     assert!(rt.state.page_edits_blocked().is_some() && rt.state.comment_edits_blocked().is_some(), "only the form");
     fill_in_name(&mut rt, "Grace Hopper");
     assert_eq!(value(&rt, "Form1.Person.Name").as_deref(), Some("Grace Hopper"));
@@ -353,14 +362,14 @@ fn an_encrypted_form_whose_permissions_allow_it_is_filled_in_and_saved_encrypted
 fn an_encrypted_form_is_filled_in_with_its_owner_password_where_its_permissions_forbid_it() {
     let mut rt = started_with(ENCRYPTED_FORM_RC4);
     super::password::enter(&mut rt, "user");
-    assert!(!rt.state.doc.as_ref().unwrap().form.as_ref().unwrap().fillable(), "read-only with the user password");
+    assert!(!form_view(&rt).fillable(), "read-only with the user password");
     fill_in_name(&mut rt, "Grace Hopper");
     assert_eq!(shows(&rt, "Form1.Person.Name"), "Ada Lovelace");
     assert!(!rt.state.can_undo() && !rt.state.dirty());
 
     let mut rt = started_with(ENCRYPTED_FORM_RC4);
     super::password::enter(&mut rt, "owner");
-    assert!(rt.state.doc.as_ref().unwrap().form.as_ref().unwrap().fillable());
+    assert!(form_view(&rt).fillable());
     fill_in_name(&mut rt, "Grace Hopper");
     assert_eq!(value(&rt, "Form1.Person.Name").as_deref(), Some("Grace Hopper"));
     assert!(rt.state.dirty());
