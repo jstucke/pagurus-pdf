@@ -33,9 +33,10 @@
 //! `xfa.form.execValidate`; a note above the form says how many are flagged, and after a save a
 //! toast does. Saving is never blocked.
 //!
-//! A document in the form view can only have its form filled in: page edits, comments and
-//! attached files are blocked, saying why, and so are printing (it would print the placeholder
-//! page), the view modes, the tools and page navigation. Zoom works; Fit width fits the form.
+//! A document in the form view can only have its form filled in and its attached files changed
+//! (saved with the form's data in the same update): page edits and comments are blocked, saying
+//! why, and so are printing (it would print the placeholder page), the view modes, the tools and
+//! page navigation. Zoom works; Fit width fits the form.
 //!
 //! A dynamic form outside the subset, or one whose packets can't be read, shows a message in
 //! place of its pages, saying in one line what it uses that the form view lacks
@@ -60,8 +61,6 @@ use crate::state::State;
 pub(crate) const PAGES_BLOCKED: &str = "Pages of a form in the form view can't change";
 /// Why its comments can't.
 pub(crate) const COMMENTS_BLOCKED: &str = "Can't add comments to a form in the form view";
-/// Why its attached files can't.
-pub(crate) const FILES_BLOCKED: &str = "Can't change attached files of a form in the form view";
 /// Why it can't be printed.
 pub(crate) const PRINT_BLOCKED: &str = "Print this form from Adobe Reader";
 /// Why the view modes, the tools and page navigation are disabled, in the form view and for a

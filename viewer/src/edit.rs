@@ -268,23 +268,24 @@ impl State {
         if self.unsupported_form() {
             return Some(crate::form::UNSUPPORTED_BLOCKED);
         }
-        self.edits_blocked(EditRestrictions::can_edit_pages, ENCRYPTED, SIGNED, crate::form::PAGES_BLOCKED)
+        self.edits_blocked(EditRestrictions::can_edit_pages, ENCRYPTED, SIGNED, Some(crate::form::PAGES_BLOCKED))
     }
 
     /// Whether the open document takes the edits `can` allows: `None` if it does, else why
     /// not, `encrypted` for an encrypted document, `signed` for one whose signature forbids
-    /// them and `form` for one in the form view (where only the form can be filled in).
+    /// them and `form` for one in the form view, if they're among those it doesn't take (there
+    /// the form is filled in, and attached files change as anywhere else).
     pub(crate) fn edits_blocked(
         &self,
         can: fn(EditRestrictions) -> bool,
         encrypted: &'static str,
         signed: &'static str,
-        form: &'static str,
+        form: Option<&'static str>,
     ) -> Option<&'static str> {
         let doc = self.doc.as_ref()?;
         let restrictions = doc.restrictions;
         match restrictions {
-            _ if doc.form.is_some() => Some(form),
+            _ if doc.form.is_some() && form.is_some() => form,
             _ if can(restrictions) => None,
             EditRestrictions::Encrypted { .. } => Some(encrypted),
             _ => Some(signed),
@@ -446,15 +447,17 @@ impl State {
     }
 
     /// Adds `edit` (bringing in pages `new_ids`, leaving form state `form`) and shows the
-    /// result; see [`State::edit`]. A document in the form view takes form edits only, and only
-    /// such a document takes them; a dynamic form that isn't supported takes attached file edits
-    /// only (its pages don't show).
+    /// result; see [`State::edit`]. A document in the form view takes form edits and attached
+    /// file edits only (which leave the form state as it was), and only such a document takes
+    /// form edits; a dynamic form that isn't supported takes attached file edits only (its pages
+    /// don't show).
     fn push_edit(&mut self, edit: Edit, new_ids: Vec<PageId>, form: Option<Rc<FormState>>, tx: &mut Tx) -> bool {
         let Some(doc) = self.doc.as_mut() else { return false };
         let is_form_edit = matches!(edit, Edit::FillForm { .. });
         let is_file_edit = matches!(edit, Edit::AttachFiles { .. } | Edit::RemoveAttachedFile { .. });
         if !edit.allowed_by(doc.restrictions)
-            || doc.form.is_some() != is_form_edit
+            || (doc.form.is_some() && !is_form_edit && !is_file_edit)
+            || (doc.form.is_none() && is_form_edit)
             || (doc.unsupported_form.is_some() && !is_file_edit)
         {
             return false;

@@ -276,7 +276,8 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
 
 /// [`apply_edits`] on `base`, which opens with `password` (its user or owner password; one
 /// that opens without a password opens with any). Of an encrypted document only edits its
-/// [`EditRestrictions`] allow are taken (filling in forms, where its permissions allow it), and
+/// [`EditRestrictions`] allow are taken (filling in forms and attaching or removing files, where
+/// its permissions allow it), and
 /// the update is encrypted as the document is, with the key from `password`.
 pub fn apply_edits_with_password(base: &Bytes, password: &str, edits: &[Edit]) -> Result<Bytes, EditError> {
     if edits.iter().all(Edit::is_empty) {
@@ -584,7 +585,7 @@ mod tests {
         assert_eq!(Edit::RotatePages { pages: vec![2], delta_deg: 90 }.changed_pages(), [2]);
         for r in [
             EditRestrictions::None,
-            EditRestrictions::Encrypted { fill_forms: true, approval_signed: false },
+            EditRestrictions::Encrypted { fill_forms: true, attach_files: false, approval_signed: false },
             EditRestrictions::CertifiedDocMdp { p: 3 },
             EditRestrictions::HasApprovalSignature,
             EditRestrictions::UsageRights,

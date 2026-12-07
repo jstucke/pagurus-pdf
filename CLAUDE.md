@@ -29,7 +29,8 @@
   checksum, usage rights), `viewer-test-form-unsupported.pdf` (a barcode) and
   `viewer-test-form-inline.pdf` (`/AcroForm` inline in the catalog, no data or form state: read-only).
   Encrypted copies of the form, fillable: `-form-encrypted.pdf` (AES-128, empty user password,
-  `/P` bit 9), `-form-encrypted-aes256.pdf` (bit 6, no form packet) and `-form-encrypted-rc4.pdf` (no fill
+  `/P` bits 9 and 4: fill in, attach files), `-form-encrypted-aes256.pdf` (bit 6, no form
+  packet) and `-form-encrypted-rc4.pdf` (no fill
   permission: only `owner` fills it in); passwords `user` and `owner`.
   `sample-PDFs/` is local and untracked.
 - README.md's "Features" and "Known limitations" describe what the app does today: a change that

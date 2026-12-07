@@ -479,11 +479,11 @@ fn main() {
         ("postamble", "</xdp:xdp>"),
     ];
     write_pdf(&dynamic_form(&packets, true, false), "viewer-test-form.pdf");
-    // Encrypted copies, without usage rights: filling in allowed by bit 9 of `/P` alone (with an
-    // empty user password, as the forms people get to fill in), by none (only the owner password
-    // allows it), and by bit 6, the last without a form packet (a save adds one, with its name, to
-    // `/XFA`). All print (bit 3).
-    let (fill_in, nothing, annotations) = (-3904 + 4 + 256, -3904 + 4, -3904 + 4 + 32);
+    // Encrypted copies, without usage rights: filling in allowed by bit 9 of `/P` and changes
+    // (attached files) by bit 4 (with an empty user password, as the forms people get to fill in),
+    // by none (only the owner password allows it), and by bit 6, the last without a form packet
+    // (a save adds one, with its name, to `/XFA`). All print (bit 3).
+    let (fill_in, nothing, annotations) = (-3904 + 4 + 8 + 256, -3904 + 4, -3904 + 4 + 32);
     let form = dynamic_form(&packets, false, false);
     write_file(&encrypted_dynamic_form(&form, &aes_128("", "owner", fill_in, id)), "viewer-test-form-encrypted.pdf");
     let rc4 = rc4_128("user", "owner", nothing, id);

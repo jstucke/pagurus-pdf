@@ -1,8 +1,8 @@
 //! Encrypting what an update writes into an encrypted document (ISO 32000-2, 7.6), so a filled-in
-//! dynamic form can be saved into one whose permissions allow filling in (ADR 0008): the
-//! standard security handler's file key from the password that opened it, and with it each
-//! string and stream of a written object encrypted for that object, by RC4, AES-128 (AESV2) or
-//! AES-256 (AESV3) as the crypt filters say. hayro decrypts what it reads but doesn't encrypt,
+//! dynamic form, or files attached or removed, can be saved into one whose permissions allow it
+//! (ADR 0008): the standard security handler's file key from the password that opened it, and
+//! with it each string and stream of a written object encrypted for that object, by RC4, AES-128
+//! (AESV2) or AES-256 (AESV3) as the crypt filters say (`/EFF` for embedded files). hayro decrypts what it reads but doesn't encrypt,
 //! so this mirrors its key derivation, which also tells which documents it opens.
 //!
 //! The `/Encrypt` dictionary is read as written: hayro would decrypt its `/O` and `/U` strings,
@@ -16,6 +16,7 @@ use md5::{Digest, Md5};
 use rc4::{Rc4, StreamCipher};
 use sha2::{Sha256, Sha384, Sha512};
 
+use crate::restrictions::Permissions;
 use crate::text_string::pdf_doc_byte;
 use crate::writer::{self, Dict, Obj, Value};
 
@@ -25,6 +26,8 @@ const PASSWORD_PADDING: [u8; 32] = [
     0xB6, 0xD0, 0x68, 0x3E, 0x80, 0x2F, 0x0C, 0xA9, 0xFE, 0x64, 0x53, 0x69, 0x7A,
 ];
 
+/// `/P`'s bit 4: modify the document otherwise than by bits 6, 9 and 11.
+const MODIFY_BIT: u32 = 1 << 3;
 /// `/P`'s bit 6: modify annotations and fill in form fields.
 const ANNOTATIONS_BIT: u32 = 1 << 5;
 /// `/P`'s bit 9 (revision 3 on): fill in form fields, even if bit 6 is clear.
@@ -57,6 +60,8 @@ struct Handler {
     encrypt_metadata: bool,
     strings: Cipher,
     streams: Cipher,
+    /// Embedded file streams' (`/EFF`, the streams' if it isn't there).
+    files: Cipher,
 }
 
 impl Handler {
@@ -80,9 +85,9 @@ impl Handler {
         let version = int(b"V")?;
         let revision = u8::try_from(int(b"R")?).ok().filter(|r| (2..=6).contains(r))?;
         let length = |default: i64| usize::try_from(int(b"Length").unwrap_or(default) / 8).ok();
-        let (key_length, (strings, streams)) = match version {
-            1 => (5, (Cipher::Rc4, Cipher::Rc4)),
-            2 => (length(40)?, (Cipher::Rc4, Cipher::Rc4)),
+        let (key_length, (strings, streams, files)) = match version {
+            1 => (5, (Cipher::Rc4, Cipher::Rc4, Cipher::Rc4)),
+            2 => (length(40)?, (Cipher::Rc4, Cipher::Rc4, Cipher::Rc4)),
             // A shorter key hayro reads as 16 bytes, zeros after it (pdf.js issue 19484), where
             // other readers take it as it is: which one the file was written with is unknown.
             4 => (length(128)?.eq(&16).then_some(16)?, crypt_filters(dict)?),
@@ -105,12 +110,18 @@ impl Handler {
             encrypt_metadata,
             strings,
             streams,
+            files,
         })
     }
 
     /// Do the permissions allow filling in forms?
     fn allows_filling(&self) -> bool {
         self.permissions & ANNOTATIONS_BIT != 0 || self.revision >= 3 && self.permissions & FILL_IN_BIT != 0
+    }
+
+    /// Do the permissions allow changing the document (bit 4)?
+    fn allows_changes(&self) -> bool {
+        self.permissions & MODIFY_BIT != 0
     }
 
     /// The file key that `password` (its user or owner password) gives with file identifier
@@ -196,9 +207,9 @@ impl Handler {
     }
 }
 
-/// The ciphers of the crypt filters `dict` names for strings (`/StrF`) and streams (`/StmF`);
-/// None if one isn't known.
-fn crypt_filters(dict: &Dict) -> Option<(Cipher, Cipher)> {
+/// The ciphers of the crypt filters `dict` names for strings (`/StrF`), streams (`/StmF`) and
+/// embedded files (`/EFF`, the streams' filter if it names none); None if one isn't known.
+fn crypt_filters(dict: &Dict) -> Option<(Cipher, Cipher, Cipher)> {
     let filters = match dict.get(b"CF") {
         Some(Value::Dict(d)) => Some(d),
         _ => None,
@@ -228,7 +239,9 @@ fn crypt_filters(dict: &Dict) -> Option<(Cipher, Cipher)> {
             Some(_) => None,
         }
     };
-    Some((cipher(b"StrF")?, cipher(b"StmF")?))
+    let streams = cipher(b"StmF")?;
+    let files = if dict.get(b"EFF").is_some() { cipher(b"EFF")? } else { streams };
+    Some((cipher(b"StrF")?, streams, files))
 }
 
 /// The encryption of an encrypted document's update: its file key and ciphers.
@@ -236,14 +249,18 @@ pub(crate) struct Encryption {
     key: Vec<u8>,
     strings: Cipher,
     streams: Cipher,
+    files: Cipher,
     encrypt_metadata: bool,
 }
 
-/// May `pdf`, an encrypted document, be filled in, `owner` if its owner password opened it: do
-/// its permissions allow filling in (or the owner password lift them), and is its encryption
-/// one an update can be written in?
-pub(crate) fn allows_filling(pdf: &Pdf, owner: bool) -> bool {
-    writable(pdf).is_some_and(|(h, _)| owner || h.allows_filling())
+/// What `pdf`, an encrypted document, allows to change, `owner` if its owner password opened it:
+/// what its permissions allow (all if the owner password lifts them), and nothing if its
+/// encryption isn't one an update can be written in.
+pub(crate) fn permissions(pdf: &Pdf, owner: bool) -> Permissions {
+    match writable(pdf) {
+        Some((h, _)) => Permissions { fill_forms: owner || h.allows_filling(), modify: owner || h.allows_changes() },
+        None => Permissions::default(),
+    }
 }
 
 /// The security handler of `pdf`, an encrypted document, and its file identifier, if an update
@@ -279,6 +296,7 @@ impl Encryption {
             key,
             strings: handler.strings,
             streams: handler.streams,
+            files: handler.files,
             encrypt_metadata: handler.encrypt_metadata,
         })
     }
@@ -298,8 +316,11 @@ impl Encryption {
                     return None;
                 }
                 let Value::Dict(sealed) = self.seal_strings(id, &Value::Dict(dict.clone())) else { unreachable!() };
-                let metadata = matches!(dict.get(b"Type"), Some(Value::Name(n)) if n == b"Metadata");
-                let cipher = if metadata && !self.encrypt_metadata { Cipher::Identity } else { self.streams };
+                let cipher = match dict.get(b"Type") {
+                    Some(Value::Name(n)) if n == b"Metadata" && !self.encrypt_metadata => Cipher::Identity,
+                    Some(Value::Name(n)) if n == b"EmbeddedFile" => self.files,
+                    _ => self.streams,
+                };
                 Obj::Stream { dict: sealed, data: self.encrypt(cipher, id, data) }
             }
         })
@@ -467,6 +488,53 @@ mod tests {
         assert!(with(3, -3904 + 256));
         assert!(!with(2, -3904 + 256), "bit 9 means nothing at revision 2");
         assert!(!with(3, -3904));
+    }
+
+    #[test]
+    fn changes_are_allowed_by_bit_4() {
+        let with = |p: i64| Handler::read(&dict(2, 3, &[(b"P", Value::Int(p))])).unwrap().allows_changes();
+        assert!(with(-3904 + 8));
+        assert!(!with(-3904 + 32 + 256), "filling in isn't changing");
+    }
+
+    #[test]
+    fn embedded_files_take_the_eff_crypt_filter_and_the_streams_one_without_it() {
+        let filter = |cfm: &[u8]| {
+            let mut f = Dict::default();
+            f.set(b"CFM", Value::Name(cfm.to_vec()));
+            Value::Dict(f)
+        };
+        let mut cf = Dict::default();
+        cf.set(b"StdCF", filter(b"AESV2"));
+        cf.set(b"Plain", filter(b"None"));
+        let std_cf = Value::Name(b"StdCF".to_vec());
+        let filters = [(&b"CF"[..], Value::Dict(cf)), (b"StmF", std_cf.clone()), (b"StrF", std_cf)];
+        let files = |rest: &[(&[u8], Value)]| {
+            Handler::read(&dict(4, 4, &[filters.as_slice(), rest].concat())).map(|h| (h.streams, h.files))
+        };
+        assert_eq!(files(&[]), Some((Cipher::Aes128, Cipher::Aes128)));
+        assert_eq!(files(&[(b"EFF", Value::Name(b"Plain".to_vec()))]), Some((Cipher::Aes128, Cipher::Identity)));
+        assert_eq!(files(&[(b"EFF", Value::Name(b"Identity".to_vec()))]), Some((Cipher::Aes128, Cipher::Identity)));
+
+        let encryption = Encryption {
+            key: vec![7; 16],
+            strings: Cipher::Aes128,
+            streams: Cipher::Aes128,
+            files: Cipher::Identity,
+            encrypt_metadata: true,
+        };
+        let stream = |kind: &[u8]| {
+            let mut dict = Dict::default();
+            dict.set(b"Type", Value::Name(kind.to_vec()));
+            Obj::Stream { dict, data: b"data".to_vec() }
+        };
+        let id = ObjectIdentifier::new(9, 0);
+        let data = |obj: Option<Obj>| match obj {
+            Some(Obj::Stream { data, .. }) => data,
+            _ => panic!("a stream"),
+        };
+        assert_eq!(data(encryption.seal(id, &stream(b"EmbeddedFile"))), b"data", "by /EFF");
+        assert_ne!(data(encryption.seal(id, &stream(b"XObject"))), b"data", "by /StmF");
     }
 
     #[test]

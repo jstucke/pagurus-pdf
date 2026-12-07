@@ -141,7 +141,7 @@ impl State {
         if self.unsupported_form() {
             return Some(crate::form::UNSUPPORTED_BLOCKED);
         }
-        self.edits_blocked(EditRestrictions::can_edit_comments, ENCRYPTED, SIGNED, crate::form::COMMENTS_BLOCKED)
+        self.edits_blocked(EditRestrictions::can_edit_comments, ENCRYPTED, SIGNED, Some(crate::form::COMMENTS_BLOCKED))
     }
 
     /// Can the selection be marked: is there one, on a document that takes comments?
