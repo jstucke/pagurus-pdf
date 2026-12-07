@@ -85,20 +85,14 @@ impl Locale {
             out.meridiems = [am, pm];
         }
         for &e in &descendants {
-            if xml.name(e) == "numberSymbol" {
-                match xml.attr(e, "name") {
-                    Some("decimal") => out.decimal = xml.text(e),
-                    Some("grouping") => out.grouping = xml.text(e),
-                    _ => {}
-                }
-            }
-            if xml.name(e) == "currencySymbol" {
-                match xml.attr(e, "name") {
-                    Some("symbol") => out.currency = xml.text(e),
-                    Some("isoname") => out.currency_iso = xml.text(e),
-                    _ => {}
-                }
-            }
+            let slot = match (xml.name(e), xml.attr(e, "name")) {
+                ("numberSymbol", Some("decimal")) => &mut out.decimal,
+                ("numberSymbol", Some("grouping")) => &mut out.grouping,
+                ("currencySymbol", Some("symbol")) => &mut out.currency,
+                ("currencySymbol", Some("isoname")) => &mut out.currency_iso,
+                _ => continue,
+            };
+            *slot = xml.text(e);
         }
         out
     }
@@ -315,9 +309,9 @@ fn num_picture(body: &str, locale: &Locale) -> Vec<(char, bool)> {
             out.push((c, quoted));
             continue;
         }
-        let iso = picture.next_if(|&s| s == ('$', false)).is_some();
+        let iso = picture.next_if(|&next| next == ('$', false)).is_some();
         let sign = if iso { &locale.currency_iso } else { &locale.currency };
-        out.extend(sign.chars().map(|s| (s, true)));
+        out.extend(sign.chars().map(|c| (c, true)));
     }
     out
 }
