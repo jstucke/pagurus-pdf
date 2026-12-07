@@ -181,7 +181,9 @@ fn check(xml: &Xml, id: XmlId, gaps: &mut Gaps) {
         return;
     }
     if PAGE_BREAKS.contains(&name) {
-        if has_page_break_content(xml, id) {
+        if xml.attr(id, "use").is_some() || xml.attr(id, "usehref").is_some() {
+            gaps.add("linked fragments".into());
+        } else if has_page_break_content(xml, id) {
             gaps.add("page break content".into());
         }
         return;
@@ -325,7 +327,8 @@ mod tests {
     #[test]
     fn page_breaks_are_ignored() {
         let body = r##"<subform name="A"><breakBefore/><breakAfter/></subform>
-            <subform name="B"><breakBefore targetType="pageArea" startNew="1"/><breakAfter targetType="contentArea" target="#C"/></subform>"##;
+            <subform name="B"><breakBefore targetType="pageArea" startNew="1"/><breakAfter targetType="contentArea" target="#C"/></subform>
+            <subform name="D"><breakBefore leader="" trailer=" "/></subform>"##;
         assert_eq!(of(body), Vec::<String>::new());
     }
 
@@ -339,6 +342,13 @@ mod tests {
             r#"<breakBefore><script contentType="application/x-javascript">x()</script></breakBefore>"#,
         ] {
             assert_eq!(of(&format!(r#"<subform name="A">{brk}</subform>"#)), ["page break content"], "{brk}");
+        }
+    }
+
+    #[test]
+    fn linked_page_breaks_are_outside() {
+        for brk in [r##"<breakBefore use="#b"/>"##, r#"<breakAfter usehref="lib.xdp#som($template..b)"/>"#] {
+            assert_eq!(of(&format!(r#"<subform name="A">{brk}</subform>"#)), ["linked fragments"], "{brk}");
         }
     }
 
