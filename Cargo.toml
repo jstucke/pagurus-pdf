@@ -16,19 +16,19 @@ hayro = "0.9.0"
 # `Tx::prepare_print` / `Tx::print_pdf` and `Tx::compose_email` (ADR 0005), until upstream can
 # print and mail. (Upstream has had
 # `App::on_close_request` since #2024, ADR 0004.)
-rune = { git = "https://github.com/jstucke/rune", rev = "70ed90c7845a38cf88fc02ad25fd02ad0460addb" }
+rune = { git = "https://github.com/jstucke/rune", rev = "2d3f67261831c099c55231df7c7bbf8b21b1e5e0" }
 # Rune's composite widgets (tree, dialog, toast), from the same repo and rev; see ADR 0001.
-rune-kit = { git = "https://github.com/jstucke/rune", rev = "70ed90c7845a38cf88fc02ad25fd02ad0460addb" }
+rune-kit = { git = "https://github.com/jstucke/rune", rev = "2d3f67261831c099c55231df7c7bbf8b21b1e5e0" }
 
 [patch.crates-io]
-winit = { git = "https://github.com/jstucke/rune", rev = "70ed90c7845a38cf88fc02ad25fd02ad0460addb" }
-sctk-adwaita = { git = "https://github.com/jstucke/rune", rev = "70ed90c7845a38cf88fc02ad25fd02ad0460addb" }
-parley_engine = { git = "https://github.com/jstucke/rune", rev = "70ed90c7845a38cf88fc02ad25fd02ad0460addb" }
-wgpu-hal = { git = "https://github.com/jstucke/rune", rev = "70ed90c7845a38cf88fc02ad25fd02ad0460addb" }
-naga = { git = "https://github.com/jstucke/rune", rev = "70ed90c7845a38cf88fc02ad25fd02ad0460addb" }
-accesskit_windows = { git = "https://github.com/jstucke/rune", rev = "70ed90c7845a38cf88fc02ad25fd02ad0460addb" }
-accesskit_macos = { git = "https://github.com/jstucke/rune", rev = "70ed90c7845a38cf88fc02ad25fd02ad0460addb" }
-accesskit_atspi_common = { git = "https://github.com/jstucke/rune", rev = "70ed90c7845a38cf88fc02ad25fd02ad0460addb" }
+winit = { git = "https://github.com/jstucke/rune", rev = "2d3f67261831c099c55231df7c7bbf8b21b1e5e0" }
+sctk-adwaita = { git = "https://github.com/jstucke/rune", rev = "2d3f67261831c099c55231df7c7bbf8b21b1e5e0" }
+parley_engine = { git = "https://github.com/jstucke/rune", rev = "2d3f67261831c099c55231df7c7bbf8b21b1e5e0" }
+wgpu-hal = { git = "https://github.com/jstucke/rune", rev = "2d3f67261831c099c55231df7c7bbf8b21b1e5e0" }
+naga = { git = "https://github.com/jstucke/rune", rev = "2d3f67261831c099c55231df7c7bbf8b21b1e5e0" }
+accesskit_windows = { git = "https://github.com/jstucke/rune", rev = "2d3f67261831c099c55231df7c7bbf8b21b1e5e0" }
+accesskit_macos = { git = "https://github.com/jstucke/rune", rev = "2d3f67261831c099c55231df7c7bbf8b21b1e5e0" }
+accesskit_atspi_common = { git = "https://github.com/jstucke/rune", rev = "2d3f67261831c099c55231df7c7bbf8b21b1e5e0" }
 # hayro's main plus our changes (ADR 0002): the fork's branch pagurus, which merges the branches of
 # the upstream PRs, annotation-filter (an annotation filter), password-kind (which password
 # opened a document) and fallback-decryption-error (a damaged file's missing or wrong password

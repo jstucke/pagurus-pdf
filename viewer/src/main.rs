@@ -119,7 +119,8 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         s.ask_add_file_for_form(tx);
         changed = true;
     }
-    if s.form_asks_mail.is_some() && !s.dialog_open() {
+    // After an Add file… the form asked for, so the copy has the file.
+    if s.form_asks_mail.is_some() && !s.form_asks_add_file && !s.form_adding_file && !s.dialog_open() {
         if let Some(mail) = s.form_asks_mail.take() {
             s.mail_form(mail, tx);
         }

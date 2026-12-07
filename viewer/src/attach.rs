@@ -99,7 +99,11 @@ impl State {
         }
         let opened = doc.opened_id;
         let options = FileDialogOptions { title: "Add file".into(), ..Default::default() };
+        self.form_adding_file = for_form;
         tx.open_file(options, move |s: &mut State, result, tx| {
+            if for_form {
+                s.form_adding_file = false;
+            }
             // An answer for a document no longer open does nothing.
             if !s.doc.as_ref().is_some_and(|d| d.opened_id == opened) {
                 return;

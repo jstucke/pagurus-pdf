@@ -262,7 +262,7 @@ const MAIL: &str = r#"
     </script></event></field>
   <field name="Plain"><ui><button/></ui><bind match="none"/>
     <event activity="click"><script contentType="application/x-javascript">
-      event.target.mailDoc(false, "a@b.com; c@d.org,", "e@f.net", null, "Subject");
+      event.target.mailDoc(new Boolean(false), "a@b.com; c@d.org,", "e@f.net", null, "Subject");
     </script></event></field>"#;
 
 #[test]
@@ -291,7 +291,7 @@ fn mail_doc_with_arguments_in_order_splits_the_address_lists() {
         subject: "Subject".into(),
         ..Default::default()
     };
-    assert_eq!(scripts.take_requests(), [Request::MailDoc(mail)], "bUI false is no different");
+    assert_eq!(scripts.take_requests(), [Request::MailDoc(mail)], "bUI an object, and false: no different");
 }
 
 /// What the two target forms' scripts do, in small.
