@@ -335,14 +335,18 @@ impl Form {
         self.model.borrow().is_read_only(id)
     }
 
-    /// Field `id`'s display picture (`<format><picture>`), if it has one.
-    pub fn display_picture(&self, id: NodeId) -> Option<String> {
-        self.model.borrow().display_picture(id)
+    /// The characters of `typed`, typing into field `id`, that it takes, each with its byte
+    /// offset in `typed`: at most its comb's cells (or, without a display picture whose literals
+    /// would count, its `maxChars`), and in a number field only what numbers are written with and
+    /// its pictures' literals as they show (`€` for a `$` in German), not their syntax.
+    pub fn limit_typed(&self, id: NodeId, typed: &str) -> Vec<(usize, char)> {
+        self.model.borrow().limit_typed(id, typed)
     }
 
-    /// The most characters field `id` takes, as its value's `maxChars` says; None for no limit.
-    pub fn max_chars(&self, id: NodeId) -> Option<usize> {
-        self.model.borrow().max_chars(id)
+    /// Does node `id` show: it and every container of it visible (not invisible, which takes its
+    /// room unseen, nor hidden)?
+    pub fn is_visible(&self, id: NodeId) -> bool {
+        self.model.borrow().is_visible(id)
     }
 
     /// Node `id`'s uid: unlike its id, never another node's, whatever was undone (restored).
@@ -536,8 +540,7 @@ impl Model {
             let items = self.items(id);
             return Some(items.into_iter().find(|(_, save)| *save == value).map_or(value, |(display, _)| display));
         }
-        let picture = self.template.child(t, "format").and_then(|f| self.template.child(f, "picture"));
-        if let Some(picture) = picture.map(|p| self.template.text(p)).filter(|p| !p.trim().is_empty()) {
+        if let Some(picture) = self.picture(t, "format") {
             return Some(crate::picture::format(&picture, &value, self.category(t), &self.locale).unwrap_or(value));
         }
         Some(value)
@@ -565,13 +568,9 @@ impl Model {
             return Some(found.map_or_else(|| typed.into(), |(_, save)| save.clone()));
         }
         let category = self.category(t);
-        let edit = self.template.child(t, "ui").and_then(|u| self.template.child(u, "picture"));
-        let display = self.template.child(t, "format").and_then(|f| self.template.child(f, "picture"));
-        let parsed = [edit, display]
+        let parsed = [self.picture(t, "ui"), self.picture(t, "format")]
             .into_iter()
             .flatten()
-            .map(|p| self.template.text(p))
-            .filter(|p| !p.trim().is_empty())
             .find_map(|p| crate::picture::parse(&p, typed, category, &self.locale));
         if let Some(parsed) = parsed {
             return Some(parsed);
@@ -891,15 +890,49 @@ impl Model {
         false
     }
 
-    /// Field `id`'s display picture (`<format><picture>`), if it has one.
-    pub(crate) fn display_picture(&self, id: NodeId) -> Option<String> {
-        let t = self.nodes[id.0].template;
-        let picture = self.template.child(t, "format").and_then(|f| self.template.child(f, "picture"))?;
+    /// Template field `t`'s picture in its `parent` element (`format`: its display picture, `ui`:
+    /// its edit picture), if it has one.
+    fn picture(&self, t: XmlId, parent: &str) -> Option<String> {
+        let picture = self.template.child(t, parent).and_then(|f| self.template.child(f, "picture"))?;
         Some(self.template.text(picture)).filter(|p| !p.trim().is_empty())
     }
 
+    /// See [`Form::limit_typed`].
+    pub(crate) fn limit_typed(&self, id: NodeId, typed: &str) -> Vec<(usize, char)> {
+        let t = self.nodes[id.0].template;
+        let control = self.control(id);
+        let display = self.picture(t, "format");
+        let max = match control {
+            Some(Control::Text { comb: Some(cells), .. }) if cells > 0 => Some(cells),
+            _ if display.is_none() => self.max_chars(id),
+            _ => None,
+        };
+        let number = (control == Some(Control::Numeric)).then(|| {
+            let pictures: Vec<String> = [self.picture(t, "ui"), display].into_iter().flatten().collect();
+            crate::picture::number_takes(&pictures, self.category(t), &self.locale)
+        });
+        let mut kept: Vec<(usize, char)> =
+            typed.char_indices().filter(|&(_, c)| number.as_ref().is_none_or(|takes| takes(c))).collect();
+        if let Some(max) = max {
+            kept.truncate(max);
+        }
+        kept
+    }
+
+    /// See [`Form::is_visible`].
+    pub(crate) fn is_visible(&self, id: NodeId) -> bool {
+        let mut at = Some(id);
+        while let Some(n) = at {
+            if self.nodes[n.0].presence != Presence::Visible {
+                return false;
+            }
+            at = self.nodes[n.0].parent;
+        }
+        true
+    }
+
     /// The most characters field `id` takes, as its value's `maxChars` says; None for no limit.
-    pub(crate) fn max_chars(&self, id: NodeId) -> Option<usize> {
+    fn max_chars(&self, id: NodeId) -> Option<usize> {
         let t = self.nodes[id.0].template;
         let content = self.template.child(t, "value").and_then(|v| self.template.children(v).next())?;
         self.template.attr(content, "maxChars")?.trim().parse().ok().filter(|&n| n > 0)

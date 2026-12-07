@@ -8,10 +8,6 @@ use super::*;
 
 const FORM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-form.pdf");
 
-fn form(rt: &Runtime<State>) -> &xfa::Form {
-    &rt.state.doc.as_ref().unwrap().form.as_ref().unwrap().form
-}
-
 /// A click in the middle of element `key`, and frames for what it does.
 fn click_key(rt: &mut Runtime<State>, key: &str) {
     let [x, y, w, h] = rt.presented(key).unwrap_or_else(|| panic!("{key} drawn")).0;
@@ -73,8 +69,11 @@ fn the_plus_button_adds_an_instance_that_takes_input_and_undo_takes_it_away() {
     type_key(&mut rt, "Rome", Mods::default());
     key(&mut rt, Key::Tab);
     settle(&mut rt);
-    let place = form(&rt).resolve("Form1.Trip[2].Place").unwrap();
-    assert_eq!(form(&rt).value(place).as_deref(), Some("Rome"), "the new trip's field takes input");
+    assert_eq!(
+        form_view(&rt).value_at("Form1.Trip[2].Place").as_deref(),
+        Some("Rome"),
+        "the new trip's field takes input"
+    );
     undo(&mut rt);
     undo(&mut rt);
     assert!(rt.presented("xfa:Form1.Trip[2].Place/value").is_none(), "the trip is gone again");
@@ -82,7 +81,7 @@ fn the_plus_button_adds_an_instance_that_takes_input_and_undo_takes_it_away() {
 }
 
 fn trips(rt: &Runtime<State>) -> usize {
-    let f = form(rt);
+    let f = form_view(rt);
     f.node(f.root()).children.iter().filter(|&&c| f.node(c).name.as_deref() == Some("Trip")).count()
 }
 
@@ -166,7 +165,7 @@ fn a_file_of_more_than_50_mb_asked_for_by_a_button_shows_once_the_reader_agrees(
 fn a_button_asking_for_add_file_where_files_cant_change_says_why() {
     let mut rt = started_with(FORM_AES256);
     super::password::enter(&mut rt, "user");
-    assert!(rt.state.doc.as_ref().unwrap().form.as_ref().unwrap().fillable());
+    assert!(form_view(&rt).fillable());
     click_key(&mut rt, "xfa:Form1.AddFile");
     assert!(rt.file_dialog().is_none(), "no dialog");
     let texts = overlay_texts(&rt, "attachfailed");

@@ -64,6 +64,11 @@ fn started_with(path: &str) -> Runtime<State> {
     rt
 }
 
+/// The open document's form view (it shows in one).
+fn form_view(rt: &Runtime<State>) -> &crate::form::FormView {
+    rt.state.doc.as_ref().unwrap().form.as_ref().expect("in the form view")
+}
+
 fn settle(rt: &mut Runtime<State>) {
     for _ in 0..120 {
         rt.frame(1.0 / 60.0);
