@@ -62,6 +62,11 @@ pub(super) fn failure_toast(content: &ToastContent, k: &Kit, layer: &mut Vec<El>
             .description(name.clone())
             .on_close(State::close_failure_toast)
             .build(k),
+        ToastContent::Mail(why) => Toast::new("mailfailed", "Couldn't email the form")
+            .icon(k, k.glyph.circle_x)
+            .description(why.clone())
+            .on_close(State::close_failure_toast)
+            .build(k),
         ToastContent::Print { title, why, failed } => {
             let toast = Toast::new("printfailed", *title);
             if *failed { toast.icon(k, k.glyph.circle_x) } else { toast }

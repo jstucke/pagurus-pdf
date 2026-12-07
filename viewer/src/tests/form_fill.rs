@@ -296,13 +296,14 @@ fn a_form_that_cant_be_saved_without_changing_the_catalog_opens_read_only_saying
 
 /// [`FORM`] encrypted with AES-128 and an empty user password, its permissions allowing filling
 /// in (bit 9 of `/P`) and changes (attached files, bit 4).
-const ENCRYPTED_FORM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-form-encrypted.pdf");
+pub(super) const ENCRYPTED_FORM: &str =
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-form-encrypted.pdf");
 /// [`FORM`] encrypted with RC4, user password `user`, owner password `owner`, its permissions
 /// forbidding filling in.
 const ENCRYPTED_FORM_RC4: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-form-encrypted-rc4.pdf");
 
 /// The datasets packet of `bytes`, which open with `password`.
-fn data_of(bytes: &[u8], password: &str) -> String {
+pub(super) fn data_of(bytes: &[u8], password: &str) -> String {
     let doc = pdfcore::Document::open_with_password(Arc::new(bytes.to_vec()), password).unwrap();
     String::from_utf8(doc.form_packets().unwrap().unwrap().get("datasets").unwrap().to_vec()).unwrap()
 }

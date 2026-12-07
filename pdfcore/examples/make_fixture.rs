@@ -1526,7 +1526,8 @@ const FORM_CONFIG: &str = r#"<config xmlns="http://www.xfa.org/schema/xci/3.0/">
 /// `Address`, and a field with a `calculate`;
 /// `Trip` (a required place), repeating 0 to 3 times from data groups, with "+"/"-" buttons in a
 /// positioned box (the "+" says so at the limit, in a message box) beside an "Add file" button
-/// (`app.execMenuItem("AddFileAttachment")`); `Meals`, a table whose rows (up to 5) are
+/// (`app.execMenuItem("AddFileAttachment")`) and a "Send" button (`event.target.mailDoc`, its
+/// subject from a date's `formattedValue` and a place); `Meals`, a table whose rows (up to 5) are
 /// transparent, their fields flat in `Form1`'s data; `Costs`, a table of unbound rows (only in the
 /// form state) with a bound, required field each (the second empty), also flat; an unbound field
 /// (`Note`), radio buttons (`Choice`), a hidden draw (`Hint`), a line, rich text, and `Extra`,
@@ -1619,7 +1620,7 @@ const FORM_TEMPLATE: &str = r#"<template xmlns="http://www.xfa.org/schema/xfa-te
       <validate nullTest="error"/>
     </field>
   </subform>
-  <subform w="80mm" h="9mm">
+  <subform w="115mm" h="9mm">
     <field name="AddTrip" x="0mm" y="0mm" w="20mm" h="8mm">
       <ui><button highlight="inverted"/></ui>
       <caption><value><text>+</text></value></caption>
@@ -1642,6 +1643,14 @@ const FORM_TEMPLATE: &str = r#"<template xmlns="http://www.xfa.org/schema/xfa-te
       <bind match="none"/>
       <event activity="click" name="event__click">
         <script contentType="application/x-javascript">app.execMenuItem("AddFileAttachment");</script>
+      </event>
+    </field>
+    <field name="Send" x="85mm" y="0mm" w="25mm" h="8mm">
+      <ui><button highlight="inverted"/></ui>
+      <caption><value><text>Send</text></value></caption>
+      <bind match="none"/>
+      <event activity="click" name="event__click">
+        <script contentType="application/x-javascript">event.target.mailDoc({bUI: true, cTo: "office@example.com; not an address", cSubject: "Trip " + xfa.resolveNode("Form1.Person.Born").formattedValue + " " + xfa.resolveNode("Form1.Trip.Place").rawValue, cMsg: "The form is attached."});</script>
       </event>
     </field>
   </subform>

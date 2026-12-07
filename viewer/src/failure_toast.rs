@@ -1,7 +1,8 @@
 //! Error toasts at the bottom right of the window: a web address that didn't open (with Copy
 //! link), a document that couldn't be saved or was saved without compacting it (or a form saved
 //! with fields flagged), pages that couldn't be inserted, a file that couldn't be attached, a
-//! copy of an attached file that couldn't be saved, or a print: sent, or why not. Each stays for
+//! copy of an attached file that couldn't be saved, a print: sent, or why not, or a form that
+//! couldn't be mailed. Each stays for
 //! [`TOAST_SECS`] unless closed first. Drawn by `view::failure_toast`.
 
 use std::time::Duration;
@@ -49,6 +50,8 @@ pub(crate) enum ToastContent {
         why: String,
         failed: bool,
     },
+    /// A form couldn't be mailed: why.
+    Mail(String),
 }
 
 /// The error toast showing at the bottom right.
@@ -110,6 +113,11 @@ impl State {
     /// Shows a toast saying a print didn't happen or wasn't confirmed: `title`, and `why`.
     pub(crate) fn show_print_error(&mut self, title: &'static str, why: String) {
         self.show_toast(ToastContent::Print { title, why, failed: true });
+    }
+
+    /// Shows a toast saying why a form couldn't be mailed.
+    pub(crate) fn show_mail_error(&mut self, why: String) {
+        self.show_toast(ToastContent::Mail(why));
     }
 
     /// Shows a toast saying the print service didn't confirm a job, which may still print:

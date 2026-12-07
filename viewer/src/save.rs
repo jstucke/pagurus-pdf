@@ -93,7 +93,7 @@ thread_local! {
 
 /// The bytes a save of `doc` writes (see the module's documentation), and why they aren't
 /// compacted when they should be.
-fn bytes_to_save(doc: &Doc) -> (Bytes, Option<String>) {
+pub(crate) fn bytes_to_save(doc: &Doc) -> (Bytes, Option<String>) {
     if doc.restrictions != EditRestrictions::None {
         return (doc.bytes.clone(), None);
     }

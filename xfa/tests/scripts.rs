@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use pdfcore::Document;
-use xfa::{DATA_NAMESPACE, Form, Packets, Presence, Request, Scripts};
+use xfa::{DATA_NAMESPACE, Form, Mail, Packets, Presence, Request, Scripts};
 
 /// The test form (`fixtures/viewer-test-form.pdf`) with its scripts, opened.
 fn fixture() -> (Form, Scripts) {
@@ -249,6 +249,49 @@ fn a_menu_item_the_viewer_doesnt_know_is_a_script_error() {
     let errors = scripts.take_errors();
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(errors[0].starts_with("F.Print.#event.#script: ") && errors[0].contains("Print"), "{errors:?}");
+}
+
+const MAIL: &str = r#"
+  <field name="Day"><ui><dateTimeEdit/></ui><value><date>2026-12-04</date></value>
+    <format><picture>date{DD.MM.YYYY}</picture></format></field>
+  <field name="Place"><ui><textEdit/></ui><value><text>Berlin</text></value></field>
+  <field name="Send"><ui><button/></ui><bind match="none"/>
+    <event activity="click"><script contentType="application/x-javascript">
+      event.target.mailDoc({bUI: true, cTo: "", cSubject: "Trip " + Day.formattedValue + " " + Place.rawValue,
+        cMsg: "Dear all,\nsee the form."});
+    </script></event></field>
+  <field name="Plain"><ui><button/></ui><bind match="none"/>
+    <event activity="click"><script contentType="application/x-javascript">
+      event.target.mailDoc(false, "a@b.com; c@d.org,", "e@f.net", null, "Subject");
+    </script></event></field>"#;
+
+#[test]
+fn mail_doc_from_one_object_is_a_request_with_its_fields() {
+    let (mut form, mut scripts) = inline(MAIL, "<F/>");
+    let send = at(&form, "F.Send");
+    scripts.press(&mut form, send);
+    assert!(scripts.take_errors().is_empty());
+    let mail = Mail {
+        subject: "Trip 04.12.2026 Berlin".into(),
+        body: "Dear all,\nsee the form.".into(),
+        ..Default::default()
+    };
+    assert_eq!(scripts.take_requests(), [Request::MailDoc(mail)], "no address: an empty cTo is none");
+}
+
+#[test]
+fn mail_doc_with_arguments_in_order_splits_the_address_lists() {
+    let (mut form, mut scripts) = inline(MAIL, "<F/>");
+    let plain = at(&form, "F.Plain");
+    scripts.press(&mut form, plain);
+    assert!(scripts.take_errors().is_empty());
+    let mail = Mail {
+        to: vec!["a@b.com".into(), "c@d.org".into()],
+        cc: vec!["e@f.net".into()],
+        subject: "Subject".into(),
+        ..Default::default()
+    };
+    assert_eq!(scripts.take_requests(), [Request::MailDoc(mail)], "bUI false is no different");
 }
 
 /// What the two target forms' scripts do, in small.

@@ -33,5 +33,8 @@ case goes upstream as an issue (Rune takes no pull requests).
   1.15.1 writes nothing to a file when it comes 2 ms after), which `Cargo.toml` pins. Each Rune
   update rebases those commits. Branch
   `print-portal-2899b3d` keeps the first version (3301c92, on the old close-request base).
+- 2026-12-07: the fork also carries the Email portal (`Tx::compose_email`, for a form's
+  `mailDoc`), as a third step in the same queue: branch `email-portal` is `print-portal` plus
+  44d42e6, which `Cargo.toml` pins. Each Rune update rebases it too.
 - The portal ignores page ranges (GTK and KDE backends), so `pdfcore` cuts the pages itself.
 - Windows and macOS need separate native code later; this choice doesn't carry over.

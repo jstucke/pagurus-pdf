@@ -616,7 +616,8 @@ impl State {
 
     /// Changes the form by `change` (with its scripts) as one edit, if it changed anything;
     /// returns whether the edit was made. The scripts' messages queue for their dialog, and
-    /// Add file… they ask for waits for no dialog to show ([`State::form_asks_add_file`]). On a form that can't be filled in nothing changes.
+    /// Add file… and the email they ask for wait for no dialog to show
+    /// ([`State::form_asks_add_file`], [`State::form_asks_mail`]). On a form that can't be filled in nothing changes.
     fn fill(&mut self, change: impl FnOnce(&mut Form, &mut Scripts), tx: &mut Tx) -> bool {
         let Some(fv) = self.form_view_mut() else { return false };
         if !fv.fillable {
@@ -629,13 +630,21 @@ impl State {
             fv.flag_all = true;
         }
         let messages: Vec<Message> = fv.scripts.take_messages();
-        let add_file = fv.scripts.take_requests().contains(&Request::AddFileAttachment);
+        let requests = fv.scripts.take_requests();
         let changed = fv.form.revision() != revision;
         self.form_messages.extend(messages);
         let made = changed && self.fill_edit(before, tx);
         // Not after an edit that couldn't be made: the form went back.
-        if add_file && (made || !changed) {
-            self.form_asks_add_file = true;
+        if made || !changed {
+            for request in requests {
+                match request {
+                    Request::AddFileAttachment => self.form_asks_add_file = true,
+                    // The first asked for: one email per press.
+                    Request::MailDoc(mail) => {
+                        self.form_asks_mail.get_or_insert(mail);
+                    }
+                }
+            }
         }
         made
     }

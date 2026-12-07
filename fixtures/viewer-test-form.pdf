@@ -37,7 +37,7 @@ stream
 endstream
 endobj
 9 0 obj
-<< /Length 8586 >>
+<< /Length 9154 >>
 stream
 <template xmlns="http://www.xfa.org/schema/xfa-template/2.8/"><?templateDesigner DefaultLanguage JavaScript?>
 <subform name="Form1" layout="tb" locale="de_DE" restoreState="auto" w="190mm">
@@ -127,7 +127,7 @@ stream
       <validate nullTest="error"/>
     </field>
   </subform>
-  <subform w="80mm" h="9mm">
+  <subform w="115mm" h="9mm">
     <field name="AddTrip" x="0mm" y="0mm" w="20mm" h="8mm">
       <ui><button highlight="inverted"/></ui>
       <caption><value><text>+</text></value></caption>
@@ -150,6 +150,14 @@ stream
       <bind match="none"/>
       <event activity="click" name="event__click">
         <script contentType="application/x-javascript">app.execMenuItem("AddFileAttachment");</script>
+      </event>
+    </field>
+    <field name="Send" x="85mm" y="0mm" w="25mm" h="8mm">
+      <ui><button highlight="inverted"/></ui>
+      <caption><value><text>Send</text></value></caption>
+      <bind match="none"/>
+      <event activity="click" name="event__click">
+        <script contentType="application/x-javascript">event.target.mailDoc({bUI: true, cTo: "office@example.com; not an address", cSubject: "Trip " + xfa.resolveNode("Form1.Person.Born").formattedValue + " " + xfa.resolveNode("Form1.Trip.Place").rawValue, cMsg: "The form is attached."});</script>
       </event>
     </field>
   </subform>
@@ -269,7 +277,7 @@ endobj
 12 0 obj
 << /Length 1311 >>
 stream
-<form checksum="TFVlgbMgMbPkpwpl9Hs6fywBlZo=" xmlns="http://www.xfa.org/schema/xfa-form/2.8/">
+<form checksum="pBXpGoquDobXaH56eVHcVyvJ5E0=" xmlns="http://www.xfa.org/schema/xfa-form/2.8/">
 <subform name="Form1">
 <instanceManager name="_Person"/><subform name="Person"/>
 <instanceManager name="_Travel"/><subform name="Travel"><instanceManager name="_Address"/><subform name="Address" presence="visible"/></subform>
@@ -309,13 +317,13 @@ xref
 0000000732 00000 n 
 0000000906 00000 n 
 0000001461 00000 n 
-0000010099 00000 n 
-0000011399 00000 n 
-0000012114 00000 n 
-0000013478 00000 n 
-0000013539 00000 n 
+0000010667 00000 n 
+0000011967 00000 n 
+0000012682 00000 n 
+0000014046 00000 n 
+0000014107 00000 n 
 trailer
 << /Size 15 /Root 1 0 R >>
 startxref
-13900
+14468
 %%EOF
