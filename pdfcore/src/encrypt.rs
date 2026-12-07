@@ -219,7 +219,9 @@ impl Handler {
 }
 
 /// The ciphers of the crypt filters `dict` names for strings (`/StrF`), streams (`/StmF`) and
-/// embedded files (`/EFF`, the streams' filter if it names none); None if one isn't known.
+/// embedded files (`/EFF`, the streams' filter if it names none); None if one isn't known, or
+/// is given by reference (hayro resolves it, so taking it for the identity would write
+/// cleartext into a document it reads encrypted). A null entry is none.
 fn crypt_filters(dict: &Dict) -> Option<(Cipher, Cipher, Cipher)> {
     let filters = match dict.get(b"CF") {
         Some(Value::Dict(d)) => Some(d),
@@ -227,8 +229,9 @@ fn crypt_filters(dict: &Dict) -> Option<(Cipher, Cipher, Cipher)> {
     };
     let cipher = |key: &[u8]| -> Option<Cipher> {
         let name = match dict.get(key) {
+            None | Some(Value::Null) => return Some(Cipher::Identity),
             Some(Value::Name(n)) => n,
-            _ => return Some(Cipher::Identity),
+            Some(_) => return None,
         };
         if name == b"Identity" {
             return Some(Cipher::Identity);
@@ -236,7 +239,8 @@ fn crypt_filters(dict: &Dict) -> Option<(Cipher, Cipher, Cipher)> {
         let filter = match filters?.get(name) {
             Some(Value::Dict(d)) => d,
             // A name not in `/CF` is the identity, as hayro takes it.
-            _ => return Some(Cipher::Identity),
+            None | Some(Value::Null) => return Some(Cipher::Identity),
+            Some(_) => return None,
         };
         match filter.get(b"CFM") {
             None => Some(Cipher::Identity),
@@ -251,7 +255,10 @@ fn crypt_filters(dict: &Dict) -> Option<(Cipher, Cipher, Cipher)> {
         }
     };
     let streams = cipher(b"StmF")?;
-    let files = if dict.get(b"EFF").is_some() { cipher(b"EFF")? } else { streams };
+    let files = match dict.get(b"EFF") {
+        None | Some(Value::Null) => streams,
+        Some(_) => cipher(b"EFF")?,
+    };
     Some((cipher(b"StrF")?, streams, files))
 }
 
@@ -550,6 +557,30 @@ mod tests {
         };
         assert_eq!(data(encryption.seal(id, &stream(b"EmbeddedFile"))), b"data", "by /EFF");
         assert_ne!(data(encryption.seal(id, &stream(b"XObject"))), b"data", "by /StmF");
+    }
+
+    #[test]
+    fn a_crypt_filter_or_its_name_given_by_reference_is_refused_and_a_null_one_is_absent() {
+        let mut aes = Dict::default();
+        aes.set(b"CFM", Value::Name(b"AESV2".to_vec()));
+        let cf = |std_cf: Value| {
+            let mut cf = Dict::default();
+            cf.set(b"StdCF", std_cf);
+            (&b"CF"[..], Value::Dict(cf))
+        };
+        let std_cf = Value::Name(b"StdCF".to_vec());
+        let reference = Value::Ref(ObjectIdentifier::new(20, 0));
+        let read = |rest: &[(&[u8], Value)]| Handler::read(&dict(4, 4, rest)).map(|h| (h.strings, h.streams, h.files));
+        // hayro resolves the references, so it reads them encrypted; written as the identity
+        // they'd be cleartext in an encrypted file.
+        assert_eq!(read(&[cf(reference.clone()), (b"StmF", std_cf.clone()), (b"StrF", std_cf.clone())]), None);
+        let filters = [cf(Value::Dict(aes)), (b"StrF", std_cf.clone())];
+        assert_eq!(read(&[filters.as_slice(), &[(b"StmF", reference.clone())]].concat()), None);
+        let with = |rest: &[(&[u8], Value)]| read(&[filters.as_slice(), &[(b"StmF", std_cf.clone())], rest].concat());
+        assert_eq!(with(&[(b"EFF", reference)]), None);
+        let aes = Some((Cipher::Aes128, Cipher::Aes128, Cipher::Aes128));
+        assert_eq!(with(&[(b"EFF", Value::Null)]), aes, "a null /EFF is none: the streams' filter");
+        assert_eq!(with(&[]), aes);
     }
 
     #[test]

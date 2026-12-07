@@ -402,3 +402,23 @@ fn a_form_filled_in_and_a_file_attached_in_the_form_view_save_encrypted_and_reop
     super::form_view::open_form_files(&mut again);
     assert_eq!(super::attached_files::names(&again), ["receipt.txt, 15 B"], "with the file");
 }
+
+#[test]
+fn a_file_dropped_while_typing_in_a_field_keeps_the_typing() {
+    let dir = super::save::TempDir::new("form-drop-typing");
+    let receipt = dir.path("receipt.txt");
+    std::fs::write(&receipt, "12 km, 3.60 EUR").unwrap();
+    let mut rt = app_on(FORM);
+    super::form_view::open_form_files(&mut rt);
+    typing_over(&mut rt, "Form1.Person.Name");
+    type_text(&mut rt, "Grace Hopper");
+    // Onto the Files tab's empty list.
+    let [x, y, w, h] = rt.presented("files-tab").expect("the Files tab drawn").0;
+    rt.drop_files(vec![receipt], Some((x + w / 2.0, y + h / 2.0)));
+    settle(&mut rt);
+    assert_eq!(super::attached_files::names(&rt), ["receipt.txt, 15 B"]);
+    assert_eq!(shows(&rt, "Form1.Person.Name"), "Grace Hopper", "the typing stays");
+    key(&mut rt, Key::Tab);
+    settle(&mut rt);
+    assert_eq!(value(&rt, "Form1.Person.Name").as_deref(), Some("Grace Hopper"), "and is committed as it's left");
+}
