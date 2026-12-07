@@ -2,9 +2,9 @@
 //! tree, the link dialog, toasts) look like the rest of the viewer. ADR 0001: no rune-kit
 //! styling is set anywhere else.
 
-use rune::TextStyle;
 use rune::tok::{radius, type_};
-use rune_kit::{Kit, Radius, Type};
+use rune::{Color, TextStyle};
+use rune_kit::{Kit, Palette, Radius, Type};
 
 /// The kit for the light (`dark` false) or dark theme. rune-kit's neutral kit already takes its
 /// colors from `rune::tok`, as our controls do. Its text and corners differ from ours, so they
@@ -29,6 +29,14 @@ pub(crate) fn kit(dark: bool) -> Kit {
     };
     let radius = Radius { xs: radius::SM - 2.0, sm: radius::SM, md: radius::MD, lg: radius::LG, xl: radius::LG + 4.0 };
     Kit { ty, radius, ..k }
+}
+
+/// The kit of a form's own controls (its dropdowns): the light one, whatever the theme, as the form
+/// is on its white sheet, with a closed dropdown in `field`, the color of a field that can be
+/// filled in (the open list stays as it is).
+pub(crate) fn form_kit(field: Color) -> Kit {
+    let k = kit(false);
+    Kit { c: Palette { bg_base: field, ..k.c }, ..k }
 }
 
 #[cfg(test)]

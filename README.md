@@ -22,7 +22,8 @@ A fast, native PDF viewer for Linux, written purely in Rust: view, comment on an
   pinch, scroll bars shown whenever the pages don't fit the window.
 - **Dynamic forms** (forms that lay themselves out in Adobe Reader, which most other viewers show as
   a "Please wait…" page) show in a form view: their fields with their values, text, images and
-  sections in the form's own flow, the first page's header at the top. Text, date, time,
+  sections in the form's own flow, the first page's header at the top, in its text and field
+  colors; what can be filled in is light blue, as in Adobe Reader. Text, date, time,
   number and comb fields, dropdowns, checkboxes and radio buttons can be filled in, dates and
   times in the form's own format. The form's own scripts run: its buttons add and remove
   sections and table rows, sections show and hide, fields fill themselves in, and its messages

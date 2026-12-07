@@ -45,17 +45,19 @@ pub enum Align {
     Right,
 }
 
-/// A font, as far as the form view uses one: its size in points, and whether it's bold or italic.
+/// A font, as far as the form view uses one: its size in points, whether it's bold or italic,
+/// and its color (sRGB; None for the default, black).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Font {
     pub size: f32,
     pub bold: bool,
     pub italic: bool,
+    pub color: Option<[u8; 3]>,
 }
 
 impl Default for Font {
     fn default() -> Font {
-        Font { size: DEFAULT_FONT_SIZE, bold: false, italic: false }
+        Font { size: DEFAULT_FONT_SIZE, bold: false, italic: false, color: None }
     }
 }
 
@@ -121,6 +123,8 @@ pub struct Look {
     pub font: Font,
     pub align: Align,
     pub caption: Option<Caption>,
+    /// A field's fill color (sRGB), its widget's border's or else its own; None for none.
+    pub fill: Option<[u8; 3]>,
 }
 
 /// What a draw shows.
@@ -252,6 +256,7 @@ impl Form {
                 _ => Align::Left,
             }),
             caption,
+            fill: (kind == Kind::Field).then(|| field_fill(tpl, t)).flatten(),
         }
     }
 
@@ -417,7 +422,28 @@ fn font_of(tpl: &Xml, f: Option<XmlId>, inherited: Font) -> Font {
             .unwrap_or(inherited.size),
         bold: tpl.attr(f, "weight").map_or(inherited.bold, |w| w == "bold"),
         italic: tpl.attr(f, "posture").map_or(inherited.italic, |p| p == "italic"),
+        color: fill_color(tpl, Some(f)).or(inherited.color),
     }
+}
+
+/// Template field `t`'s fill color: its widget's border's (`<ui><textEdit><border><fill>`), else
+/// its own border's.
+fn field_fill(tpl: &Xml, t: XmlId) -> Option<[u8; 3]> {
+    // The widget is `<ui>`'s child other than its `<picture>`.
+    let widget = tpl.child(t, "ui").and_then(|u| tpl.children(u).find(|&c| tpl.name(c) != "picture"));
+    let border_fill = |e: Option<XmlId>| {
+        let border = tpl.child(e?, "border").filter(|&b| tpl.attr(b, "presence").is_none_or(|p| p == "visible"))?;
+        fill_color(tpl, Some(border))
+    };
+    border_fill(widget).or_else(|| border_fill(Some(t)))
+}
+
+/// The color of element `e`'s `<fill>`: its `<color value="r,g,b">`; None without one.
+fn fill_color(tpl: &Xml, e: Option<XmlId>) -> Option<[u8; 3]> {
+    let color = tpl.child(tpl.child(e?, "fill")?, "color")?;
+    let mut parts = tpl.attr(color, "value")?.split(',').map(|p| p.trim().parse::<u8>().ok());
+    let rgb = [parts.next()??, parts.next()??, parts.next()??];
+    Some(rgb)
 }
 
 /// Margin element `m`'s insets.
@@ -581,5 +607,25 @@ mod tests {
         assert_eq!(t.text, "a b  c", "one space between spans; a space run kept");
         let b = t.runs.iter().find(|r| &t.text[r.start..r.end] == "b").unwrap();
         assert_eq!(b.bold, Some(false), "font-weight:normal unbolds a bold box");
+    }
+
+    #[test]
+    fn a_font_has_its_fill_color_and_a_field_its_widgets_fill() {
+        let f = form(
+            r#"<font><fill><color value="218,218,218"/></fill></font>
+               <draw name="D"><value><text>x</text></value></draw>
+               <field name="W"><ui><picture>text{9}</picture><textEdit><border><fill><color value="223, 238, 233"/></fill></border></textEdit></ui></field>
+               <field name="O"><ui><textEdit/></ui><border><fill><color value="0,92,153"/></fill></border></field>
+               <field name="H"><ui><textEdit><border presence="hidden"><fill><color value="1,2,3"/></fill></border></textEdit></ui></field>
+               <field name="N"><ui><textEdit><border><fill/></border></textEdit></ui></field>"#,
+        );
+        let look = |p: &str| f.look(f.resolve(p).unwrap());
+        assert_eq!(look("F").font.color, Some([218, 218, 218]));
+        assert_eq!(look("F.D").font.color, None, "a font isn't inherited across the template here");
+        assert_eq!(look("F.W").fill, Some([223, 238, 233]), "the widget's border, past the edit picture");
+        assert_eq!(look("F.O").fill, Some([0, 92, 153]), "else the field's own border");
+        assert_eq!(look("F.H").fill, None, "a hidden border fills nothing");
+        assert_eq!(look("F.N").fill, None, "a fill without a color");
+        assert_eq!(look("F.D").fill, None, "a draw has none");
     }
 }
