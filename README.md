@@ -37,7 +37,8 @@ A fast, native PDF viewer for Linux, written purely in Rust: view, comment on an
   so, and what it uses, in place of the "Please wait…" page.
 - **Printing** through the desktop's print dialog.
 - **Password-protected PDFs** open with their user or owner password, which is never stored.
-  They are read-only, but for a dynamic form whose permissions (or owner password) allow filling in.
+  They are read-only, but for a dynamic form whose permissions (or owner password) allow filling in,
+  and attached files where they allow changes.
 - **PDFs that forbid printing** ask for their owner password when you print, unless it opened
   them, and stay unlocked until they're closed. What is printed of them or of a
   password-protected PDF, also to a file, isn't encrypted.
@@ -47,7 +48,9 @@ A fast, native PDF viewer for Linux, written purely in Rust: view, comment on an
   their signed bytes and get the changes appended. If a save can't leave out what was removed, it
   says so. Every change can be undone until the document is closed. Encrypted documents, and
   documents whose signature forbids changes, open read-only; an encrypted dynamic form whose
-  permissions allow filling in can be filled in, and is saved encrypted as it was.
+  permissions allow filling in can be filled in, files can be attached to and removed from an
+  encrypted document whose permissions allow changing it, and either is saved encrypted as it
+  was.
 
 ## Install
 
@@ -88,7 +91,8 @@ has the details, the tests, and how the code is laid out.
 ## Known limitations
 
 - Linux only so far.
-- Encrypted PDFs can't be edited, except for filling in a dynamic form their permissions allow.
+- Encrypted PDFs can't be edited, except for filling in a dynamic form and attaching or removing
+  files, where their permissions allow it.
 - A PDF that forbids printing and has an empty owner password can't be unlocked.
 - Only dynamic forms built from common parts show in the form view: text, date, time, number,
   dropdown, checkbox, radio and button fields, sections, tables, text, images and lines, with

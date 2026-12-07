@@ -295,7 +295,7 @@ fn a_form_that_cant_be_saved_without_changing_the_catalog_opens_read_only_saying
 }
 
 /// [`FORM`] encrypted with AES-128 and an empty user password, its permissions allowing filling
-/// in (bit 9 of `/P`).
+/// in (bit 9 of `/P`) and changes (attached files, bit 4).
 const ENCRYPTED_FORM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-form-encrypted.pdf");
 /// [`FORM`] encrypted with RC4, user password `user`, owner password `owner`, its permissions
 /// forbidding filling in.
@@ -340,7 +340,7 @@ fn an_encrypted_form_whose_permissions_allow_it_is_filled_in_and_saved_encrypted
     let doc = pdfcore::Document::open(Arc::new(saved.clone())).unwrap();
     assert_eq!(
         doc.restrictions(),
-        pdfcore::EditRestrictions::Encrypted { fill_forms: true, approval_signed: false },
+        pdfcore::EditRestrictions::Encrypted { fill_forms: true, attach_files: true, approval_signed: false },
         "still encrypted"
     );
     assert!(data_of(&saved, "").contains("<Name>Grace Hopper</Name>"));
@@ -364,4 +364,35 @@ fn an_encrypted_form_is_filled_in_with_its_owner_password_where_its_permissions_
     assert_eq!(value(&rt, "Form1.Person.Name").as_deref(), Some("Grace Hopper"));
     assert!(rt.state.dirty());
     assert!(data_of(&rt.state.doc.as_ref().unwrap().bytes, "user").contains("<Name>Grace Hopper</Name>"));
+}
+
+#[test]
+fn a_form_filled_in_and_a_file_attached_in_the_form_view_save_encrypted_and_reopen_with_both() {
+    let dir = super::save::TempDir::new("encrypted-form-files");
+    let file = dir.copy_fixture(ENCRYPTED_FORM, "encrypted-form.pdf");
+    let receipt = dir.path("receipt.txt");
+    std::fs::write(&receipt, "12 km, 3.60 EUR").unwrap();
+    let mut rt = app_on(file.to_str().unwrap());
+    fill_in_name(&mut rt, "Grace Hopper");
+    super::form_view::open_form_files(&mut rt);
+    super::attached_files::add_file(&mut rt, &receipt);
+    assert_eq!(super::attached_files::names(&rt), ["receipt.txt, 15 B"]);
+    // One undo takes the file out, the next the name.
+    undo(&mut rt);
+    assert!(super::attached_files::names(&rt).is_empty());
+    assert_eq!(value(&rt, "Form1.Person.Name").as_deref(), Some("Grace Hopper"));
+    redo(&mut rt);
+
+    super::save::ctrl_s(&mut rt);
+    super::edits::press(&mut rt, "saveprompt-save");
+    assert!(!rt.state.dirty(), "saved");
+    let saved = std::fs::read(&file).unwrap();
+    assert!(data_of(&saved, "").contains("<Name>Grace Hopper</Name>"));
+    let doc = pdfcore::Document::open(Arc::new(saved)).unwrap();
+    assert_eq!(doc.attached_file_data(0).as_deref(), Some(&b"12 km, 3.60 EUR"[..]));
+
+    let mut again = app_on(file.to_str().unwrap());
+    assert_eq!(value(&again, "Form1.Person.Name").as_deref(), Some("Grace Hopper"), "reopens filled in");
+    super::form_view::open_form_files(&mut again);
+    assert_eq!(super::attached_files::names(&again), ["receipt.txt, 15 B"], "with the file");
 }

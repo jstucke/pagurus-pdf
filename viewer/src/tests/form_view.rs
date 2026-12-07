@@ -5,7 +5,7 @@
 use rune::accesskit::Role;
 use rune::{FileDialogKind, ScriptedFileDialog};
 
-use super::attached_files::names;
+use super::attached_files::{files_shown, names};
 use super::edits::{press, redo_key, sizes, toolbar_button, undo_key};
 use super::read_only::description;
 use super::save::{TempDir, answer_file_dialog, ctrl_shift_s};
@@ -132,7 +132,7 @@ fn the_sidebar_has_no_pages_tab() {
 }
 
 #[test]
-fn pages_comments_and_attached_files_are_read_only() {
+fn pages_and_comments_are_read_only_but_attached_files_change() {
     let mut rt = app_on(FORM);
     let before = sizes(&rt);
     rt.update(|s, tx| s.rotate_pages(vec![0], crate::edit::Rotation::Right, tx));
@@ -142,13 +142,21 @@ fn pages_comments_and_attached_files_are_read_only() {
     assert!(!rt.state.dirty());
     assert_eq!(rt.state.page_edits_blocked(), Some("Pages of a form in the form view can't change"));
     assert_eq!(rt.state.comment_edits_blocked(), Some("Can't add comments to a form in the form view"));
-    assert_eq!(rt.state.files_blocked(), Some("Can't change attached files of a form in the form view"));
+    assert_eq!(rt.state.files_blocked(), None, "attached files change as anywhere else");
     // Select all and copy take nothing from the placeholder page.
     command(&mut rt, 'a');
     assert!(rt.state.sel.is_none());
-    open_sidebar(&mut rt);
+    open_form_files(&mut rt);
     press(&mut rt, "add-file");
-    assert!(rt.file_dialog().is_none(), "no Add file dialog");
+    assert!(rt.file_dialog().is_some(), "the Add file dialog");
+}
+
+/// Opens the sidebar on its Files tab, the second in the form view.
+pub(super) fn open_form_files(rt: &mut Runtime<State>) {
+    open_sidebar(rt);
+    click_on(rt, "segment1");
+    settle(rt);
+    assert!(files_shown(rt), "the Files tab shows");
 }
 
 #[test]

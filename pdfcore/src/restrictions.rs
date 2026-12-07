@@ -1,5 +1,6 @@
 //! What a document allows the viewer to change ([`EditRestrictions`]; see "Read-only" in the
-//! glossary): an encrypted document only a filled-in form, where its permissions allow it, one
+//! glossary): an encrypted document only a filled-in form and its attached files, where its
+//! permissions allow it, one
 //! certified by a DocMDP signature only what its level allows, one with approval signatures
 //! anything, though readers will see the change came after signing, and one with usage rights
 //! anything too.
@@ -28,9 +29,11 @@ pub enum EditRestrictions {
     /// Encrypted (even with an empty user password, as files protected by an owner password
     /// only are): no changes but filling in forms, where `fill_forms`: its permissions allow it
     /// (`/P` bit 6, or 9 from revision 3) or its owner password opened it, an update can be
-    /// encrypted as it is, and a certifying signature doesn't forbid it; `approval_signed` if
-    /// it's signed with approval signatures only (see [`EditRestrictions::HasApprovalSignature`]).
-    Encrypted { fill_forms: bool, approval_signed: bool },
+    /// encrypted as it is, and a certifying signature doesn't forbid it; and attaching or
+    /// removing files, where `attach_files`: likewise, by `/P` bit 4 (changing the document);
+    /// `approval_signed` if it's signed with approval signatures only (see
+    /// [`EditRestrictions::HasApprovalSignature`]).
+    Encrypted { fill_forms: bool, attach_files: bool, approval_signed: bool },
     /// Certified by a DocMDP signature allowing changes of level `p`: 1 none, 2 filling in
     /// forms (the default), 3 forms and comments.
     CertifiedDocMdp { p: u8 },
@@ -50,11 +53,12 @@ impl EditRestrictions {
     }
 
     /// May files be attached or removed? Not on a certified document: no DocMDP level allows
-    /// it.
+    /// it; on an encrypted one where its permissions do.
     pub fn can_edit_attached_files(self) -> bool {
         match self {
             EditRestrictions::None | EditRestrictions::HasApprovalSignature | EditRestrictions::UsageRights => true,
-            EditRestrictions::Encrypted { .. } | EditRestrictions::CertifiedDocMdp { .. } => false,
+            EditRestrictions::Encrypted { attach_files, .. } => attach_files,
+            EditRestrictions::CertifiedDocMdp { .. } => false,
         }
     }
 
@@ -88,13 +92,24 @@ impl EditRestrictions {
     }
 }
 
+/// What an encrypted document's encryption allows: what its permissions allow or its owner
+/// password lifts, if an update can be encrypted as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Permissions {
+    /// Filling in forms.
+    pub(crate) fill_forms: bool,
+    /// Changing the document (`/P` bit 4): attaching and removing files is all that's taken.
+    pub(crate) modify: bool,
+}
+
 /// The restrictions of a document with cross-reference data `xref`: if it's encrypted,
-/// `fill_forms` says whether its encryption allows filling in forms.
-pub(crate) fn read(fill_forms: Option<bool>, xref: &XRef) -> EditRestrictions {
+/// `permissions` says what its encryption allows.
+pub(crate) fn read(permissions: Option<Permissions>, xref: &XRef) -> EditRestrictions {
     let unencrypted = unencrypted(xref);
-    match fill_forms {
-        Some(fill_forms) => EditRestrictions::Encrypted {
-            fill_forms: fill_forms && unencrypted.can_fill_forms(),
+    match permissions {
+        Some(p) => EditRestrictions::Encrypted {
+            fill_forms: p.fill_forms && unencrypted.can_fill_forms(),
+            attach_files: p.modify && unencrypted.can_edit_attached_files(),
             approval_signed: unencrypted == EditRestrictions::HasApprovalSignature,
         },
         None => unencrypted,
@@ -264,13 +279,24 @@ mod tests {
 
     #[test]
     fn an_encrypted_document_with_approval_signatures_is_flagged_where_it_may_be_filled_in() {
+        let all = Some(Permissions { fill_forms: true, modify: true });
         let doc = pdf_with("/AcroForm << /Fields [7 0 R] >>", &["<< /FT /Sig /V 8 0 R >>", SIG], &[] as &[&str], 0);
-        let r = read(Some(true), doc.pdf.xref());
-        assert_eq!(r, EditRestrictions::Encrypted { fill_forms: true, approval_signed: true });
+        let r = read(all, doc.pdf.xref());
+        assert_eq!(r, EditRestrictions::Encrypted { fill_forms: true, attach_files: true, approval_signed: true });
         assert!(r.can_fill_forms() && r.has_approval_signature(), "a save warns as for an unencrypted one");
         let certified = pdf_with("/Perms << /DocMDP 7 0 R >>", &[SIG], &[] as &[&str], 0);
-        let r = read(Some(true), certified.pdf.xref());
-        assert_eq!(r, EditRestrictions::Encrypted { fill_forms: true, approval_signed: false });
-        assert!(!read(Some(false), doc.pdf.xref()).can_fill_forms(), "the permissions still count");
+        let r = read(all, certified.pdf.xref());
+        assert_eq!(r, EditRestrictions::Encrypted { fill_forms: true, attach_files: false, approval_signed: false });
+        assert!(!r.can_edit_attached_files(), "no certification level allows attaching files");
+        assert!(!read(Some(Permissions::default()), doc.pdf.xref()).can_fill_forms(), "the permissions still count");
+    }
+
+    #[test]
+    fn an_encrypted_document_takes_attached_files_where_its_permissions_allow_changes() {
+        let doc = pdf_with("", &[], &[] as &[&str], 0);
+        let with = |fill_forms, modify| read(Some(Permissions { fill_forms, modify }), doc.pdf.xref());
+        assert!(with(false, true).can_edit_attached_files() && !with(false, true).can_fill_forms());
+        assert!(!with(true, false).can_edit_attached_files());
+        assert!(!with(true, true).can_edit_pages() && !with(true, true).can_edit_comments(), "only the files");
     }
 }

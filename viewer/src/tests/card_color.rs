@@ -115,7 +115,7 @@ fn only_text_marks_on_documents_that_take_comments_have_swatches() {
     assert!(card(&rt).is_some());
     assert_eq!(swatches(&rt), [], "a note has no colors to choose");
     for restrictions in [
-        pdfcore::EditRestrictions::Encrypted { fill_forms: false, approval_signed: false },
+        pdfcore::EditRestrictions::Encrypted { fill_forms: false, attach_files: false, approval_signed: false },
         pdfcore::EditRestrictions::CertifiedDocMdp { p: 1 },
     ] {
         let mut rt = app_on(COMMENTS);

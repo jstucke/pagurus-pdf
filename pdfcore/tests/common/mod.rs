@@ -6,6 +6,7 @@ static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
 
 /// Runs `qpdf --check` on `pdf`: it must find no errors and no warnings. Skipped (with a note)
 /// where `qpdf` isn't installed.
+#[allow(dead_code)]
 pub fn qpdf_check(pdf: &[u8], name: &str) {
     qpdf_check_but(pdf, name, None);
 }

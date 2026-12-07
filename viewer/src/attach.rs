@@ -10,8 +10,10 @@
 //! Files of more than [`ASK_ABOVE`] together go in only once the reader agrees ("Attach 3 files
 //! (180 MB)?"), before any is read; there's no hard limit.
 //!
-//! A document whose pages can't change takes no files either: Add file… is disabled, saying
-//! why ([`State::files_blocked`]), and a drop adds nothing, a toast saying why.
+//! A document whose attached files can't change (an encrypted one whose permissions forbid it,
+//! a certified one) takes no files: Add file… is disabled, saying why
+//! ([`State::files_blocked`]), and a drop adds nothing, a toast saying why. In the form view
+//! files change as anywhere else, and save with the form's data in the same update.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -25,8 +27,9 @@ use crate::attached_files::{LIST, row_key};
 use crate::save::file_name;
 use crate::state::State;
 
-/// Why Add file… is disabled on an encrypted document.
-const ENCRYPTED: &str = "Can't change attached files of an encrypted PDF yet";
+/// Why Add file… is disabled on an encrypted document whose permissions don't allow changes
+/// (`/P` bit 4) and that its owner password didn't open.
+const ENCRYPTED: &str = "The document's permissions don't allow changes to attached files";
 /// Why it is on a document whose certifying signature forbids changes.
 const SIGNED: &str = "The document's signature doesn't allow changes to attached files";
 
@@ -60,9 +63,9 @@ fn read(path: &Path) -> std::io::Result<(Vec<u8>, Option<SystemTime>)> {
 
 impl State {
     /// Why the open document's attached files can't change, to show on Add file…; `None` if
-    /// they can (see [`EditRestrictions::can_edit_attached_files`]).
+    /// they can (see [`EditRestrictions::can_edit_attached_files`]), in the form view too.
     pub(crate) fn files_blocked(&self) -> Option<&'static str> {
-        self.edits_blocked(EditRestrictions::can_edit_attached_files, ENCRYPTED, SIGNED, crate::form::FILES_BLOCKED)
+        self.edits_blocked(EditRestrictions::can_edit_attached_files, ENCRYPTED, SIGNED, None)
     }
 
     /// Add file…: asks for a file and attaches it, if the document it was asked for is still

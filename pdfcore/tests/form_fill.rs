@@ -69,8 +69,8 @@ fn only_a_document_that_takes_form_filling_takes_a_fill() {
         (EditRestrictions::HasApprovalSignature, true),
         (EditRestrictions::CertifiedDocMdp { p: 2 }, true),
         (EditRestrictions::CertifiedDocMdp { p: 1 }, false),
-        (EditRestrictions::Encrypted { fill_forms: false, approval_signed: false }, false),
-        (EditRestrictions::Encrypted { fill_forms: true, approval_signed: false }, true),
+        (EditRestrictions::Encrypted { fill_forms: false, attach_files: false, approval_signed: false }, false),
+        (EditRestrictions::Encrypted { fill_forms: true, attach_files: false, approval_signed: false }, true),
     ] {
         assert_eq!(edit.allowed_by(r), takes, "{r:?}");
     }
@@ -113,9 +113,11 @@ fn an_encrypted_form_that_allows_filling_in_is_saved_encrypted_as_an_incremental
         for name in ["preamble", "config", "template", "localeSet", "postamble"] {
             assert_eq!(after.get(name), before.get(name), "{name} unchanged");
         }
+        // Files too where bit 4 of `/P` allows changes, or the owner password opened it.
+        let attach_files = password == "owner" || name == "viewer-test-form-encrypted.pdf";
         assert_eq!(
             doc.restrictions(),
-            EditRestrictions::Encrypted { fill_forms: true, approval_signed: false },
+            EditRestrictions::Encrypted { fill_forms: true, attach_files, approval_signed: false },
             "{name}"
         );
         qpdf_check_with_password(&out, name, password);

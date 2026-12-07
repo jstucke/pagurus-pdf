@@ -15,7 +15,8 @@
 //! - [`Document::attached_files`] lists the files the document carries ([`AttachedFile`]), and
 //!   [`Document::opens_with_attached_files`] whether it asks to show them,
 //! - [`Document::restrictions`] says what the document allows to change ([`EditRestrictions`]):
-//!   only filling in forms (where its permissions allow it) if encrypted, little if certified
+//!   only filling in forms and attaching files (where its permissions allow it) if encrypted,
+//!   little if certified
 //!   by a signature,
 //! - [`Document::form_packets`] gives a dynamic form's packets ([`FormPackets`]), which the
 //!   `xfa` crate makes a form of,
@@ -262,13 +263,13 @@ impl Document {
     }
 
     /// What the document allows to change: if it's encrypted (even with an empty user password,
-    /// which opens without asking), only filling in forms, if its permissions allow it (or its
-    /// owner password opened it); else what a certifying signature allows, anything if it has
-    /// approval signatures only (flagged).
+    /// which opens without asking), only filling in forms and attaching files, if its
+    /// permissions allow it (or its owner password opened it); else what a certifying signature
+    /// allows, anything if it has approval signatures only (flagged).
     pub fn restrictions(&self) -> EditRestrictions {
-        let fill_forms = restrictions::is_encrypted(&self.pdf)
-            .then(|| encrypt::allows_filling(&self.pdf, self.owner_password_given));
-        restrictions::read(fill_forms, self.pdf.xref())
+        let permissions =
+            restrictions::is_encrypted(&self.pdf).then(|| encrypt::permissions(&self.pdf, self.owner_password_given));
+        restrictions::read(permissions, self.pdf.xref())
     }
 
     /// The packets of a dynamic form: None unless the document asks to be laid out from them

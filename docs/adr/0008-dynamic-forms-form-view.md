@@ -50,12 +50,18 @@ don't fill it partly, because that could save wrong data or a form state Reader 
 
 - A document with usage rights is saved incrementally from now on, also outside forms. Before
   this, a compacted rewrite broke its usage rights.
-- A form shown in the form view can only be filled in. Its pages, comments and attached files
-  are read-only, and printing is disabled, because it would print only the placeholder page.
+- A form shown in the form view can be filled in, and files can be attached to it and removed,
+  saved with its data in the same incremental update. Its pages and comments are read-only, and
+  printing is disabled, because it would print only the placeholder page. (Attached files were
+  read-only too at first; the forms people get to fill in may ask for receipts to be attached,
+  and with usage rights Reader checks later revisions against what `/EF` grants.)
 - An encrypted form (as `Beispiel_Projekt_2018.pdf`, with an empty user password) can be filled
   in where its permissions allow it (`/P` bit 6, or bit 9 from revision 3) or its owner password
   opened it. The packets are encrypted as the rest of the file, with the key from the password
-  that opened it (ADR 0003), and it is never compacted.
+  that opened it (ADR 0003), and it is never compacted. Files can be attached to and removed
+  from an encrypted document likewise, where its permissions allow changing it (`/P` bit 4) or
+  its owner password opened it: the embedded file streams are encrypted with the `/EFF` crypt
+  filter where the encryption names one, and their strings as any other.
 - The checksum normalization isn't documented by Adobe. If Reader rejects a checksum, it
   silently drops the form state (visibility, table rows, fields without a data binding), but
   the data is kept.

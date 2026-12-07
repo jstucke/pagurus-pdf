@@ -29,7 +29,7 @@ pub(super) fn open_files(rt: &mut Runtime<State>) {
 }
 
 /// Is the Files tab showing in the sidebar?
-fn files_shown(rt: &Runtime<State>) -> bool {
+pub(super) fn files_shown(rt: &Runtime<State>) -> bool {
     overlay(rt, "files-tab").is_some()
 }
 
@@ -394,7 +394,7 @@ fn a_copy_that_works_takes_away_the_toast_of_one_that_didnt() {
 }
 
 /// Presses Add file… and answers its dialog with `path`, checking it picks any file.
-fn add_file(rt: &mut Runtime<State>, path: &std::path::Path) {
+pub(super) fn add_file(rt: &mut Runtime<State>, path: &std::path::Path) {
     press(rt, "add-file");
     let opts =
         answer_file_dialog(rt, ScriptedFileDialog { kind: FileDialogKind::Open, path: Some(path.to_path_buf()) });
@@ -479,7 +479,7 @@ fn a_file_that_cant_be_read_adds_nothing_and_says_why() {
 #[test]
 fn add_file_is_disabled_on_documents_whose_files_cant_change() {
     for (fixture, why) in [
-        (ENCRYPTED, "Can't change attached files of an encrypted PDF yet"),
+        (ENCRYPTED, "The document's permissions don't allow changes to attached files"),
         (CERTIFIED, "The document's signature doesn't allow changes to attached files"),
     ] {
         let mut rt = app_on(fixture);
@@ -602,7 +602,7 @@ fn a_drop_with_a_file_that_cant_be_read_adds_none_and_names_it() {
 fn a_drop_on_a_document_whose_files_cant_change_adds_none_and_says_why() {
     let pdf = std::path::PathBuf::from(ATTACHED_OPEN);
     for (fixture, why) in [
-        (ENCRYPTED, "Can't change attached files of an encrypted PDF yet"),
+        (ENCRYPTED, "The document's permissions don't allow changes to attached files"),
         (CERTIFIED, "The document's signature doesn't allow changes to attached files"),
     ] {
         let mut rt = app_on(fixture);
@@ -828,7 +828,7 @@ fn removing_the_only_file_leaves_the_empty_list_and_saves_without_it() {
 #[test]
 fn remove_is_disabled_on_documents_whose_files_cant_change() {
     for (fixture, why) in [
-        (ENCRYPTED, "Can't change attached files of an encrypted PDF yet"),
+        (ENCRYPTED, "The document's permissions don't allow changes to attached files"),
         (CERTIFIED, "The document's signature doesn't allow changes to attached files"),
     ] {
         let mut rt = app_on(fixture);
