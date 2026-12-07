@@ -606,19 +606,35 @@ fn text_place(c: char, quoted: bool) -> Option<fn(char) -> bool> {
 /// `category` the one its value has; see [`parse`]): digits, signs, spaces, `.` and `,`, the
 /// locale's decimal and grouping symbols, and each alternative's literals, as [`format`] shows
 /// them (its currency signs as `locale`'s: `€`, `EUR`), not the picture's syntax (`num{`, `z`).
+/// A text pattern's places take what they take there (`A` a letter); a date or time
+/// alternative, whose names are typed, lets anything be typed.
 pub(crate) fn number_takes(pictures: &[String], category: Category, locale: &Locale) -> impl Fn(char) -> bool + use<> {
     let mut literals: Vec<char> = locale.decimal.chars().chain(locale.grouping.chars()).collect();
+    let mut places: Vec<fn(char) -> bool> = Vec::new();
+    let mut any = false;
     for alternative in pictures.iter().flat_map(|p| split_alternatives(p)) {
         match categorized(alternative.trim(), category) {
             Some((Category::Num, body)) => literals
                 .extend(num_picture(body, locale).into_iter().filter(|&(c, q)| is_num_literal(c, q)).map(|(c, _)| c)),
             Some((Category::Text, body)) => {
-                literals.extend(unquoted(body).into_iter().filter(|&(c, q)| text_place(c, q).is_none()).map(|(c, _)| c))
+                for (c, q) in unquoted(body) {
+                    match text_place(c, q) {
+                        Some(fits) => places.push(fits),
+                        None => literals.push(c),
+                    }
+                }
             }
-            Some((Category::Date | Category::Time, _)) | None => {}
+            Some((Category::Date | Category::Time, _)) => any = true,
+            None => {}
         }
     }
-    move |c: char| c.is_ascii_digit() || c.is_whitespace() || ".,-+".contains(c) || literals.contains(&c)
+    move |c: char| {
+        any || c.is_ascii_digit()
+            || c.is_whitespace()
+            || ".,-+".contains(c)
+            || literals.contains(&c)
+            || places.iter().any(|fits| fits(c))
+    }
 }
 
 /// Typed number `typed` read through number picture `picture` (its characters, each with

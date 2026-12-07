@@ -336,8 +336,8 @@ impl Form {
     }
 
     /// The characters of `typed`, typing into field `id`, that it takes, each with its byte
-    /// offset in `typed`: at most its comb's cells (or, without a display picture whose literals
-    /// would count, its `maxChars`), and in a number field only what numbers are written with and
+    /// offset in `typed`: at most its comb's cells (or, without an edit or display picture whose
+    /// literals would count, its `maxChars`), and in a number field only what numbers are written with and
     /// its pictures' literals as they show (`€` for a `$` in German), not their syntax.
     pub fn limit_typed(&self, id: NodeId, typed: &str) -> Vec<(usize, char)> {
         self.model.borrow().limit_typed(id, typed)
@@ -901,16 +901,14 @@ impl Model {
     pub(crate) fn limit_typed(&self, id: NodeId, typed: &str) -> Vec<(usize, char)> {
         let t = self.nodes[id.0].template;
         let control = self.control(id);
-        let display = self.picture(t, "format");
+        let pictures: Vec<String> = [self.picture(t, "ui"), self.picture(t, "format")].into_iter().flatten().collect();
         let max = match control {
             Some(Control::Text { comb: Some(cells), .. }) if cells > 0 => Some(cells),
-            _ if display.is_none() => self.max_chars(id),
+            _ if pictures.is_empty() => self.max_chars(id),
             _ => None,
         };
-        let number = (control == Some(Control::Numeric)).then(|| {
-            let pictures: Vec<String> = [self.picture(t, "ui"), display].into_iter().flatten().collect();
-            crate::picture::number_takes(&pictures, self.category(t), &self.locale)
-        });
+        let number = (control == Some(Control::Numeric))
+            .then(|| crate::picture::number_takes(&pictures, self.category(t), &self.locale));
         let mut kept: Vec<(usize, char)> =
             typed.char_indices().filter(|&(_, c)| number.as_ref().is_none_or(|takes| takes(c))).collect();
         if let Some(max) = max {
