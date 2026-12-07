@@ -124,8 +124,6 @@ pub(crate) struct Compacted {
 /// Why a document couldn't be compacted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CompactError {
-    /// The document doesn't open.
-    Open(OpenError),
     /// Its cross-reference data is damaged (hayro may still open it by rebuilding it).
     Damaged,
     /// The compacted bytes don't open (`OpenError`): a bug in the rewrite.
@@ -135,7 +133,6 @@ pub(crate) enum CompactError {
 impl fmt::Display for CompactError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            CompactError::Open(e) => e.fmt(f),
             CompactError::Damaged => f.write_str("Its cross-reference data is damaged."),
             CompactError::Unreadable(e) => write!(f, "The rewritten file doesn't open: {e}"),
         }
@@ -157,12 +154,11 @@ impl Document {
     }
 }
 
-/// `bytes`, a document that opens with `password`, as a compacted rewrite without its encryption
-/// (if it has any), holding only what printing its pages needs. hayro decrypts the strings and streams as it reads them; a stream it can't decrypt
-/// is empty, as it is on screen.
-pub(crate) fn decrypt_to_print(bytes: &Bytes, password: &str) -> Result<Compacted, CompactError> {
-    let doc = Document::open_with_password(bytes.clone(), password).map_err(CompactError::Open)?;
-    rewrite(bytes, &doc, true)
+/// `doc`, opened from `bytes`, as a compacted rewrite without its encryption (if it has any),
+/// holding only what printing its pages needs. hayro decrypts the strings and streams as it reads
+/// them; a stream it can't decrypt is empty, as it is on screen.
+pub(crate) fn decrypt_to_print(bytes: &Bytes, doc: &Document) -> Result<Compacted, CompactError> {
+    rewrite(bytes, doc, true)
 }
 
 /// `doc`, opened from `bytes`, as a compacted rewrite, `to_print` as [`decrypt_to_print`] makes
