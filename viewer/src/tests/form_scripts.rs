@@ -1,7 +1,8 @@
 //! App tests for the form's scripts in the form view (see `form`): a choice that shows a
 //! section, a button that adds an instance, both undone as one edit with what the scripts did,
-//! and a script's message in a dialog.
+//! a FormCalc calculation following what's typed, and a script's message in a dialog.
 
+use super::form_fill::{type_text, typing_over};
 use super::*;
 
 const FORM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-form.pdf");
@@ -45,6 +46,20 @@ fn a_choice_whose_script_hides_a_section_is_one_edit_with_it() {
     assert!(rt.presented("xfa:Form1.Travel.Address.Street/value").is_some(), "back as it opened");
     assert_eq!(shown_text(&rt, "xfa:Form1.Travel.Documents/value"), "Ticket");
     assert!(!rt.state.can_undo());
+}
+
+#[test]
+fn typing_a_number_runs_the_formcalc_calculation_on_it_and_undo_takes_both_back() {
+    let mut rt = app_on(FORM);
+    assert_eq!(shown_text(&rt, "xfa:Form1.Person.Fee/value"), "7.5", "3 at 2.5");
+    typing_over(&mut rt, "Form1.Person.Count");
+    type_text(&mut rt, "4");
+    key(&mut rt, Key::Tab);
+    settle(&mut rt);
+    assert_eq!(shown_text(&rt, "xfa:Form1.Person.Fee/value"), "10");
+    undo(&mut rt);
+    assert_eq!(shown_text(&rt, "xfa:Form1.Person.Fee/value"), "7.5");
+    assert!(!rt.state.can_undo(), "one edit with the typing");
 }
 
 #[test]

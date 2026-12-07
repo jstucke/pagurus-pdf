@@ -1521,8 +1521,9 @@ const FORM_CONFIG: &str = r#"<config xmlns="http://www.xfa.org/schema/xci/3.0/">
 
 /// The test form's template, inside the subset: a header on the first page area with a field bound
 /// `global`; a script object (`Rules`); `Person` with a required field, the same global field, a
-/// date with a picture clause, a comb field and a number field; `Travel` with a dropdown (display
-/// and save items) whose `change` shows the hidden `Address`, and a field with a `calculate`;
+/// date with a picture clause, a comb field, a number field and a FormCalc calculation from it
+/// (`Fee`); `Travel` with a dropdown (display and save items) whose `change` shows the hidden
+/// `Address`, and a field with a `calculate`;
 /// `Trip` (a required place), repeating 0 to 3 times from data groups, with "+"/"-" buttons in a
 /// positioned box (the "+" says so at the limit, in a message box); `Meals`, a table whose rows
 /// (up to 5) are transparent, their fields flat in `Form1`'s data; `Costs`, a table of unbound rows (only in the
@@ -1576,6 +1577,12 @@ const FORM_TEMPLATE: &str = r#"<template xmlns="http://www.xfa.org/schema/xfa-te
       <ui><numericEdit/></ui>
       <caption placement="left" reserve="20mm"><value><text>Count</text></value></caption>
       <value><integer/></value>
+    </field>
+    <field name="Fee" w="25mm" h="9mm" access="readOnly">
+      <ui><numericEdit/></ui>
+      <caption placement="left" reserve="10mm"><value><text>Fee</text></value></caption>
+      <value><decimal/></value>
+      <calculate><script contentType="application/x-formcalc">$ = Count * 2.5 ; FormCalc</script></calculate>
     </field>
   </subform>
   <subform name="Travel" layout="tb" w="190mm">
@@ -1723,7 +1730,7 @@ const FORM_DATASETS: &str = r#"<xfa:datasets xmlns:xfa="http://www.xfa.org/schem
 <xfa:data>
 <Form1>
 <Title>Test form</Title>
-<Person><Name>Ada Lovelace</Name><Born>1815-12-10</Born><Code>12345</Code><Count>3</Count></Person>
+<Person><Name>Ada Lovelace</Name><Born>1815-12-10</Born><Code>12345</Code><Count>3</Count><Fee>7.5</Fee></Person>
 <Travel><Mode>other</Mode><Address><Street>Main Street 1</Street></Address><Documents>Ticket</Documents></Travel>
 <Trip><Place>Berlin</Place></Trip>
 <Trip><Place>Paris</Place></Trip>

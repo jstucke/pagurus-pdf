@@ -1,6 +1,7 @@
-//! The subset of XFA the form view supports (ADR 0008): the union of what the two
-//! target forms use. It's checked over the template's elements, attributes and bindings, not
-//! over its scripts (those fail at run time instead). What a template uses beyond it comes out
+//! The subset of XFA the form view supports (ADR 0008): the union of what the target forms
+//! use. It's checked over the template's elements, attributes and bindings, and FormCalc
+//! scripts must parse into [`crate::formcalc`]'s subset; JavaScript ones aren't checked (they
+//! fail at run time instead). What a template uses beyond it comes out
 //! as short descriptions for the "not supported" message.
 
 use crate::xml::{Xml, XmlId};
@@ -235,7 +236,14 @@ fn value_gap(xml: &Xml, id: XmlId, name: &str) -> Option<String> {
         },
         "script" => match attr("contentType") {
             Some("application/x-javascript") => None,
-            None | Some("application/x-formcalc") => Some("FormCalc scripts".into()),
+            // FormCalc script objects would be function libraries, beyond the subset.
+            None | Some("application/x-formcalc")
+                if xml.parent(id).is_some_and(|p| xml.name(p) == "variables")
+                    || crate::formcalc::parse(&xml.text(id)).is_err() =>
+            {
+                Some("FormCalc scripts".into())
+            }
+            None | Some("application/x-formcalc") => None,
             Some(t) => Some(format!("scripts of type {t}")),
         },
         "choiceList" => (attr("open") == Some("multiSelect")).then(|| "lists with several choices".into()),
@@ -316,8 +324,8 @@ mod tests {
     }
 
     #[test]
-    fn formcalc_complex_bindings_linked_fragments_and_right_to_left_layout_are_outside() {
-        let body = r#"<field name="A"><calculate><script>1+1</script></calculate></field>
+    fn formcalc_outside_its_subset_complex_bindings_linked_fragments_and_right_to_left_layout_are_outside() {
+        let body = r#"<field name="A"><calculate><script>Sum(1, 1)</script></calculate></field>
             <field name="B"><bind match="dataRef" ref="$.A[*].B"/></field>
             <field name="C" usehref="lib.xdp#som($template.C)"/>
             <subform name="R" layout="rl-tb"/>"#;
