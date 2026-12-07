@@ -68,7 +68,7 @@ use std::sync::Arc;
 
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::object::{Name, ObjectIdentifier};
-use hayro::hayro_syntax::{DecryptionError, LoadPdfError, PasswordKind, Pdf};
+use hayro::hayro_syntax::{DecryptionError, LoadPdfError, Pdf};
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
 
@@ -86,6 +86,9 @@ pub use outline::OutlineEntry;
 pub use print::{PrintError, pages_to_print};
 pub use restrictions::EditRestrictions;
 pub use text::TextPage;
+
+use encrypt::Security;
+use writer::{BaseXref, WriteError};
 
 /// A whole PDF file in memory, shared between the UI and render threads.
 pub type Bytes = Arc<Vec<u8>>;
@@ -143,10 +146,11 @@ pub struct Document {
     settings: InterpreterSettings,
     /// Each page's index by its object id, as destinations name pages; built when first needed.
     page_index: OnceCell<HashMap<ObjectIdentifier, usize>>,
-    /// See [`Document::is_password_protected`].
-    password_protected: bool,
-    /// Was it opened with its owner password, and that isn't empty?
-    owner_password_given: bool,
+    /// Its last xref section, which an update points back to; an error if it's damaged (hayro
+    /// may still open it by rebuilding its cross-reference data).
+    last_xref: Result<BaseXref, WriteError>,
+    /// Its encryption and permissions.
+    security: Security,
 }
 
 impl Document {
@@ -162,28 +166,13 @@ impl Document {
         if pdf.pages().is_empty() {
             return Err(OpenError::NoPages);
         }
-        // hayro falls back to the empty password when `password` is wrong, so only opening with
-        // the empty one too tells which of them opened the document.
-        let compare = !password.is_empty() && restrictions::is_encrypted(&pdf);
-        let without_password = compare.then(|| load(bytes));
-        let opened_as_owner = |pdf: &Pdf| pdf.password_kind() == Some(PasswordKind::Owner);
-        let password_protected = matches!(without_password, Some(Err(_)));
-        let owner_password_given =
-            opened_as_owner(&pdf) && without_password.is_some_and(|p| !p.is_ok_and(|p| opened_as_owner(&p)));
-        Ok(Document::new(pdf, password_protected, owner_password_given))
-    }
-
-    /// The document `pdf`, which opened without a password.
-    pub(crate) fn unencrypted(pdf: Pdf) -> Document {
-        Document::new(pdf, false, false)
-    }
-
-    fn new(pdf: Pdf, password_protected: bool, owner_password_given: bool) -> Document {
+        let last_xref = BaseXref::read(&bytes);
+        let security = Security::read(&pdf, &bytes, password, last_xref.as_ref().ok());
         let settings = InterpreterSettings {
             annotation_filter: Some(Arc::new(comments::drawn)),
             ..InterpreterSettings::default()
         };
-        Document { pdf, settings, page_index: OnceCell::new(), password_protected, owner_password_given }
+        Ok(Document { pdf, settings, page_index: OnceCell::new(), last_xref, security })
     }
 
     pub fn page_count(&self) -> usize {
@@ -276,9 +265,7 @@ impl Document {
     /// permissions allow it (or its owner password opened it); else what a certifying signature
     /// allows, anything if it has approval signatures only (flagged).
     pub fn restrictions(&self) -> EditRestrictions {
-        let permissions =
-            restrictions::is_encrypted(&self.pdf).then(|| encrypt::permissions(&self.pdf, self.owner_password_given));
-        restrictions::read(permissions, self.pdf.xref())
+        restrictions::read(self.security.permissions(), self.pdf.xref())
     }
 
     /// The packets of a dynamic form: None unless the document asks to be laid out from them
@@ -289,14 +276,14 @@ impl Document {
 
     /// Did the document need a password (a non-empty one) to open? An encrypted one may not.
     pub fn is_password_protected(&self) -> bool {
-        self.password_protected
+        self.security.is_password_protected()
     }
 
     /// May the document be printed? Not if it's encrypted and its permissions forbid printing
     /// (as Acrobat obeys them), or can't be read, unless it was opened with its owner password
     /// (a non-empty one); unencrypted documents always may.
     pub fn allows_printing(&self) -> bool {
-        self.owner_password_given || print::allows_printing(&self.pdf)
+        self.security.allows_printing()
     }
 
     /// What turns destinations into places in this document.

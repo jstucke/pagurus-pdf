@@ -1,25 +1,33 @@
-//! Encrypting what an update writes into an encrypted document (ISO 32000-2, 7.6), so a filled-in
-//! dynamic form, or files attached or removed, can be saved into one whose permissions allow it
-//! (ADR 0008): the standard security handler's file key from the password that opened it, and
-//! with it each string and stream of a written object encrypted for that object, by RC4, AES-128
-//! (AESV2) or AES-256 (AESV3) as the crypt filters say (`/EFF` for embedded files). hayro
-//! decrypts what it reads but doesn't encrypt, so this mirrors its key derivation, which also
-//! tells which documents it opens.
+//! A document's security (ISO 32000-2, 7.6), read once when it opens ([`Security`]): whether
+//! it's encrypted and needed a password, whether its owner password opened it, what its
+//! permissions (`/P`) allow (printing, filling in forms, changing it), and how an update to it
+//! is encrypted.
+//!
+//! Encrypting what an update writes into an encrypted document lets a filled-in dynamic form, or
+//! files attached or removed, be saved into one whose permissions allow it (ADR 0008): the
+//! standard security handler's file key from the password that opened it, and with it each
+//! string and stream of a written object encrypted for that object, by RC4, AES-128 (AESV2) or
+//! AES-256 (AESV3) as the crypt filters say (`/EFF` for embedded files). hayro decrypts what it
+//! reads but doesn't encrypt, so this mirrors its key derivation, which also tells which
+//! documents it opens.
 //!
 //! The `/Encrypt` dictionary is read as written: hayro would decrypt its `/O` and `/U` strings,
-//! which the encryption leaves out, when read through a document it decrypts.
+//! which the encryption leaves out, when read through a document it decrypts. Its `/P` may be
+//! given by reference, as hayro resolves it too.
 
 use aes::cipher::{Block, BlockCipherDecrypt, BlockCipherEncrypt, KeyInit};
 use aes::{Aes128, Aes256};
-use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::object::{self, FromBytes, ObjectIdentifier};
+use hayro::hayro_syntax::xref::XRef;
+use hayro::hayro_syntax::{PasswordKind, Pdf};
 use md5::{Digest, Md5};
 use rc4::{Rc4, StreamCipher};
 use sha2::{Sha256, Sha384, Sha512};
 
+use crate::Bytes;
 use crate::restrictions::Permissions;
 use crate::text_string::pdf_doc_byte;
-use crate::writer::{self, Dict, Obj, Value};
+use crate::writer::{BaseXref, Dict, Obj, Value};
 
 /// The padding a password is filled up to 32 bytes with (ISO 32000-2, 7.6.4.3.2).
 const PASSWORD_PADDING: [u8; 32] = [
@@ -27,6 +35,8 @@ const PASSWORD_PADDING: [u8; 32] = [
     0xB6, 0xD0, 0x68, 0x3E, 0x80, 0x2F, 0x0C, 0xA9, 0xFE, 0x64, 0x53, 0x69, 0x7A,
 ];
 
+/// `/P`'s bit 3: print.
+const PRINT_BIT: u32 = 1 << 2;
 /// `/P`'s bit 4: modify the document otherwise than by bits 6, 9 and 11.
 const MODIFY_BIT: u32 = 1 << 3;
 /// `/P`'s bit 6: modify annotations and fill in form fields.
@@ -271,42 +281,105 @@ pub(crate) struct Encryption {
     encrypt_metadata: bool,
 }
 
-/// What `pdf`, an encrypted document, allows to change, `owner` if its owner password opened it:
-/// what its permissions allow (all if the owner password lifts them), and nothing if its
-/// encryption isn't one an update can be written in.
-pub(crate) fn permissions(pdf: &Pdf, owner: bool) -> Permissions {
-    writable(pdf).map_or_else(Permissions::default, |(h, _)| h.permissions(owner))
+/// An opened document's security, read once when it opens: from how hayro opened it and from
+/// its last trailer's `/Encrypt`.
+pub(crate) struct Security {
+    /// Did hayro open it encrypted (even with an empty user password)?
+    encrypted: bool,
+    /// Does its last trailer name an encryption? A damaged or unusual file's may not name the one
+    /// hayro found, nor may a damaged one's trailer be read at all.
+    trailer_names_encryption: bool,
+    /// See [`Security::is_password_protected`].
+    password_protected: bool,
+    /// Was it opened with its owner password, and that isn't empty?
+    owner_password_given: bool,
+    /// An encrypted document's permissions (`/P`), as the last trailer's `/Encrypt` gives them;
+    /// None if they can't be read.
+    permissions: Option<u32>,
+    /// An encrypted document's security handler and file identifier, if an update can be
+    /// encrypted as it is: a handler hayro reads too, and an identifier read as written
+    /// (revisions 2 to 4 take it into the key).
+    writable: Option<(Handler, Vec<u8>)>,
 }
 
-/// The security handler of `pdf`, an encrypted document, and its file identifier, if an update
-/// can be encrypted as it is: a handler hayro reads too, and an identifier read as written
-/// (revisions 2 to 4 take it into the key).
-fn writable(pdf: &Pdf) -> Option<(Handler, Vec<u8>)> {
-    let handler = Handler::read(&encrypt_dict(pdf)?)?;
-    let id = writer::file_id(pdf.data().as_ref());
-    let id = if handler.revision >= 5 { id.unwrap_or_default() } else { id? };
-    Some((handler, id))
-}
-
-/// `pdf`'s `/Encrypt` dictionary as written, its strings not decrypted.
-fn encrypt_dict(pdf: &Pdf) -> Option<Dict> {
-    match writer::encrypt(pdf.data().as_ref())? {
-        Value::Dict(d) => Some(d),
-        Value::Ref(id) => {
-            let read = pdf.xref().get::<object::Dict<'_>>(id)?;
-            object::Dict::from_bytes(read.data()).map(|d| Dict::from_hayro(&d))
+impl Security {
+    /// The security of `pdf`, opened from `bytes` with `password` (empty if none was given),
+    /// whose last xref section is `last_xref` (None if it can't be read).
+    pub(crate) fn read(pdf: &Pdf, bytes: &Bytes, password: &str, last_xref: Option<&BaseXref>) -> Security {
+        // hayro says which password opened it only if it's encrypted.
+        let encrypted = pdf.password_kind().is_some();
+        // hayro falls back to the empty password when `password` is wrong, so only opening with
+        // the empty one too tells which of them opened the document.
+        let without_password = (encrypted && !password.is_empty()).then(|| crate::load(bytes.clone()));
+        let opened_as_owner = |pdf: &Pdf| pdf.password_kind() == Some(PasswordKind::Owner);
+        let password_protected = matches!(without_password, Some(Err(_)));
+        let owner_password_given =
+            opened_as_owner(pdf) && without_password.is_some_and(|p| !p.is_ok_and(|p| opened_as_owner(&p)));
+        let trailer_encrypt = last_xref.and_then(BaseXref::encrypt);
+        let dict = trailer_encrypt.filter(|_| encrypted).and_then(|e| encrypt_dict(e, pdf.xref()));
+        let permissions = dict.as_ref().and_then(|d| match d.get(b"P") {
+            // The bits as a 32-bit two's complement number, however it's written.
+            Some(&Value::Int(p)) => Some(p as u32),
+            _ => None,
+        });
+        let writable = dict.as_ref().and_then(Handler::read).and_then(|handler| {
+            let id = last_xref.and_then(BaseXref::file_id);
+            let id = if handler.revision >= 5 { id.unwrap_or_default() } else { id? };
+            Some((handler, id))
+        });
+        Security {
+            encrypted,
+            trailer_names_encryption: trailer_encrypt.is_some(),
+            password_protected,
+            owner_password_given,
+            permissions,
+            writable,
         }
-        _ => None,
     }
-}
 
-impl Encryption {
-    /// The encryption of `pdf`, an encrypted document, with the key from `password`, as hayro
+    /// Is the document encrypted (even with an empty user password, which opens without asking)?
+    pub(crate) fn is_encrypted(&self) -> bool {
+        self.encrypted
+    }
+
+    /// Does the last trailer name the encryption the document has, or none if it has none? Not in
+    /// a damaged or unusual file whose last trailer doesn't say what hayro found, so that an
+    /// update appended to it would lose or misname its encryption.
+    pub(crate) fn trailer_names_its_encryption(&self) -> bool {
+        self.encrypted == self.trailer_names_encryption
+    }
+
+    /// Did the document need a password (a non-empty one) to open? An encrypted one may not.
+    pub(crate) fn is_password_protected(&self) -> bool {
+        self.password_protected
+    }
+
+    /// What an encrypted document allows to change: what its permissions allow (all if its
+    /// owner password lifts them), and nothing if its encryption isn't one an update can be
+    /// written in. None if it isn't encrypted.
+    pub(crate) fn permissions(&self) -> Option<Permissions> {
+        let owner = self.owner_password_given;
+        self.encrypted.then(|| self.writable.as_ref().map_or_else(Permissions::default, |(h, _)| h.permissions(owner)))
+    }
+
+    /// Do the document's permissions allow printing (`/P` bit 3)? Not if they can't be read;
+    /// an unencrypted document's always do.
+    pub(crate) fn permits_printing(&self) -> bool {
+        !self.encrypted || self.permissions.is_some_and(|p| p & PRINT_BIT != 0)
+    }
+
+    /// May the document be printed: do its permissions allow it, or did its owner password open
+    /// it?
+    pub(crate) fn allows_printing(&self) -> bool {
+        self.owner_password_given || self.permits_printing()
+    }
+
+    /// The encryption of an encrypted document's update, with the key from `password`, as hayro
     /// opens it: the empty password if `password` is neither the user's nor the owner's. None if
     /// the encryption isn't one an update can be written in.
-    pub(crate) fn of(pdf: &Pdf, password: &str) -> Option<Encryption> {
-        let (handler, id) = writable(pdf)?;
-        let key = handler.file_key(password, &id).or_else(|| handler.file_key("", &id))?;
+    pub(crate) fn encryption(&self, password: &str) -> Option<Encryption> {
+        let (handler, id) = self.writable.as_ref()?;
+        let key = handler.file_key(password, id).or_else(|| handler.file_key("", id))?;
         Some(Encryption {
             key,
             strings: handler.strings,
@@ -315,7 +388,26 @@ impl Encryption {
             encrypt_metadata: handler.encrypt_metadata,
         })
     }
+}
 
+/// The `/Encrypt` dictionary that `encrypt`, a trailer's entry, gives, as written, its strings
+/// not decrypted, and its `/P` resolved if it's given by reference; read through `xref`.
+fn encrypt_dict(encrypt: &Value, xref: &XRef) -> Option<Dict> {
+    let mut dict = match encrypt {
+        Value::Dict(d) => d.clone(),
+        &Value::Ref(id) => {
+            let read = xref.get::<object::Dict<'_>>(id)?;
+            object::Dict::from_bytes(read.data()).map(|d| Dict::from_hayro(&d))?
+        }
+        _ => return None,
+    };
+    if let Some(&Value::Ref(id)) = dict.get(b"P") {
+        dict.set(b"P", xref.get::<i64>(id).map_or(Value::Null, Value::Int));
+    }
+    Some(dict)
+}
+
+impl Encryption {
     /// `obj`, object `id`, with its strings and its stream's data encrypted; None if its stream
     /// says how it's encrypted itself (a `/Crypt` filter), which isn't supported.
     pub(crate) fn seal(&self, id: ObjectIdentifier, obj: &Obj) -> Option<Obj> {
@@ -591,9 +683,10 @@ mod tests {
                 "%PDF\nxref\n0 1\n0000000000 65535 f \ntrailer\n<< /Size 1 /Root 1 0 R{id} >>\nstartxref\n5\n%%EOF\n"
             )
         };
-        assert_eq!(writer::file_id(base(" /ID [<0102> <0304>]").as_bytes()), Some(vec![1, 2]));
-        assert_eq!(writer::file_id(base("").as_bytes()), Some(Vec::new()), "none: an empty one");
-        assert_eq!(writer::file_id(base(" /ID null").as_bytes()), Some(Vec::new()));
-        assert_eq!(writer::file_id(base(" /ID 5 0 R").as_bytes()), None, "hayro resolves it; the writer can't");
+        let file_id = |id| BaseXref::read(base(id).as_bytes()).unwrap().file_id();
+        assert_eq!(file_id(" /ID [<0102> <0304>]"), Some(vec![1, 2]));
+        assert_eq!(file_id(""), Some(Vec::new()), "none: an empty one");
+        assert_eq!(file_id(" /ID null"), Some(Vec::new()));
+        assert_eq!(file_id(" /ID 5 0 R"), None, "hayro resolves it; the writer can't");
     }
 }

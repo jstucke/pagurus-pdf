@@ -1,5 +1,5 @@
-//! Printing: the bytes to hand the print service ([`pages_to_print`]), and whether a document
-//! allows printing at all (see [`crate::Document::allows_printing`]).
+//! Printing: the bytes to hand the print service ([`pages_to_print`]). Whether a document allows
+//! printing at all its security says (see [`crate::Document::allows_printing`]).
 //!
 //! The print portals ignore the page ranges chosen in their dialog, so the document is cut to
 //! those pages first: one incremental update that prunes the page tree in place
@@ -18,12 +18,8 @@ use std::fmt;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
-use hayro::hayro_syntax::Pdf;
-use hayro::hayro_syntax::object::Dict as HayroDict;
-
 use crate::compact;
 use crate::page_tree;
-use crate::restrictions::is_encrypted;
 use crate::writer::{self, Obj, Update, Value, WriteError};
 use crate::{Bytes, Document, OpenError};
 
@@ -87,12 +83,12 @@ pub fn pages_to_print(base: &Bytes, password: &str, ranges: &[RangeInclusive<usi
     if chosen.is_empty() {
         return Err(PrintError::NothingToPrint { page_count });
     }
-    let prints_encrypted = !doc.is_password_protected() && allows_printing(pdf);
+    let prints_encrypted = !doc.is_password_protected() && doc.security.permits_printing();
     if prints_encrypted || !doc.allows_printing() {
-        return cut(base, pdf, &chosen);
+        return cut(base, &doc, &chosen);
     }
     // The last trailer doesn't name the encryption hayro found, so the file can't be rewritten.
-    if writer::encrypt(base).is_none() {
+    if !doc.security.trailer_names_its_encryption() {
         return Err(PrintError::NotDecrypted);
     }
     let copy = print_copy(base, password, page_count)?;
@@ -102,7 +98,7 @@ pub fn pages_to_print(base: &Bytes, password: &str, ranges: &[RangeInclusive<usi
     // Cut once decrypted, as page tree nodes may hold strings; then written anew once more, so
     // that nothing of the other pages is left.
     let plain = Document::open(copy.clone()).map_err(|_| PrintError::NotDecrypted)?;
-    print_copy(&cut(&copy, &plain.pdf, &chosen)?, "", chosen.len())
+    print_copy(&cut(&copy, &plain, &chosen)?, "", chosen.len())
 }
 
 /// The copy for printing of `bytes`, which open with `password` and have `page_count` pages.
@@ -113,44 +109,21 @@ fn print_copy(bytes: &Bytes, password: &str, page_count: usize) -> Result<Bytes,
     }
 }
 
-/// `base`, which `pdf` was read from, with only its pages `chosen`; `base` itself if that's all.
-fn cut(base: &Bytes, pdf: &Pdf, chosen: &BTreeSet<usize>) -> Result<Bytes, PrintError> {
-    if chosen.len() == pdf.pages().len() {
+/// `base`, which `doc` was opened from, with only its pages `chosen`; `base` itself if that's all.
+fn cut(base: &Bytes, doc: &Document, chosen: &BTreeSet<usize>) -> Result<Bytes, PrintError> {
+    if chosen.len() == doc.page_count() {
         return Ok(base.clone());
     }
     // The writer carries over the `/Encrypt` of the trailer it appends to; one that doesn't name
     // the encryption hayro found (a damaged or unusual file) would lose it.
-    if is_encrypted(pdf) != writer::encrypt(base).is_some() {
+    if !doc.security.trailer_names_its_encryption() {
         return Err(PrintError::Damaged);
     }
-    let tree = page_tree::read(pdf).map_err(|_| PrintError::Damaged)?;
+    let xref = doc.last_xref.as_ref().map_err(|e| e.clone())?;
+    let tree = page_tree::read(&doc.pdf).map_err(|_| PrintError::Damaged)?;
     let mut update = Update::default();
     for (id, node) in tree.pruned(chosen).map_err(|_| PrintError::Damaged)? {
         update.set(id, Obj::Value(Value::Dict(node)));
     }
-    Ok(Arc::new(writer::append_plain(base, &update)?))
-}
-
-/// The bit of an encrypted document's permissions (`/P`) that allows printing (bit 3, ISO
-/// 32000-1 Table 22).
-const PRINT_BIT: i64 = 1 << 2;
-
-/// May document `pdf` be printed? Not if it's encrypted and its permissions forbid it, or can't
-/// be read (from the last trailer's `/Encrypt`: in a damaged file, which hayro opens by
-/// rebuilding its cross-reference data, they may not be found).
-pub(crate) fn allows_printing(pdf: &Pdf) -> bool {
-    if !is_encrypted(pdf) {
-        return true;
-    }
-    let xref = pdf.xref();
-    let permissions = match writer::encrypt(pdf.data().as_ref()) {
-        Some(Value::Ref(id)) => xref.get::<HayroDict<'_>>(id).and_then(|d| d.get::<i64>(b"P")),
-        Some(Value::Dict(d)) => match d.get(b"P") {
-            Some(Value::Int(p)) => Some(*p),
-            Some(Value::Ref(id)) => xref.get::<i64>(*id),
-            _ => None,
-        },
-        _ => None,
-    };
-    permissions.is_some_and(|p| p & PRINT_BIT != 0)
+    Ok(Arc::new(writer::append_plain(base, xref, &update)?))
 }

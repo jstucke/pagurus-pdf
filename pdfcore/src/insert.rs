@@ -25,7 +25,7 @@ use crate::edit::EditError;
 use crate::links::named_destination;
 use crate::page_tree::INHERITED;
 use crate::writer::{Dict, Obj, Update, Value, alloc, current_dict};
-use crate::{page_tree, restrictions};
+use crate::{Document, page_tree};
 
 /// How many top-level outline items are followed before an outline is taken as looping.
 const MAX_OUTLINE_ITEMS: usize = 100_000;
@@ -33,17 +33,17 @@ const MAX_OUTLINE_ITEMS: usize = 100_000;
 /// Source PDF `bytes`, opened to copy pages from. An error if it doesn't open, is encrypted (even
 /// with an empty user password), has no pages, or has a page tree its pages can't be copied from.
 pub(crate) fn open_source(bytes: &Bytes) -> Result<Pdf, EditError> {
-    let pdf = Pdf::new(bytes.clone()).map_err(|e| match e {
-        hayro::hayro_syntax::LoadPdfError::Decryption(_) => EditError::SourceEncrypted,
+    let doc = Document::open(bytes.clone()).map_err(|e| match e {
+        e if e.is_encryption() => EditError::SourceEncrypted,
         _ => EditError::SourceInvalid,
     })?;
-    if restrictions::is_encrypted(&pdf) {
+    if doc.security.is_encrypted() {
         return Err(EditError::SourceEncrypted);
     }
-    if pdf.pages().is_empty() || page_tree::read(&pdf).is_err() {
+    if page_tree::read(&doc.pdf).is_err() {
         return Err(EditError::SourceInvalid);
     }
-    Ok(pdf)
+    Ok(doc.pdf)
 }
 
 /// Copies objects of a source into an update under new numbers.
