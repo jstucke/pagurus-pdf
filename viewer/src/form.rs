@@ -780,14 +780,8 @@ mod tests {
             "It uses linked fragments, custom validation messages and FormCalc scripts."
         );
         assert_eq!(
-            gaps(&[
-                "the breakBefore element",
-                "drawn shapes",
-                "barcode fields",
-                "submitting the form",
-                "data connections"
-            ]),
-            "It uses the breakBefore element, drawn shapes, barcode fields and 2 more."
+            gaps(&["page break content", "drawn shapes", "barcode fields", "submitting the form", "data connections"]),
+            "It uses page break content, drawn shapes, barcode fields and 2 more."
         );
     }
 
