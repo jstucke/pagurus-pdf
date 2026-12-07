@@ -89,7 +89,6 @@ fn checked_rewrite(bytes: &Bytes) -> Result<Bytes, SaveOutcome> {
     }
     let rewritten = rewrite(bytes, &pdf, false).map_err(|e| match e {
         CompactError::Damaged => SaveOutcome::Damaged,
-        CompactError::Encrypted => SaveOutcome::Incremental,
         e => fallback(&e),
     })?;
     checked(rewritten, &Document::unencrypted(pdf).inventory()).map_err(|reason| SaveOutcome::Fallback { reason })
@@ -129,8 +128,6 @@ pub(crate) struct Compacted {
 pub(crate) enum CompactError {
     /// The document doesn't open.
     Open(OpenError),
-    /// It's encrypted; writing encrypted objects isn't supported.
-    Encrypted,
     /// Its cross-reference data is damaged (hayro may still open it by rebuilding it).
     Damaged,
     /// The compacted bytes don't open (`OpenError`): a bug in the rewrite.
@@ -141,7 +138,6 @@ impl fmt::Display for CompactError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             CompactError::Open(e) => e.fmt(f),
-            CompactError::Encrypted => f.write_str("Rewriting encrypted PDFs isn't supported."),
             CompactError::Damaged => f.write_str("Its cross-reference data is damaged."),
             CompactError::Unreadable(e) => write!(f, "The rewritten file doesn't open: {e}"),
         }
@@ -149,11 +145,10 @@ impl fmt::Display for CompactError {
 }
 
 impl From<WriteError> for CompactError {
-    fn from(e: WriteError) -> CompactError {
-        match e {
-            WriteError::NoXref => CompactError::Damaged,
-            WriteError::Encrypted => CompactError::Encrypted,
-        }
+    /// The writer's error for a whole file: only that the xref data can't be read (the other,
+    /// for an encrypted base, is the incremental writer's).
+    fn from(_: WriteError) -> CompactError {
+        CompactError::Damaged
     }
 }
 
@@ -464,5 +459,26 @@ fn renumber(v: &mut Value, new: &HashMap<ObjectIdentifier, ObjectIdentifier>) {
         Value::Array(items) => items.iter_mut().for_each(|v| renumber(v, new)),
         Value::Dict(d) => d.values_mut().for_each(|v| renumber(v, new)),
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn inventory(comments: Vec<usize>) -> Inventory {
+        Inventory { pages: comments.len(), comments, attached_files: vec!["a.txt".into()], form_packets: Vec::new() }
+    }
+
+    #[test]
+    fn a_rewrite_that_reads_back_with_less_than_its_document_isnt_saved() {
+        let bytes: Bytes = Arc::new(b"rewritten".to_vec());
+        let compacted = |comments| Compacted { bytes: bytes.clone(), inventory: inventory(comments) };
+        assert_eq!(checked(compacted(vec![1, 0]), &inventory(vec![1, 0])), Ok(bytes.clone()));
+        let lost_a_comment = checked(compacted(vec![0, 0]), &inventory(vec![1, 0])).unwrap_err();
+        assert!(
+            lost_a_comment.contains("comments: [0, 0]") && lost_a_comment.contains("comments: [1, 0]"),
+            "{lost_a_comment}"
+        );
     }
 }

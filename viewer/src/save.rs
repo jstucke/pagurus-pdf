@@ -140,22 +140,6 @@ pub(crate) fn write_atomic(target: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 impl State {
-    /// What a save of the open document writes (see the module's documentation), noting in the
-    /// log when it isn't compacted though it should be, or is written as opened because it's
-    /// damaged.
-    pub(crate) fn bytes_to_save(&self) -> Option<SaveBytes> {
-        let doc = self.doc.as_ref()?;
-        let saving = (self.prepare_save)(&doc.bytes);
-        match &saving.outcome {
-            SaveOutcome::Fallback { reason } => eprintln!("Saving {} without compacting it: {reason}", doc.name),
-            SaveOutcome::Damaged => {
-                eprintln!("Saving {} as it was opened: its cross-reference data is damaged.", doc.name)
-            }
-            SaveOutcome::Compacted | SaveOutcome::Incremental => {}
-        }
-        Some(saving)
-    }
-
     /// Would saving the open document in place overwrite an original file the reader hasn't
     /// confirmed overwriting in this session yet?
     fn needs_overwrite_warning(&self) -> bool {
@@ -246,7 +230,9 @@ impl State {
     /// documentation). When `as_new` is true (Save As…), switches the open document's path and
     /// title to `path` and suppresses the overwrite warning for it.
     fn save_to_path(&mut self, path: &Path, as_new: bool) -> Saved {
-        let Some(SaveBytes { bytes, outcome }) = self.bytes_to_save() else { return Saved::Failed };
+        let Some(SaveBytes { bytes, outcome }) = self.doc.as_ref().map(|d| (self.prepare_save)(&d.bytes)) else {
+            return Saved::Failed;
+        };
         if let Err(e) = write_atomic(path, &bytes) {
             self.show_save_error(file_name(path), e.to_string());
             return Saved::Failed;
@@ -268,9 +254,16 @@ impl State {
             fv.flag_all();
             fv.flags_note()
         });
-        if let SaveOutcome::Fallback { .. } = outcome {
-            self.show_saved_uncompacted(file_name(path));
-            return Saved::NotCompacted;
+        match outcome {
+            SaveOutcome::Damaged => {
+                eprintln!("Saved {} as it was opened: its cross-reference data is damaged.", path.display())
+            }
+            SaveOutcome::Fallback { reason } => {
+                eprintln!("Saved {} without compacting it: {reason}", path.display());
+                self.show_saved_uncompacted(file_name(path));
+                return Saved::NotCompacted;
+            }
+            SaveOutcome::Compacted | SaveOutcome::Incremental => {}
         }
         if let Some(note) = flags {
             self.show_saved_with_flags(file_name(path), note);
