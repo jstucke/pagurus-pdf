@@ -1,6 +1,7 @@
 //! App tests for the form's scripts in the form view (see `form`): a choice that shows a
 //! section, a button that adds an instance, both undone as one edit with what the scripts did,
-//! a FormCalc calculation following what's typed, and a script's message in a dialog.
+//! a FormCalc calculation following what's typed, a script's message in a dialog, and a button
+//! asking for Add file….
 
 use super::form_fill::{type_text, typing_over};
 use super::*;
@@ -93,4 +94,39 @@ fn a_scripts_message_shows_in_a_dialog_and_changes_nothing() {
     assert!(overlay(&rt, "formmessage-dialog").is_none());
     undo(&mut rt);
     assert_eq!(form(&rt).named_children(form(&rt).root(), "Trip").len(), 2, "the press at the limit was no edit");
+}
+
+/// [`FORM`] encrypted with AES-256, user password `user`: filled in, but its permissions forbid
+/// changes to attached files.
+const FORM_AES256: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-form-encrypted-aes256.pdf");
+
+#[test]
+fn a_button_asking_for_add_file_opens_the_dialog_and_shows_the_file_added() {
+    let dir = super::save::TempDir::new("menu-item");
+    let receipt = dir.path("receipt.txt");
+    std::fs::write(&receipt, "12 km").unwrap();
+    let mut rt = app_on(FORM);
+    assert!(!super::attached_files::files_shown(&rt));
+    click_key(&mut rt, "xfa:Form1.AddFile");
+    assert!(!rt.state.can_undo(), "the press itself is no edit");
+    let opts = super::save::answer_file_dialog(
+        &mut rt,
+        rune::ScriptedFileDialog { kind: rune::FileDialogKind::Open, path: Some(receipt) },
+    );
+    assert_eq!(opts.title, "Add file");
+    assert!(super::attached_files::files_shown(&rt), "the Files tab opens");
+    assert_eq!(super::attached_files::names(&rt), ["receipt.txt, 5 B"], "showing the file");
+    undo(&mut rt);
+    assert!(super::attached_files::names(&rt).is_empty(), "one edit, undone");
+}
+
+#[test]
+fn a_button_asking_for_add_file_where_files_cant_change_says_why() {
+    let mut rt = started_with(FORM_AES256);
+    super::password::enter(&mut rt, "user");
+    assert!(rt.state.doc.as_ref().unwrap().form.as_ref().unwrap().fillable());
+    click_key(&mut rt, "xfa:Form1.AddFile");
+    assert!(rt.file_dialog().is_none(), "no dialog");
+    let texts = overlay_texts(&rt, "attachfailed");
+    assert!(texts.iter().any(|t| t.contains("don't allow changes to attached files")), "{texts:?}");
 }

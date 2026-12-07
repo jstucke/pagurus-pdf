@@ -37,7 +37,7 @@ stream
 endstream
 endobj
 9 0 obj
-<< /Length 8208 >>
+<< /Length 8586 >>
 stream
 <template xmlns="http://www.xfa.org/schema/xfa-template/2.8/"><?templateDesigner DefaultLanguage JavaScript?>
 <subform name="Form1" layout="tb" locale="de_DE" restoreState="auto" w="190mm">
@@ -127,7 +127,7 @@ stream
       <validate nullTest="error"/>
     </field>
   </subform>
-  <subform w="50mm" h="9mm">
+  <subform w="80mm" h="9mm">
     <field name="AddTrip" x="0mm" y="0mm" w="20mm" h="8mm">
       <ui><button highlight="inverted"/></ui>
       <caption><value><text>+</text></value></caption>
@@ -142,6 +142,14 @@ stream
       <bind match="none"/>
       <event activity="click" name="event__click">
         <script contentType="application/x-javascript">if (_Trip.count &gt; _Trip.occur.min) _Trip.removeInstance(_Trip.count - 1);</script>
+      </event>
+    </field>
+    <field name="AddFile" x="50mm" y="0mm" w="30mm" h="8mm">
+      <ui><button highlight="inverted"/></ui>
+      <caption><value><text>Add file</text></value></caption>
+      <bind match="none"/>
+      <event activity="click" name="event__click">
+        <script contentType="application/x-javascript">app.execMenuItem("AddFileAttachment");</script>
       </event>
     </field>
   </subform>
@@ -255,10 +263,10 @@ xref
 0000000674 00000 n 
 0000000848 00000 n 
 0000001403 00000 n 
-0000009663 00000 n 
-0000010963 00000 n 
+0000010041 00000 n 
+0000011341 00000 n 
 trailer
 << /Size 12 /Root 1 0 R >>
 startxref
-11024
+11402
 %%EOF

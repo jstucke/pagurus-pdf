@@ -26,4 +26,4 @@ pub use form::{
 pub use look::{
     Align, Caption, Content, Control, DEFAULT_FONT_SIZE, Font, Header, Layout, Look, Margin, Placement, RichText, Run,
 };
-pub use scripts::{Message, Scripts};
+pub use scripts::{Message, Request, Scripts};

@@ -14,6 +14,11 @@
 //! a certified one) takes no files: Add file… is disabled, saying why
 //! ([`State::files_blocked`]), and a drop adds nothing, a toast saying why. In the form view
 //! files change as anywhere else, and save with the form's data in the same update.
+//!
+//! A form's script can ask for Add file… (`app.execMenuItem("AddFileAttachment")`, see `form`):
+//! the Open dialog shows once the script has run, and the Files tab opens on the file chosen. A
+//! message the script showed meanwhile doesn't hold the file back. Where files can't change, a
+//! toast says why.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -25,6 +30,7 @@ use rune::{FileDialogOptions, Tx};
 
 use crate::attached_files::{LIST, row_key};
 use crate::save::file_name;
+use crate::sidebar::SidebarTab;
 use crate::state::State;
 
 /// Why Add file… is disabled on an encrypted document whose permissions don't allow changes
@@ -71,6 +77,21 @@ impl State {
     /// Add file…: asks for a file and attaches it, if the document it was asked for is still
     /// the one open when the answer comes.
     pub(crate) fn ask_add_file(&mut self, tx: &mut Tx) {
+        self.ask_file(false, tx);
+    }
+
+    /// Add file… as a form's script asks for it: as [`State::ask_add_file`], but where the
+    /// files can't change a toast says why, and the Files tab opens on the file chosen.
+    pub(crate) fn ask_add_file_for_form(&mut self, tx: &mut Tx) {
+        if let Some(why) = self.files_blocked() {
+            self.show_attach_error(why.to_string());
+            return;
+        }
+        self.ask_file(true, tx);
+    }
+
+    /// Asks for a file to attach; `for_form`: as a form's script asked (see above).
+    fn ask_file(&mut self, for_form: bool, tx: &mut Tx) {
         let Some(doc) = &self.doc else { return };
         if self.files_blocked().is_some() {
             return;
@@ -83,6 +104,14 @@ impl State {
                 return;
             }
             match result {
+                Ok(Some(path)) if for_form => {
+                    s.sidebar_open = true;
+                    s.sidebar_tab = SidebarTab::Files;
+                    // A script's message (shown meanwhile, before the dialog) doesn't hold it back.
+                    let messages = std::mem::take(&mut s.form_messages);
+                    s.add_files(&[path], tx);
+                    s.form_messages = messages;
+                }
                 Ok(Some(path)) => {
                     s.add_files(&[path], tx);
                 }

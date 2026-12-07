@@ -37,7 +37,7 @@ stream
 endstream
 endobj
 9 0 obj
-<< /Length 8208 >>
+<< /Length 8586 >>
 stream
 <template xmlns="http://www.xfa.org/schema/xfa-template/2.8/"><?templateDesigner DefaultLanguage JavaScript?>
 <subform name="Form1" layout="tb" locale="de_DE" restoreState="auto" w="190mm">
@@ -127,7 +127,7 @@ stream
       <validate nullTest="error"/>
     </field>
   </subform>
-  <subform w="50mm" h="9mm">
+  <subform w="80mm" h="9mm">
     <field name="AddTrip" x="0mm" y="0mm" w="20mm" h="8mm">
       <ui><button highlight="inverted"/></ui>
       <caption><value><text>+</text></value></caption>
@@ -142,6 +142,14 @@ stream
       <bind match="none"/>
       <event activity="click" name="event__click">
         <script contentType="application/x-javascript">if (_Trip.count &gt; _Trip.occur.min) _Trip.removeInstance(_Trip.count - 1);</script>
+      </event>
+    </field>
+    <field name="AddFile" x="50mm" y="0mm" w="30mm" h="8mm">
+      <ui><button highlight="inverted"/></ui>
+      <caption><value><text>Add file</text></value></caption>
+      <bind match="none"/>
+      <event activity="click" name="event__click">
+        <script contentType="application/x-javascript">app.execMenuItem("AddFileAttachment");</script>
       </event>
     </field>
   </subform>
@@ -261,7 +269,7 @@ endobj
 12 0 obj
 << /Length 1311 >>
 stream
-<form checksum="8jD4HpNes4RFwAayLQMQqf+u0yI=" xmlns="http://www.xfa.org/schema/xfa-form/2.8/">
+<form checksum="TFVlgbMgMbPkpwpl9Hs6fywBlZo=" xmlns="http://www.xfa.org/schema/xfa-form/2.8/">
 <subform name="Form1">
 <instanceManager name="_Person"/><subform name="Person"/>
 <instanceManager name="_Travel"/><subform name="Travel"><instanceManager name="_Address"/><subform name="Address" presence="visible"/></subform>
@@ -301,13 +309,13 @@ xref
 0000000732 00000 n 
 0000000906 00000 n 
 0000001461 00000 n 
-0000009721 00000 n 
-0000011021 00000 n 
-0000011736 00000 n 
-0000013100 00000 n 
-0000013161 00000 n 
+0000010099 00000 n 
+0000011399 00000 n 
+0000012114 00000 n 
+0000013478 00000 n 
+0000013539 00000 n 
 trailer
 << /Size 15 /Root 1 0 R >>
 startxref
-13522
+13900
 %%EOF
