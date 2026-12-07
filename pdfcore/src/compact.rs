@@ -51,7 +51,8 @@ pub struct SaveBytes {
 pub enum SaveOutcome {
     /// The compacted rewrite, which reads back as the document it came from.
     Compacted,
-    /// The bytes as given: the document is signed, certified, encrypted or carries usage rights.
+    /// The bytes as given (an edited document's: the original plus an incremental update): the
+    /// document is signed, certified, encrypted or carries usage rights.
     Incremental,
     /// The bytes as given: the document's cross-reference data is damaged (hayro rebuilt it), so
     /// no edit applied to it.
@@ -63,14 +64,14 @@ pub enum SaveOutcome {
 
 /// What a save of `bytes`, a document's current bytes, writes (see the module's documentation).
 pub fn prepare_save(bytes: &Bytes) -> SaveBytes {
-    match compacted(bytes) {
+    match checked_rewrite(bytes) {
         Ok(compacted) => SaveBytes { bytes: compacted, outcome: SaveOutcome::Compacted },
         Err(outcome) => SaveBytes { bytes: bytes.clone(), outcome },
     }
 }
 
 /// `bytes` as a checked compacted rewrite, or why a save writes them as given.
-fn compacted(bytes: &Bytes) -> Result<Bytes, SaveOutcome> {
+fn checked_rewrite(bytes: &Bytes) -> Result<Bytes, SaveOutcome> {
     let fallback = |e: &dyn fmt::Display| SaveOutcome::Fallback { reason: e.to_string() };
     // Before the work of reading every object.
     if writer::encrypt(bytes).is_some() {
@@ -86,12 +87,12 @@ fn compacted(bytes: &Bytes) -> Result<Bytes, SaveOutcome> {
     if restrictions::is_encrypted(&pdf) || restrictions::read(None, pdf.xref()) != EditRestrictions::None {
         return Err(SaveOutcome::Incremental);
     }
-    let compacted = rewrite(bytes, &pdf, false).map_err(|e| match e {
+    let rewritten = rewrite(bytes, &pdf, false).map_err(|e| match e {
         CompactError::Damaged => SaveOutcome::Damaged,
         CompactError::Encrypted => SaveOutcome::Incremental,
         e => fallback(&e),
     })?;
-    checked(compacted, &Document::unencrypted(pdf).inventory()).map_err(|reason| SaveOutcome::Fallback { reason })
+    checked(rewritten, &Document::unencrypted(pdf).inventory()).map_err(|reason| SaveOutcome::Fallback { reason })
 }
 
 /// `compacted`'s bytes, if they hold what `expected` says the document they came from does.
