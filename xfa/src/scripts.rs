@@ -379,6 +379,19 @@ impl Scripts {
         }
     }
 
+    /// [`Scripts::reset`] after a script ran past the time limit: what the script objects show
+    /// or ask for as they're defined again isn't said twice.
+    fn reset_again(&mut self) {
+        let (messages, requests) = {
+            let host = self.host.borrow();
+            (host.messages.len(), host.requests.len())
+        };
+        self.reset();
+        let mut host = self.host.borrow_mut();
+        host.messages.truncate(messages);
+        host.requests.truncate(requests);
+    }
+
     /// Defines each script object (`<variables><script name="N">`) as global `N`, holding the
     /// functions and variables its script declares. Returns false when one ran past the time
     /// limit (it's left out from now on).
@@ -606,7 +619,7 @@ impl Scripts {
         self.apply_event(id);
         let result = self.evaluate(&compiled, &path);
         if self.stopped {
-            self.reset();
+            self.reset_again();
         }
         result
     }

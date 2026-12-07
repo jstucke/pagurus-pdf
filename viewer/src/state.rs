@@ -252,6 +252,8 @@ pub(crate) struct State {
     pub(crate) submitted: Vec<(usize, Kind, u32)>,
     /// Ctrl+C waits for the text of selected pages that haven't been extracted yet.
     pub(crate) copy_pending: bool,
+    /// A form's script asked for Add file…, which opens once no dialog shows (see `attach`).
+    pub(crate) form_asks_add_file: bool,
     /// A text mark waits for it likewise (see `marks`).
     pub(crate) mark_pending: Option<PendingMark>,
     /// The kind of text mark the Mark button makes (see `marks`): the last one picked this
@@ -340,6 +342,7 @@ pub(crate) fn new_state(headless: bool) -> State {
         title: None,
         submitted: Vec::new(),
         copy_pending: false,
+        form_asks_add_file: false,
         mark_pending: None,
         mark_kind: TextMarkKind::Highlight,
         mark_swatch: Swatch::Yellow,
@@ -463,6 +466,7 @@ impl State {
         self.close_password_prompt();
         self.card = None;
         self.copy_pending = false;
+        self.form_asks_add_file = false;
         self.mark_pending = None;
         self.mark_menu = None;
         self.comment_menu = None;

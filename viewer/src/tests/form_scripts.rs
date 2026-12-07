@@ -100,29 +100,61 @@ fn a_scripts_message_shows_in_a_dialog_and_changes_nothing() {
 /// changes to attached files.
 const FORM_AES256: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-form-encrypted-aes256.pdf");
 
+/// Answers the Add file dialog with `path` (None: canceled).
+fn answer_add_file(rt: &mut Runtime<State>, path: Option<std::path::PathBuf>) {
+    let opts = super::save::answer_file_dialog(rt, rune::ScriptedFileDialog { kind: rune::FileDialogKind::Open, path });
+    assert_eq!(opts.title, "Add file");
+}
+
 #[test]
 fn a_button_asking_for_add_file_opens_the_dialog_and_shows_the_file_added() {
     let dir = super::save::TempDir::new("menu-item");
     let receipt = dir.path("receipt.txt");
     std::fs::write(&receipt, "12 km").unwrap();
     let mut rt = app_on(FORM);
-    assert!(!super::attached_files::files_shown(&rt));
     click_key(&mut rt, "xfa:Form1.AddFile");
     assert!(!rt.state.can_undo(), "the press itself is no edit");
-    // As if the script had also shown a message: it doesn't hold the file back, and stays.
-    let message = xfa::Message { title: String::new(), text: "Attach the receipts.".into() };
-    rt.update(|s, _| s.form_messages.push(message.clone()));
-    let opts = super::save::answer_file_dialog(
-        &mut rt,
-        rune::ScriptedFileDialog { kind: rune::FileDialogKind::Open, path: Some(receipt) },
-    );
-    assert_eq!(opts.title, "Add file");
+    answer_add_file(&mut rt, None);
+    assert!(!super::attached_files::files_shown(&rt), "canceled: the Files tab stays closed");
+    click_key(&mut rt, "xfa:Form1.AddFile");
+    answer_add_file(&mut rt, Some(receipt));
     assert!(super::attached_files::files_shown(&rt), "the Files tab opens");
-    assert_eq!(rt.state.form_messages, [message]);
-    click_key(&mut rt, "formmessage-ok");
     assert_eq!(super::attached_files::names(&rt), ["receipt.txt, 5 B"], "showing the file");
     undo(&mut rt);
     assert!(super::attached_files::names(&rt).is_empty(), "one edit, undone");
+}
+
+#[test]
+fn add_file_asked_for_with_a_message_opens_once_the_message_is_closed() {
+    let mut rt = app_on(FORM);
+    // As a script that shows a message and asks for Add file… leaves them.
+    let message = xfa::Message { title: String::new(), text: "Attach the receipts.".into() };
+    rt.update(|s, _| {
+        s.form_messages.push(message.clone());
+        s.form_asks_add_file = true;
+    });
+    settle(&mut rt);
+    assert!(rt.file_dialog().is_none(), "not over the message");
+    click_key(&mut rt, "formmessage-ok");
+    answer_add_file(&mut rt, None);
+    assert!(rt.file_dialog().is_none() && !rt.state.form_asks_add_file, "asked once");
+}
+
+#[test]
+fn a_file_of_more_than_50_mb_asked_for_by_a_button_shows_once_the_reader_agrees() {
+    let dir = super::save::TempDir::new("menu-item-big");
+    let big = dir.path("scan.bin");
+    std::fs::File::create(&big).unwrap().set_len(60 * 1024 * 1024).unwrap();
+    let mut rt = app_on(FORM);
+    click_key(&mut rt, "xfa:Form1.AddFile");
+    answer_add_file(&mut rt, Some(big.clone()));
+    super::edits::press(&mut rt, "attachprompt-cancel");
+    assert!(!super::attached_files::files_shown(&rt), "nothing added: the Files tab stays closed");
+    click_key(&mut rt, "xfa:Form1.AddFile");
+    answer_add_file(&mut rt, Some(big));
+    super::edits::press(&mut rt, "attachprompt-attach");
+    assert!(super::attached_files::files_shown(&rt), "the Files tab opens");
+    assert_eq!(super::attached_files::names(&rt), ["scan.bin, 60 MB"]);
 }
 
 #[test]
