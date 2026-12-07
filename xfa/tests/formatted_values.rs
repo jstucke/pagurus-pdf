@@ -3,8 +3,8 @@
 
 use xfa::{DATA_NAMESPACE, Form, Packets};
 
-/// German month and day names, as Designer writes them into the `localeSet` packet.
-const DE: &str = r#"<localeSet xmlns="http://www.xfa.org/schema/xfa-locale-set/2.7/"><locale name="de_DE" desc="German (Germany)"><calendarSymbols name="gregorian"><monthNames><month>Januar</month><month>Februar</month><month>März</month><month>April</month><month>Mai</month><month>Juni</month><month>Juli</month><month>August</month><month>September</month><month>Oktober</month><month>November</month><month>Dezember</month></monthNames><monthNames abbr="1"><month>Jan</month><month>Feb</month><month>Mrz</month><month>Apr</month><month>Mai</month><month>Jun</month><month>Jul</month><month>Aug</month><month>Sep</month><month>Okt</month><month>Nov</month><month>Dez</month></monthNames><dayNames><day>Sonntag</day><day>Montag</day><day>Dienstag</day><day>Mittwoch</day><day>Donnerstag</day><day>Freitag</day><day>Samstag</day></dayNames><dayNames abbr="1"><day>So</day><day>Mo</day><day>Di</day><day>Mi</day><day>Do</day><day>Fr</day><day>Sa</day></dayNames></calendarSymbols><numberSymbols><numberSymbol name="decimal">,</numberSymbol><numberSymbol name="grouping">.</numberSymbol></numberSymbols></locale></localeSet>"#;
+/// German month and day names and number and currency symbols, as Designer writes them into the `localeSet` packet.
+const DE: &str = r#"<localeSet xmlns="http://www.xfa.org/schema/xfa-locale-set/2.7/"><locale name="de_DE" desc="German (Germany)"><calendarSymbols name="gregorian"><monthNames><month>Januar</month><month>Februar</month><month>März</month><month>April</month><month>Mai</month><month>Juni</month><month>Juli</month><month>August</month><month>September</month><month>Oktober</month><month>November</month><month>Dezember</month></monthNames><monthNames abbr="1"><month>Jan</month><month>Feb</month><month>Mrz</month><month>Apr</month><month>Mai</month><month>Jun</month><month>Jul</month><month>Aug</month><month>Sep</month><month>Okt</month><month>Nov</month><month>Dez</month></monthNames><dayNames><day>Sonntag</day><day>Montag</day><day>Dienstag</day><day>Mittwoch</day><day>Donnerstag</day><day>Freitag</day><day>Samstag</day></dayNames><dayNames abbr="1"><day>So</day><day>Mo</day><day>Di</day><day>Mi</day><day>Do</day><day>Fr</day><day>Sa</day></dayNames></calendarSymbols><numberSymbols><numberSymbol name="decimal">,</numberSymbol><numberSymbol name="grouping">.</numberSymbol></numberSymbols><currencySymbols><currencySymbol name="symbol">€</currencySymbol><currencySymbol name="isoname">EUR</currencySymbol><currencySymbol name="decimal">,</currencySymbol></currencySymbols></locale></localeSet>"#;
 
 /// What field `F.X` shows: a field with `ui` control `ui`, value element `value` (`date`,
 /// `text`…), display picture `picture` and data value `data`, in a form whose locale set is
@@ -97,4 +97,15 @@ fn trailing_zeros_quoted_literals_and_whitespace_around_a_picture() {
     assert_eq!(num("num{'ID1 'z,zz9}", "42").as_deref(), Some("ID1 42"));
     assert_eq!(date("\n date{DD.MM.YYYY}\n", "2026-12-04").as_deref(), Some("04.12.2026"));
     assert_eq!(date("date{EEEE}", "2000000000-01-01").as_deref(), Some("2000000000-01-01"), "no such year");
+}
+
+#[test]
+fn a_currency_sign_is_the_locales_symbol_where_the_picture_puts_it() {
+    let num = |p: &str, data: &str, locales| shown("textEdit", "text", Some(p), data, locales);
+    assert_eq!(num("num{z,zzz,zz9.99 $}", "0", Some(DE)).as_deref(), Some("0,00 €"));
+    assert_eq!(num("num{z,zzz,zz9.99 $}", "1234.5", None).as_deref(), Some("1,234.50 $"), "built in: US dollars");
+    assert_eq!(num("num{$z,zz9.99}", "1234.5", Some(DE)).as_deref(), Some("€1.234,50"), "before the digits");
+    assert_eq!(num("num{z,zz9.99 $$}", "12.5", Some(DE)).as_deref(), Some("12,50 EUR"), "$$: the ISO name");
+    assert_eq!(num("num{z,zz9.99 $$}", "12.5", None).as_deref(), Some("12.50 USD"));
+    assert_eq!(num("num{z,zz9.99' $'}", "12.5", Some(DE)).as_deref(), Some("12,50 $"), "a quoted $ is a dollar");
 }

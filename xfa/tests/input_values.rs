@@ -5,8 +5,8 @@
 
 use xfa::{DATA_NAMESPACE, Form, Packets};
 
-/// German month names and number symbols, as Designer writes them into the `localeSet` packet.
-const DE: &str = r#"<localeSet xmlns="http://www.xfa.org/schema/xfa-locale-set/2.7/"><locale name="de_DE"><calendarSymbols name="gregorian"><monthNames><month>Januar</month><month>Februar</month><month>März</month><month>April</month><month>Mai</month><month>Juni</month><month>Juli</month><month>August</month><month>September</month><month>Oktober</month><month>November</month><month>Dezember</month></monthNames><monthNames abbr="1"><month>Jan</month><month>Feb</month><month>Mrz</month><month>Apr</month><month>Mai</month><month>Jun</month><month>Jul</month><month>Aug</month><month>Sep</month><month>Okt</month><month>Nov</month><month>Dez</month></monthNames></calendarSymbols><numberSymbols><numberSymbol name="decimal">,</numberSymbol><numberSymbol name="grouping">.</numberSymbol></numberSymbols></locale></localeSet>"#;
+/// German month names and number and currency symbols, as Designer writes them into the `localeSet` packet.
+const DE: &str = r#"<localeSet xmlns="http://www.xfa.org/schema/xfa-locale-set/2.7/"><locale name="de_DE"><calendarSymbols name="gregorian"><monthNames><month>Januar</month><month>Februar</month><month>März</month><month>April</month><month>Mai</month><month>Juni</month><month>Juli</month><month>August</month><month>September</month><month>Oktober</month><month>November</month><month>Dezember</month></monthNames><monthNames abbr="1"><month>Jan</month><month>Feb</month><month>Mrz</month><month>Apr</month><month>Mai</month><month>Jun</month><month>Jul</month><month>Aug</month><month>Sep</month><month>Okt</month><month>Nov</month><month>Dez</month></monthNames></calendarSymbols><numberSymbols><numberSymbol name="decimal">,</numberSymbol><numberSymbol name="grouping">.</numberSymbol></numberSymbols><currencySymbols><currencySymbol name="symbol">€</currencySymbol><currencySymbol name="isoname">EUR</currencySymbol><currencySymbol name="decimal">,</currencySymbol></currencySymbols></locale></localeSet>"#;
 
 /// The form of one field `F.X` with `ui` control `ui` (its content: `<dateTimeEdit/>`, maybe
 /// an edit picture), value element `value` (none if empty) and display picture `picture`, in
@@ -134,4 +134,13 @@ fn a_dropdowns_item_matches_with_its_spaces() {
     let x = form.resolve("F.X").unwrap();
     assert_eq!(form.input_value(x, "Anderer Ort ").as_deref(), Some("3"));
     assert_eq!(form.input_value(x, "Zuhause").as_deref(), Some("1"));
+}
+
+#[test]
+fn a_number_is_read_with_or_without_the_locales_currency_symbol() {
+    let num = |picture, typed| stored("<numericEdit/>", "decimal", Some(picture), typed);
+    assert_eq!(num("num{z,zzz,zz9.99 $}", "12,50 €").as_deref(), Some("12.50"));
+    assert_eq!(num("num{z,zzz,zz9.99 $}", "1.234,50").as_deref(), Some("1234.50"));
+    assert_eq!(num("num{$z,zz9.99}", "€12,50").as_deref(), Some("12.50"));
+    assert_eq!(num("num{z,zz9.99 $$}", "12,50 EUR").as_deref(), Some("12.50"));
 }
