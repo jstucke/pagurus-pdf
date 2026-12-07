@@ -231,6 +231,27 @@ fn an_edit_and_its_undo_keep_the_form_scrolled_where_it_was() {
 }
 
 #[test]
+fn a_comb_field_fills_its_box_full_or_empty() {
+    // Born and Code are both 60 mm wide with a 20 mm caption: their boxes as wide as each other,
+    // and Code's cells as wide as its box.
+    let mut rt = app_on(FORM);
+    let born = drawn_at(&rt, "xfa:Form1.Person.Born/field")[2];
+    for filled in [true, false] {
+        if !filled {
+            typing_over(&mut rt, "Form1.Person.Code");
+            key(&mut rt, Key::Backspace);
+            key(&mut rt, Key::Tab);
+            settle(&mut rt);
+            assert_eq!(value(&rt, "Form1.Person.Code"), None);
+        }
+        let boxed = drawn_at(&rt, "xfa:Form1.Person.Code/field")[2];
+        let cells = drawn_at(&rt, "xfa:Form1.Person.Code/cells")[2];
+        assert!((born - boxed).abs() < 1.0, "Born {born}, Code {boxed} (filled: {filled})");
+        assert!((boxed - cells).abs() < 1.0, "box {boxed}, cells {cells} (filled: {filled})");
+    }
+}
+
+#[test]
 fn a_comb_field_is_a_named_text_box() {
     let rt = app_on(FORM);
     let tree = rt.accessibility_tree();
