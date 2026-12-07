@@ -35,8 +35,10 @@ fn form_of(field: &str) -> Form {
 
 /// What `F.X` stores for `typed`.
 fn stored(ui: &str, value: &str, picture: Option<&str>, typed: &str) -> Option<String> {
-    let form = form(ui, value, picture);
-    form.input_value(form.resolve("F.X").unwrap(), typed)
+    let mut form = form(ui, value, picture);
+    let x = form.resolve("F.X").unwrap();
+    form.commit_text(x, typed);
+    form.value(x)
 }
 
 fn date(picture: &str, typed: &str) -> Option<String> {
@@ -128,12 +130,14 @@ fn a_number_keeps_its_sign_beside_literals() {
 
 #[test]
 fn a_dropdowns_item_matches_with_its_spaces() {
-    let form = form_of(
+    let mut form = form_of(
         "<ui><choiceList/></ui><items><text>Anderer Ort </text><text>Zuhause</text></items><items save=\"1\"><text>3</text><text>1</text></items>",
     );
     let x = form.resolve("F.X").unwrap();
-    assert_eq!(form.input_value(x, "Anderer Ort ").as_deref(), Some("3"));
-    assert_eq!(form.input_value(x, "Zuhause").as_deref(), Some("1"));
+    form.commit_text(x, "Anderer Ort ");
+    assert_eq!(form.value(x).as_deref(), Some("3"));
+    form.commit_text(x, "Zuhause");
+    assert_eq!(form.value(x).as_deref(), Some("1"));
 }
 
 #[test]

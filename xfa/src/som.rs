@@ -9,9 +9,9 @@
 //!
 //! The first step of a reference that doesn't start so is searched for as Reader does: among
 //! the children of the script's node, then of its parent and so on up, also matching each such
-//! ancestor's own name when the step has no index. Names look through unnamed subforms ([`Form::named_children`]).
+//! ancestor's own name when the step has no index. Names look through unnamed subforms ([`Model::named_children`]).
 
-use crate::form::{Form, NodeId};
+use crate::form::{Model, NodeId};
 
 /// What a reference names.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,7 +38,7 @@ enum Selector<'a> {
 }
 
 /// What `reference` names from node `current`, in order; empty if nothing.
-pub(crate) fn resolve(form: &Form, current: NodeId, reference: &str) -> Vec<Som> {
+pub(crate) fn resolve(form: &Model, current: NodeId, reference: &str) -> Vec<Som> {
     let reference = reference.trim();
     let absolute = ["xfa.form.", "xfa[0].form[0].", "$form."].iter().find_map(|p| reference.strip_prefix(p));
     let (start, rest) = match absolute {
@@ -82,7 +82,7 @@ pub(crate) fn resolve(form: &Form, current: NodeId, reference: &str) -> Vec<Som>
 
 /// The node or manager a script's bare name `name` stands for, from node `current` (see the
 /// module's search); None if it names none.
-pub(crate) fn name(form: &Form, current: NodeId, name: &str) -> Option<Som> {
+pub(crate) fn name(form: &Model, current: NodeId, name: &str) -> Option<Som> {
     if name.is_empty() || name.starts_with('$') || name.starts_with('#') || name.contains(['.', '[']) {
         return None;
     }
@@ -116,7 +116,7 @@ fn parse(step: &str) -> Option<(Selector<'_>, Index)> {
 }
 
 /// The first step searched for from `current` up.
-fn search(form: &Form, current: NodeId, selector: &Selector, index: Index) -> Vec<Som> {
+fn search(form: &Model, current: NodeId, selector: &Selector, index: Index) -> Vec<Som> {
     let mut at = Some(current);
     while let Some(n) = at {
         let found = pick(form, n, selector, index);
@@ -135,7 +135,7 @@ fn search(form: &Form, current: NodeId, selector: &Selector, index: Index) -> Ve
 }
 
 /// What `selector` and `index` pick among node `n`'s children.
-fn pick(form: &Form, n: NodeId, selector: &Selector, index: Index) -> Vec<Som> {
+fn pick(form: &Model, n: NodeId, selector: &Selector, index: Index) -> Vec<Som> {
     let matches: Vec<Som> = match *selector {
         Selector::Name(name) => form.named_children(n, name).into_iter().map(Som::Node).collect(),
         Selector::Class(class) => form

@@ -38,14 +38,14 @@ fn value(form: &Form, path: &str) -> Option<String> {
 fn a_value_set_shows_through_its_picture_and_in_every_field_bound_to_it() {
     let mut form = read(None);
     let born = at(&form, "Form1.Person.Born");
-    assert!(form.set_value(born, Some("2026-12-04".into())));
+    assert!(form.commit_text(born, "2026-12-04").changed);
     assert_eq!(form.formatted_value(born).as_deref(), Some("4. Dezember 2026"));
-    assert!(!form.set_value(born, Some("2026-12-04".into())), "the same value again changes nothing");
+    assert!(!form.commit_text(born, "2026-12-04").changed, "the same value again changes nothing");
     let title = at(&form, "Form1.Person.Title");
-    form.set_value(title, Some("Changed".into()));
+    form.commit_text(title, "Changed");
     assert_eq!(value(&form, "Form1.Page1.Title").as_deref(), Some("Changed"), "bound globally to the same data");
     let note = at(&form, "Form1.Note");
-    form.set_value(note, None);
+    form.commit_text(note, "");
     assert_eq!(form.value(note), None, "an unbound field cleared");
 }
 
@@ -54,17 +54,17 @@ fn checkboxes_toggle_between_their_items_and_a_radio_button_turns_its_group_to_i
     let mut form = read(None);
     let lunch = at(&form, "Form1.Meals.Row[1].Lunch");
     assert!(!form.is_on(lunch));
-    assert!(form.check(lunch, true));
+    assert!(form.check(lunch, true).changed);
     assert!(form.is_on(lunch));
     assert_eq!(form.value(lunch).as_deref(), Some("1"));
     form.check(lunch, false);
     assert_eq!(form.value(lunch).as_deref(), Some("0"), "its off item");
     let (yes, no) = (at(&form, "Form1.Choice.Yes"), at(&form, "Form1.Choice.No"));
     assert!(form.is_on(no));
-    assert!(form.check(yes, true));
+    assert!(form.check(yes, true).changed);
     assert!(form.is_on(yes) && !form.is_on(no));
     assert_eq!(value(&form, "Form1.Choice").as_deref(), Some("yes"));
-    assert!(!form.check(yes, false), "a radio button turns off only by another");
+    assert!(!form.check(yes, false).changed, "a radio button turns off only by another");
 }
 
 #[test]
@@ -72,8 +72,8 @@ fn a_state_taken_comes_back_with_its_values() {
     let mut form = read(None);
     let before = form.state();
     let (name, note) = (at(&form, "Form1.Person.Name"), at(&form, "Form1.Note"));
-    form.set_value(name, Some("Grace Hopper".into()));
-    form.set_value(note, Some("Changed".into()));
+    form.commit_text(name, "Grace Hopper");
+    form.commit_text(note, "Changed");
     let after = form.state();
     form.restore(&before);
     assert_eq!(form.value(name).as_deref(), Some("Ada Lovelace"));
@@ -86,10 +86,10 @@ fn a_state_taken_comes_back_with_its_values() {
 #[test]
 fn the_datasets_packet_written_reads_back_with_the_values_set() {
     let mut form = read(None);
-    form.set_value(at(&form, "Form1.Person.Name"), Some("Grace <Hopper> & Co".into()));
-    form.set_value(at(&form, "Form1.Person.Born"), Some("2026-12-04".into()));
+    form.commit_text(at(&form, "Form1.Person.Name"), "Grace <Hopper> & Co");
+    form.commit_text(at(&form, "Form1.Person.Born"), "2026-12-04");
     form.check(at(&form, "Form1.Meals.Row[1].Lunch"), true);
-    let written = form.datasets();
+    let written = form.saved_packets().datasets;
     let text = std::str::from_utf8(&written).unwrap();
     assert!(text.starts_with("<xfa:datasets xmlns:xfa=\"http://www.xfa.org/schema/xfa-data/1.0/\">"), "{text}");
     let again = read(Some(&written));

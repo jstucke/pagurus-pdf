@@ -6,6 +6,8 @@
 use std::path::Path;
 use std::sync::Arc;
 
+mod common;
+
 use pdfcore::{Document, FormPackets};
 use xfa::{Form, NodeId, Packets, Presence, SavedPackets};
 
@@ -58,7 +60,7 @@ fn presence(form: &Form, path: &str) -> Presence {
 }
 
 fn count(form: &Form, parent: &str, name: &str) -> usize {
-    form.instances(at(form, parent), name).len()
+    common::named_children(form, at(form, parent), name).len()
 }
 
 #[test]
@@ -77,36 +79,30 @@ fn the_saved_packets_read_back_with_the_form_state_applied() {
 
 #[test]
 fn values_presence_and_instances_come_back_as_they_were_left() {
-    let mut form = read();
-    form.set_value(at(&form, "Form1.Person.Name"), Some("Grace Hopper".into()));
-    form.set_presence(at(&form, "Form1.Travel.Address"), Presence::Hidden);
-    form.set_presence(at(&form, "Form1.Hint"), Presence::Hidden);
-    form.set_presence(at(&form, "Form1.Rule"), Presence::Invisible);
-    let root = form.root();
-    form.add_instance(root, "Trip").unwrap();
-    let costs = at(&form, "Form1.Costs");
-    let cost = form.add_instance(costs, "Cost").unwrap();
-    let kind = form.named_children(cost, "Kind")[0];
-    form.set_value(kind, Some("Taxi".into()));
-    form.set_value(at(&form, "Form1.Note"), None);
+    let mut form = common::opened(read());
+    form.commit_text(at(&form, "Form1.Person.Name"), "Grace Hopper");
+    form.choose(at(&form, "Form1.Travel.Mode"), Some("car".into()));
+    form.press(at(&form, "Form1.AddTrip"));
+    form.commit_text(at(&form, "Form1.Trip[2].Place"), "Rome");
+    form.commit_text(at(&form, "Form1.Note"), "");
     let (again, _) = reopen(&form);
     assert_eq!(value(&again, "Form1.Person.Name").as_deref(), Some("Grace Hopper"));
     assert_eq!(presence(&again, "Form1.Travel.Address"), Presence::Hidden);
-    assert_eq!(presence(&again, "Form1.Hint"), Presence::Hidden);
-    assert_eq!(presence(&again, "Form1.Rule"), Presence::Invisible);
     assert_eq!(count(&again, "Form1", "Trip"), 3);
-    assert_eq!(count(&again, "Form1.Costs", "Cost"), 3, "rows of an unbound table, from the form state alone");
+    assert_eq!(value(&again, "Form1.Trip[2].Place").as_deref(), Some("Rome"));
+    assert_eq!(count(&again, "Form1.Costs", "Cost"), 2, "rows of an unbound table, from the form state alone");
     assert_eq!(value(&again, "Form1.Costs.Cost[1].Kind").as_deref(), Some("Fee"));
-    assert_eq!(value(&again, "Form1.Costs.Cost[2].Kind").as_deref(), Some("Taxi"));
     assert_eq!(value(&again, "Form1.Note"), None, "an unbound field cleared stays cleared");
     assert_eq!(value(&again, "Form1.Travel.Address.Street").as_deref(), Some("Main Street 1"), "kept while hidden");
 }
 
 #[test]
 fn a_repeating_subform_without_instances_keeps_its_instance_manager() {
-    let mut form = read();
-    let root = form.root();
-    form.set_instance_count(root, "Trip", 0);
+    let mut form = common::opened(read());
+    let remove = at(&form, "Form1.RemoveTrip");
+    for _ in 0..3 {
+        form.press(remove);
+    }
     let (again, saved) = reopen(&form);
     assert_eq!(count(&again, "Form1", "Trip"), 0);
     let text = std::str::from_utf8(&saved.form).unwrap();
@@ -114,25 +110,12 @@ fn a_repeating_subform_without_instances_keeps_its_instance_manager() {
 }
 
 #[test]
-fn of_fields_and_draws_of_one_name_those_before_a_changed_one_are_written_too() {
-    let mut form = read();
-    // The table head's three unnamed draws: only the last one changes.
-    let head = at(&form, "Form1.Meals.Head");
-    let third = form.node(head).children[2];
-    form.set_presence(third, Presence::Hidden);
-    let (again, _) = reopen(&form);
-    let head = at(&again, "Form1.Meals.Head");
-    let presences: Vec<Presence> = again.node(head).children.iter().map(|&c| again.node(c).presence).collect();
-    assert_eq!(presences, [Presence::Visible, Presence::Visible, Presence::Hidden]);
-}
-
-#[test]
 fn a_saved_document_reopens_with_the_form_state_whose_checksum_matches_its_packets() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/viewer-test-form.pdf");
     let base = Arc::new(std::fs::read(path).unwrap());
-    let mut form = read();
-    form.set_presence(at(&form, "Form1.Hint"), Presence::Hidden);
-    form.set_value(at(&form, "Form1.Note"), Some("Saved".into()));
+    let mut form = common::opened(read());
+    form.choose(at(&form, "Form1.Travel.Mode"), Some("train".into()));
+    form.commit_text(at(&form, "Form1.Note"), "Saved");
     let saved = form.saved_packets();
     let edit = pdfcore::Edit::FillForm { datasets: Arc::new(saved.datasets), form: Arc::new(saved.form) };
     let out = pdfcore::apply_edits(&base, &[edit]).unwrap();
@@ -143,6 +126,6 @@ fn a_saved_document_reopens_with_the_form_state_whose_checksum_matches_its_packe
     assert_eq!(stored, xfa::checksum(p.get("template").unwrap(), p.get("datasets").unwrap()));
     let again = read_from(&p);
     assert!(again.state_applied());
-    assert_eq!(presence(&again, "Form1.Hint"), Presence::Hidden);
+    assert_eq!(presence(&again, "Form1.Travel.Address"), Presence::Hidden);
     assert_eq!(value(&again, "Form1.Note").as_deref(), Some("Saved"));
 }

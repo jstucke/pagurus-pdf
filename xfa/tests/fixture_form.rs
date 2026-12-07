@@ -4,6 +4,8 @@
 use std::path::Path;
 use std::sync::Arc;
 
+mod common;
+
 use pdfcore::{Document, FormPackets};
 use xfa::{Form, Kind, Packets, Presence, ReadError};
 
@@ -41,7 +43,7 @@ fn presence(form: &Form, path: &str) -> Presence {
 
 /// How many nodes named `name` the node at `parent` holds.
 fn count(form: &Form, parent: &str, name: &str) -> usize {
-    form.named_children(form.resolve(parent).unwrap(), name).len()
+    common::named_children(form, form.resolve(parent).unwrap(), name).len()
 }
 
 #[test]
@@ -121,7 +123,7 @@ fn unbound_fields_and_buttons_take_no_data() {
     for path in ["Form1.Note", "Form1.AddTrip", "Form1.Costs.Cost.Kind"] {
         assert!(!form.is_bound(form.resolve(path).unwrap()), "{path}");
     }
-    let data = form.data();
+    let data = xfa::xml::Xml::parse(&form.saved_packets().datasets).unwrap();
     let names: Vec<&str> = data.descendants(data.root()).into_iter().map(|e| data.name(e)).collect();
     assert!(!names.iter().any(|n| ["Note", "AddTrip", "Kind", "Amount"].contains(n)), "{names:?}");
 }
@@ -191,8 +193,9 @@ fn without_checksum(state: &str) -> String {
 fn every_node_keeps_the_template_order() {
     let form = read();
     let root = form.node(form.root());
-    let kinds: Vec<(Kind, Option<&str>)> =
-        root.children.iter().map(|&c| (form.node(c).kind, form.node(c).name.as_deref())).collect();
+    let kinds: Vec<(Kind, Option<String>)> =
+        root.children.iter().map(|&c| (form.node(c).kind, form.node(c).name.clone())).collect();
+    let kinds: Vec<(Kind, Option<&str>)> = kinds.iter().map(|(k, n)| (*k, n.as_deref())).collect();
     assert_eq!(
         kinds,
         [
@@ -270,7 +273,8 @@ fn the_form_state_adds_instances_the_data_has_none_for_in_template_order() {
     let form = read_changed(|d| d.replace(TRIPS, ""), str::to_string);
     assert_eq!(count(&form, "Form1", "Trip"), 2);
     let root = form.node(form.root());
-    let names: Vec<Option<&str>> = root.children.iter().map(|&c| form.node(c).name.as_deref()).collect();
+    let names: Vec<Option<String>> = root.children.iter().map(|&c| form.node(c).name.clone()).collect();
+    let names: Vec<Option<&str>> = names.iter().map(|n| n.as_deref()).collect();
     assert_eq!(&names[2..6], [Some("Travel"), Some("Trip"), Some("Trip"), None]);
     assert!(form.is_bound(form.resolve("Form1.Trip[1].Place").unwrap()), "with new data");
 }

@@ -12,7 +12,7 @@
 //!   `addInstance`, `removeInstance`, `moveInstance` and `setInstances`. A new instance's
 //!   `initialize` and the moved ones' `indexChange` run after the script that caused them.
 //! - `xfa.resolveNode(s)`, `xfa.event` (`newText`, `prevText`, `change`, `target`),
-//!   `xfa.form.recalculate`/`execValidate` (the form's problems: see [`Scripts::take_validated`])/
+//!   `xfa.form.recalculate`/`execValidate` (the form's problems: see [`Outcome::validated`])/
 //!   `execCalculate`, `xfa.host.messageBox` and
 //!   `app.alert` (collected as [`Message`]s for the view to show), `app.execMenuItem` with
 //!   `"AddFileAttachment"` (a [`Request`] for the view; any other item is an error),
@@ -31,11 +31,12 @@
 //! a new one is made, with the script objects defined again.
 //!
 //! Events: `initialize`, then the calculations, then `docReady` when the form opens
-//! ([`Scripts::open`]); `change`, `exit`, `enter`, `click`, `mouseDown`/`mouseUp` as the view
-//! sends them ([`Scripts::choose`], [`Scripts::commit`], [`Scripts::check`],
-//! [`Scripts::press`], [`Scripts::enter`]), each followed by the calculations, run in template
-//! order until nothing changes (whatever their `override`, which is about the reader's typing).
-//! Nothing runs on an inactive node, nor on one removed (with its instance, or by an undo).
+//! ([`crate::Form::open`]); `change`, `exit`, `enter`, `click`, `mouseDown`/`mouseUp` as the view
+//! sends them ([`crate::Form::choose`], [`crate::Form::commit_text`], [`crate::Form::exit`],
+//! [`crate::Form::check`], [`crate::Form::press`], [`crate::Form::enter`]), each followed by the
+//! calculations, run in template order until nothing changes (whatever their `override`, which is
+//! about the reader's typing). Nothing runs on an inactive node, nor on one removed (with its
+//! instance, or by an undo).
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -56,13 +57,13 @@ use boa_engine::{
     js_string,
 };
 
-use crate::form::{Form, Kind, NodeId, Presence};
+use crate::form::{Kind, Model, NodeId, Presence};
 use crate::formcalc;
 use crate::som::{self, Som};
 use crate::xml::{Xml, XmlId};
 
 /// How long one script may run.
-const TIME_LIMIT: Duration = Duration::from_secs(2);
+pub(crate) const TIME_LIMIT: Duration = Duration::from_secs(2);
 /// The work between two checks of the time limit (Boa's cost units).
 const BUDGET: u32 = 4096;
 /// A backstop for loops in code Boa runs without checking the time (callbacks of built-ins):
@@ -123,10 +124,27 @@ pub struct Mail {
     pub body: String,
 }
 
-/// The scripts of one open form, in their own Boa context. Each call takes the form the
-/// scripts work on; it must be the form [`Scripts::new`] was made for (or a state of it).
-pub struct Scripts {
+/// What running a form's scripts produced.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Outcome {
+    /// Did the form's values, presence, required marks or instances change?
+    pub changed: bool,
+    /// Messages scripts showed (`xfa.host.messageBox`, `app.alert`), in order.
+    pub messages: Vec<Message>,
+    /// What scripts asked the viewer to do (`app.execMenuItem`, `event.target.mailDoc`), in order.
+    pub requests: Vec<Request>,
+    /// Did a script call `xfa.form.execValidate`? The form view then flags every problem
+    /// ([`crate::Form::problems`]), as after a save.
+    pub validated: bool,
+    /// Errors of scripts stopped (each also went to stderr), each with the script's place in the
+    /// template.
+    pub errors: Vec<String>,
+}
+
+/// The scripts of one open form, in their own Boa context, sharing its [`Model`].
+pub(crate) struct Runtime {
     context: Context,
+    model: Rc<RefCell<Model>>,
     host: Rc<RefCell<Host>>,
     /// Each script compiled, by its element (and whether as a calculation), with the names it
     /// declares (which hide the form's names of theirs).
@@ -137,17 +155,17 @@ pub struct Scripts {
     left_out: HashSet<XmlId>,
     /// Did the last script run past the time limit (the context is still in it)?
     stopped: bool,
-    template: Xml,
     limit: Duration,
     /// `xfa.event`.
     event: JsObject,
 }
 
 /// What the object model's functions reach (the context holds it).
-#[derive(Default)]
 struct Host {
-    /// The form, while a call runs.
-    form: Option<Form>,
+    /// The form's model, shared with [`crate::Form`].
+    model: Rc<RefCell<Model>>,
+    /// True while defining script objects' top-level code (which has no form).
+    defining: bool,
     /// The node of the script running.
     current: Option<NodeId>,
     /// The names the script running declares.
@@ -163,6 +181,24 @@ struct Host {
     event: Event,
     /// Did a script call `xfa.form.execValidate`?
     validated: bool,
+}
+
+impl Host {
+    fn new(model: Rc<RefCell<Model>>) -> Host {
+        Host {
+            model,
+            defining: false,
+            current: None,
+            locals: Vec::new(),
+            messages: Vec::new(),
+            requests: Vec::new(),
+            errors: Vec::new(),
+            pending: Vec::new(),
+            nodes: HashMap::new(),
+            event: Event::default(),
+            validated: false,
+        }
+    }
 }
 
 /// An event's `xfa.event`.
@@ -213,56 +249,63 @@ const LOOKS: [&str; 16] = [
     "extras",
 ];
 
-impl Scripts {
-    /// The scripts of `form`, with its script objects defined.
-    pub fn new(form: &Form) -> Scripts {
-        let mut scripts = Scripts {
+/// Does node `id` have a script for `activity` (`click`…)?
+pub(crate) fn has_event(model: &Model, id: NodeId, activity: &str) -> bool {
+    model.is_attached(id) && !scripts_for(model.template(), model.node(id).template, activity).is_empty()
+}
+
+/// The scripts of template element `t`'s events for `activity`.
+fn scripts_for(x: &Xml, t: XmlId, activity: &str) -> Vec<XmlId> {
+    x.children(t)
+        .filter(|&e| x.name(e) == "event" && x.attr(e, "activity") == Some(activity))
+        .filter_map(|e| x.child(e, "script"))
+        .filter(|&s| Language::of(x, s).is_some())
+        .collect()
+}
+
+impl Runtime {
+    /// The scripts of `model`, with its script objects defined.
+    pub(crate) fn new(model: Rc<RefCell<Model>>, limit: Duration) -> Runtime {
+        let host = Rc::new(RefCell::new(Host::new(model.clone())));
+        let mut runtime = Runtime {
             context: Context::default(),
-            host: Rc::new(RefCell::new(Host::default())),
+            model,
+            host,
             compiled: HashMap::new(),
             formcalc: HashMap::new(),
             left_out: HashSet::new(),
             stopped: false,
-            template: form.template().clone(),
-            limit: TIME_LIMIT,
+            limit,
             event: JsObject::with_null_proto(),
         };
-        scripts.reset();
-        scripts
+        runtime.reset();
+        runtime
     }
 
-    /// The scripts with time limit `limit` per script run.
-    pub fn time_limit(mut self, limit: Duration) -> Scripts {
+    /// Sets the time limit per script run.
+    pub(crate) fn set_time_limit(&mut self, limit: Duration) {
         self.limit = limit;
-        self
     }
 
-    /// The messages scripts showed since the last call, in order.
-    pub fn take_messages(&mut self) -> Vec<Message> {
-        std::mem::take(&mut self.host.borrow_mut().messages)
+    /// Runs `f` and returns everything the scripts changed or produced.
+    pub(crate) fn collect(&mut self, f: impl FnOnce(&mut Runtime)) -> Outcome {
+        let before = self.read(Model::revision);
+        f(self);
+        let changed = self.read(Model::revision) != before;
+        let mut host = self.host.borrow_mut();
+        Outcome {
+            changed,
+            messages: std::mem::take(&mut host.messages),
+            requests: std::mem::take(&mut host.requests),
+            validated: std::mem::take(&mut host.validated),
+            errors: std::mem::take(&mut host.errors),
+        }
     }
 
-    /// What scripts asked the viewer to do since the last call, in order.
-    pub fn take_requests(&mut self) -> Vec<Request> {
-        std::mem::take(&mut self.host.borrow_mut().requests)
-    }
-
-    /// The errors of scripts stopped since the last call (each also went to stderr), each with
-    /// the script's place in the template.
-    pub fn take_errors(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.host.borrow_mut().errors)
-    }
-
-    /// Did a script call `xfa.form.execValidate` since the last call? The form view then
-    /// flags every problem ([`Form::problems`]), as after a save.
-    pub fn take_validated(&mut self) -> bool {
-        std::mem::take(&mut self.host.borrow_mut().validated)
-    }
-
-    /// When `form` opens (after the merge and the form state): every node's `initialize`, the
+    /// When the form opens (after the merge and the form state): every node's `initialize`, the
     /// calculations, then every node's `docReady`.
-    pub fn open(&mut self, form: &mut Form) {
-        self.with_form(form, |s| {
+    pub(crate) fn open(&mut self) -> Outcome {
+        self.collect(|s| {
             s.host.borrow_mut().event = Event::default();
             for n in s.walk() {
                 s.event(n, "initialize");
@@ -273,105 +316,82 @@ impl Scripts {
             for n in s.walk() {
                 s.event(n, "docReady");
             }
-        });
+        })
     }
 
     /// Dropdown `id`'s item saved as `saved` chosen (None: emptied): its `change` (if it's
     /// another), with the value still the old one and `xfa.event.newText` the new display item;
     /// then the value, and the calculations.
-    pub fn choose(&mut self, form: &mut Form, id: NodeId, saved: Option<String>) {
-        if !form.is_attached(id) {
-            return;
-        }
+    pub(crate) fn choose(&mut self, id: NodeId, saved: Option<String>) {
         let saved = saved.filter(|v| !v.is_empty());
-        self.with_form(form, |s| {
-            let (old, prev, new) = s.read(|f| {
-                let old = f.value(id);
-                let new =
-                    saved.as_ref().map(|v| f.items(id).into_iter().find(|(_, s)| s == v).map_or(v.clone(), |i| i.0));
-                (old, shown(f, id), new)
-            });
-            if old != saved {
-                s.set_event(id, new.as_deref(), prev.as_deref());
-                s.event(id, "change");
-                s.write(|f| f.set_value(id, saved));
-            }
-            s.calculate();
+        let (old, prev, new) = self.read(|f| {
+            let old = f.value(id);
+            let new = saved.as_ref().map(|v| f.items(id).into_iter().find(|(_, s)| s == v).map_or(v.clone(), |i| i.0));
+            (old, f.shown(id), new)
         });
+        if old != saved {
+            self.set_event(id, new.as_deref(), prev.as_deref());
+            self.event(id, "change");
+            self.write(|f| f.set_value(id, saved));
+        }
+        self.calculate();
     }
 
-    /// Typed field `id` left with `value` (as stored): the value, its `change` if it changed
-    /// (`xfa.event.newText` its new text), its `exit`, and the calculations.
-    pub fn commit(&mut self, form: &mut Form, id: NodeId, value: Option<String>) {
-        if !form.is_attached(id) {
-            return;
+    /// Typed field `id` left with `typed`: read back through its pictures, stored, its `change`
+    /// if it changed (`xfa.event.newText` its new text), its `exit`, and the calculations.
+    pub(crate) fn commit_text(&mut self, id: NodeId, typed: &str) {
+        let (value, prev) = self.read(|f| (f.input_value(id, typed), f.shown(id)));
+        let changed = self.write(|f| f.set_value(id, value));
+        let new = self.read(|f| f.shown(id));
+        self.set_event(id, new.as_deref(), prev.as_deref());
+        if changed {
+            self.event(id, "change");
         }
-        self.with_form(form, |s| {
-            let prev = s.read(|f| shown(f, id));
-            let changed = s.write(|f| f.set_value(id, value));
-            let new = s.read(|f| shown(f, id));
-            s.set_event(id, new.as_deref(), prev.as_deref());
-            if changed {
-                s.event(id, "change");
-            }
-            s.event(id, "exit");
-            s.calculate();
-        });
+        self.event(id, "exit");
+        self.calculate();
+    }
+
+    /// Field `id` left without changing its text: its `exit` and the calculations.
+    pub(crate) fn exit(&mut self, id: NodeId) {
+        let shown = self.read(|f| f.shown(id));
+        self.set_event(id, shown.as_deref(), shown.as_deref());
+        self.event(id, "exit");
+        self.calculate();
     }
 
     /// Checkbox `id` turned on or off, or radio button `id` on: the value, its `change` (and its
     /// group's) if it changed, its `click`, and the calculations.
-    pub fn check(&mut self, form: &mut Form, id: NodeId, on: bool) {
-        if !form.is_attached(id) {
-            return;
-        }
-        self.with_form(form, |s| {
-            let prev = s.read(|f| shown(f, id));
-            if s.write(|f| f.check(id, on)) {
-                let new = s.read(|f| shown(f, id));
-                s.set_event(id, new.as_deref(), prev.as_deref());
-                s.event(id, "change");
-                let group = s.read(|f| f.exclusion_group(id));
-                if let Some(group) = group {
-                    s.event(group, "change");
-                }
+    pub(crate) fn check(&mut self, id: NodeId, on: bool) {
+        let prev = self.read(|f| f.shown(id));
+        if self.write(|f| f.check(id, on)) {
+            let new = self.read(|f| f.shown(id));
+            self.set_event(id, new.as_deref(), prev.as_deref());
+            self.event(id, "change");
+            let group = self.read(|f| f.exclusion_group(id));
+            if let Some(group) = group {
+                self.event(group, "change");
             }
-            let now = s.read(|f| shown(f, id));
-            s.set_event(id, now.as_deref(), now.as_deref());
-            s.event(id, "click");
-            s.calculate();
-        });
+        }
+        let now = self.read(|f| f.shown(id));
+        self.set_event(id, now.as_deref(), now.as_deref());
+        self.event(id, "click");
+        self.calculate();
     }
 
     /// Button `id` pressed: its `mouseDown`, `mouseUp` and `click`, and the calculations.
-    pub fn press(&mut self, form: &mut Form, id: NodeId) {
-        if !form.is_attached(id) {
-            return;
+    pub(crate) fn press(&mut self, id: NodeId) {
+        self.set_event(id, None, None);
+        for activity in ["mouseDown", "mouseUp", "click"] {
+            self.event(id, activity);
         }
-        self.with_form(form, |s| {
-            s.set_event(id, None, None);
-            for activity in ["mouseDown", "mouseUp", "click"] {
-                s.event(id, activity);
-            }
-            s.calculate();
-        });
+        self.calculate();
     }
 
     /// Field `id` entered: its `enter`, and the calculations.
-    pub fn enter(&mut self, form: &mut Form, id: NodeId) {
-        if !form.is_attached(id) {
-            return;
-        }
-        self.with_form(form, |s| {
-            s.set_event(id, None, None);
-            s.event(id, "enter");
-            s.calculate();
-        });
-    }
-
-    /// Does node `id` have a script for `activity` (`click`…)?
-    pub fn has_event(&self, form: &Form, id: NodeId, activity: &str) -> bool {
-        form.is_attached(id) && !self.scripts_for(form.node(id).template, activity).is_empty()
+    pub(crate) fn enter(&mut self, id: NodeId) {
+        self.set_event(id, None, None);
+        self.event(id, "enter");
+        self.calculate();
     }
 
     // --- Running ---
@@ -394,7 +414,7 @@ impl Scripts {
         }
     }
 
-    /// [`Scripts::reset`] after a script ran past the time limit: what the script objects show
+    /// [`Runtime::reset`] after a script ran past the time limit: what the script objects show
     /// or ask for as they're defined again isn't said twice.
     fn reset_again(&mut self) {
         let (messages, requests) = {
@@ -411,18 +431,19 @@ impl Scripts {
     /// functions and variables its script declares. Returns false when one ran past the time
     /// limit (it's left out from now on).
     fn define_variables(&mut self) -> bool {
-        let t = &self.template;
-        let objects: Vec<(XmlId, String, String)> = t
-            .descendants(t.root())
-            .into_iter()
-            .filter(|&v| t.name(v) == "variables")
-            .flat_map(|v| t.children(v).collect::<Vec<_>>())
-            .filter(|&s| t.name(s) == "script" && t.attr(s, "contentType") == Some(JAVASCRIPT))
-            .filter(|s| !self.left_out.contains(s))
-            .filter_map(|s| Some((s, t.attr(s, "name")?.to_string(), t.text(s))))
-            .collect();
-        for (s, name, source) in objects {
-            let path = template_path(&self.template, s);
+        let objects: Vec<(XmlId, String, String, String)> = self.read(|m| {
+            let t = m.template();
+            t.descendants(t.root())
+                .into_iter()
+                .filter(|&v| t.name(v) == "variables")
+                .flat_map(|v| t.children(v).collect::<Vec<_>>())
+                .filter(|&s| t.name(s) == "script" && t.attr(s, "contentType") == Some(JAVASCRIPT))
+                .filter(|s| !self.left_out.contains(s))
+                .filter_map(|s| Some((s, t.attr(s, "name")?.to_string(), t.text(s), template_path(t, s))))
+                .collect()
+        });
+        self.host.borrow_mut().defining = true;
+        for (s, name, source, path) in objects {
             let members: Vec<String> = declared(&source, &mut self.context)
                 .into_iter()
                 .map(|d| format!("{d}: typeof {d} === \"undefined\" ? undefined : {d}"))
@@ -436,30 +457,23 @@ impl Scripts {
                     self.evaluate(&script, &path);
                     if self.stopped {
                         self.left_out.insert(s);
+                        self.host.borrow_mut().defining = false;
                         return false;
                     }
                 }
                 Err(e) => self.log(&path, &e.to_string()),
             }
         }
+        self.host.borrow_mut().defining = false;
         true
     }
 
-    /// Runs `f` with `form` in the host, for the object model to reach.
-    fn with_form<R>(&mut self, form: &mut Form, f: impl FnOnce(&mut Scripts) -> R) -> R {
-        let owned = std::mem::replace(form, Form::placeholder());
-        self.host.borrow_mut().form = Some(owned);
-        let result = f(self);
-        *form = self.host.borrow_mut().form.take().expect("the form back");
-        result
+    fn read<R>(&self, f: impl FnOnce(&Model) -> R) -> R {
+        f(&self.model.borrow())
     }
 
-    fn read<R>(&self, f: impl FnOnce(&Form) -> R) -> R {
-        f(self.host.borrow().form.as_ref().expect("a form"))
-    }
-
-    fn write<R>(&self, f: impl FnOnce(&mut Form) -> R) -> R {
-        f(self.host.borrow_mut().form.as_mut().expect("a form"))
+    fn write<R>(&self, f: impl FnOnce(&mut Model) -> R) -> R {
+        f(&mut self.model.borrow_mut())
     }
 
     /// Every node in template order, from the root, but those in or under an inactive one.
@@ -495,16 +509,6 @@ impl Scripts {
         })
     }
 
-    /// The scripts of template element `t`'s events for `activity`.
-    fn scripts_for(&self, t: XmlId, activity: &str) -> Vec<XmlId> {
-        let x = &self.template;
-        x.children(t)
-            .filter(|&e| x.name(e) == "event" && x.attr(e, "activity") == Some(activity))
-            .filter_map(|e| x.child(e, "script"))
-            .filter(|&s| Language::of(x, s).is_some())
-            .collect()
-    }
-
     /// Runs node `id`'s scripts for `activity`, then the events they caused.
     fn event(&mut self, id: NodeId, activity: &'static str) {
         self.run_event(id, activity);
@@ -536,9 +540,12 @@ impl Scripts {
         if self.inactive(id) {
             return;
         }
-        let t = self.read(|f| f.node(id).template);
-        for script in self.scripts_for(t, activity) {
-            if Language::of(&self.template, script) == Some(Language::FormCalc) {
+        let scripts: Vec<(XmlId, Option<Language>)> = self.read(|m| {
+            let x = m.template();
+            scripts_for(x, m.node(id).template, activity).into_iter().map(|s| (s, Language::of(x, s))).collect()
+        });
+        for (script, language) in scripts {
+            if language == Some(Language::FormCalc) {
                 self.run_formcalc(id, script);
             } else {
                 self.run(id, script, false);
@@ -551,44 +558,47 @@ impl Scripts {
     fn calculate(&mut self) {
         self.host.borrow_mut().event = Event::default();
         for _ in 0..CALCULATE_PASSES {
-            let before = self.read(Form::revision);
+            let before = self.read(Model::revision);
             for n in self.walk() {
                 // An earlier calculation may have removed it.
                 if self.inactive(n) {
                     continue;
                 }
-                let t = self.read(|f| f.node(n).template);
-                let x = &self.template;
-                // `override` is about what the reader may type over the value: it runs anyway.
-                let Some(calculate) = x.child(t, "calculate") else { continue };
-                let Some(script) = x.child(calculate, "script") else { continue };
-                let value = match Language::of(x, script) {
-                    Some(Language::JavaScript) => {
+                let calc = self.read(|m| {
+                    let x = m.template();
+                    let t = m.node(n).template;
+                    // `override` is about what the reader may type over the value: it runs anyway.
+                    let script = x.child(t, "calculate").and_then(|c| x.child(c, "script"))?;
+                    Some((script, Language::of(x, script)?))
+                });
+                let Some((script, language)) = calc else { continue };
+                let value = match language {
+                    Language::JavaScript => {
                         let result = self.run(n, script, true);
                         self.run_pending();
                         let Some(result) = result.filter(|r| !r.is_undefined()) else { continue };
                         match value_of(&result, &mut self.context) {
                             Ok(v) => v,
                             Err(e) => {
-                                self.log(&template_path(&self.template, script), &e.to_string());
+                                let path = self.read(|m| template_path(m.template(), script));
+                                self.log(&path, &e.to_string());
                                 continue;
                             }
                         }
                     }
                     // Its last expression's value; an assignment's is what it assigned.
-                    Some(Language::FormCalc) => match self.run_formcalc(n, script) {
+                    Language::FormCalc => match self.run_formcalc(n, script) {
                         Some(v) => v.into_text(),
                         None => continue,
                     },
-                    None => continue,
                 };
                 let settable =
                     self.read(|f| f.is_attached(n) && matches!(f.node(n).kind, Kind::Field | Kind::ExclGroup));
                 if settable {
-                    self.write(|f| set_raw_value(f, n, value));
+                    self.write(|f| f.set_raw_value(n, value));
                 }
             }
-            if self.read(Form::revision) == before {
+            if self.read(Model::revision) == before {
                 break;
             }
         }
@@ -597,11 +607,11 @@ impl Scripts {
     /// Runs script `script` on node `id` (as a calculation: giving its value); None if it was
     /// stopped.
     fn run(&mut self, id: NodeId, script: XmlId, calculation: bool) -> Option<JsValue> {
-        let path = template_path(&self.template, script);
+        let path = self.read(|m| template_path(m.template(), script));
         let (compiled, locals) = match self.compiled.get(&(script, calculation)) {
             Some(c) => c.clone(),
             None => {
-                let source = self.template.text(script);
+                let source = self.read(|m| m.template().text(script));
                 let parsed = match calculation {
                     // One expression gives the calculation's value; anything else must set it.
                     true => self.compile(&expression_wrapper(&source)).or_else(|_| self.compile(&wrapper(&source))),
@@ -642,13 +652,21 @@ impl Scripts {
     /// Runs FormCalc script `script` on node `id`: its value, None if it has none or failed
     /// (its error logged).
     fn run_formcalc(&mut self, id: NodeId, script: XmlId) -> Option<formcalc::Value> {
-        let program =
-            self.formcalc.entry(script).or_insert_with(|| formcalc::parse(&self.template.text(script))).clone();
+        let program = match self.formcalc.get(&script) {
+            Some(p) => p.clone(),
+            None => {
+                let source = self.read(|m| m.template().text(script));
+                let parsed = formcalc::parse(&source);
+                self.formcalc.insert(script, parsed.clone());
+                parsed
+            }
+        };
         let outcome = program.and_then(|p| self.write(|f| p.run(f, id)));
         match outcome {
             Ok(value) => value,
             Err(e) => {
-                self.log(&template_path(&self.template, script), &e);
+                let path = self.read(|m| template_path(m.template(), script));
+                self.log(&path, &e);
                 None
             }
         }
@@ -776,20 +794,22 @@ fn host(ctx: &Context) -> Rc<RefCell<Host>> {
     ctx.get_data::<Shared>().expect("the host").0.clone()
 }
 
-/// Runs `f` on the host's form; a TypeError if there is none (a script object's top level).
-fn with_form<R>(ctx: &Context, f: impl FnOnce(&mut Form, Option<NodeId>) -> R) -> JsResult<R> {
-    let host = host(ctx);
-    let mut host = host.borrow_mut();
-    let current = host.current;
-    match host.form.as_mut() {
-        Some(form) => Ok(f(form, current)),
-        None => Err(JsNativeError::typ().with_message("no form").into()),
+/// Runs `f` on the host's model; a TypeError if there is none (a script object's top level).
+fn with_form<R>(ctx: &Context, f: impl FnOnce(&mut Model, Option<NodeId>) -> R) -> JsResult<R> {
+    let (model, current, defining) = {
+        let host = host(ctx);
+        let host = host.borrow();
+        (host.model.clone(), host.current, host.defining)
+    };
+    if defining {
+        return Err(JsNativeError::typ().with_message("no form").into());
     }
+    Ok(f(&mut model.borrow_mut(), current))
 }
 
-/// Runs `f` on the host's form if node `id` is in it; a TypeError if it's gone (removed, or
+/// Runs `f` on the host's model if node `id` is in it; a TypeError if it's gone (removed, or
 /// undone) or there's no form.
-fn with_node<R>(ctx: &Context, id: NodeId, f: impl FnOnce(&mut Form) -> R) -> JsResult<R> {
+fn with_node<R>(ctx: &Context, id: NodeId, f: impl FnOnce(&mut Model) -> R) -> JsResult<R> {
     with_form(ctx, |form, _| form.is_attached(id).then(|| f(form)))?
         .ok_or_else(|| JsNativeError::typ().with_message("the node is gone").into())
 }
@@ -864,7 +884,7 @@ fn nothing(_: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
     Ok(JsValue::undefined())
 }
 
-/// `xfa.form.execValidate()`: whether the form has no problems ([`Form::problems`]); the form
+/// `xfa.form.execValidate()`: whether the form has no problems ([`crate::Form::problems`]); the form
 /// view is asked to flag them.
 fn exec_validate(_: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let valid = with_form(ctx, |form, _| form.problems().is_empty())?;
@@ -1063,7 +1083,7 @@ fn trap_set(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValu
         Handle::Node(id) => match key.as_str() {
             "rawValue" => {
                 let value = value_of(&value, ctx)?;
-                with_node(ctx, id, |form| set_raw_value(form, id, value))?;
+                with_node(ctx, id, |form| form.set_raw_value(id, value))?;
             }
             "presence" => {
                 let presence = value.to_string(ctx)?.to_std_string_escaped();
@@ -1112,38 +1132,6 @@ fn value_of(value: &JsValue, ctx: &mut Context) -> JsResult<Option<String>> {
     Ok(Some(value.to_string(ctx)?.to_std_string_escaped()).filter(|v| !v.is_empty()))
 }
 
-/// The exclusion group radio button `id` is in, with the value it stands for there.
-fn radio(form: &Form, id: NodeId) -> Option<(NodeId, String)> {
-    let group = form.exclusion_group(id)?;
-    let on = form.items(id).into_iter().next().map_or_else(|| "1".into(), |(_, saved)| saved);
-    Some((group, on))
-}
-
-/// Node `id`'s value as scripts see it: a radio button's is its group's when that's the one it
-/// stands for, else null.
-pub(crate) fn raw_value(form: &Form, id: NodeId) -> Option<String> {
-    match radio(form, id) {
-        Some((group, on)) => form.value(group).filter(|v| *v == on),
-        None => form.value(id),
-    }
-}
-
-/// What node `id` shows for its value, a radio button's as [`raw_value`].
-fn shown(form: &Form, id: NodeId) -> Option<String> {
-    if radio(form, id).is_some() { raw_value(form, id) } else { form.formatted_value(id) }
-}
-
-/// Sets node `id`'s value as a script does: a radio button's sets its group's to the value it
-/// stands for (if it's that), or empties it (if it was).
-pub(crate) fn set_raw_value(form: &mut Form, id: NodeId, value: Option<String>) -> bool {
-    match radio(form, id) {
-        Some((group, on)) if value.as_deref() == Some(on.as_str()) => form.set_value(group, value),
-        Some((group, on)) if form.value(group).as_deref() == Some(on.as_str()) => form.set_value(group, None),
-        Some(_) => false,
-        None => form.set_value(id, value),
-    }
-}
-
 /// What a node property gives, read under the form's borrow.
 enum Read {
     Value(JsValue),
@@ -1158,15 +1146,15 @@ fn node_get(id: NodeId, key: &str, ctx: &mut Context) -> JsResult<JsValue> {
     let read = with_node(ctx, id, |form| {
         let node = form.node(id);
         Some(match key {
-            "rawValue" => match raw_value(form, id) {
+            "rawValue" => match form.raw_value(id) {
                 None => Read::Value(JsValue::null()),
                 Some(v) => match v.trim().parse::<f64>() {
                     Ok(n) if form.is_numeric(id) => Read::Value(JsValue::from(n)),
                     _ => Read::Text(v),
                 },
             },
-            "formattedValue" => Read::Text(shown(form, id).unwrap_or_default()),
-            "isNull" => Read::Value(JsValue::from(raw_value(form, id).is_none())),
+            "formattedValue" => Read::Text(form.shown(id).unwrap_or_default()),
+            "isNull" => Read::Value(JsValue::from(form.raw_value(id).is_none())),
             "presence" => Read::Text(node.presence.as_str().into()),
             "mandatory" => Read::Text(form.mandatory(id).into()),
             "name" => Read::Text(node.name.clone().unwrap_or_default()),
@@ -1222,7 +1210,7 @@ fn bound_item(id: NodeId, args: &[JsValue], ctx: &mut Context) -> JsResult<JsVal
 }
 
 /// Node `id`'s full reference: `xfa[0].form[0].` and each container's name and index.
-fn som_expression(form: &Form, id: NodeId) -> String {
+fn som_expression(form: &Model, id: NodeId) -> String {
     let mut steps = Vec::new();
     let mut at = Some(id);
     while let Some(n) = at {
@@ -1319,7 +1307,7 @@ fn set_instances(m: &ManagerRef, args: &[JsValue], ctx: &mut Context) -> JsResul
 }
 
 /// `id` and every node under it, in order.
-fn descendants(form: &Form, id: NodeId) -> Vec<NodeId> {
+fn descendants(form: &Model, id: NodeId) -> Vec<NodeId> {
     let mut out = Vec::new();
     let mut stack = vec![id];
     while let Some(n) = stack.pop() {
