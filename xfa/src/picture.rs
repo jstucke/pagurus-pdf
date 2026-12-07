@@ -28,6 +28,10 @@ pub(crate) struct Locale {
     meridiems: [String; 2],
     decimal: String,
     grouping: String,
+    /// What `$` shows in a number picture: `€`.
+    currency: String,
+    /// What `$$` shows: the ISO 4217 name, `EUR`.
+    currency_iso: String,
 }
 
 impl Default for Locale {
@@ -42,6 +46,8 @@ impl Default for Locale {
             meridiems: ["AM".into(), "PM".into()],
             decimal: ".".into(),
             grouping: ",".into(),
+            currency: "$".into(),
+            currency_iso: "USD".into(),
         }
     }
 }
@@ -86,6 +92,13 @@ impl Locale {
                     _ => {}
                 }
             }
+            if xml.name(e) == "currencySymbol" {
+                match xml.attr(e, "name") {
+                    Some("symbol") => out.currency = xml.text(e),
+                    Some("isoname") => out.currency_iso = xml.text(e),
+                    _ => {}
+                }
+            }
         }
         out
     }
@@ -126,7 +139,7 @@ fn format_one(picture: &str, value: &str, category: Category, locale: &Locale) -
     match category {
         Category::Date => format_date(&tokens(body), value, locale),
         Category::Time => format_time(&tokens(body), value, locale),
-        Category::Num => format_num(&unquoted(body), value, locale),
+        Category::Num => format_num(&num_picture(body, locale), value, locale),
         Category::Text => format_text(&unquoted(body), value),
     }
 }
@@ -292,6 +305,23 @@ fn unquoted(body: &str) -> Vec<(char, bool)> {
     out
 }
 
+/// Number picture `body` as [`unquoted`] reads it, with its currency signs as `locale`'s, quoted
+/// literals where the picture puts them: `$` the symbol (`€`), `$$` the ISO name (`EUR`).
+fn num_picture(body: &str, locale: &Locale) -> Vec<(char, bool)> {
+    let mut out = Vec::new();
+    let mut picture = unquoted(body).into_iter().peekable();
+    while let Some((c, quoted)) = picture.next() {
+        if c != '$' || quoted {
+            out.push((c, quoted));
+            continue;
+        }
+        let iso = picture.next_if(|&s| s == ('$', false)).is_some();
+        let sign = if iso { &locale.currency_iso } else { &locale.currency };
+        out.extend(sign.chars().map(|s| (s, true)));
+    }
+    out
+}
+
 fn format_num(picture: &[(char, bool)], value: &str, locale: &Locale) -> Option<String> {
     let v = value.trim();
     let (negative, v) = match v.strip_prefix('-') {
@@ -426,7 +456,7 @@ pub(crate) fn parse(picture: &str, typed: &str, category: Category, locale: &Loc
         match category {
             Category::Date => parse_date_typed(&tokens(body), typed, locale),
             Category::Time => parse_time_typed(&tokens(body), typed, locale),
-            Category::Num => parse_num(&unquoted(body), typed, locale),
+            Category::Num => parse_num(&num_picture(body, locale), typed, locale),
             Category::Text => parse_text(&unquoted(body), typed),
         }
     })
