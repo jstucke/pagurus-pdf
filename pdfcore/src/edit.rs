@@ -287,16 +287,16 @@ pub fn apply_edits_with_password(base: &Bytes, password: &str, edits: &[Edit]) -
         e if e.is_encryption() => EditError::Encrypted,
         e => EditError::Open(e),
     })?;
-    let encryption = if crate::restrictions::is_encrypted(&doc.pdf) {
+    let encryption = if doc.security.is_encrypted() {
         let restrictions = doc.restrictions();
         if !edits.iter().all(|e| e.is_empty() || e.allowed_by(restrictions)) {
             return Err(EditError::Encrypted);
         }
-        Some(crate::encrypt::Encryption::of(&doc.pdf, password).ok_or(EditError::Encrypted)?)
+        Some(doc.security.encryption(password).ok_or(EditError::Encrypted)?)
     } else {
         None
     };
-    let pdf = doc.pdf;
+    let (pdf, last_xref) = (doc.pdf, doc.last_xref);
     let pages = pdf.pages();
     // The inserted PDFs, in edit order.
     let mut sources: Vec<Pdf> = Vec::new();
@@ -397,7 +397,8 @@ pub fn apply_edits_with_password(base: &Bytes, password: &str, edits: &[Edit]) -
     let mut update = Update::default();
     // The base page dictionaries to write, by base page number.
     let mut changed: BTreeMap<usize, Dict> = BTreeMap::new();
-    let first = writer::next_object_number(base)?;
+    let last_xref = last_xref?;
+    let first = last_xref.next_object_number();
     let mut next = first;
     // The inserted pages' copies.
     let mut copies: HashMap<PageKey, ObjectIdentifier> = HashMap::new();
@@ -512,8 +513,8 @@ pub fn apply_edits_with_password(base: &Bytes, password: &str, edits: &[Edit]) -
     }
     update.drop_unreferenced(first);
     Ok(Arc::new(match &encryption {
-        Some(encryption) => writer::append_encrypted(base, &update, encryption)?,
-        None => writer::append(base, &update)?,
+        Some(encryption) => writer::append_encrypted(base, &last_xref, &update, encryption)?,
+        None => writer::append(base, &last_xref, &update)?,
     }))
 }
 

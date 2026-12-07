@@ -6,7 +6,6 @@
 
 use std::collections::HashSet;
 
-use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::object::{Array, Dict, Name, ObjectIdentifier};
 use hayro::hayro_syntax::xref::XRef;
 
@@ -14,11 +13,6 @@ use crate::objects::dicts;
 
 /// How deep a form's field tree may go: real ones have a few levels.
 const MAX_DEPTH: usize = 32;
-
-/// Is `pdf` encrypted? hayro says which password opened it only if it is.
-pub(crate) fn is_encrypted(pdf: &Pdf) -> bool {
-    pdf.password_kind().is_some()
-}
 
 /// What a document allows to change, from the most restrictive reason that applies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

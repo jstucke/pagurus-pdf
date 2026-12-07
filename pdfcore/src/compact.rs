@@ -36,8 +36,8 @@ use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::object::{Array, Dict as HayroDict, MaybeRef, Name, Object, ObjectIdentifier};
 use hayro::hayro_syntax::xref::XRef;
 
-use crate::writer::{self, Obj, Value, WriteError};
-use crate::{Bytes, Document, EditRestrictions, OpenError, objects, restrictions};
+use crate::writer::{self, Obj, Value};
+use crate::{Bytes, Document, EditRestrictions, OpenError, objects};
 
 /// What a save of a document writes ([`prepare_save`]).
 #[derive(Debug, Clone)]
@@ -73,25 +73,25 @@ pub fn prepare_save(bytes: &Bytes) -> SaveBytes {
 /// `bytes` as a checked compacted rewrite, or why a save writes them as given.
 fn checked_rewrite(bytes: &Bytes) -> Result<Bytes, SaveOutcome> {
     let fallback = |e: &dyn fmt::Display| SaveOutcome::Fallback { reason: e.to_string() };
-    // Before the work of reading every object.
-    if writer::encrypt(bytes).is_some() {
-        return Err(SaveOutcome::Incremental);
-    }
-    let pdf = match crate::load(bytes.clone()) {
-        Ok(pdf) => pdf,
+    let doc = match Document::open(bytes.clone()) {
+        Ok(doc) => doc,
         Err(e) if e.is_encryption() => return Err(SaveOutcome::Incremental),
         Err(e) => return Err(fallback(&e)),
     };
-    // Encrypted by an earlier trailer that hayro found when its last one wouldn't do, or signed,
-    // certified or carrying usage rights.
-    if restrictions::is_encrypted(&pdf) || restrictions::read(None, pdf.xref()) != EditRestrictions::None {
+    // Encrypted, also where only its last trailer says so, or only an earlier one that hayro
+    // found when the last one wouldn't do; or signed, certified or carrying usage rights.
+    let security = &doc.security;
+    if security.is_encrypted()
+        || !security.trailer_names_its_encryption()
+        || doc.restrictions() != EditRestrictions::None
+    {
         return Err(SaveOutcome::Incremental);
     }
-    let rewritten = rewrite(bytes, &pdf, false).map_err(|e| match e {
+    let rewritten = rewrite(bytes, &doc, false).map_err(|e| match e {
         CompactError::Damaged => SaveOutcome::Damaged,
         e => fallback(&e),
     })?;
-    checked(rewritten, &Document::unencrypted(pdf).inventory()).map_err(|reason| SaveOutcome::Fallback { reason })
+    checked(rewritten, &doc.inventory()).map_err(|reason| SaveOutcome::Fallback { reason })
 }
 
 /// `compacted`'s bytes, if they hold what `expected` says the document they came from does.
@@ -144,14 +144,6 @@ impl fmt::Display for CompactError {
     }
 }
 
-impl From<WriteError> for CompactError {
-    /// The writer's error for a whole file: only that the xref data can't be read (the other,
-    /// for an encrypted base, is the incremental writer's).
-    fn from(_: WriteError) -> CompactError {
-        CompactError::Damaged
-    }
-}
-
 impl Document {
     /// What the document holds, for comparing it with a compacted rewrite of it.
     pub(crate) fn inventory(&self) -> Inventory {
@@ -171,19 +163,18 @@ impl Document {
 /// (if it has any), holding only what printing its pages needs. hayro decrypts the strings and streams as it reads them; a stream it can't decrypt
 /// is empty, as it is on screen.
 pub(crate) fn decrypt_to_print(bytes: &Bytes, password: &str) -> Result<Compacted, CompactError> {
-    let pdf = crate::load_with_password(bytes.clone(), password).map_err(CompactError::Open)?;
-    rewrite(bytes, &pdf, true)
+    let doc = Document::open_with_password(bytes.clone(), password).map_err(CompactError::Open)?;
+    rewrite(bytes, &doc, true)
 }
 
-/// `pdf`, read from `bytes`, as a compacted rewrite, `to_print` as [`decrypt_to_print`] makes it.
-fn rewrite(bytes: &Bytes, pdf: &Pdf, to_print: bool) -> Result<Compacted, CompactError> {
-    let (root, info) = writer::whole_file_base(bytes)?;
+/// `doc`, opened from `bytes`, as a compacted rewrite, `to_print` as [`decrypt_to_print`] makes
+/// it.
+fn rewrite(bytes: &Bytes, doc: &Document, to_print: bool) -> Result<Compacted, CompactError> {
+    let xref = doc.last_xref.as_ref().map_err(|_| CompactError::Damaged)?;
+    let (root, info) = xref.root_and_info();
     let info = info.filter(|_| !to_print);
-    if pdf.pages().is_empty() {
-        return Err(CompactError::Open(OpenError::NoPages));
-    }
-    let (objects, root, info) = reachable(pdf, root, info, to_print).ok_or(CompactError::Damaged)?;
-    let out: Bytes = Arc::new(writer::write_whole(bytes, &objects, root, info)?);
+    let (objects, root, info) = reachable(&doc.pdf, root, info, to_print).ok_or(CompactError::Damaged)?;
+    let out: Bytes = Arc::new(writer::write_whole(bytes, xref, &objects, root, info));
     let inventory = Document::open(out.clone()).map_err(CompactError::Unreadable)?.inventory();
     Ok(Compacted { bytes: out, inventory })
 }
