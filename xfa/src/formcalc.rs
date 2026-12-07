@@ -370,10 +370,10 @@ mod tests {
     }
 
     #[test]
-    fn the_target_forms_scripts_parse() {
+    fn designers_calculations_parse() {
         for code in [
             "$ = Kilometer * Pauschale",
-            "$ = Formular1.Form1.subInhalt.Bahn.Kosten + Formular1.Form1.subInhalt.Flug.Kosten",
+            "$ = Form1.Page1.Travel.Train.Cost + Form1.Page1.Travel.Flight.Cost",
             "$ = Table1.Row1[2].#field[0] + $.parent_x",
             "$ = Straße_1 - 1",
         ] {

@@ -75,14 +75,14 @@ const FORMCALC: &str = "application/x-formcalc";
 
 /// A script's language, by its `contentType`.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Language {
+pub(crate) enum Language {
     JavaScript,
     FormCalc,
 }
 
 impl Language {
     /// Script element `s`'s language; None if it's neither JavaScript nor FormCalc.
-    fn of(x: &Xml, s: XmlId) -> Option<Language> {
+    pub(crate) fn of(x: &Xml, s: XmlId) -> Option<Language> {
         match x.attr(s, "contentType") {
             Some(JAVASCRIPT) => Some(Language::JavaScript),
             None | Some(FORMCALC) => Some(Language::FormCalc),
@@ -519,29 +519,30 @@ impl Scripts {
                 // `override` is about what the reader may type over the value: it runs anyway.
                 let Some(calculate) = x.child(t, "calculate") else { continue };
                 let Some(script) = x.child(calculate, "script") else { continue };
-                let result = match Language::of(x, script) {
-                    Some(Language::JavaScript) => self.run(n, script, true),
-                    Some(Language::FormCalc) => {
-                        // Its last expression's value; an assignment's is what it assigned.
-                        if let Some(value) = self.run_formcalc(n, script) {
-                            self.write(|f| f.is_attached(n) && set_raw_value(f, n, value.into_text()));
+                let value = match Language::of(x, script) {
+                    Some(Language::JavaScript) => {
+                        let result = self.run(n, script, true);
+                        self.run_pending();
+                        let Some(result) = result.filter(|r| !r.is_undefined()) else { continue };
+                        match value_of(&result, &mut self.context) {
+                            Ok(v) => v,
+                            Err(e) => {
+                                self.log(&template_path(&self.template, script), &e.to_string());
+                                continue;
+                            }
                         }
-                        continue;
                     }
+                    // Its last expression's value; an assignment's is what it assigned.
+                    Some(Language::FormCalc) => match self.run_formcalc(n, script) {
+                        Some(v) => v.into_text(),
+                        None => continue,
+                    },
                     None => continue,
                 };
-                self.run_pending();
-                let Some(result) = result else { continue };
                 let settable =
                     self.read(|f| f.is_attached(n) && matches!(f.node(n).kind, Kind::Field | Kind::ExclGroup));
-                if result.is_undefined() || !settable {
-                    continue;
-                }
-                match value_of(&result, &mut self.context) {
-                    Ok(v) => {
-                        self.write(|f| set_raw_value(f, n, v));
-                    }
-                    Err(e) => self.log(&template_path(&self.template, script), &e.to_string()),
+                if settable {
+                    self.write(|f| set_raw_value(f, n, value));
                 }
             }
             if self.read(Form::revision) == before {
