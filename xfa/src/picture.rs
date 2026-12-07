@@ -360,14 +360,15 @@ fn format_num(picture: &[(char, bool)], value: &str, locale: &Locale) -> Option<
             }
             _ => c.to_string(),
         };
-        placed.push((piece, false));
+        // A sign or unquoted literal (`$ `) isn't a digit or `Z`'s padding either.
+        placed.push((piece, !matches!(c, '9' | 'z' | 'Z' | ',')));
     }
     if digits.next().is_some() {
         return None;
     }
     placed.reverse();
     let mut out = String::new();
-    // Quoted literals (`'ID1 '`) don't count as digits or padding.
+    // Literals (`'ID1 '`) and signs don't count as digits or padding.
     let symbols = |i: usize| placed[..i].iter().filter(|(_, literal)| !literal).map(|(p, _)| p);
     for (i, (piece, literal)) in placed.iter().enumerate() {
         if !literal && piece == "\0" {
