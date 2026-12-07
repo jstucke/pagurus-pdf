@@ -16,9 +16,8 @@
 //! files change as anywhere else, and save with the form's data in the same update.
 //!
 //! A form's script can ask for Add file… (`app.execMenuItem("AddFileAttachment")`, see `form`):
-//! the Open dialog shows once the script has run, and the Files tab opens on the file chosen. A
-//! message the script showed meanwhile doesn't hold the file back. Where files can't change, a
-//! toast says why.
+//! the Open dialog shows once the script has run and no dialog shows (its messages closed), and
+//! the Files tab opens on the file added. Where files can't change, a toast says why.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -47,6 +46,8 @@ pub(crate) struct AttachPrompt {
     paths: Vec<PathBuf>,
     /// Their size together, in bytes.
     total: u64,
+    /// Open the Files tab once they're added (a form's script asked for them).
+    show: bool,
 }
 
 impl AttachPrompt {
@@ -104,17 +105,7 @@ impl State {
                 return;
             }
             match result {
-                Ok(Some(path)) if for_form => {
-                    s.sidebar_open = true;
-                    s.sidebar_tab = SidebarTab::Files;
-                    // A script's message (shown meanwhile, before the dialog) doesn't hold it back.
-                    let messages = std::mem::take(&mut s.form_messages);
-                    s.add_files(&[path], tx);
-                    s.form_messages = messages;
-                }
-                Ok(Some(path)) => {
-                    s.add_files(&[path], tx);
-                }
+                Ok(Some(path)) => s.add_files_showing(&[path], for_form, tx),
                 Ok(None) => {}
                 Err(e) => s.show_attach_error(format!("Couldn't show the Add file dialog: {e}")),
             }
@@ -125,6 +116,11 @@ impl State {
     /// [`ASK_ABOVE`] together; nothing if any of them isn't a file or can't be read, a toast
     /// naming it. Nothing while a dialog is open (an Add file… answer can come meanwhile).
     pub(crate) fn add_files(&mut self, paths: &[PathBuf], tx: &mut Tx) {
+        self.add_files_showing(paths, false, tx);
+    }
+
+    /// [`State::add_files`]; `show`: the Files tab opens once they're added.
+    fn add_files_showing(&mut self, paths: &[PathBuf], show: bool, tx: &mut Tx) {
         if paths.is_empty() || self.doc.is_none() || self.dialog_open() {
             return;
         }
@@ -149,16 +145,16 @@ impl State {
             return;
         }
         if total > ASK_ABOVE {
-            self.attach_prompt = Some(AttachPrompt { paths: paths.to_vec(), total });
+            self.attach_prompt = Some(AttachPrompt { paths: paths.to_vec(), total, show });
             return;
         }
-        self.attach(paths, tx);
+        self.attach(paths, show, tx);
     }
 
     /// "Attach files?" answered Attach: attaches them.
     pub(crate) fn confirm_attach_prompt(&mut self, tx: &mut Tx) {
         if let Some(prompt) = self.attach_prompt.take() {
-            self.attach(&prompt.paths, tx);
+            self.attach(&prompt.paths, prompt.show, tx);
         }
     }
 
@@ -168,8 +164,9 @@ impl State {
     }
 
     /// Reads files `paths` and attaches them, in order, as one edit; nothing if any of them
-    /// can't be read, a toast naming it. Selects the first file added and brings it into view.
-    fn attach(&mut self, paths: &[PathBuf], tx: &mut Tx) {
+    /// can't be read, a toast naming it. Selects the first file added and brings it into view,
+    /// opening the Files tab if `show`.
+    fn attach(&mut self, paths: &[PathBuf], show: bool, tx: &mut Tx) {
         let mut files = Vec::new();
         for path in paths {
             let name = file_name(path);
@@ -189,6 +186,10 @@ impl State {
             return;
         }
         self.clear_attach_error();
+        if show {
+            self.sidebar_open = true;
+            self.sidebar_tab = SidebarTab::Files;
+        }
         if let Some(at) = self.attached_files.select_added(&before, &first) {
             tx.scroll_into_view_in(LIST, row_key(at));
         }

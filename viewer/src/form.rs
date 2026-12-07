@@ -21,7 +21,7 @@
 //! hidden, instances added, removed or moved) is part of that one edit; an edit is made only
 //! if something changed. Their messages (`app.alert`, `xfa.host.messageBox`) show in a dialog,
 //! one after the other; Add file… they ask for (`app.execMenuItem("AddFileAttachment")`) opens
-//! once they have run (see `attach`).
+//! once they have run and their messages are closed (see `attach`).
 //!
 //! Each form edit ([`Edit::FillForm`]) holds the new datasets and form packets (the form state
 //! with its checksum, [`Form::saved_packets`]), and the viewer keeps the form state it leaves;
@@ -616,7 +616,7 @@ impl State {
 
     /// Changes the form by `change` (with its scripts) as one edit, if it changed anything;
     /// returns whether the edit was made. The scripts' messages queue for their dialog, and
-    /// Add file… they ask for opens. On a form that can't be filled in nothing changes.
+    /// Add file… they ask for waits for no dialog to show ([`State::form_asks_add_file`]). On a form that can't be filled in nothing changes.
     fn fill(&mut self, change: impl FnOnce(&mut Form, &mut Scripts), tx: &mut Tx) -> bool {
         let Some(fv) = self.form_view_mut() else { return false };
         if !fv.fillable {
@@ -635,7 +635,7 @@ impl State {
         let made = changed && self.fill_edit(before, tx);
         // Not after an edit that couldn't be made: the form went back.
         if add_file && (made || !changed) {
-            self.ask_add_file_for_form(tx);
+            self.form_asks_add_file = true;
         }
         made
     }

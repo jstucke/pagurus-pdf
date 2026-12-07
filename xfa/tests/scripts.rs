@@ -228,6 +228,19 @@ fn a_script_asking_for_add_file_yields_the_request_once_it_has_run() {
 }
 
 #[test]
+fn a_script_object_asking_for_add_file_asks_once_not_again_after_a_script_stopped_by_time() {
+    let body = format!(
+        r#"<variables><script name="Asks" contentType="application/x-javascript">app.execMenuItem("AddFileAttachment");</script></variables>{FAILING}"#
+    );
+    let (mut form, mut scripts) = inline(&body, "<F/>");
+    assert_eq!(scripts.take_requests(), [Request::AddFileAttachment], "as it's defined");
+    let slow = at(&form, "F.Slow");
+    scripts.press(&mut form, slow);
+    assert_eq!(scripts.take_errors().len(), 1);
+    assert!(scripts.take_requests().is_empty(), "not when it's defined again");
+}
+
+#[test]
 fn a_menu_item_the_viewer_doesnt_know_is_a_script_error() {
     let (mut form, mut scripts) = inline(MENU_ITEMS, "<F/>");
     let print = at(&form, "F.Print");
