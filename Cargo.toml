@@ -12,22 +12,23 @@ license = "GPL-3.0-or-later"
 hayro = "0.9.0"
 # Rune is pre-release: pin a `dev` rev, and patch every crate Rune's own [patch.crates-io] lists
 # at that rev (a dependency's [patch] doesn't reach this workspace; see Rune's README, "Depending
-# on Rune"). The rev is our fork's branch print-portal: Rune's dev 6bc11e1 plus
-# `Tx::prepare_print` / `Tx::print_pdf` (ADR 0005), until upstream can print. (Upstream has had
+# on Rune"). The rev is our fork's branch email-portal: Rune's dev 6bc11e1 plus
+# `Tx::prepare_print` / `Tx::print_pdf` and `Tx::compose_email` (ADR 0005), until upstream can
+# print and mail. (Upstream has had
 # `App::on_close_request` since #2024, ADR 0004.)
-rune = { git = "https://github.com/jstucke/rune", rev = "44d42e6876aeb6c80c5f633657fe817bcbc5570c" }
+rune = { git = "https://github.com/jstucke/rune", rev = "70ed90c7845a38cf88fc02ad25fd02ad0460addb" }
 # Rune's composite widgets (tree, dialog, toast), from the same repo and rev; see ADR 0001.
-rune-kit = { git = "https://github.com/jstucke/rune", rev = "44d42e6876aeb6c80c5f633657fe817bcbc5570c" }
+rune-kit = { git = "https://github.com/jstucke/rune", rev = "70ed90c7845a38cf88fc02ad25fd02ad0460addb" }
 
 [patch.crates-io]
-winit = { git = "https://github.com/jstucke/rune", rev = "44d42e6876aeb6c80c5f633657fe817bcbc5570c" }
-sctk-adwaita = { git = "https://github.com/jstucke/rune", rev = "44d42e6876aeb6c80c5f633657fe817bcbc5570c" }
-parley_engine = { git = "https://github.com/jstucke/rune", rev = "44d42e6876aeb6c80c5f633657fe817bcbc5570c" }
-wgpu-hal = { git = "https://github.com/jstucke/rune", rev = "44d42e6876aeb6c80c5f633657fe817bcbc5570c" }
-naga = { git = "https://github.com/jstucke/rune", rev = "44d42e6876aeb6c80c5f633657fe817bcbc5570c" }
-accesskit_windows = { git = "https://github.com/jstucke/rune", rev = "44d42e6876aeb6c80c5f633657fe817bcbc5570c" }
-accesskit_macos = { git = "https://github.com/jstucke/rune", rev = "44d42e6876aeb6c80c5f633657fe817bcbc5570c" }
-accesskit_atspi_common = { git = "https://github.com/jstucke/rune", rev = "44d42e6876aeb6c80c5f633657fe817bcbc5570c" }
+winit = { git = "https://github.com/jstucke/rune", rev = "70ed90c7845a38cf88fc02ad25fd02ad0460addb" }
+sctk-adwaita = { git = "https://github.com/jstucke/rune", rev = "70ed90c7845a38cf88fc02ad25fd02ad0460addb" }
+parley_engine = { git = "https://github.com/jstucke/rune", rev = "70ed90c7845a38cf88fc02ad25fd02ad0460addb" }
+wgpu-hal = { git = "https://github.com/jstucke/rune", rev = "70ed90c7845a38cf88fc02ad25fd02ad0460addb" }
+naga = { git = "https://github.com/jstucke/rune", rev = "70ed90c7845a38cf88fc02ad25fd02ad0460addb" }
+accesskit_windows = { git = "https://github.com/jstucke/rune", rev = "70ed90c7845a38cf88fc02ad25fd02ad0460addb" }
+accesskit_macos = { git = "https://github.com/jstucke/rune", rev = "70ed90c7845a38cf88fc02ad25fd02ad0460addb" }
+accesskit_atspi_common = { git = "https://github.com/jstucke/rune", rev = "70ed90c7845a38cf88fc02ad25fd02ad0460addb" }
 # hayro's main plus our changes (ADR 0002): the fork's branch pagurus, which merges the branches of
 # the upstream PRs, annotation-filter (an annotation filter), password-kind (which password
 # opened a document) and fallback-decryption-error (a damaged file's missing or wrong password

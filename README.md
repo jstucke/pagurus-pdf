@@ -105,11 +105,12 @@ has the details, the tests, and how the code is laid out.
   Adobe Reader). Their scripts can use only part of what Adobe Reader offers: a script that uses
   more stops, and the form stays as it left it (of Adobe Reader's menu items, a script can only open
   Add file…). Mailing the form needs the desktop's email portal (xdg-desktop-portal), and the copy
-  mailed stays in a private temporary folder until you log out, as the mail program reads it only
-  when sending. Scripts that run on layout or printing (page numbers) don't run, nor do validation
-  scripts (only required fields and values that don't fit their format are flagged). A dynamic form
-  stored inline in the document's catalog without data or form state is read-only, as saving it
-  would change the catalog. Forms drawn on the pages can't be filled.
+  mailed stays, as the mail program reads it only when sending: in $XDG_RUNTIME_DIR, which goes when
+  you log out, or else in the temporary folder. Scripts that run on layout or printing (page
+  numbers) don't run, nor do validation scripts (only required fields and values that don't fit
+  their format are flagged). A dynamic form stored inline in the document's catalog without data or
+  form state is read-only, as saving it would change the catalog. Forms drawn on the pages can't be
+  filled.
 - Signatures aren't checked yet.
 - Scanned pages without OCR text have nothing to select.
 
