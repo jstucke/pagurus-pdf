@@ -14,7 +14,9 @@
 //! - `xfa.resolveNode(s)`, `xfa.event` (`newText`, `prevText`, `change`, `target`),
 //!   `xfa.form.recalculate`/`execValidate` (the form's problems: see [`Scripts::take_validated`])/
 //!   `execCalculate`, `xfa.host.messageBox` and
-//!   `app.alert` (collected as [`Message`]s for the view to show), `xfa.host.version`/`name`
+//!   `app.alert` (collected as [`Message`]s for the view to show), `app.execMenuItem` with
+//!   `"AddFileAttachment"` (a [`Request`] for the view; any other item is an error),
+//!   `xfa.host.version`/`name`
 //!   ("Acrobat" 11), and no-ops: `xfa.layout.page`/`pageCount` (1), `app.runtimeHighlight`,
 //!   `event.target.zoom`.
 //! - A script's bare names are searched for from its node, as Reader does (`crate::som`).
@@ -99,6 +101,13 @@ pub struct Message {
     pub text: String,
 }
 
+/// What a script asks the viewer to do once it has run (`app.execMenuItem`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Request {
+    /// Add file…: ask for a file to attach to the document.
+    AddFileAttachment,
+}
+
 /// The scripts of one open form, in their own Boa context. Each call takes the form the
 /// scripts work on; it must be the form [`Scripts::new`] was made for (or a state of it).
 pub struct Scripts {
@@ -129,6 +138,7 @@ struct Host {
     /// The names the script running declares.
     locals: Vec<String>,
     messages: Vec<Message>,
+    requests: Vec<Request>,
     errors: Vec<String>,
     /// Events scripts caused, to run after the script: a node and an activity.
     pending: Vec<(NodeId, &'static str)>,
@@ -215,6 +225,11 @@ impl Scripts {
     /// The messages scripts showed since the last call, in order.
     pub fn take_messages(&mut self) -> Vec<Message> {
         std::mem::take(&mut self.host.borrow_mut().messages)
+    }
+
+    /// What scripts asked the viewer to do since the last call, in order.
+    pub fn take_requests(&mut self) -> Vec<Request> {
+        std::mem::take(&mut self.host.borrow_mut().requests)
     }
 
     /// The errors of scripts stopped since the last call (each also went to stderr), each with
@@ -794,6 +809,7 @@ fn install(ctx: &mut Context) -> JsObject {
         .build();
     let app = ObjectInitializer::new(ctx)
         .function(f(alert), js_string!("alert"), 1)
+        .function(f(exec_menu_item), js_string!("execMenuItem"), 1)
         .property(js_string!("runtimeHighlight"), false, Attribute::all())
         .property(js_string!("viewerVersion"), 11, Attribute::all())
         .build();
@@ -873,6 +889,17 @@ fn alert(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> 
     };
     host(ctx).borrow_mut().messages.push(Message { title, text });
     Ok(JsValue::from(1))
+}
+
+/// `app.execMenuItem(name)`: `"AddFileAttachment"` is a [`Request`]; any other item, an error.
+fn exec_menu_item(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let name = text_arg(args, 0, ctx)?;
+    let request = match name.as_str() {
+        "AddFileAttachment" => Request::AddFileAttachment,
+        _ => return Err(JsNativeError::typ().with_message(format!("no menu item {name:?}")).into()),
+    };
+    host(ctx).borrow_mut().requests.push(request);
+    Ok(JsValue::undefined())
 }
 
 /// A proxy for `handle`.

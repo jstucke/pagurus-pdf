@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use pdfcore::Document;
-use xfa::{DATA_NAMESPACE, Form, Packets, Presence, Scripts};
+use xfa::{DATA_NAMESPACE, Form, Packets, Presence, Request, Scripts};
 
 /// The test form (`fixtures/viewer-test-form.pdf`) with its scripts, opened.
 fn fixture() -> (Form, Scripts) {
@@ -204,6 +204,38 @@ fn a_failing_script_is_stopped_and_logged_and_the_form_stays_usable() {
     scripts.press(&mut form, works);
     assert_eq!(value(&form, "F.Out").as_deref(), Some("works"), "scripts still run after an endless one");
     assert!(scripts.take_errors().is_empty());
+}
+
+/// Buttons calling `app.execMenuItem`: Add file… (after setting `Out`), and an item the viewer
+/// doesn't know.
+const MENU_ITEMS: &str = r#"
+  <field name="Out"><ui><textEdit/></ui></field>
+  <field name="AddFile"><ui><button/></ui><bind match="none"/>
+    <event activity="click"><script contentType="application/x-javascript">app.execMenuItem("AddFileAttachment"); Out.rawValue = "asked";</script></event></field>
+  <field name="Print"><ui><button/></ui><bind match="none"/>
+    <event activity="click"><script contentType="application/x-javascript">app.execMenuItem("Print");</script></event></field>"#;
+
+#[test]
+fn a_script_asking_for_add_file_yields_the_request_once_it_has_run() {
+    let (mut form, mut scripts) = inline(MENU_ITEMS, "<F/>");
+    assert!(scripts.take_requests().is_empty());
+    let add = at(&form, "F.AddFile");
+    scripts.press(&mut form, add);
+    assert_eq!(value(&form, "F.Out").as_deref(), Some("asked"), "the script goes on");
+    assert_eq!(scripts.take_requests(), [Request::AddFileAttachment]);
+    assert!(scripts.take_requests().is_empty(), "taken");
+    assert!(scripts.take_errors().is_empty());
+}
+
+#[test]
+fn a_menu_item_the_viewer_doesnt_know_is_a_script_error() {
+    let (mut form, mut scripts) = inline(MENU_ITEMS, "<F/>");
+    let print = at(&form, "F.Print");
+    scripts.press(&mut form, print);
+    assert!(scripts.take_requests().is_empty());
+    let errors = scripts.take_errors();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].starts_with("F.Print.#event.#script: ") && errors[0].contains("Print"), "{errors:?}");
 }
 
 /// What the two target forms' scripts do, in small.

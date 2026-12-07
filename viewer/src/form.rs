@@ -20,7 +20,8 @@
 //! `click`), each followed by the calculations. What they do (values, sections shown or
 //! hidden, instances added, removed or moved) is part of that one edit; an edit is made only
 //! if something changed. Their messages (`app.alert`, `xfa.host.messageBox`) show in a dialog,
-//! one after the other.
+//! one after the other; Add file… they ask for (`app.execMenuItem("AddFileAttachment")`) opens
+//! once they have run (see `attach`).
 //!
 //! Each form edit ([`Edit::FillForm`]) holds the new datasets and form packets (the form state
 //! with its checksum, [`Form::saved_packets`]), and the viewer keeps the form state it leaves;
@@ -51,7 +52,8 @@ use pdfcore::{Document, Edit, FormPacketsError};
 use rune::{Pixels, TextEdit, Tx};
 use xfa::xml::XmlId;
 use xfa::{
-    Content, Control, Form, FormState, Kind, Look, Message, NodeId, Packets, Presence, Problem, ReadError, Scripts,
+    Content, Control, Form, FormState, Kind, Look, Message, NodeId, Packets, Presence, Problem, ReadError, Request,
+    Scripts,
 };
 
 use crate::layout::PAD;
@@ -613,8 +615,8 @@ impl State {
     }
 
     /// Changes the form by `change` (with its scripts) as one edit, if it changed anything;
-    /// returns whether the edit was made. The scripts' messages queue for their dialog. On a
-    /// form that can't be filled in nothing changes.
+    /// returns whether the edit was made. The scripts' messages queue for their dialog, and
+    /// Add file… they ask for opens. On a form that can't be filled in nothing changes.
     fn fill(&mut self, change: impl FnOnce(&mut Form, &mut Scripts), tx: &mut Tx) -> bool {
         let Some(fv) = self.form_view_mut() else { return false };
         if !fv.fillable {
@@ -627,12 +629,19 @@ impl State {
             fv.flag_all = true;
         }
         let messages: Vec<Message> = fv.scripts.take_messages();
+        let add_file = fv.scripts.take_requests().contains(&Request::AddFileAttachment);
         let changed = fv.form.revision() != revision;
         self.form_messages.extend(messages);
-        let Some(fv) = self.form_view_mut() else { return false };
-        if !changed {
-            return false;
+        let made = changed && self.fill_edit(before, tx);
+        if add_file {
+            self.ask_add_file_for_form(tx);
         }
+        made
+    }
+
+    /// The form's change since `before` as one edit; if it can't be made, the form goes back.
+    fn fill_edit(&mut self, before: FormState, tx: &mut Tx) -> bool {
+        let Some(fv) = self.form_view_mut() else { return false };
         let saved = fv.form.saved_packets();
         let edit = Edit::FillForm { datasets: Arc::new(saved.datasets), form: Arc::new(saved.form) };
         let after = fv.form.state();

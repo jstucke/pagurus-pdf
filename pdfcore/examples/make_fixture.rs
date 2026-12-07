@@ -1525,7 +1525,8 @@ const FORM_CONFIG: &str = r#"<config xmlns="http://www.xfa.org/schema/xci/3.0/">
 /// (`Fee`); `Travel` with a dropdown (display and save items) whose `change` shows the hidden
 /// `Address`, and a field with a `calculate`;
 /// `Trip` (a required place), repeating 0 to 3 times from data groups, with "+"/"-" buttons in a
-/// positioned box (the "+" says so at the limit, in a message box); `Meals`, a table whose rows
+/// positioned box (the "+" says so at the limit, in a message box) beside an "Add file" button
+/// (`app.execMenuItem("AddFileAttachment")`); `Meals`, a table whose rows
 /// (up to 5) are transparent, their fields flat in `Form1`'s data; `Costs`, a table of unbound rows (only in the
 /// form state) with a bound, required field each (the second empty), also flat; an unbound field
 /// (`Note`), radio buttons (`Choice`), a hidden draw (`Hint`), a line, rich text, and `Extra`,
@@ -1618,7 +1619,7 @@ const FORM_TEMPLATE: &str = r#"<template xmlns="http://www.xfa.org/schema/xfa-te
       <validate nullTest="error"/>
     </field>
   </subform>
-  <subform w="50mm" h="9mm">
+  <subform w="80mm" h="9mm">
     <field name="AddTrip" x="0mm" y="0mm" w="20mm" h="8mm">
       <ui><button highlight="inverted"/></ui>
       <caption><value><text>+</text></value></caption>
@@ -1633,6 +1634,14 @@ const FORM_TEMPLATE: &str = r#"<template xmlns="http://www.xfa.org/schema/xfa-te
       <bind match="none"/>
       <event activity="click" name="event__click">
         <script contentType="application/x-javascript">if (_Trip.count &gt; _Trip.occur.min) _Trip.removeInstance(_Trip.count - 1);</script>
+      </event>
+    </field>
+    <field name="AddFile" x="50mm" y="0mm" w="30mm" h="8mm">
+      <ui><button highlight="inverted"/></ui>
+      <caption><value><text>Add file</text></value></caption>
+      <bind match="none"/>
+      <event activity="click" name="event__click">
+        <script contentType="application/x-javascript">app.execMenuItem("AddFileAttachment");</script>
       </event>
     </field>
   </subform>

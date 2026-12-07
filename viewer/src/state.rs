@@ -451,8 +451,12 @@ impl State {
             self.sidebar_tab = SidebarTab::Files;
         }
         self.asking_to_open = None;
-        // What the scripts said as the form opened.
-        let opening = self.doc.as_mut().and_then(|d| d.form.as_mut()).map(|f| f.scripts.take_messages());
+        // What the scripts said as the form opened; what they asked for then is left undone, as
+        // no reader asked for it.
+        let opening = self.doc.as_mut().and_then(|d| d.form.as_mut()).map(|f| {
+            f.scripts.take_requests();
+            f.scripts.take_messages()
+        });
         self.form_messages = opening.unwrap_or_default();
         self.save_prompt = None;
         self.attach_prompt = None;
