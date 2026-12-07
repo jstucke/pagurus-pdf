@@ -81,9 +81,7 @@ fn checked_rewrite(bytes: &Bytes) -> Result<Bytes, SaveOutcome> {
     // Encrypted, also where only its last trailer says so, or only an earlier one that hayro
     // found when the last one wouldn't do; or signed, certified or carrying usage rights.
     let security = &doc.security;
-    if security.is_encrypted()
-        || !security.trailer_names_its_encryption()
-        || doc.restrictions() != EditRestrictions::None
+    if security.is_encrypted() || !security.trailer_matches_encryption() || doc.restrictions() != EditRestrictions::None
     {
         return Err(SaveOutcome::Incremental);
     }

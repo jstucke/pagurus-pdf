@@ -462,10 +462,10 @@ fn write_update(base: &[u8], xref: &BaseXref, update: &Update) -> Result<Vec<u8>
 /// A whole file holding `objects`, numbered from 1 in order, after `base`'s header line, with
 /// one xref section of the kind of `base`'s last one, `xref`, and a trailer naming `root` and
 /// `info` (see `compact`): no `/Prev`, and an `/ID` keeping `base`'s first element (or deriving
-/// one as [`append`] does) with a second one hashed from the objects. After an xref table, every object is written as it is,
-/// then a table; after an xref stream, the objects that aren't streams are packed into Flate
-/// object streams of [`OBJECTS_PER_STREAM`] (numbered after `objects`), and an xref stream ends
-/// the file. It isn't encrypted, whether or not `base` is: `objects` are written as they are.
+/// one as [`append`] does) with a second one hashed from the objects. After an xref table, every
+/// object is written as it is, then a table; after an xref stream, the objects that aren't
+/// streams are packed into Flate object streams of [`OBJECTS_PER_STREAM`] (numbered after
+/// `objects`), and an xref stream ends the file. It isn't encrypted, whether or not `base` is: `objects` are written as they are.
 pub(crate) fn write_whole(
     base: &[u8],
     xref: &BaseXref,

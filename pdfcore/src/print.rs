@@ -83,12 +83,12 @@ pub fn pages_to_print(base: &Bytes, password: &str, ranges: &[RangeInclusive<usi
     if chosen.is_empty() {
         return Err(PrintError::NothingToPrint { page_count });
     }
-    let prints_encrypted = !doc.is_password_protected() && doc.security.permits_printing();
+    let prints_encrypted = !doc.is_password_protected() && doc.security.permissions_allow_printing();
     if prints_encrypted || !doc.allows_printing() {
         return cut(base, &doc, &chosen);
     }
     // The last trailer doesn't name the encryption hayro found, so the file can't be rewritten.
-    if !doc.security.trailer_names_its_encryption() {
+    if !doc.security.trailer_matches_encryption() {
         return Err(PrintError::NotDecrypted);
     }
     let copy = print_copy(base, password, page_count)?;
@@ -116,7 +116,7 @@ fn cut(base: &Bytes, doc: &Document, chosen: &BTreeSet<usize>) -> Result<Bytes, 
     }
     // The writer carries over the `/Encrypt` of the trailer it appends to; one that doesn't name
     // the encryption hayro found (a damaged or unusual file) would lose it.
-    if !doc.security.trailer_names_its_encryption() {
+    if !doc.security.trailer_matches_encryption() {
         return Err(PrintError::Damaged);
     }
     let xref = doc.last_xref.as_ref().map_err(|e| e.clone())?;
