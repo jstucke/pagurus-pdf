@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use xfa::{DATA_NAMESPACE, Form, Packets, ReadError, Scripts};
+use xfa::{DATA_NAMESPACE, Form, Outcome, Packets, ReadError};
 
 /// The form of a template whose root subform `F` holds `body`, with data `data` (under
 /// `xfa:data`).
@@ -16,11 +16,10 @@ fn read(body: &str, data: &str) -> Result<Form, ReadError> {
 }
 
 /// [`read`]'s form with its scripts, opened.
-fn inline(body: &str, data: &str) -> (Form, Scripts) {
-    let mut form = read(body, data).unwrap_or_else(|e| panic!("{e:?}"));
-    let mut scripts = Scripts::new(&form).time_limit(Duration::from_millis(300));
-    scripts.open(&mut form);
-    (form, scripts)
+fn inline(body: &str, data: &str) -> (Form, Outcome) {
+    let mut form = read(body, data).unwrap_or_else(|e| panic!("{e:?}")).time_limit(Duration::from_millis(300));
+    let outcome = form.open();
+    (form, outcome)
 }
 
 fn at(form: &Form, path: &str) -> xfa::NodeId {
@@ -48,12 +47,13 @@ fn kilometers_times_the_allowance() {
         decimal("Kilometer", ""),
         r#"<field name="Pauschale" presence="hidden" access="readOnly"><ui><numericEdit/></ui><value><decimal>0.3</decimal></value></field>"#
     );
-    let (mut form, mut scripts) = inline(&body, "<F/>");
+    let (mut form, opening) = inline(&body, "<F/>");
+    assert_eq!(opening.errors, Vec::<String>::new());
     assert_eq!(value(&form, "F.Cost").as_deref(), Some("0"), "an empty field counts as 0");
     let km = at(&form, "F.Kilometer");
-    scripts.commit(&mut form, km, Some("12".into()));
+    let outcome = form.commit_text(km, "12");
     assert_eq!(value(&form, "F.Cost").as_deref(), Some("3.6"), "not 3.5999999999999996");
-    assert_eq!(scripts.take_errors(), Vec::<String>::new());
+    assert_eq!(outcome.errors, Vec::<String>::new());
 }
 
 #[test]
@@ -65,15 +65,14 @@ fn a_sum_of_qualified_references_with_some_fields_empty_and_one_hidden() {
         decimal("Total", &format!("$ = {}", terms.join(" + ")))
     )
     .replace(r#"<field name="C7">"#, r#"<field name="C7" presence="hidden">"#);
-    let (mut form, mut scripts) =
-        inline(&body, "<F><Costs><C1>10.5</C1><C3>2</C3><C7>0.25</C7></Costs><Total>99</Total></F>");
+    let (mut form, _) = inline(&body, "<F><Costs><C1>10.5</C1><C3>2</C3><C7>0.25</C7></Costs><Total>99</Total></F>");
     assert_eq!(value(&form, "F.Total").as_deref(), Some("12.75"), "numbers added, the hidden one too");
     let c1 = at(&form, "F.Costs.C1");
-    scripts.commit(&mut form, c1, None);
+    form.commit_text(c1, "");
     assert_eq!(value(&form, "F.Total").as_deref(), Some("2.25"));
     for c in ["F.Costs.C3", "F.Costs.C7"] {
         let id = at(&form, c);
-        scripts.commit(&mut form, id, None);
+        form.commit_text(id, "");
     }
     assert_eq!(value(&form, "F.Total"), None, "null when every operand is");
 }
@@ -107,9 +106,9 @@ fn the_subset_operators_strings_and_assignments() {
               <field name="B"><ui><textEdit/></ui></field>
               <field name="Out"><ui><textEdit/></ui><calculate><script>{code}</script></calculate></field>"#
         );
-        let (form, mut scripts) = inline(&body, "<F/>");
+        let (form, opening) = inline(&body, "<F/>");
         assert_eq!(value(&form, "F.Out").as_deref(), Some(expected), "{code}");
-        assert_eq!(scripts.take_errors(), Vec::<String>::new(), "{code}");
+        assert_eq!(opening.errors, Vec::<String>::new(), "{code}");
     }
 }
 
@@ -118,10 +117,10 @@ fn an_event_script_in_formcalc_runs_on_its_event() {
     let body = r#"<field name="Out"><ui><textEdit/></ui></field>
       <field name="Go"><ui><button/></ui><bind match="none"/>
         <event activity="click"><script contentType="application/x-formcalc">Out = "pressed"</script></event></field>"#;
-    let (mut form, mut scripts) = inline(body, "<F/>");
+    let (mut form, _) = inline(body, "<F/>");
     let go = at(&form, "F.Go");
-    assert!(scripts.has_event(&form, go, "click"));
-    scripts.press(&mut form, go);
+    assert!(form.has_event(go, "click"));
+    form.press(go);
     assert_eq!(value(&form, "F.Out").as_deref(), Some("pressed"));
 }
 
@@ -132,19 +131,19 @@ fn a_reference_to_nothing_or_dividing_by_zero_is_logged_and_the_field_keeps_its_
             r#"<field name="A"><ui><numericEdit/></ui><value><integer>2</integer></value></field>
               <field name="Out"><ui><textEdit/></ui><calculate><script contentType="application/x-formcalc">{code}</script></calculate></field>"#
         );
-        let (form, mut scripts) = inline(&body, "<F><Out>kept</Out></F>");
+        let (form, opening) = inline(&body, "<F><Out>kept</Out></F>");
         assert_eq!(value(&form, "F.Out").as_deref(), Some("kept"), "{code}");
-        let errors = scripts.take_errors();
+        let errors = opening.errors;
         assert_eq!(errors.len(), 1, "{code}: {errors:?}");
         assert!(errors[0].starts_with("F.Out.#calculate.#script: "), "{errors:?}");
     }
     // What a script assigned before its error stays, as with JavaScript.
     let body = r#"<field name="A"><ui><textEdit/></ui></field>
       <field name="Out"><ui><textEdit/></ui><calculate><script>A = "set" Missing</script></calculate></field>"#;
-    let (form, mut scripts) = inline(body, "<F/>");
+    let (form, opening) = inline(body, "<F/>");
     assert_eq!(value(&form, "F.A").as_deref(), Some("set"));
     // Logged on each calculation pass (the assignment changed the form, so there's another).
-    let errors = scripts.take_errors();
+    let errors = opening.errors;
     assert!(!errors.is_empty() && errors.iter().all(|e| e.ends_with("Missing names nothing")), "{errors:?}");
 }
 

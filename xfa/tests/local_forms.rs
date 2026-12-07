@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 mod common;
 
-use common::{opened, snapshot};
+use common::{named_children, opened, snapshot};
 use pdfcore::{Document, FormPackets};
-use xfa::{Form, NodeId, Packets, Presence, Problem, ReadError, Scripts};
+use xfa::{Form, NodeId, Outcome, Packets, Presence, Problem, ReadError};
 
 /// The stored checksum of the first target form (the travel-expense form analyzed in
 /// `sample-PDFs/XFA-test/`), which identifies it whatever its file is called.
@@ -143,8 +143,11 @@ fn saved(form: &Form, id: NodeId, display: &str) -> String {
 }
 
 /// A target form, read and its scripts opened, with no script failing on the way.
-fn open_target(p: &FormPackets) -> (Form, Scripts) {
-    opened(Form::read(&packets(p)).unwrap())
+fn open_target(p: &FormPackets) -> (Form, Outcome) {
+    let mut form = Form::read(&packets(p)).unwrap();
+    let outcome = form.open();
+    assert_eq!(outcome.errors, Vec::<String>::new(), "opening");
+    (form, outcome)
 }
 
 #[test]
@@ -153,28 +156,33 @@ fn the_first_target_forms_rules_work() {
     else {
         return eprintln!("skipped: the first target form isn't under sample-PDFs/");
     };
-    let (mut form, mut scripts) = open_target(&p);
+    let (mut form, _) = open_target(&p);
     let presence = |form: &Form, name: &str| form.node(find(form, name)).presence;
+    let mut errors = Vec::new();
+    let mut check = |out: Outcome| {
+        errors.extend(out.errors);
+        out.messages
+    };
 
     // Rule 3: "Anderer Ort" shows the address, another place hides it ("Anderer Ort " with a
     // space in one of them).
     let from = find(&form, "AnreiseAbfahrtsort");
     let other = saved(&form, from, "Anderer Ort");
-    scripts.choose(&mut form, from, Some(other));
+    check(form.choose(from, Some(other)));
     assert_eq!(presence(&form, "Anreise_AbfahrtrandererOrt_AUS"), Presence::Visible);
     let home = saved(&form, from, "Wohnort");
-    scripts.choose(&mut form, from, Some(home));
+    check(form.choose(from, Some(home)));
     assert_eq!(presence(&form, "Anreise_AbfahrtrandererOrt_AUS"), Presence::Hidden);
     let back = find(&form, "RueckreiseAbfahrtsort");
     let other = saved(&form, back, "Anderer Ort ");
-    scripts.choose(&mut form, back, Some(other));
+    check(form.choose(back, Some(other)));
     assert_eq!(presence(&form, "RueckreiseAbfahrAndererOrt_AUS"), Presence::Visible);
 
     // Rule 4: another business trip added and removed.
     let trips = |form: &Form| find_all(form, "subZwischenueberschriftsbereich_WeitersDG").len();
     let before = trips(&form);
     let id = find(&form, "DGhinzu");
-    scripts.press(&mut form, id);
+    check(form.press(id));
     assert_eq!(trips(&form), before + 1);
     let added = *find_all(&form, "subZwischenueberschriftsbereich_WeitersDG").last().unwrap();
     let in_added = |form: &Form, name: &str| {
@@ -191,64 +199,64 @@ fn the_first_target_forms_rules_work() {
     };
     let from2 = in_added(&form, "AnreiseAbfahrtsort").expect("its own dropdown");
     let other = saved(&form, from2, "Anderer Ort");
-    scripts.choose(&mut form, from2, Some(other));
+    check(form.choose(from2, Some(other)));
     let address = in_added(&form, "AnreiseAbfahrtGenaueAdresse_AUS").unwrap();
     assert_eq!(form.node(address).presence, Presence::Visible, "rule 3 in the added trip");
     let id = find(&form, "DGweg");
-    scripts.press(&mut form, id);
+    check(form.press(id));
     assert_eq!(trips(&form), before);
 
     // Rules 2 and 5: leaving the trip's start copies it into the first meals row; meals rows
     // up to 5.
     let start = find(&form, "Reisebeginn");
-    scripts.commit(&mut form, start, Some("2026-12-04".into()));
+    check(form.commit_text(start, "2026-12-04"));
     let day = find(&form, "Datumsfeld_Verpflegung");
     assert_eq!(form.value(day).as_deref(), Some("2026-12-04"));
     let meals = find_all(&form, "Verpflegung").into_iter().find(|&n| form.node(n).kind == xfa::Kind::Subform).unwrap();
-    assert_eq!(form.named_children(meals, "Zeile1").len(), 1);
+    assert_eq!(named_children(&form, meals, "Zeile1").len(), 1);
+    let mut messages = Vec::new();
     for _ in 0..5 {
-        let row = form.named_children(meals, "Zeile1")[0];
-        let add = form.named_children(row, "Teilformularschaltfläche1hinzufügen")[0];
-        scripts.press(&mut form, add);
+        let row = named_children(&form, meals, "Zeile1")[0];
+        let add = named_children(&form, row, "Teilformularschaltfläche1hinzufügen")[0];
+        messages.extend(check(form.press(add)));
     }
-    assert_eq!(form.named_children(meals, "Zeile1").len(), 5);
-    let messages = scripts.take_messages();
+    assert_eq!(named_children(&form, meals, "Zeile1").len(), 5);
     assert_eq!(messages.len(), 1, "the fifth press says the limit is reached: {messages:?}");
 
     // Rule 6: the means of transport fills the documents and shows the kilometers.
     let means = find(&form, "DropdownBefoerderungsmittel");
     let car = saved(&form, means, "Privat-PKW");
-    scripts.choose(&mut form, means, Some(car));
+    check(form.choose(means, Some(car)));
     assert_eq!(form.value(find(&form, "EinzureichendeDokumente")).as_deref(), Some("Begründung"));
     assert_eq!(presence(&form, "GefahreneKM_AUS"), Presence::Visible);
     let train = saved(&form, means, "Bahn");
-    scripts.choose(&mut form, means, Some(train));
+    check(form.choose(means, Some(train)));
     assert_eq!(form.value(find(&form, "EinzureichendeDokumente")).as_deref(), Some("Ticket "));
     assert_eq!(presence(&form, "GefahreneKM_AUS"), Presence::Hidden);
     let other = find(&form, "DropdownWeiterePos");
     let hotel = saved(&form, other, "Hotel");
-    scripts.choose(&mut form, other, Some(hotel));
+    check(form.choose(other, Some(hotel)));
     let documents = form.value(find(&form, "EinzureichendeDokumente2"));
     assert_eq!(documents.as_deref(), Some("Rechnung, Frühstück bitte im Bereich Verpflegung vermerken"));
 
     // Rule 7: booked by the employer.
     let company_car = find(&form, "Dienstwagen");
-    scripts.check(&mut form, company_car, true);
+    check(form.check(company_car, true));
     assert_eq!(presence(&form, "Dienst-PKW_OPTIN_AUS"), Presence::Visible);
     let id = find(&form, "Selbstfahrerin");
-    scripts.check(&mut form, id, true);
+    check(form.check(id, true));
     assert_eq!(presence(&form, "Teilformular_Selbstfahrer_AUS"), Presence::Visible);
     assert_eq!(presence(&form, "Teilformular_Mitfahrer_AUS"), Presence::Hidden);
     let id = find(&form, "MitfahrerinBei");
-    scripts.check(&mut form, id, true);
+    check(form.check(id, true));
     assert_eq!(presence(&form, "Teilformular_Mitfahrer_AUS"), Presence::Visible);
-    scripts.check(&mut form, company_car, false);
+    check(form.check(company_car, false));
     assert_eq!(presence(&form, "Dienst-PKW_OPTIN_AUS"), Presence::Hidden);
     let id = find(&form, "Mietwagen");
-    scripts.check(&mut form, id, true);
+    check(form.check(id, true));
     assert_eq!(presence(&form, "HinweisMietwagen_AUS"), Presence::Visible);
 
-    assert_eq!(scripts.take_errors(), Vec::<String>::new());
+    assert_eq!(errors, Vec::<String>::new());
 }
 
 #[test]
@@ -256,26 +264,27 @@ fn the_second_target_forms_rules_work() {
     let Some((_, p)) = sample_forms().into_iter().find(|(path, _)| path.ends_with("Beispiel_Projekt_2018.pdf")) else {
         return eprintln!("skipped: Beispiel_Projekt_2018.pdf isn't under sample-PDFs/");
     };
-    let (mut form, mut scripts) = open_target(&p);
+    let (mut form, _) = open_target(&p);
     // Rows of the goals added (on mouseDown) and removed, down to one.
     let goals = find_all(&form, "Tabelle1")[0];
     let id = find(&form, "Hinzu");
-    scripts.press(&mut form, id);
-    assert_eq!(form.named_children(goals, "Zeile1").len(), 2);
+    assert!(form.press(id).errors.is_empty());
+    assert_eq!(named_children(&form, goals, "Zeile1").len(), 2);
     let id = find(&form, "Entfernen");
-    scripts.press(&mut form, id);
+    assert!(form.press(id).errors.is_empty());
     let id = find(&form, "Entfernen");
-    scripts.press(&mut form, id);
-    assert_eq!(form.named_children(goals, "Zeile1").len(), 1, "occur min keeps the last");
+    assert!(form.press(id).errors.is_empty());
+    assert_eq!(named_children(&form, goals, "Zeile1").len(), 1, "occur min keeps the last");
     // A date that doesn't fit the picture is cleared, with a message.
     let until = find(&form, "Bis");
-    scripts.commit(&mut form, until, Some("soon".into()));
+    let bad = form.commit_text(until, "soon");
     assert_eq!(form.value(until), None);
-    assert_eq!(scripts.take_messages().len(), 1);
-    scripts.commit(&mut form, until, Some("2026-12-24".into()));
+    assert_eq!(bad.messages.len(), 1);
+    assert!(bad.errors.is_empty());
+    let good = form.commit_text(until, "2026-12-24");
     assert_eq!(form.value(until).as_deref(), Some("2026-12-24"));
-    assert!(scripts.take_messages().is_empty());
-    assert_eq!(scripts.take_errors(), Vec::<String>::new());
+    assert!(good.messages.is_empty());
+    assert!(good.errors.is_empty());
 }
 
 #[test]
@@ -285,20 +294,19 @@ fn the_first_target_form_saved_reopens_as_it_was_left() {
         return eprintln!("skipped: the first target form isn't under sample-PDFs/");
     };
     let base = Arc::new(std::fs::read(&path).unwrap());
-    let (mut form, mut scripts) = open_target(&p);
+    let (mut form, _) = open_target(&p);
     let from = find(&form, "AnreiseAbfahrtsort");
     let other = saved(&form, from, "Anderer Ort");
-    scripts.choose(&mut form, from, Some(other));
+    assert!(form.choose(from, Some(other)).errors.is_empty());
     let id = find(&form, "DGhinzu");
-    scripts.press(&mut form, id);
+    assert!(form.press(id).errors.is_empty());
     let start = find(&form, "Reisebeginn");
-    scripts.commit(&mut form, start, Some("2026-12-04".into()));
+    assert!(form.commit_text(start, "2026-12-04").errors.is_empty());
     let means = find(&form, "DropdownBefoerderungsmittel");
     let car = saved(&form, means, "Privat-PKW");
-    scripts.choose(&mut form, means, Some(car.clone()));
+    assert!(form.choose(means, Some(car.clone())).errors.is_empty());
     let id = find(&form, "Mietwagen");
-    scripts.check(&mut form, id, true);
-    assert_eq!(scripts.take_errors(), Vec::<String>::new());
+    assert!(form.check(id, true).errors.is_empty());
 
     let saved = form.saved_packets();
     let edit = pdfcore::Edit::FillForm { datasets: Arc::new(saved.datasets), form: Arc::new(saved.form) };
@@ -310,7 +318,7 @@ fn the_first_target_form_saved_reopens_as_it_was_left() {
     let (again, _) = open_target(&doc.form_packets().unwrap().unwrap());
     assert!(again.state_applied(), "the checksum matches");
     assert_eq!(snapshot(&again), snapshot(&form), "every node as it was left, its scripts opened again");
-    assert_eq!(again.datasets(), form.datasets(), "the same data");
+    assert_eq!(again.saved_packets().datasets, form.saved_packets().datasets, "the same data");
     let presence = |form: &Form, name: &str| form.node(find(form, name)).presence;
     assert_eq!(presence(&again, "Anreise_AbfahrtrandererOrt_AUS"), Presence::Visible);
     assert_eq!(presence(&again, "GefahreneKM_AUS"), Presence::Visible);
@@ -330,12 +338,11 @@ fn the_second_target_form_saved_reopens_as_it_was_left() {
     else {
         return eprintln!("skipped: Beispiel_Projekt_2018.pdf isn't under sample-PDFs/");
     };
-    let (mut form, mut scripts) = open_target(&p);
+    let (mut form, _) = open_target(&p);
     let id = find(&form, "Hinzu");
-    scripts.press(&mut form, id);
+    assert!(form.press(id).errors.is_empty());
     let until = find(&form, "Bis");
-    scripts.commit(&mut form, until, Some("2026-12-24".into()));
-    assert_eq!(scripts.take_errors(), Vec::<String>::new());
+    assert!(form.commit_text(until, "2026-12-24").errors.is_empty());
     let saved = form.saved_packets();
     let base = Arc::new(std::fs::read(&path).unwrap());
     let restrictions = Document::open(base.clone()).unwrap().restrictions();
@@ -352,11 +359,11 @@ fn the_second_target_form_saved_reopens_as_it_was_left() {
     let p = doc.form_packets().unwrap().unwrap();
     let again = Form::read(&packets(&p)).unwrap();
     assert!(again.state_applied(), "a form packet added where there was none");
-    let (again, _) = opened(again);
+    let again = opened(again);
     assert_eq!(snapshot(&again), snapshot(&form), "every node as it was left, its scripts opened again");
-    assert_eq!(again.datasets(), form.datasets(), "the same data");
+    assert_eq!(again.saved_packets().datasets, form.saved_packets().datasets, "the same data");
     let goals = find_all(&again, "Tabelle1")[0];
-    assert_eq!(again.named_children(goals, "Zeile1").len(), 2);
+    assert_eq!(named_children(&again, goals, "Zeile1").len(), 2);
     assert_eq!(again.value(find(&again, "Bis")).as_deref(), Some("2026-12-24"));
 }
 
@@ -394,10 +401,10 @@ fn forms_with_a_matching_form_state_reopen_as_they_were_saved() {
         let (form, _) = open_target(p);
         let saved = form.saved_packets();
         let again = Form::read(&Packets { datasets: Some(&saved.datasets), form: Some(&saved.form), ..packets(p) });
-        let (again, _) = opened(again.unwrap_or_else(|e| panic!("{name}: {e:?}")));
+        let again = opened(again.unwrap_or_else(|e| panic!("{name}: {e:?}")));
         assert!(again.state_applied(), "{name}");
         assert_eq!(snapshot(&again), snapshot(&form), "{name}");
-        assert_eq!(again.datasets(), form.datasets(), "{name}");
+        assert_eq!(again.saved_packets().datasets, form.saved_packets().datasets, "{name}");
         eprintln!("{name}: reopens as it was saved");
     }
 }
@@ -416,12 +423,12 @@ fn the_target_forms_open_with_no_value_taken_for_invalid() {
         return eprintln!("skipped: no target form under sample-PDFs/");
     }
     for (path, p) in &targets {
-        let (form, mut scripts) = open_target(p);
+        let (form, opening) = open_target(p);
         let problems = form.problems();
         eprintln!("{}: {problems:?}", path.display());
         assert!(problems.iter().all(|&(_, p)| p == Problem::Missing), "{}: {problems:?}", path.display());
         if path.ends_with("Beispiel_Projekt_2018.pdf") {
-            assert!(scripts.take_validated(), "its docReady validates");
+            assert!(opening.validated, "its docReady validates");
             assert!(!problems.is_empty(), "its required fields are empty");
         }
     }

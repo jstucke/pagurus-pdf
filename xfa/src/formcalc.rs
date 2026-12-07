@@ -16,8 +16,7 @@
 //! field is rounded to 15 significant digits, so `12 * 0.3` gives `3.6`; one too large for a
 //! number stops the script.
 
-use crate::form::{Form, Kind, NodeId};
-use crate::scripts::{raw_value, set_raw_value};
+use crate::form::{Kind, Model, NodeId};
 use crate::som::{self, Som};
 
 /// A parsed script: its expressions in order.
@@ -335,7 +334,7 @@ impl Parser {
 impl Program {
     /// Runs the script on node `node` of `form`: its value (None if it has no expression), or
     /// the error that stopped it (what it assigned before stays).
-    pub(crate) fn run(&self, form: &mut Form, node: NodeId) -> Result<Option<Value>, String> {
+    pub(crate) fn run(&self, form: &mut Model, node: NodeId) -> Result<Option<Value>, String> {
         let mut last = None;
         for expr in &self.0 {
             last = Some(evaluate(expr, form, node)?);
@@ -344,13 +343,13 @@ impl Program {
     }
 }
 
-fn evaluate(expr: &Expr, form: &mut Form, node: NodeId) -> Result<Value, String> {
+fn evaluate(expr: &Expr, form: &mut Model, node: NodeId) -> Result<Value, String> {
     Ok(match expr {
         Expr::Number(n) => Value::Number(*n),
         Expr::Text(t) => Value::Text(t.clone()),
         Expr::Ref(r) => {
             let id = field(form, node, r)?;
-            raw_value(form, id).map_or(Value::Null, Value::Text)
+            form.raw_value(id).map_or(Value::Null, Value::Text)
         }
         Expr::Negate(inner) => match evaluate(inner, form, node)?.number() {
             Some(n) => Value::Number(-n),
@@ -378,14 +377,14 @@ fn evaluate(expr: &Expr, form: &mut Form, node: NodeId) -> Result<Value, String>
         Expr::Assign(r, inner) => {
             let value = evaluate(inner, form, node)?;
             let id = field(form, node, r)?;
-            set_raw_value(form, id, value.clone().into_text());
+            form.set_raw_value(id, value.clone().into_text());
             value
         }
     })
 }
 
 /// The field or exclusion group `reference` names from node `node`.
-fn field(form: &Form, node: NodeId, reference: &str) -> Result<NodeId, String> {
+fn field(form: &Model, node: NodeId, reference: &str) -> Result<NodeId, String> {
     match som::resolve(form, node, reference).into_iter().next() {
         Some(Som::Node(id)) if matches!(form.node(id).kind, Kind::Field | Kind::ExclGroup) => Ok(id),
         Some(_) => Err(format!("{reference} has no value")),

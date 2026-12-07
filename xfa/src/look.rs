@@ -2,7 +2,7 @@
 //! node's size, layout, caption, font, control and content, in points. Borders, fills and the
 //! form's own typefaces are left out: the form view draws its own controls in the app's font.
 
-use crate::form::{Form, Kind, NodeId, Presence};
+use crate::form::{Kind, Model, NodeId, Presence};
 use crate::xml::{Content as XmlContent, Xml, XmlId};
 
 /// The size of text a template doesn't give one, in points.
@@ -217,9 +217,9 @@ impl Look {
     }
 }
 
-impl Form {
+impl Model {
     /// How node `id` shows.
-    pub fn look(&self, id: NodeId) -> Look {
+    pub(crate) fn look(&self, id: NodeId) -> Look {
         let t = self.node(id).template;
         let tpl = self.template();
         let length = |a: &str| tpl.attr(t, a).and_then(points);
@@ -283,7 +283,7 @@ impl Form {
     }
 
     /// What field `id` takes its value with; None for other nodes.
-    pub fn control(&self, id: NodeId) -> Option<Control> {
+    pub(crate) fn control(&self, id: NodeId) -> Option<Control> {
         (self.node(id).kind == Kind::Field).then(|| self.control_of(self.node(id).template))
     }
 
@@ -309,19 +309,8 @@ impl Form {
         }
     }
 
-    /// Is checkbox or radio button `id` on: its value (or, in a group, the group's) is its first
-    /// item, `1` if it has none?
-    pub fn is_on(&self, id: NodeId) -> bool {
-        let on = self.items(id).into_iter().next().map_or_else(|| "1".to_string(), |(_, saved)| saved);
-        let holder = match self.node(id).parent {
-            Some(p) if self.node(p).kind == Kind::ExclGroup => p,
-            _ => id,
-        };
-        self.value(holder).is_some_and(|v| v == on)
-    }
-
-    /// What draw `id` shows (a field's own value is [`Form::formatted_value`]).
-    pub fn content(&self, id: NodeId) -> Content {
+    /// What draw `id` shows (a field's own value is [`crate::Form::formatted_value`]).
+    pub(crate) fn content(&self, id: NodeId) -> Content {
         let tpl = self.template();
         let t = self.node(id).template;
         let Some(value) = tpl.child(t, "value") else { return Content::None };
@@ -342,7 +331,7 @@ impl Form {
 
     /// The width of the form's body: its first page area's content area, else its root
     /// subform's, else A4's less margins.
-    pub fn width(&self) -> f32 {
+    pub(crate) fn width(&self) -> f32 {
         let tpl = self.template();
         let content_area = self.first_page_area().and_then(|p| tpl.child(self.node(p).template, "contentArea"));
         content_area
@@ -353,7 +342,7 @@ impl Form {
     }
 
     /// The first page area's content above its content area; None if it has none.
-    pub fn header(&self) -> Option<Header> {
+    pub(crate) fn header(&self) -> Option<Header> {
         let tpl = self.template();
         let page = self.first_page_area()?;
         let area = tpl.child(self.node(page).template, "contentArea")?;
@@ -564,11 +553,11 @@ mod tests {
     use crate::form::Packets;
 
     /// The form of a template whose root subform `F` holds `body`.
-    fn form(body: &str) -> Form {
+    fn form(body: &str) -> Model {
         let template = format!(
             r#"<template xmlns="http://www.xfa.org/schema/xfa-template/2.8/"><subform name="F">{body}</subform></template>"#
         );
-        Form::read(&Packets { template: template.as_bytes(), ..Packets::default() }).unwrap()
+        Model::read(&Packets { template: template.as_bytes(), ..Packets::default() }).unwrap()
     }
 
     #[test]

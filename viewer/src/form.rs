@@ -5,7 +5,7 @@
 //! pictures. Typing changes nothing until it's committed, as one edit: by leaving the field
 //! (Tab, a press elsewhere), by Enter in a one-line field, and before anything that saves,
 //! prints, closes or replaces the document. What's typed is stored through the field's picture
-//! ([`Form::input_value`]: a date as `YYYY-MM-DD`), and the field then shows the stored value
+//! ([`Form::commit_text`]: a date as `YYYY-MM-DD`), and the field then shows the stored value
 //! through its picture again. Esc throws the typing away. A comb field takes at most its
 //! cells, a field with `maxChars` at most that many characters, and a number field only what a
 //! number is written with. A dropdown's choice, a checkbox's press and a radio button's are
@@ -14,7 +14,7 @@
 //! a form that can't be filled in (an encrypted one whose permissions forbid it) take no input.
 //! Tab goes through the fields in the template's order.
 //!
-//! The form's scripts ([`Scripts`]) run when it opens and on each of these: a field entered
+//! The form's scripts (run by [`Form`]) run when it opens and on each of these: a field entered
 //! (`enter`) or left (`change` if it changed, `exit`), a choice made (`change`), a checkbox or
 //! radio button pressed (`change`, `click`), a button pressed (`mouseDown`, `mouseUp`,
 //! `click`), each followed by the calculations. What they do (values, sections shown or
@@ -52,8 +52,8 @@ use pdfcore::{Document, Edit, FormPacketsError};
 use rune::{Pixels, TextEdit, Tx};
 use xfa::xml::XmlId;
 use xfa::{
-    Content, Control, Form, FormState, Kind, Look, Message, NodeId, Packets, Presence, Problem, ReadError, Request,
-    Scripts,
+    Content, Control, Form, FormState, Kind, Look, Message, NodeId, Outcome, Packets, Presence, Problem, ReadError,
+    Request,
 };
 
 use crate::layout::PAD;
@@ -104,8 +104,6 @@ pub(crate) struct FormView {
     /// The template element each node of `looks` and `images` was read for: a node of an
     /// instance taken away and one added later may share an id.
     made_from: HashMap<NodeId, XmlId>,
-    /// The form's scripts.
-    pub(crate) scripts: Scripts,
     /// The text inputs of the text, date, time and number fields that can take input (also
     /// those in hidden sections, which scripts may show), each showing its field's value through
     /// its picture or what's typed into it.
@@ -130,11 +128,13 @@ pub(crate) struct FormView {
 }
 
 impl FormView {
-    /// The form `doc` shows in the form view: None unless it's a dynamic form, and for one
-    /// whose template goes beyond the subset or whose packets can't be read, the line saying
-    /// why it can't show ([`unsupported_line`]). An encrypted one within the subset shows, and
-    /// can be filled in where its permissions (or the owner password that opened it) allow it.
-    pub(crate) fn of(doc: &Document) -> Option<Result<FormView, String>> {
+    /// The form `doc` shows in the form view, with any messages its opening scripts showed (what
+    /// they asked for on open is left undone, as no reader asked for it): None unless it's a
+    /// dynamic form, and for one whose template goes beyond the subset or whose packets can't be
+    /// read, the line saying why it can't show ([`unsupported_line`]). An encrypted one within
+    /// the subset shows, and can be filled in where its permissions (or the owner password that
+    /// opened it) allow it.
+    pub(crate) fn of(doc: &Document) -> Option<Result<(FormView, Vec<Message>), String>> {
         let packets = match doc.form_packets()? {
             Ok(packets) => packets,
             Err(e) => return Some(Err(unsupported_line(&Unsupported::Packets(e)))),
@@ -149,8 +149,7 @@ impl FormView {
             Ok(form) => form,
             Err(e) => return Some(Err(unsupported_line(&Unsupported::Form(e)))),
         };
-        let mut scripts = Scripts::new(&form);
-        scripts.open(&mut form);
+        let opening = form.open();
         let opened = form.state();
         let allowed = doc.restrictions().can_fill_forms();
         let saves = packets.can_write(&["datasets", "form"]);
@@ -160,7 +159,6 @@ impl FormView {
             images: HashMap::new(),
             looks: HashMap::new(),
             made_from: HashMap::new(),
-            scripts,
             texts: HashMap::new(),
             open_list: None,
             fillable: allowed && saves,
@@ -168,11 +166,10 @@ impl FormView {
             opened,
             problems: HashMap::new(),
             left: HashSet::new(),
-            flag_all: false,
+            flag_all: opening.validated,
         };
-        fv.flag_all = fv.scripts.take_validated();
         fv.refresh();
-        Some(Ok(fv))
+        Some(Ok((fv, opening.messages)))
     }
 
     /// Takes in the nodes the form holds now (instances come and go): their keys, looks,
@@ -294,7 +291,7 @@ impl FormView {
             && self.form.is_attached(id)
             && !self.form.is_read_only(id)
             && self.shows(id)
-            && ["click", "mouseDown", "mouseUp"].iter().any(|a| self.scripts.has_event(&self.form, id, a))
+            && ["click", "mouseDown", "mouseUp"].iter().any(|a| self.form.has_event(id, a))
     }
 
     /// Does node `id` show: it and every container of it visible (not invisible, which takes its
@@ -514,12 +511,12 @@ impl State {
     pub(crate) fn commit_form_text(&mut self, id: NodeId, tx: &mut Tx) {
         let Some(fv) = self.form_view_mut().filter(|fv| fv.form.is_attached(id)) else { return };
         fv.leave(id);
-        let typed = fv.texts.get(&id).filter(|t| t.text != fv.shown(id));
-        let value = match typed {
-            Some(text) => fv.form.input_value(id, &text.text),
-            None => fv.form.value(id),
+        let typed = fv.texts.get(&id).filter(|t| t.text != fv.shown(id)).map(|t| t.text.clone());
+        let made = match typed {
+            Some(typed) => self.fill(|form| form.commit_text(id, &typed), tx),
+            None => self.fill(|form| form.exit(id), tx),
         };
-        if !self.fill(|form, scripts| scripts.commit(form, id, value), tx) {
+        if !made {
             self.revert_form_text(id);
         }
     }
@@ -527,8 +524,8 @@ impl State {
     /// Enters field `id`: its `enter` scripts run (an edit if they changed anything).
     pub(crate) fn enter_form_field(&mut self, id: NodeId, tx: &mut Tx) {
         let Some(fv) = self.form_view_ref().filter(|fv| fv.form.is_attached(id)) else { return };
-        if fv.scripts.has_event(&fv.form, id, "enter") {
-            self.fill(|form, scripts| scripts.enter(form, id), tx);
+        if fv.form.has_event(id, "enter") {
+            self.fill(|form| form.enter(id), tx);
         }
     }
 
@@ -536,7 +533,7 @@ impl State {
     pub(crate) fn press_form_button(&mut self, id: NodeId, tx: &mut Tx) {
         self.commit_form_texts(tx);
         if self.form_view_ref().is_some_and(|fv| fv.presses(id)) {
-            self.fill(|form, scripts| scripts.press(form, id), tx);
+            self.fill(|form| form.press(id), tx);
         }
     }
 
@@ -572,8 +569,8 @@ impl State {
             fv.open_list = None;
             fv.leave(id);
         }
-        // An edit before may have removed it (`Scripts::choose` then does nothing).
-        self.fill(|form, scripts| scripts.choose(form, id, Some(saved)), tx);
+        // An edit before may have removed it (`Form::choose` then does nothing).
+        self.fill(|form| form.choose(id, Some(saved)), tx);
     }
 
     /// Opens dropdown `id`'s list, or closes it if it's open (see [`State::close_form_list`]).
@@ -601,43 +598,28 @@ impl State {
             // A radio button's problem is its group's.
             fv.leave(fv.form.exclusion_group(id).unwrap_or(id));
         }
-        self.fill(
-            |form, scripts| {
-                // An edit before may have removed it.
-                if !form.is_attached(id) {
-                    return;
-                }
-                let on = !form.is_on(id);
-                scripts.check(form, id, on)
-            },
-            tx,
-        );
+        self.fill(|form| form.toggle_check(id), tx);
     }
 
-    /// Changes the form by `change` (with its scripts) as one edit, if it changed anything;
-    /// returns whether the edit was made. The scripts' messages queue for their dialog, and
-    /// Add file… and the email they ask for wait for no dialog to show
-    /// ([`State::form_asks_add_file`], [`State::form_asks_mail`]). On a form that can't be filled
-    /// in nothing changes.
-    fn fill(&mut self, change: impl FnOnce(&mut Form, &mut Scripts), tx: &mut Tx) -> bool {
+    /// Changes the form by `change` as one edit, if it changed anything; returns whether the edit
+    /// was made. The scripts' messages queue for their dialog, and Add file… and the email they
+    /// ask for wait for no dialog to show ([`State::form_asks_add_file`],
+    /// [`State::form_asks_mail`]). On a form that can't be filled in nothing changes.
+    fn fill(&mut self, change: impl FnOnce(&mut Form) -> Outcome, tx: &mut Tx) -> bool {
         let Some(fv) = self.form_view_mut() else { return false };
         if !fv.fillable {
             return false;
         }
         let before = fv.form.state();
-        let revision = fv.form.revision();
-        change(&mut fv.form, &mut fv.scripts);
-        if fv.scripts.take_validated() {
+        let outcome = change(&mut fv.form);
+        if outcome.validated {
             fv.flag_all = true;
         }
-        let messages: Vec<Message> = fv.scripts.take_messages();
-        let requests = fv.scripts.take_requests();
-        let changed = fv.form.revision() != revision;
-        self.form_messages.extend(messages);
-        let made = changed && self.fill_edit(before, tx);
+        self.form_messages.extend(outcome.messages);
+        let made = outcome.changed && self.fill_edit(before, tx);
         // Not after an edit that couldn't be made: the form went back.
-        if made || !changed {
-            for request in requests {
+        if made || !outcome.changed {
+            for request in outcome.requests {
                 match request {
                     Request::AddFileAttachment => self.form_asks_add_file = true,
                     // The first asked for: one email per press.

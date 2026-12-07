@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use xfa::{DATA_NAMESPACE, Form, Packets, Problem, Scripts};
+use xfa::{DATA_NAMESPACE, Form, Outcome, Packets, Problem};
 
 /// The form of a template whose root subform `F` holds `body`, with data `data` (under
 /// `xfa:data`).
@@ -128,11 +128,10 @@ fn a_list_value_is_not_checked_against_a_picture() {
 }
 
 /// The form of `body` and `data` (as [`form`]) with its scripts, opened.
-fn with_scripts(body: &str, data: &str) -> (Form, Scripts) {
-    let mut f = form(body, data);
-    let mut scripts = Scripts::new(&f).time_limit(Duration::from_millis(300));
-    scripts.open(&mut f);
-    (f, scripts)
+fn with_scripts(body: &str, data: &str) -> (Form, Outcome) {
+    let mut f = form(body, data).time_limit(Duration::from_millis(300));
+    let outcome = f.open();
+    (f, outcome)
 }
 
 /// A button whose click writes what `xfa.form.execValidate()` gives into unbound field `Out`.
@@ -142,16 +141,17 @@ const VALIDATE_BUTTON: &str = r#"<field name="Out"><ui><textEdit/></ui><bind mat
 #[test]
 fn exec_validate_gives_whether_the_form_has_no_problems_and_asks_for_them_to_show() {
     let body = format!("{REQUIRED}{VALIDATE_BUTTON}");
-    let (mut f, mut scripts) = with_scripts(&body, "<F><A/></F>");
-    assert!(!scripts.take_validated(), "nothing asked yet");
+    let (mut f, opening) = with_scripts(&body, "<F><A/></F>");
+    assert!(!opening.validated, "nothing asked yet");
     let (go, out, a) = (f.resolve("F.Go").unwrap(), f.resolve("F.Out").unwrap(), f.resolve("F.A").unwrap());
-    scripts.press(&mut f, go);
+    let pressed = f.press(go);
     assert_eq!(f.value(out).as_deref(), Some("false"));
-    assert!(scripts.take_validated());
-    assert!(!scripts.take_validated(), "taken");
-    scripts.commit(&mut f, a, Some("Ada".into()));
-    scripts.press(&mut f, go);
+    assert!(pressed.validated);
+    let committed = f.commit_text(a, "Ada");
+    assert!(!committed.validated);
+    let pressed = f.press(go);
     assert_eq!(f.value(out).as_deref(), Some("true"));
+    assert!(pressed.validated);
 }
 
 #[test]
@@ -159,8 +159,8 @@ fn exec_validate_when_the_form_opens_asks_for_the_problems_to_show() {
     let body = format!(
         r#"{REQUIRED}<event activity="docReady" ref="$host"><script contentType="application/x-javascript">xfa.form.execValidate();</script></event>"#
     );
-    let (_, mut scripts) = with_scripts(&body, "<F><A/></F>");
-    assert!(scripts.take_validated());
+    let (_, opening) = with_scripts(&body, "<F><A/></F>");
+    assert!(opening.validated);
 }
 
 #[test]

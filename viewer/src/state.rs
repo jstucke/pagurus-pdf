@@ -397,17 +397,17 @@ impl State {
     ) -> Result<(), OpenError> {
         let opened = Document::open_with_password(bytes.clone(), password.as_str()).map(|d| {
             let files = (d.attached_files(), d.opens_with_attached_files());
-            let (form, unsupported_form) = match FormView::of(&d) {
-                Some(Ok(fv)) => (Some(fv), None),
-                Some(Err(why)) => (None, Some(why)),
-                None => (None, None),
+            let (form, opening_messages, unsupported_form) = match FormView::of(&d) {
+                Some(Ok((fv, messages))) => (Some(fv), messages, None),
+                Some(Err(why)) => (None, Vec::new(), Some(why)),
+                None => (None, Vec::new(), None),
             };
             (
                 d.page_sizes(),
                 d.outline(),
                 d.opens_with_outline(),
                 files,
-                (d.restrictions(), d.allows_printing(), (form, unsupported_form)),
+                (d.restrictions(), d.allows_printing(), (form, opening_messages, unsupported_form)),
             )
         });
         let (
@@ -415,7 +415,7 @@ impl State {
             entries,
             asks_for_outline,
             (files, asks_for_files),
-            (restrictions, allows_printing, (form, unsupported_form)),
+            (restrictions, allows_printing, (form, opening_messages, unsupported_form)),
         ) = opened?;
         let id = self.next_id;
         self.next_id += 1;
@@ -464,13 +464,7 @@ impl State {
             self.sidebar_tab = SidebarTab::Files;
         }
         self.asking_to_open = None;
-        // What the scripts said as the form opened; what they asked for then is left undone, as
-        // no reader asked for it.
-        let opening = self.doc.as_mut().and_then(|d| d.form.as_mut()).map(|f| {
-            f.scripts.take_requests();
-            f.scripts.take_messages()
-        });
-        self.form_messages = opening.unwrap_or_default();
+        self.form_messages = opening_messages;
         self.save_prompt = None;
         self.attach_prompt = None;
         self.close_password_prompt();

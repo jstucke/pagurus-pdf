@@ -78,7 +78,12 @@ fn the_plus_button_adds_an_instance_that_takes_input_and_undo_takes_it_away() {
     undo(&mut rt);
     undo(&mut rt);
     assert!(rt.presented("xfa:Form1.Trip[2].Place/value").is_none(), "the trip is gone again");
-    assert_eq!(form(&rt).named_children(form(&rt).root(), "Trip").len(), 2);
+    assert_eq!(trips(&rt), 2);
+}
+
+fn trips(rt: &Runtime<State>) -> usize {
+    let f = form(rt);
+    f.node(f.root()).children.iter().filter(|&&c| f.node(c).name.as_deref() == Some("Trip")).count()
 }
 
 #[test]
@@ -93,7 +98,7 @@ fn a_scripts_message_shows_in_a_dialog_and_changes_nothing() {
     click_key(&mut rt, "formmessage-ok");
     assert!(overlay(&rt, "formmessage-dialog").is_none());
     undo(&mut rt);
-    assert_eq!(form(&rt).named_children(form(&rt).root(), "Trip").len(), 2, "the press at the limit was no edit");
+    assert_eq!(trips(&rt), 2, "the press at the limit was no edit");
 }
 
 /// [`FORM`] encrypted with AES-256, user password `user`: filled in, but its permissions forbid

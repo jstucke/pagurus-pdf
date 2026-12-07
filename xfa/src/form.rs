@@ -19,10 +19,15 @@
 //! The page set binds last, so the fields on its pages (mostly `global`) don't take data meant
 //! for the body.
 
+use std::cell::{Ref, RefCell};
 use std::collections::HashSet;
+use std::rc::Rc;
+use std::time::Duration;
 
 use crate::checksum::TemplateDigest;
+use crate::look::{Content, Control, Header, Look};
 use crate::picture::{Category, Locale};
+use crate::scripts::{self, Outcome, Runtime, TIME_LIMIT};
 use crate::xml::{Xml, XmlId, escape};
 
 /// A number picture that fits any number a reader types (up to 19 digits before the point and
@@ -180,9 +185,248 @@ pub enum ReadError {
     Unsupported(Vec<String>),
 }
 
-/// A merged form: its nodes, its template and its data.
-#[derive(Debug, Clone)]
+/// A dynamic form: its merged model, state and scripts (ADR 0008).
+///
+/// [`Form::read`] merges the packets without running scripts (for inspection). [`Form::open`]
+/// and the interaction methods (`enter`, `commit_text`, `exit`, `choose`, `check`, `press`) run
+/// the form's scripts and return an [`Outcome`].
 pub struct Form {
+    model: Rc<RefCell<Model>>,
+    scripts: Option<Runtime>,
+    limit: Duration,
+}
+
+impl Form {
+    /// The form in `packets`: the template checked against the subset, merged with the data,
+    /// and the form state applied if its checksum matches the template and data. No scripts run
+    /// until [`Form::open`] or an interaction is called.
+    pub fn read(packets: &Packets<'_>) -> Result<Form, ReadError> {
+        let model = Model::read(packets)?;
+        Ok(Form { model: Rc::new(RefCell::new(model)), scripts: None, limit: TIME_LIMIT })
+    }
+
+    /// Sets the time limit per script run.
+    pub fn time_limit(mut self, limit: Duration) -> Form {
+        self.limit = limit;
+        if let Some(scripts) = &mut self.scripts {
+            scripts.set_time_limit(limit);
+        }
+        self
+    }
+
+    fn runtime(&mut self) -> &mut Runtime {
+        self.scripts.get_or_insert_with(|| Runtime::new(self.model.clone(), self.limit))
+    }
+
+    fn interact(&mut self, id: NodeId, f: impl FnOnce(&mut Runtime)) -> Outcome {
+        if !self.is_attached(id) {
+            return Outcome::default();
+        }
+        self.runtime().collect(f)
+    }
+
+    /// Runs the form's opening scripts (`initialize`, calculations, `docReady`), defining script
+    /// objects first if needed.
+    pub fn open(&mut self) -> Outcome {
+        self.runtime().open()
+    }
+
+    /// Dropdown `id`'s item saved as `saved` chosen (None: emptied): its `change` (if it's
+    /// another), the value, and the calculations.
+    pub fn choose(&mut self, id: NodeId, saved: Option<String>) -> Outcome {
+        self.interact(id, |s| s.choose(id, saved))
+    }
+
+    /// Typed field `id` left with `typed`: parsed through its pictures, stored, its `change`
+    /// if it changed, its `exit`, and the calculations.
+    pub fn commit_text(&mut self, id: NodeId, typed: &str) -> Outcome {
+        self.interact(id, |s| s.commit_text(id, typed))
+    }
+
+    /// Field `id` left without changing its text: its `exit`, and the calculations.
+    pub fn exit(&mut self, id: NodeId) -> Outcome {
+        self.interact(id, |s| s.exit(id))
+    }
+
+    /// Checkbox `id` turned on or off, or radio button `id` on: the value, its `change` (and its
+    /// group's) if it changed, its `click`, and the calculations.
+    pub fn check(&mut self, id: NodeId, on: bool) -> Outcome {
+        self.interact(id, |s| s.check(id, on))
+    }
+
+    /// Toggles checkbox `id`, or turns radio button `id` on: the value, its `change` (and its
+    /// group's) if it changed, its `click`, and the calculations.
+    pub fn toggle_check(&mut self, id: NodeId) -> Outcome {
+        if !self.is_attached(id) {
+            return Outcome::default();
+        }
+        let on = !self.is_on(id);
+        self.runtime().collect(|s| s.check(id, on))
+    }
+
+    /// Button `id` pressed: its `mouseDown`, `mouseUp` and `click`, and the calculations.
+    pub fn press(&mut self, id: NodeId) -> Outcome {
+        self.interact(id, |s| s.press(id))
+    }
+
+    /// Field `id` entered: its `enter`, and the calculations.
+    pub fn enter(&mut self, id: NodeId) -> Outcome {
+        self.interact(id, |s| s.enter(id))
+    }
+
+    /// Does node `id` have a script for `activity` (`click`…)?
+    pub fn has_event(&self, id: NodeId, activity: &str) -> bool {
+        scripts::has_event(&self.model.borrow(), id, activity)
+    }
+
+    /// The root subform.
+    pub fn root(&self) -> NodeId {
+        self.model.borrow().root()
+    }
+
+    pub fn node(&self, id: NodeId) -> Ref<'_, Node> {
+        Ref::map(self.model.borrow(), |m| m.node(id))
+    }
+
+    /// Was the form state applied (its checksum matched)?
+    pub fn state_applied(&self) -> bool {
+        self.model.borrow().state_applied()
+    }
+
+    /// The value of field or exclusion group `id`: None if it's null (empty) or has none.
+    pub fn value(&self, id: NodeId) -> Option<String> {
+        self.model.borrow().value(id)
+    }
+
+    /// What field `id` shows for its value: through its display picture (`<format><picture>`),
+    /// or the display item of a list's saved one; None if it's null. A value its picture
+    /// doesn't fit shows as it is.
+    pub fn formatted_value(&self, id: NodeId) -> Option<String> {
+        self.model.borrow().formatted_value(id)
+    }
+
+    /// Field `id`'s items (a list's choices, a checkbox's on and off values), each as shown and
+    /// as saved: from its `<items>`, the saved ones from the list with `save="1"` where there
+    /// are two.
+    pub fn items(&self, id: NodeId) -> Vec<(String, String)> {
+        self.model.borrow().items(id)
+    }
+
+    /// What the form holds now (its data, values, sections and their presence), to come back
+    /// to with [`Form::restore`].
+    pub fn state(&self) -> FormState {
+        self.model.borrow().state()
+    }
+
+    /// Makes the form hold what it held when `state` was taken (of this form).
+    pub fn restore(&mut self, state: &FormState) {
+        self.model.borrow_mut().restore(state);
+    }
+
+    /// The packets that save the form as it is now: its data, and its form state with its
+    /// checksum.
+    pub fn saved_packets(&self) -> SavedPackets {
+        self.model.borrow().saved_packets()
+    }
+
+    /// Does the template keep the reader from changing field `id`: its `access`, or a
+    /// container's, is `readOnly`, `protected` or `nonInteractive`?
+    pub fn is_read_only(&self, id: NodeId) -> bool {
+        self.model.borrow().is_read_only(id)
+    }
+
+    /// Field `id`'s display picture (`<format><picture>`), if it has one.
+    pub fn display_picture(&self, id: NodeId) -> Option<String> {
+        self.model.borrow().display_picture(id)
+    }
+
+    /// The most characters field `id` takes, as its value's `maxChars` says; None for no limit.
+    pub fn max_chars(&self, id: NodeId) -> Option<usize> {
+        self.model.borrow().max_chars(id)
+    }
+
+    /// Node `id`'s uid: unlike its id, never another node's, whatever was undone (restored).
+    pub fn uid(&self, id: NodeId) -> u64 {
+        self.model.borrow().uid(id)
+    }
+
+    /// Is `id` bound to data (its value is saved in the data, not the form state)?
+    pub fn is_bound(&self, id: NodeId) -> bool {
+        self.model.borrow().is_bound(id)
+    }
+
+    /// The node `path` names from the root: names joined by dots, each with an optional `[n]`
+    /// for the n-th (from 0) of that name; the root subform's name comes first. Unnamed
+    /// subforms are looked through, as in Reader's scripts.
+    pub fn resolve(&self, path: &str) -> Option<NodeId> {
+        self.model.borrow().resolve(path)
+    }
+
+    /// Is `id` a node of the form as it is now: in its tree (not removed with an instance, nor
+    /// made by an edit that a [`Form::restore`] undid)?
+    pub fn is_attached(&self, id: NodeId) -> bool {
+        self.model.borrow().is_attached(id)
+    }
+
+    /// Can the reader give field or exclusion group `id` a value: the template doesn't make it
+    /// read-only, and its control takes one (not a button, image or signature field)?
+    pub fn takes_value(&self, id: NodeId) -> bool {
+        self.model.borrow().takes_value(id)
+    }
+
+    /// The exclusion group radio button `id` is in, if it's one.
+    pub fn exclusion_group(&self, id: NodeId) -> Option<NodeId> {
+        self.model.borrow().exclusion_group(id)
+    }
+
+    /// Does node `id` require a value: is its `nullTest` (or what a script set) `error`?
+    /// A radio button's requirement is its group's: it's never required itself.
+    pub fn is_required(&self, id: NodeId) -> bool {
+        self.model.borrow().is_required(id)
+    }
+
+    /// What's wrong with the value of each field and exclusion group the reader can change (it
+    /// shows, and [`Form::takes_value`]), in the template's order.
+    pub fn problems(&self) -> Vec<(NodeId, Problem)> {
+        self.model.borrow().problems()
+    }
+
+    /// How node `id` shows.
+    pub fn look(&self, id: NodeId) -> Look {
+        self.model.borrow().look(id)
+    }
+
+    /// What field `id` takes its value with; None for other nodes.
+    pub fn control(&self, id: NodeId) -> Option<Control> {
+        self.model.borrow().control(id)
+    }
+
+    /// Is checkbox or radio button `id` on: its value (or, in a group, the group's) is its first
+    /// item, `1` if it has none?
+    pub fn is_on(&self, id: NodeId) -> bool {
+        self.model.borrow().is_on(id)
+    }
+
+    /// What draw `id` shows (a field's own value is [`Form::formatted_value`]).
+    pub fn content(&self, id: NodeId) -> Content {
+        self.model.borrow().content(id)
+    }
+
+    /// The width of the form's body: its first page area's content area, else its root
+    /// subform's, else A4's less margins.
+    pub fn width(&self) -> f32 {
+        self.model.borrow().width()
+    }
+
+    /// The first page area's content above its content area; None if it has none.
+    pub fn header(&self) -> Option<Header> {
+        self.model.borrow().header()
+    }
+}
+
+/// The merged form model inside [`Form`]: its nodes, its template and its data.
+#[derive(Debug, Clone)]
+pub(crate) struct Model {
     template: Xml,
     data: Xml,
     /// The `xfa:data` element.
@@ -203,14 +447,14 @@ pub struct Form {
     /// Counts the changes to values, presence and instances, to tell whether something (a
     /// script) changed the form.
     revision: u64,
-    /// The uid of the next node made ([`Form::uid`]); a restore doesn't take it back.
+    /// The uid of the next node made ([`Model::uid`]); a restore doesn't take it back.
     next_uid: u64,
 }
 
-impl Form {
+impl Model {
     /// The form in `packets`: the template checked against the subset, merged with the data,
     /// and the form state applied if its checksum matches the template and data.
-    pub fn read(packets: &Packets<'_>) -> Result<Form, ReadError> {
+    pub(crate) fn read(packets: &Packets<'_>) -> Result<Model, ReadError> {
         let template = Xml::parse(packets.template).ok_or(ReadError::Unreadable("template"))?;
         let gaps = crate::subset::gaps(&template);
         if !gaps.is_empty() {
@@ -228,7 +472,7 @@ impl Form {
             Some(bytes) => Some(Xml::parse(bytes).ok_or(ReadError::Unreadable("form"))?),
             None => None,
         };
-        let mut form = Form::merge(template, data);
+        let mut form = Model::merge(template, data);
         if let Some(locales) = &locales {
             let root = form.template.child(form.template.root(), "subform");
             let name = root.and_then(|r| form.template.attr(r, "locale"));
@@ -248,37 +492,33 @@ impl Form {
         Ok(form)
     }
 
-    /// An empty form, to stand in for one taken out for a while.
-    pub(crate) fn placeholder() -> Form {
-        Form::merge(Xml::new("template", None), None)
-    }
-
     /// The root subform.
-    pub fn root(&self) -> NodeId {
+    pub(crate) fn root(&self) -> NodeId {
         self.root
     }
 
-    pub fn node(&self, id: NodeId) -> &Node {
+    pub(crate) fn node(&self, id: NodeId) -> &Node {
         &self.nodes[id.0]
     }
 
     /// The template the form is made from.
-    pub fn template(&self) -> &Xml {
+    pub(crate) fn template(&self) -> &Xml {
         &self.template
     }
 
     /// The data, with what the merge added (the `xfa:datasets` packet's tree).
-    pub fn data(&self) -> &Xml {
+    #[cfg(test)]
+    pub(crate) fn data(&self) -> &Xml {
         &self.data
     }
 
     /// Was the form state applied (its checksum matched)?
-    pub fn state_applied(&self) -> bool {
+    pub(crate) fn state_applied(&self) -> bool {
         self.state_applied
     }
 
     /// The value of field or exclusion group `id`: None if it's null (empty) or has none.
-    pub fn value(&self, id: NodeId) -> Option<String> {
+    pub(crate) fn value(&self, id: NodeId) -> Option<String> {
         match &self.nodes[id.0].value {
             Value::None => None,
             Value::Data(d) => Some(self.data.text(*d)).filter(|t| !t.is_empty()),
@@ -289,7 +529,7 @@ impl Form {
     /// What field `id` shows for its value: through its display picture (`<format><picture>`),
     /// or the display item of a list's saved one; None if it's null. A value its picture
     /// doesn't fit shows as it is.
-    pub fn formatted_value(&self, id: NodeId) -> Option<String> {
+    pub(crate) fn formatted_value(&self, id: NodeId) -> Option<String> {
         let value = self.value(id)?;
         let t = self.nodes[id.0].template;
         if self.ui(t) == Some("choiceList") {
@@ -308,7 +548,7 @@ impl Form {
     /// time as `HH:MM`, a number as its digits with a point; a list's displayed item as its
     /// saved one. Typing that fits no picture is stored as typed, but for spaces around it;
     /// None for nothing typed.
-    pub fn input_value(&self, id: NodeId, typed: &str) -> Option<String> {
+    pub(crate) fn input_value(&self, id: NodeId, typed: &str) -> Option<String> {
         let untrimmed = typed;
         let typed = typed.trim();
         if typed.is_empty() {
@@ -348,7 +588,7 @@ impl Form {
     /// Field `id`'s items (a list's choices, a checkbox's on and off values), each as shown and
     /// as saved: from its `<items>`, the saved ones from the list with `save="1"` where there
     /// are two.
-    pub fn items(&self, id: NodeId) -> Vec<(String, String)> {
+    pub(crate) fn items(&self, id: NodeId) -> Vec<(String, String)> {
         let t = self.nodes[id.0].template;
         let lists: Vec<XmlId> = self.template.children(t).filter(|&c| self.template.name(c) == "items").collect();
         let texts = |l: XmlId| self.template.children(l).map(|c| self.template.text(c)).collect::<Vec<_>>();
@@ -358,6 +598,58 @@ impl Form {
         let shown = texts(shown);
         let saved = saved.map_or_else(|| shown.clone(), texts);
         shown.into_iter().zip(saved).collect()
+    }
+
+    /// The saved value checkbox or radio button `id` stands for when on (`1` if it has no items).
+    fn on_value(&self, id: NodeId) -> String {
+        self.items(id).into_iter().next().map_or_else(|| "1".into(), |(_, s)| s)
+    }
+
+    /// The saved value checkbox `id` stands for when off (`0` if it has fewer than two items).
+    fn off_value(&self, id: NodeId) -> String {
+        self.items(id).into_iter().nth(1).map_or_else(|| "0".into(), |(_, s)| s)
+    }
+
+    /// The exclusion group radio button `id` is in, with the value it stands for there.
+    fn radio(&self, id: NodeId) -> Option<(NodeId, String)> {
+        Some((self.exclusion_group(id)?, self.on_value(id)))
+    }
+
+    /// Is checkbox or radio button `id` on: its value (or, in a group, the group's) is its on
+    /// value?
+    pub(crate) fn is_on(&self, id: NodeId) -> bool {
+        match self.radio(id) {
+            Some((group, on)) => self.value(group).is_some_and(|v| v == on),
+            None => self.value(id).is_some_and(|v| v == self.on_value(id)),
+        }
+    }
+
+    /// Node `id`'s value as scripts see it: a radio button's is its group's when that's the one
+    /// it stands for, else null.
+    pub(crate) fn raw_value(&self, id: NodeId) -> Option<String> {
+        match self.radio(id) {
+            Some((group, on)) => self.value(group).filter(|v| *v == on),
+            None => self.value(id),
+        }
+    }
+
+    /// What node `id` shows for its value, a radio button's as [`Model::raw_value`].
+    pub(crate) fn shown(&self, id: NodeId) -> Option<String> {
+        match self.radio(id) {
+            Some((group, on)) => self.value(group).filter(|v| *v == on),
+            None => self.formatted_value(id),
+        }
+    }
+
+    /// Sets node `id`'s value as a script does: a radio button's sets its group's to the value
+    /// it stands for (if it's that), or empties it (if it was).
+    pub(crate) fn set_raw_value(&mut self, id: NodeId, value: Option<String>) -> bool {
+        match self.radio(id) {
+            Some((group, on)) if value.as_deref() == Some(on.as_str()) => self.set_value(group, value),
+            Some((group, on)) if self.value(group).as_deref() == Some(on.as_str()) => self.set_value(group, None),
+            Some(_) => false,
+            None => self.set_value(id, value),
+        }
     }
 
     /// The name of field `t`'s control (`textEdit`, `choiceList`…), if it says.
@@ -386,7 +678,7 @@ impl Form {
     /// Sets the value of field or exclusion group `id` (None: null), in the data it's bound to
     /// (so every field bound to the same data shows it) or in itself. Returns whether it
     /// changed.
-    pub fn set_value(&mut self, id: NodeId, value: Option<String>) -> bool {
+    pub(crate) fn set_value(&mut self, id: NodeId, value: Option<String>) -> bool {
         if self.value(id) == value.clone().filter(|v| !v.is_empty()) {
             return false;
         }
@@ -402,20 +694,16 @@ impl Form {
     /// Turns checkbox or radio button `id` on or off: a checkbox takes its first item's value
     /// or its second's (`1` and `0` if it has none); a radio button turned on gives its group
     /// its value, and turns off only by another being turned on. Returns whether it changed.
-    pub fn check(&mut self, id: NodeId, on: bool) -> bool {
-        let items = self.items(id);
-        let item = |i: usize, default: &str| items.get(i).map_or_else(|| default.to_string(), |(_, s)| s.clone());
-        match self.nodes[id.0].parent {
-            Some(group) if self.nodes[group.0].kind == Kind::ExclGroup => {
-                on && self.set_value(group, Some(item(0, "1")))
-            }
-            _ => self.set_value(id, Some(if on { item(0, "1") } else { item(1, "0") })),
+    pub(crate) fn check(&mut self, id: NodeId, on: bool) -> bool {
+        match self.radio(id) {
+            Some((group, on_value)) => on && self.set_value(group, Some(on_value)),
+            None => self.set_value(id, Some(if on { self.on_value(id) } else { self.off_value(id) })),
         }
     }
 
     /// What the form holds now (its data, values, sections and their presence), to come back
-    /// to with [`Form::restore`].
-    pub fn state(&self) -> FormState {
+    /// to with [`Model::restore`].
+    pub(crate) fn state(&self) -> FormState {
         FormState {
             data: self.data.clone(),
             nodes: self.nodes.clone(),
@@ -426,7 +714,7 @@ impl Form {
     }
 
     /// Makes the form hold what it held when `state` was taken (of this form).
-    pub fn restore(&mut self, state: &FormState) {
+    pub(crate) fn restore(&mut self, state: &FormState) {
         self.data = state.data.clone();
         self.nodes = state.nodes.clone();
         self.root = state.root;
@@ -438,7 +726,7 @@ impl Form {
     /// The datasets packet holding the form's data as it is now. A data group added that's
     /// still empty says it's a group (`xfa:dataNode="dataGroup"`, as Reader writes it), so it
     /// reads back as one rather than as an empty value.
-    pub fn datasets(&self) -> Vec<u8> {
+    pub(crate) fn datasets(&self) -> Vec<u8> {
         let empty: Vec<XmlId> = self
             .added_groups
             .iter()
@@ -467,7 +755,7 @@ impl Form {
     /// `<value override="1">` (an unbound exclusion group's on its fields). A field, exclusion group or draw is written only
     /// with something to say, or when a later one of its kind and name has (the form state
     /// is matched by kind, name and place).
-    pub fn saved_packets(&self) -> SavedPackets {
+    pub(crate) fn saved_packets(&self) -> SavedPackets {
         let datasets = self.datasets();
         let checksum = self.digest.checksum(&datasets);
         let mut out = format!(
@@ -581,7 +869,7 @@ impl Form {
         match node.parent.map(|p| &self.nodes[p.0]) {
             Some(group) if group.kind == Kind::ExclGroup => {
                 let chosen = own(group)?;
-                let on = self.items(id).first().map_or_else(|| "1".to_string(), |(_, s)| s.clone());
+                let on = self.on_value(id);
                 Some(chosen.filter(|c| *c == on))
             }
             _ if node.kind == Kind::ExclGroup => None,
@@ -591,7 +879,7 @@ impl Form {
 
     /// Does the template keep the reader from changing field `id`: its `access`, or a
     /// container's, is `readOnly`, `protected` or `nonInteractive`?
-    pub fn is_read_only(&self, id: NodeId) -> bool {
+    pub(crate) fn is_read_only(&self, id: NodeId) -> bool {
         let mut at = Some(id);
         while let Some(n) = at {
             let t = self.nodes[n.0].template;
@@ -604,33 +892,33 @@ impl Form {
     }
 
     /// Field `id`'s display picture (`<format><picture>`), if it has one.
-    pub fn display_picture(&self, id: NodeId) -> Option<String> {
+    pub(crate) fn display_picture(&self, id: NodeId) -> Option<String> {
         let t = self.nodes[id.0].template;
         let picture = self.template.child(t, "format").and_then(|f| self.template.child(f, "picture"))?;
         Some(self.template.text(picture)).filter(|p| !p.trim().is_empty())
     }
 
     /// The most characters field `id` takes, as its value's `maxChars` says; None for no limit.
-    pub fn max_chars(&self, id: NodeId) -> Option<usize> {
+    pub(crate) fn max_chars(&self, id: NodeId) -> Option<usize> {
         let t = self.nodes[id.0].template;
         let content = self.template.child(t, "value").and_then(|v| self.template.children(v).next())?;
         self.template.attr(content, "maxChars")?.trim().parse().ok().filter(|&n| n > 0)
     }
 
     /// Node `id`'s uid: unlike its id, never another node's, whatever was undone (restored).
-    pub fn uid(&self, id: NodeId) -> u64 {
+    pub(crate) fn uid(&self, id: NodeId) -> u64 {
         self.nodes[id.0].uid
     }
 
     /// Is `id` bound to data (its value is saved in the data, not the form state)?
-    pub fn is_bound(&self, id: NodeId) -> bool {
+    pub(crate) fn is_bound(&self, id: NodeId) -> bool {
         matches!(self.nodes[id.0].value, Value::Data(_))
     }
 
     /// The node `path` names from the root: names joined by dots, each with an optional `[n]`
     /// for the n-th (from 0) of that name; the root subform's name comes first. Unnamed
     /// subforms are looked through, as in Reader's scripts.
-    pub fn resolve(&self, path: &str) -> Option<NodeId> {
+    pub(crate) fn resolve(&self, path: &str) -> Option<NodeId> {
         let mut steps = path.split('.');
         let (first, index) = step(steps.next()?)?;
         let root = &self.nodes[self.root.0];
@@ -644,7 +932,7 @@ impl Form {
     }
 
     /// The children of `id` named `name`, looking through unnamed subforms, in order.
-    pub fn named_children(&self, id: NodeId, name: &str) -> Vec<NodeId> {
+    pub(crate) fn named_children(&self, id: NodeId, name: &str) -> Vec<NodeId> {
         let mut out = Vec::new();
         for &c in &self.nodes[id.0].children {
             let node = &self.nodes[c.0];
@@ -660,8 +948,8 @@ impl Form {
     }
 
     /// Is `id` a node of the form as it is now: in its tree (not removed with an instance, nor
-    /// made by an edit that a [`Form::restore`] undid)?
-    pub fn is_attached(&self, id: NodeId) -> bool {
+    /// made by an edit that a [`Model::restore`] undid)?
+    pub(crate) fn is_attached(&self, id: NodeId) -> bool {
         let mut at = id;
         loop {
             let Some(node) = self.nodes.get(at.0) else { return false };
@@ -674,13 +962,13 @@ impl Form {
     }
 
     /// Counts the changes to the form's values, presence, required marks and instances (and
-    /// [`Form::restore`]s): it differs after anything changed.
-    pub fn revision(&self) -> u64 {
+    /// [`Model::restore`]s): it differs after anything changed.
+    pub(crate) fn revision(&self) -> u64 {
         self.revision
     }
 
     /// Shows or hides node `id`. Returns whether it changed.
-    pub fn set_presence(&mut self, id: NodeId, presence: Presence) -> bool {
+    pub(crate) fn set_presence(&mut self, id: NodeId, presence: Presence) -> bool {
         if self.nodes[id.0].presence == presence {
             return false;
         }
@@ -691,12 +979,12 @@ impl Form {
 
     /// Whether node `id` requires a value: `disabled`, `warning` or `error` (its `validate`'s
     /// `nullTest`, or what a script set).
-    pub fn mandatory(&self, id: NodeId) -> &str {
+    pub(crate) fn mandatory(&self, id: NodeId) -> &str {
         &self.nodes[id.0].mandatory
     }
 
-    /// Sets whether node `id` requires a value (see [`Form::mandatory`]).
-    pub fn set_mandatory(&mut self, id: NodeId, mandatory: &str) {
+    /// Sets whether node `id` requires a value (see [`Model::mandatory`]).
+    pub(crate) fn set_mandatory(&mut self, id: NodeId, mandatory: &str) {
         if self.nodes[id.0].mandatory != mandatory {
             self.nodes[id.0].mandatory = mandatory.into();
             self.revision += 1;
@@ -705,7 +993,7 @@ impl Form {
 
     /// Can the reader give field or exclusion group `id` a value: the template doesn't make it
     /// read-only, and its control takes one (not a button, image or signature field)?
-    pub fn takes_value(&self, id: NodeId) -> bool {
+    pub(crate) fn takes_value(&self, id: NodeId) -> bool {
         let node = &self.nodes[id.0];
         let control = self.ui(node.template);
         match node.kind {
@@ -716,22 +1004,22 @@ impl Form {
     }
 
     /// The exclusion group radio button `id` is in, if it's one.
-    pub fn exclusion_group(&self, id: NodeId) -> Option<NodeId> {
+    pub(crate) fn exclusion_group(&self, id: NodeId) -> Option<NodeId> {
         self.nodes[id.0].parent.filter(|&p| self.nodes[p.0].kind == Kind::ExclGroup)
     }
 
     /// Does node `id` require a value: is its `nullTest` (or what a script set) `error`?
     /// A radio button's requirement is its group's: it's never required itself.
-    pub fn is_required(&self, id: NodeId) -> bool {
+    pub(crate) fn is_required(&self, id: NodeId) -> bool {
         self.mandatory(id) == "error" && self.exclusion_group(id).is_none()
     }
 
     /// What's wrong with the value of each field and exclusion group the reader can change (it
-    /// shows, and [`Form::takes_value`]), in the template's order (see [`Form::problem`]).
+    /// shows, and [`Model::takes_value`]), in the template's order (see [`Model::problem`]).
     ///
     /// Of the page areas, only what the form view shows counts: the first one's header
-    /// ([`Form::header`]), which comes first.
-    pub fn problems(&self) -> Vec<(NodeId, Problem)> {
+    /// ([`Model::header`]), which comes first.
+    pub(crate) fn problems(&self) -> Vec<(NodeId, Problem)> {
         let mut out = Vec::new();
         let header: Vec<NodeId> =
             self.header().map(|h| h.items.into_iter().map(|(id, _)| id).collect()).unwrap_or_default();
@@ -754,8 +1042,8 @@ impl Form {
     }
 
     /// What's wrong with the value of field or exclusion group `id`, if anything: it's
-    /// required and has none, or it has one that doesn't fit (see [`Form::fits`]).
-    pub fn problem(&self, id: NodeId) -> Option<Problem> {
+    /// required and has none, or it has one that doesn't fit (see [`Model::fits`]).
+    pub(crate) fn problem(&self, id: NodeId) -> Option<Problem> {
         let node = &self.nodes[id.0];
         if !matches!(node.kind, Kind::Field | Kind::ExclGroup) {
             return None;
@@ -796,13 +1084,13 @@ impl Form {
     }
 
     /// Does field `id` hold a number (its value or its control says so)?
-    pub fn is_numeric(&self, id: NodeId) -> bool {
+    pub(crate) fn is_numeric(&self, id: NodeId) -> bool {
         self.category(self.nodes[id.0].template) == Category::Num
     }
 
     /// Node `id`'s place among its parent's children of its kind and name, from 0 (an
     /// instance's number).
-    pub fn index(&self, id: NodeId) -> usize {
+    pub(crate) fn index(&self, id: NodeId) -> usize {
         let node = &self.nodes[id.0];
         let Some(parent) = node.parent else { return 0 };
         let same = |&&c: &&NodeId| self.nodes[c.0].kind == node.kind && self.nodes[c.0].name == node.name;
@@ -812,7 +1100,7 @@ impl Form {
     /// The node holding the instances of the subform named `name` that `parent` holds: `parent`
     /// if its template holds such a subform, else the first unnamed subform in it that does
     /// (looking through unnamed subforms); None if there's none.
-    pub fn instance_parent(&self, parent: NodeId, name: &str) -> Option<NodeId> {
+    pub(crate) fn instance_parent(&self, parent: NodeId, name: &str) -> Option<NodeId> {
         if self.repeating_template(parent, name).is_some() {
             return Some(parent);
         }
@@ -832,7 +1120,7 @@ impl Form {
     }
 
     /// The instances of the subform named `name` that `parent` holds, in order.
-    pub fn instances(&self, parent: NodeId, name: &str) -> Vec<NodeId> {
+    pub(crate) fn instances(&self, parent: NodeId, name: &str) -> Vec<NodeId> {
         self.nodes[parent.0]
             .children
             .iter()
@@ -843,14 +1131,14 @@ impl Form {
 
     /// How often the subform named `name` in `parent` may occur: at least the first, at most
     /// the second (None: no limit). None if `parent` holds no such subform.
-    pub fn occur(&self, parent: NodeId, name: &str) -> Option<(usize, Option<usize>)> {
+    pub(crate) fn occur(&self, parent: NodeId, name: &str) -> Option<(usize, Option<usize>)> {
         let occur = Occur::of(&self.template, self.repeating_template(parent, name)?);
         Some((occur.min, occur.max))
     }
 
     /// Adds an instance of the subform named `name` in `parent` after its last one, with new
     /// data. Returns it; None at its `occur`'s `max`.
-    pub fn add_instance(&mut self, parent: NodeId, name: &str) -> Option<NodeId> {
+    pub(crate) fn add_instance(&mut self, parent: NodeId, name: &str) -> Option<NodeId> {
         let (_, max) = self.occur(parent, name)?;
         let count = self.instances(parent, name).len();
         if max.is_some_and(|m| count >= m) {
@@ -867,7 +1155,7 @@ impl Form {
 
     /// Removes instance `index` (from 0) of the subform named `name` in `parent`, with the
     /// data that's its own. Returns whether it did: not below its `occur`'s `min`.
-    pub fn remove_instance(&mut self, parent: NodeId, name: &str, index: usize) -> bool {
+    pub(crate) fn remove_instance(&mut self, parent: NodeId, name: &str, index: usize) -> bool {
         let Some((min, _)) = self.occur(parent, name) else { return false };
         let instances = self.instances(parent, name);
         let Some(&gone) = instances.get(index).filter(|_| instances.len() > min) else { return false };
@@ -882,7 +1170,7 @@ impl Form {
 
     /// Moves instance `from` of the subform named `name` in `parent` to place `to` (both from
     /// 0), with the data that's its own. Returns whether it moved.
-    pub fn move_instance(&mut self, parent: NodeId, name: &str, from: usize, to: usize) -> bool {
+    pub(crate) fn move_instance(&mut self, parent: NodeId, name: &str, from: usize, to: usize) -> bool {
         let instances = self.instances(parent, name);
         if from >= instances.len() || to >= instances.len() || from == to {
             return false;
@@ -910,7 +1198,7 @@ impl Form {
 
     /// Makes the instances of the subform named `name` in `parent` `count` (within its
     /// `occur`), adding them at the end or removing them from it.
-    pub fn set_instance_count(&mut self, parent: NodeId, name: &str, count: usize) {
+    pub(crate) fn set_instance_count(&mut self, parent: NodeId, name: &str, count: usize) {
         while self.instances(parent, name).len() < count {
             if self.add_instance(parent, name).is_none() {
                 break;
@@ -946,7 +1234,7 @@ impl Form {
 
     // --- The merge ---
 
-    fn merge(template: Xml, data: Option<Xml>) -> Form {
+    fn merge(template: Xml, data: Option<Xml>) -> Model {
         let mut data = data.unwrap_or_else(|| {
             let mut d = Xml::new("datasets", Some(DATA_NAMESPACE));
             let root = d.root();
@@ -961,7 +1249,7 @@ impl Form {
                 data.append(root, "data", Some(DATA_NAMESPACE))
             }
         };
-        let mut form = Form {
+        let mut form = Model {
             template,
             data,
             data_root,
@@ -1305,7 +1593,7 @@ impl Form {
                 any = true;
                 let text = state.children(v).next().map(|content| state.text(content)).unwrap_or_default();
                 let field = fields.iter().copied().filter(|&f| self.nodes[f.0].name.as_deref() == name).nth(nth);
-                let on_value = field.map(|f| self.items(f).first().map_or_else(|| "1".to_string(), |(_, s)| s.clone()));
+                let on_value = field.map(|f| self.on_value(f));
                 if on.is_none() && on_value.as_deref() == Some(text.as_str()) {
                     on = Some(text);
                 }
@@ -1520,7 +1808,7 @@ mod tests {
     /// The form of a template whose root subform `F` holds `body`, with data `data` (the
     /// elements under `xfa:data`) and form state `state` (under the form packet's `F`, with a
     /// matching checksum).
-    fn form(body: &str, data: &str, state: Option<&str>) -> Form {
+    fn form(body: &str, data: &str, state: Option<&str>) -> Model {
         let template = format!(
             r#"<template xmlns="http://www.xfa.org/schema/xfa-template/2.8/"><subform name="F">{body}</subform></template>"#
         );
@@ -1536,16 +1824,16 @@ mod tests {
             form: state.as_deref().map(str::as_bytes),
             locale_set: None,
         };
-        let form = Form::read(&packets).unwrap();
+        let form = Model::read(&packets).unwrap();
         assert_eq!(form.state_applied(), state.is_some());
         form
     }
 
-    fn count(form: &Form, parent: &str, name: &str) -> usize {
+    fn count(form: &Model, parent: &str, name: &str) -> usize {
         form.named_children(form.resolve(parent).unwrap(), name).len()
     }
 
-    fn value(form: &Form, path: &str) -> Option<String> {
+    fn value(form: &Model, path: &str) -> Option<String> {
         form.value(form.resolve(path).unwrap())
     }
 
@@ -1598,7 +1886,7 @@ mod tests {
             + body
             + "</subform></template>";
         let again =
-            Form::read(&Packets { template: template.as_bytes(), datasets: Some(&datasets), ..Packets::default() });
+            Model::read(&Packets { template: template.as_bytes(), datasets: Some(&datasets), ..Packets::default() });
         let again = again.unwrap();
         assert_eq!(count(&again, "F", "S"), 2, "one instance per group, without a form state");
         assert_eq!(again.datasets(), datasets, "no group added again");
@@ -1663,7 +1951,7 @@ mod tests {
     fn an_unbound_radio_groups_choice_is_saved_on_its_fields_and_read_back() {
         let template = r#"<template xmlns="http://www.xfa.org/schema/xfa-template/2.8/"><subform name="F"><exclGroup name="G"><bind match="none"/><field name="Yes"><items><text>yes</text></items></field><field name="No"><items><text>no</text></items></field></exclGroup></subform></template>"#;
         let read = |datasets: Option<&[u8]>, state: Option<&[u8]>| {
-            Form::read(&Packets { template: template.as_bytes(), datasets, form: state, locale_set: None }).unwrap()
+            Model::read(&Packets { template: template.as_bytes(), datasets, form: state, locale_set: None }).unwrap()
         };
         let mut form = read(None, None);
         let no = form.resolve("F.G.No").unwrap();
@@ -1706,5 +1994,47 @@ mod tests {
         let state = r#"<exclGroup name="G"><field name="A"><value override="1"><integer>2</integer></value></field><field name="B"><value override="1"><integer>3</integer></value></field></exclGroup>"#;
         let form = form(body, "<F/>", Some(state));
         assert_eq!(value(&form, "F.G"), None, "both off");
+    }
+
+    #[test]
+    fn draws_and_unbound_table_rows_save_their_presence_and_instances_in_the_form_state() {
+        let body = r#"
+            <draw name="Hint"/>
+            <draw name="Rule"/>
+            <subform name="Head"><draw/><draw/><draw/></subform>
+            <subform name="Costs"><bind match="none"/>
+                <subform name="Cost"><bind match="none"/><occur min="1" max="5"/>
+                    <field name="Kind"><bind match="none"/></field>
+                </subform>
+            </subform>"#;
+        let template = format!(
+            r#"<template xmlns="http://www.xfa.org/schema/xfa-template/2.8/"><subform name="F">{body}</subform></template>"#
+        );
+        let mut model = form(body, "<F/>", None);
+        model.set_presence(model.resolve("F.Hint").unwrap(), Presence::Hidden);
+        model.set_presence(model.resolve("F.Rule").unwrap(), Presence::Invisible);
+        let head = model.resolve("F.Head").unwrap();
+        let third = model.node(head).children[2];
+        model.set_presence(third, Presence::Hidden);
+        let costs = model.resolve("F.Costs").unwrap();
+        let cost = model.add_instance(costs, "Cost").unwrap();
+        let kind = model.named_children(cost, "Kind")[0];
+        model.set_value(kind, Some("Taxi".into()));
+        let saved = model.saved_packets();
+        let again = Model::read(&Packets {
+            template: template.as_bytes(),
+            datasets: Some(&saved.datasets),
+            form: Some(&saved.form),
+            locale_set: None,
+        })
+        .unwrap();
+        assert!(again.state_applied());
+        assert_eq!(again.node(again.resolve("F.Hint").unwrap()).presence, Presence::Hidden);
+        assert_eq!(again.node(again.resolve("F.Rule").unwrap()).presence, Presence::Invisible);
+        let head = again.resolve("F.Head").unwrap();
+        let presences: Vec<Presence> = again.node(head).children.iter().map(|&c| again.node(c).presence).collect();
+        assert_eq!(presences, [Presence::Visible, Presence::Visible, Presence::Hidden]);
+        assert_eq!(again.instances(again.resolve("F.Costs").unwrap(), "Cost").len(), 2);
+        assert_eq!(value(&again, "F.Costs.Cost[1].Kind").as_deref(), Some("Taxi"));
     }
 }
