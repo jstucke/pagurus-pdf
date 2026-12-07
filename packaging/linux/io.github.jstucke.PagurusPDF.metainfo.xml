@@ -9,7 +9,16 @@
     <p>
       Pagurus PDF is a fast PDF viewer written entirely in Rust. Select and copy text, follow
       links and the outline, add and edit comments, reorder, rotate, insert and delete pages,
-      attach files, and print, all saved as incremental updates that keep the original intact.
+      attach files, and print.
+    </p>
+    <p>
+      Dynamic forms, which most other viewers show only as a "Please wait…" page, open in a form
+      view: fill them in, with the form's own scripts running, and save them so they reopen as
+      they were left, here and in Adobe Reader.
+    </p>
+    <p>
+      A saved document holds only what it still uses, so deleted pages and comments are gone from
+      the file. Signed documents keep their signed bytes and get the changes appended.
     </p>
   </description>
   <developer id="io.github.jstucke">

@@ -6,6 +6,6 @@ Comment=View, comment on, and organize PDFs
 Exec=pagurus-pdf %F
 Icon=io.github.jstucke.PagurusPDF
 MimeType=application/pdf;
-Keywords=PDF;viewer;annotate;comments;pages;merge;print;
+Keywords=PDF;viewer;annotate;comments;pages;merge;print;form;XFA;
 Categories=Office;Viewer;
 Terminal=false
