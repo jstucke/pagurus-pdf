@@ -132,6 +132,14 @@ fn a_reference_to_nothing_or_dividing_by_zero_is_logged_and_the_field_keeps_its_
         assert_eq!(errors.len(), 1, "{code}: {errors:?}");
         assert!(errors[0].starts_with("F.Out.#calculate.#script: "), "{errors:?}");
     }
+    // What a script assigned before its error stays, as with JavaScript.
+    let body = r#"<field name="A"><ui><textEdit/></ui></field>
+      <field name="Out"><ui><textEdit/></ui><calculate><script>A = "set" Missing</script></calculate></field>"#;
+    let (form, mut scripts) = inline(body, "<F/>");
+    assert_eq!(value(&form, "F.A").as_deref(), Some("set"));
+    // Logged on each calculation pass (the assignment changed the form, so there's another).
+    let errors = scripts.take_errors();
+    assert!(!errors.is_empty() && errors.iter().all(|e| e.ends_with("Missing names nothing")), "{errors:?}");
 }
 
 #[test]

@@ -4,6 +4,7 @@
 //! fail at run time instead). What a template uses beyond it comes out
 //! as short descriptions for the "not supported" message.
 
+use crate::scripts::Language;
 use crate::xml::{Xml, XmlId};
 
 /// Elements the subset allows, with the attributes each may have besides `id` and `name`.
@@ -234,17 +235,17 @@ fn value_gap(xml: &Xml, id: XmlId, name: &str) -> Option<String> {
             Some("dataRef") if attr("ref").is_some_and(is_plain_ref) => None,
             Some(_) => Some("complex data bindings".into()),
         },
-        "script" => match attr("contentType") {
-            Some("application/x-javascript") => None,
+        "script" => match Language::of(xml, id) {
+            Some(Language::JavaScript) => None,
             // FormCalc script objects would be function libraries, beyond the subset.
-            None | Some("application/x-formcalc")
+            Some(Language::FormCalc)
                 if xml.parent(id).is_some_and(|p| xml.name(p) == "variables")
                     || crate::formcalc::parse(&xml.text(id)).is_err() =>
             {
                 Some("FormCalc scripts".into())
             }
-            None | Some("application/x-formcalc") => None,
-            Some(t) => Some(format!("scripts of type {t}")),
+            Some(Language::FormCalc) => None,
+            None => Some(format!("scripts of type {}", attr("contentType").unwrap_or_default())),
         },
         "choiceList" => (attr("open") == Some("multiSelect")).then(|| "lists with several choices".into()),
         "exData" => match attr("contentType") {
@@ -324,7 +325,7 @@ mod tests {
     }
 
     #[test]
-    fn formcalc_outside_its_subset_complex_bindings_linked_fragments_and_right_to_left_layout_are_outside() {
+    fn unparsed_formcalc_complex_bindings_linked_fragments_and_right_to_left_layout_are_outside() {
         let body = r#"<field name="A"><calculate><script>Sum(1, 1)</script></calculate></field>
             <field name="B"><bind match="dataRef" ref="$.A[*].B"/></field>
             <field name="C" usehref="lib.xdp#som($template.C)"/>
