@@ -41,8 +41,9 @@ const CATALOG_BOUND: &str =
 
 /// What a placeholder says.
 const MUTED: Color = Color { r: 0.15, g: 0.16, b: 0.18, a: 1.0 };
-/// A field's box.
-const FIELD: Color = Color { r: 0.91, g: 0.93, b: 0.97, a: 1.0 };
+/// The box of a field that can be filled in: the light blue Adobe Reader highlights one with
+/// (sRGB 222, 229, 255).
+const FIELD: Color = Color { r: 0.730, g: 0.783, b: 1.0, a: 1.0 };
 /// A field's edge, where it has one (checkboxes, comb cells, placeholders).
 const EDGE: Color = Color { r: 0.35, g: 0.38, b: 0.45, a: 1.0 };
 /// A button.
@@ -74,7 +75,9 @@ enum Slot {
 struct Ctx<'a> {
     fv: &'a FormView,
     zoom: f32,
-    /// The kit of the controls drawn by the kit (dropdowns): its light one.
+    /// Device pixels per point.
+    scale: f32,
+    /// The kit of the controls drawn by the kit (dropdowns): the form kit (light, field-colored).
     k: &'a Kit,
     /// The overlay layer, for an open dropdown's list.
     layer: RefCell<&'a mut Vec<El>>,
@@ -83,8 +86,8 @@ struct Ctx<'a> {
 /// The form view's viewport, holding the sheet; an open dropdown's list goes in `layer`.
 pub(super) fn form_document(s: &State, fv: &FormView, k: &Kit, layer: &mut Vec<El>) -> El {
     // The form's own controls are light, on its white sheet, whatever the theme.
-    let light = super::kit::kit(false);
-    let c = Ctx { fv, zoom: s.zoom, k: &light, layer: RefCell::new(layer) };
+    let light = super::kit::form_kit(FIELD);
+    let c = Ctx { fv, zoom: s.zoom, scale: s.scale.get().max(1.0), k: &light, layer: RefCell::new(layer) };
     let z = s.zoom;
     let form = &fv.form;
     let width = form.width() * z;
@@ -275,6 +278,23 @@ fn style(font: Font, z: f32) -> TextStyle {
     if font.italic { base.italic() } else { base }
 }
 
+/// sRGB color `rgb` in linear light.
+fn srgb([r, g, b]: [u8; 3]) -> Color {
+    let linear = |v: u8| rune::color::srgb_decode(f32::from(v) / 255.0);
+    Color { r: linear(r), g: linear(g), b: linear(b), a: 1.0 }
+}
+
+/// The color of text in `font`.
+fn ink(font: Font) -> Color {
+    font.color.map_or(INK, srgb)
+}
+
+/// The box of field `id`: the highlight where it can be filled in, else its own fill (none if it
+/// has none). A field only the document's permissions keep from being filled in is highlighted.
+fn field_fill(c: &Ctx, id: NodeId, look: &Look) -> Color {
+    if c.fv.form.is_read_only(id) { look.fill.map_or(Color::TRANSPARENT, srgb) } else { FIELD }
+}
+
 /// Rich text `t` as an element in `font` at zoom `z`.
 fn rich_el(t: &RichText, font: Font, z: f32) -> El {
     let spans = t
@@ -291,7 +311,7 @@ fn rich_el(t: &RichText, font: Font, z: f32) -> El {
             span
         })
         .collect();
-    rich(t.text.clone(), spans).font(style(font, z)).color(INK)
+    rich(t.text.clone(), spans).font(style(font, z)).color(ink(font))
 }
 
 fn text_align(a: Align) -> TextAlign {
@@ -312,8 +332,20 @@ fn field(c: &Ctx, id: NodeId, look: &Look) -> El {
     let caption = look.caption.as_ref().filter(|cap| cap.presence.takes_room());
     let name = caption.map(|cap| cap.text.text.clone()).or_else(|| form.node(id).name.clone()).unwrap_or_default();
     if control == Control::Button {
-        let label = caption.map(|cap| rich_el(&cap.text, cap.font, z).key(format!("{key}/caption")));
-        let b = el().center().fill(BUTTON).radius(3.0 * z).role("button").label(name);
+        // Its own fill and text color, or ours where it has no fill (its text color alone could be
+        // the white of a button meant to be dark).
+        let fill = look.fill.map(srgb);
+        let label = caption.map(|cap| {
+            let font = if fill.is_some() { cap.font } else { Font { color: None, ..cap.font } };
+            // Wrapped as in Reader where it doesn't fit on one line.
+            rich_el(&cap.text, font, z)
+                .key(format!("{key}/caption"))
+                .wrap()
+                .align(TextAlign::Center)
+                .min_w(0.0)
+                .w_full()
+        });
+        let b = el().center().fill(fill.unwrap_or(BUTTON)).radius(3.0 * z).role("button").label(name);
         let b = if c.fv.presses(id) {
             b.focusable(true)
                 .focus_ring(1.5 * z, 1.0 * z, FOCUS)
@@ -390,7 +422,9 @@ fn value(c: &Ctx, id: NodeId, look: &Look, control: Control) -> El {
     let key = &c.fv.keys[&id];
     let shown = form.formatted_value(id).unwrap_or_default();
     let font = style(look.font, z);
-    let value_text = |s: String| text(s).key(format!("{key}/value")).font(font).color(INK);
+    let color = ink(look.font);
+    let value_text = |s: String| text(s).key(format!("{key}/value")).font(font).color(color);
+    let field = field_fill(c, id, look);
     if c.fv.takes_input(id) {
         match control {
             Control::Text { comb: Some(cells), .. } if cells > 0 => {
@@ -401,15 +435,15 @@ fn value(c: &Ctx, id: NodeId, look: &Look, control: Control) -> El {
                     .absolute(0.0, 0.0)
                     .w_full()
                     .h_full();
-                let fill = if c.fv.flag(id).is_some() { FLAGGED } else { FIELD };
+                let fill = if c.fv.flag(id).is_some() { FLAGGED } else { field };
                 return el()
                     .w_full()
-                    .child(comb_cells(&c.fv.texts[&id], cells, font, fill, z).key(format!("{key}/cells")))
+                    .child(comb_cells(&c.fv.texts[&id], cells, font, color, fill, z).key(format!("{key}/cells")))
                     .child(input);
             }
             Control::Text { .. } | Control::DateTime | Control::Numeric => {
                 let multi = matches!(control, Control::Text { multi_line: true, .. });
-                let b = el().fill(FIELD).radius(2.0 * z).px(2.0 * z);
+                let b = el().fill(field).radius(2.0 * z).px(2.0 * z);
                 let b = if multi { b.py(1.0 * z) } else { b.center_y() };
                 return b.child(input(c, id, look, control));
             }
@@ -420,7 +454,7 @@ fn value(c: &Ctx, id: NodeId, look: &Look, control: Control) -> El {
     match control {
         Control::Text { comb: Some(cells), .. } if cells > 0 => {
             let chars: Vec<char> = shown.chars().collect();
-            let mut r = row().w_full().fill(FIELD).label(shown.clone());
+            let mut r = row().w_full().fill(field).label(shown.clone());
             for i in 0..cells {
                 let cell = el()
                     .grow(1.0)
@@ -428,7 +462,7 @@ fn value(c: &Ctx, id: NodeId, look: &Look, control: Control) -> El {
                     .center()
                     .border_sides([0.0, 0.0, 0.0, if i > 0 { 1.0 } else { 0.0 }], EDGE);
                 let cell = match chars.get(i) {
-                    Some(ch) => cell.child(text(ch.to_string()).font(font).color(INK).a11y_hidden()),
+                    Some(ch) => cell.child(text(ch.to_string()).font(font).color(color).a11y_hidden()),
                     None => cell,
                 };
                 r = r.child(cell);
@@ -436,19 +470,19 @@ fn value(c: &Ctx, id: NodeId, look: &Look, control: Control) -> El {
             r
         }
         Control::Text { multi_line: true, .. } => el()
-            .fill(FIELD)
+            .fill(field)
             .radius(2.0 * z)
             .px(2.0 * z)
             .py(1.0 * z)
             .child(value_text(shown).wrap().align(text_align(look.align)).grow(1.0).min_w(0.0)),
         Control::Text { .. } | Control::DateTime | Control::Numeric => el()
-            .fill(FIELD)
+            .fill(field)
             .radius(2.0 * z)
             .px(2.0 * z)
             .center_y()
             .child(value_text(shown).truncate().align(text_align(look.align)).grow(1.0).min_w(0.0)),
         Control::Choice => row()
-            .fill(FIELD)
+            .fill(field)
             .radius(2.0 * z)
             .px(2.0 * z)
             .center_y()
@@ -461,7 +495,7 @@ fn value(c: &Ctx, id: NodeId, look: &Look, control: Control) -> El {
                 .key(format!("{key}/box"))
                 .size(size, size)
                 .center()
-                .fill(Color::WHITE)
+                .fill(if field == Color::TRANSPARENT { Color::WHITE } else { field })
                 .border(1.0, EDGE)
                 .radius(if round { size / 2.0 } else { 1.5 * z })
                 .role(if round { "radio" } else { "checkbox" })
@@ -501,8 +535,8 @@ fn input(c: &Ctx, id: NodeId, look: &Look, control: Control) -> El {
     let e = text_input(&c.fv.texts[&id], style(look.font, z))
         .key(format!("{key}/value"))
         .label(field_name(c, id, look))
-        .color(INK)
-        .caret(INK, SELECTION)
+        .color(ink(look.font))
+        .caret(ink(look.font), SELECTION)
         .align(text_align(look.align))
         .grow(1.0)
         .min_w(0.0)
@@ -538,7 +572,7 @@ fn field_name(c: &Ctx, id: NodeId, look: &Look) -> String {
 /// A comb's cells on `fill`, under its input `edit`: a character of it in each, a line between
 /// each two, and while it has focus the selected cells tinted and the caret a line before its
 /// cell.
-fn comb_cells(edit: &TextEdit, cells: usize, font: TextStyle, fill: Color, z: f32) -> El {
+fn comb_cells(edit: &TextEdit, cells: usize, font: TextStyle, color: Color, fill: Color, z: f32) -> El {
     let chars: Vec<char> = edit.text.chars().collect();
     let at = |byte: usize| edit.text.get(..byte).map_or(chars.len(), |t| t.chars().count());
     let (a, b) = (at(edit.anchor), at(edit.focus));
@@ -558,7 +592,7 @@ fn comb_cells(edit: &TextEdit, cells: usize, font: TextStyle, fill: Color, z: f3
             cell = cell.fill(SELECTION);
         }
         if let Some(ch) = chars.get(i) {
-            cell = cell.child(text(ch.to_string()).font(font).color(INK));
+            cell = cell.child(text(ch.to_string()).font(font).color(color));
         }
         r = r.child(cell);
     }
@@ -595,8 +629,10 @@ fn draw(c: &Ctx, id: NodeId, look: &Look) -> El {
     let key = &c.fv.keys[&id];
     // Decoded once, when the form opened; None for one that didn't decode.
     match c.fv.images.get(&id) {
-        Some(Some(pixels)) => {
-            let image = el().grow(1.0).min_w(0.0).pixels_fit(pixels, SurfaceFit::Fit);
+        Some(Some(image)) => {
+            // Its box's width on screen, in device pixels (the fit may draw it narrower).
+            let width = look.w.unwrap_or(0.0) * z * c.scale;
+            let image = el().grow(1.0).min_w(0.0).pixels_fit(image.at_least(width), SurfaceFit::Fit);
             return padded(el().child(image), look, z);
         }
         Some(None) => return padded(el(), look, z),

@@ -97,7 +97,7 @@ pub(crate) struct FormView {
     /// [`keys`]).
     pub(crate) keys: HashMap<NodeId, String>,
     /// The images of the draws that show one, decoded: None for one that doesn't decode.
-    pub(crate) images: HashMap<NodeId, Option<Pixels>>,
+    pub(crate) images: HashMap<NodeId, Option<Image>>,
     /// How each node looks, read once from the template (the view is built often).
     looks: HashMap<NodeId, Look>,
     /// The template element each node of `looks` and `images` was read for: a node of an
@@ -397,12 +397,40 @@ impl FormView {
     }
 }
 
-/// Image bytes (GIF, JPEG or PNG) as pixels; None if they don't decode.
-fn decode(data: &[u8]) -> Option<Pixels> {
-    let rgba = image::load_from_memory(data).ok()?.to_rgba8();
-    let pixels = Pixels::new();
-    pixels.set(rgba.width(), rgba.height(), rgba.into_raw());
-    Some(pixels)
+/// A draw's image at its own size and halved again and again, down to [`Image::SMALLEST`] pixels
+/// on its long side: the GPU samples an image without mipmaps, so one drawn much smaller than its size
+/// skips most of its pixels and looks grainy (the travel form's logo is 5000 px wide for 60 mm).
+pub(crate) struct Image {
+    /// Largest first.
+    sizes: Vec<Pixels>,
+}
+
+impl Image {
+    const SMALLEST: u32 = 32;
+
+    /// The smallest size at least `width` pixels wide (the largest if none is).
+    pub(crate) fn at_least(&self, width: f32) -> &Pixels {
+        self.sizes.iter().rev().find(|p| p.size().0 as f32 >= width).unwrap_or(&self.sizes[0])
+    }
+}
+
+/// Image bytes (GIF, JPEG or PNG) decoded; None if they don't decode.
+fn decode(data: &[u8]) -> Option<Image> {
+    use image::imageops::{FilterType, resize};
+    let mut rgba = image::load_from_memory(data).ok()?.to_rgba8();
+    let mut sizes = Vec::new();
+    loop {
+        let (w, h) = rgba.dimensions();
+        let half = (w.max(h) > 2 * Image::SMALLEST && w.min(h) >= 2)
+            .then(|| resize(&rgba, w.div_ceil(2), h.div_ceil(2), FilterType::Triangle));
+        let pixels = Pixels::new();
+        pixels.set(w, h, rgba.into_raw());
+        sizes.push(pixels);
+        match half {
+            Some(next) => rgba = next,
+            None => return Some(Image { sizes }),
+        }
+    }
 }
 
 /// Every node's element key: `xfa:` and the path a script would name it by, names joined by dots
@@ -725,6 +753,19 @@ fn unsupported_line(why: &Unsupported) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_image_is_kept_halved_and_drawn_from_the_smallest_size_that_is_wide_enough() {
+        let mut png = Vec::new();
+        image::RgbaImage::new(300, 100).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let image = decode(&png).unwrap();
+        let widths: Vec<u32> = image.sizes.iter().map(|p| p.size().0).collect();
+        assert_eq!(widths, [300, 150, 75, 38], "halved while the long side stays over 32 px");
+        assert_eq!(image.at_least(100.0).size(), (150, 50));
+        assert_eq!(image.at_least(75.0).size(), (75, 25));
+        assert_eq!(image.at_least(10.0).size(), (38, 13), "the smallest");
+        assert_eq!(image.at_least(1000.0).size(), (300, 100), "the largest at most");
+    }
 
     fn gaps(gaps: &[&str]) -> String {
         unsupported_line(&Unsupported::Form(ReadError::Unsupported(gaps.iter().map(|g| g.to_string()).collect())))

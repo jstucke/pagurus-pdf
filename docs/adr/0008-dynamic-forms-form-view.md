@@ -9,9 +9,10 @@ that stay within a known subset of XFA: the one used by the travel-expense form 
 
 - **A form view instead of pages.** We build the view from the form's template with our own
   controls. It follows the template's flow (`tb`, `lr-tb`, `table`/`row`, fixed boxes with
-  x/y children) and widths, but has no page breaks and no borders or fills. It doesn't try to
-  match what Adobe Reader draws, because the people the form goes to open it in Reader, and
-  Reader lays it out itself.
+  x/y children) and widths, but has no page breaks and no borders. (Since 2026-12-07 text
+  takes its font's color, fields and buttons their fill, and fields that can be filled in
+  Reader's light blue.) It doesn't try to match what Adobe Reader draws, because the people
+  the form goes to open it in Reader, and Reader lays it out itself.
 - **The form's own JavaScript, run in Boa** (a pure-Rust engine, so it meets the Rust-only
   rule). Boa gets a minimal XFA object model with only the API these forms call. An unknown
   call fails that script alone, and the error goes to the log.
