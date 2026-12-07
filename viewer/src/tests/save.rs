@@ -766,7 +766,15 @@ fn comment_edits_saved_by_the_viewer_pass_qpdf_check() {
 
 /// What a save of an unsigned document writes: the open document's bytes, compacted.
 fn compacted(rt: &Runtime<State>) -> Vec<u8> {
-    pdfcore::compact(&rt.state.doc.as_ref().unwrap().bytes).unwrap().bytes.to_vec()
+    let saving = pdfcore::prepare_save(&rt.state.doc.as_ref().unwrap().bytes);
+    assert_eq!(saving.outcome, pdfcore::SaveOutcome::Compacted);
+    saving.bytes.to_vec()
+}
+
+/// A save whose compacted rewrite fails its check, for [`State::prepare_save`].
+fn fails_its_check(bytes: &pdfcore::Bytes) -> pdfcore::SaveBytes {
+    let reason = "the check failed on purpose (test)".into();
+    pdfcore::SaveBytes { bytes: bytes.clone(), outcome: pdfcore::SaveOutcome::Fallback { reason } }
 }
 
 fn delete_page_2(rt: &mut Runtime<State>) {
@@ -875,9 +883,10 @@ fn a_compacted_rewrite_that_fails_its_check_is_saved_incrementally_with_a_toast(
     let file = dir.copy_fixture(REMOVAL, "removal.pdf");
     let mut rt = app_on_path(&file);
     delete_page_2(&mut rt);
-    crate::save::FAIL_COMPACT_CHECK.set(true);
+    rt.state.prepare_save = fails_its_check;
     ctrl_s(&mut rt);
     press(&mut rt, "saveprompt-save");
+    rt.state.prepare_save = pdfcore::prepare_save;
     assert!(!rt.state.dirty(), "saved");
     let saved = fs::read(&file).unwrap();
     assert!(saved == *rt.state.doc.as_ref().unwrap().bytes, "the incremental bytes");
@@ -931,7 +940,7 @@ fn closing_or_quitting_after_a_save_that_wasnt_compacted_waits_so_its_toast_can_
         delete_page_2(&mut rt);
         command(&mut rt, key);
         settle(&mut rt);
-        crate::save::FAIL_COMPACT_CHECK.set(true);
+        rt.state.prepare_save = fails_its_check;
         press(&mut rt, "saveprompt-save");
         assert!(!rt.state.dirty(), "saved");
         assert_eq!(rt.shell_request, None, "Ctrl+{key} waits");

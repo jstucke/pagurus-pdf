@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use pdfcore::{
-    Bytes, CompactError, Document, Edit, EditError, EditRestrictions, OpenError, apply_edits, compact,
+    Bytes, Document, Edit, EditError, EditRestrictions, OpenError, SaveOutcome, apply_edits, prepare_save,
     source_page_count,
 };
 
@@ -82,12 +82,14 @@ fn an_encryption_that_isnt_supported_says_so_whatever_the_password() {
 }
 
 #[test]
-fn a_password_protected_document_is_neither_edited_nor_compacted_nor_inserted() {
+fn a_password_protected_document_is_neither_edited_nor_inserted_and_is_saved_as_given() {
     for (name, _) in PROTECTED {
         let base = fixture(name);
         let edit = Edit::RotatePages { pages: vec![0], delta_deg: 90 };
         assert_eq!(apply_edits(&base, &[edit]), Err(EditError::Encrypted), "{name}");
-        assert_eq!(compact(&base).unwrap_err(), CompactError::Encrypted, "{name}");
+        let saved = prepare_save(&base);
+        assert_eq!(saved.outcome, SaveOutcome::Incremental, "{name}");
+        assert!(Arc::ptr_eq(&saved.bytes, &base), "{name}");
         assert_eq!(source_page_count(&base), Err(EditError::SourceEncrypted), "{name}");
     }
 }

@@ -26,8 +26,9 @@
 //!   update, written by our own writer (`writer.rs`, ADR 0003); [`source_page_count`] checks a
 //!   PDF to insert; [`TextMark`] is a text mark to make from a selection (its quads from
 //!   [`TextPage::mark_quads`]).
-//! - [`compact`] writes a document anew with only what it still uses, as one revision (ADR
-//!   0007), and [`Document::inventory`] says what a save compares to check it.
+//! - [`prepare_save`] says what a save writes ([`SaveBytes`]): a document written anew with only
+//!   what it still uses, as one revision (ADR 0007), once it reads back as the document did, or
+//!   the bytes as given ([`SaveOutcome`] says why).
 //!
 //! Replies to comments and the document's own popups are never drawn on the page (see
 //! `comments.rs`).
@@ -75,7 +76,7 @@ pub use area::Area;
 pub use attach::NewFile;
 pub use attached_files::{AttachedFile, FileSize};
 pub use comments::{Attachment, Comment, CommentKind, Date, Reply, ReviewState, Verdict};
-pub use compact::{CompactError, Compacted, Inventory, compact};
+pub use compact::{SaveBytes, SaveOutcome, prepare_save};
 pub use edit::{Edit, EditError, apply_edits, apply_edits_with_password, source_page_count};
 pub use form_packets::{FormPackets, FormPacketsError};
 pub use hayro::kurbo::{Point, Rect};
@@ -169,11 +170,20 @@ impl Document {
         let password_protected = matches!(without_password, Some(Err(_)));
         let owner_password_given =
             opened_as_owner(&pdf) && without_password.is_some_and(|p| !p.is_ok_and(|p| opened_as_owner(&p)));
+        Ok(Document::new(pdf, password_protected, owner_password_given))
+    }
+
+    /// The document `pdf`, which opened without a password.
+    pub(crate) fn unencrypted(pdf: Pdf) -> Document {
+        Document::new(pdf, false, false)
+    }
+
+    fn new(pdf: Pdf, password_protected: bool, owner_password_given: bool) -> Document {
         let settings = InterpreterSettings {
             annotation_filter: Some(Arc::new(comments::drawn)),
             ..InterpreterSettings::default()
         };
-        Ok(Document { pdf, settings, page_index: OnceCell::new(), password_protected, owner_password_given })
+        Document { pdf, settings, page_index: OnceCell::new(), password_protected, owner_password_given }
     }
 
     pub fn page_count(&self) -> usize {
