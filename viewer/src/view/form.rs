@@ -402,7 +402,10 @@ fn value(c: &Ctx, id: NodeId, look: &Look, control: Control) -> El {
                     .w_full()
                     .h_full();
                 let fill = if c.fv.flag(id).is_some() { FLAGGED } else { FIELD };
-                return el().child(comb_cells(&c.fv.texts[&id], cells, font, fill, z)).child(input);
+                return el()
+                    .w_full()
+                    .child(comb_cells(&c.fv.texts[&id], cells, font, fill, z).key(format!("{key}/cells")))
+                    .child(input);
             }
             Control::Text { .. } | Control::DateTime | Control::Numeric => {
                 let multi = matches!(control, Control::Text { multi_line: true, .. });
@@ -417,7 +420,7 @@ fn value(c: &Ctx, id: NodeId, look: &Look, control: Control) -> El {
     match control {
         Control::Text { comb: Some(cells), .. } if cells > 0 => {
             let chars: Vec<char> = shown.chars().collect();
-            let mut r = row().fill(FIELD).label(shown.clone());
+            let mut r = row().w_full().fill(FIELD).label(shown.clone());
             for i in 0..cells {
                 let cell = el()
                     .grow(1.0)
@@ -540,7 +543,7 @@ fn comb_cells(edit: &TextEdit, cells: usize, font: TextStyle, fill: Color, z: f3
     let at = |byte: usize| edit.text.get(..byte).map_or(chars.len(), |t| t.chars().count());
     let (a, b) = (at(edit.anchor), at(edit.focus));
     let (from, to) = (a.min(b), a.max(b));
-    let mut r = row().fill(fill).a11y_hidden();
+    let mut r = row().w_full().h_full().fill(fill).a11y_hidden();
     for i in 0..cells {
         let caret = edit.focused && from == to && (from == i || (i == cells - 1 && from >= cells));
         let caret_after = caret && from >= cells;
