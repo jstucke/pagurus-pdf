@@ -1,5 +1,7 @@
 //! The form's scripts (ADR 0008, spec "Scripts"): its `application/x-javascript` scripts run in
-//! Boa, one context per open form, on a minimal XFA object model.
+//! Boa, one context per open form, on a minimal XFA object model; its FormCalc scripts (no
+//! `contentType`, or `application/x-formcalc`) in [`crate::formcalc`], the subset that parses,
+//! at the same places in the same order.
 //!
 //! - Nodes are proxies: `rawValue`, `formattedValue`, `presence`, `isNull` and `mandatory` (the
 //!   writable ones write the form), `parent`, `index`, `name`, `className`, `somExpression`,
@@ -52,6 +54,7 @@ use boa_engine::{
 };
 
 use crate::form::{Form, Kind, NodeId, Presence};
+use crate::formcalc;
 use crate::som::{self, Som};
 use crate::xml::{Xml, XmlId};
 
@@ -67,8 +70,26 @@ const CALCULATE_PASSES: usize = 10;
 /// The most scripts run for events that scripts cause (new instances, moved ones) after one
 /// event.
 const PENDING_LIMIT: usize = 1000;
-/// The script language that runs.
 const JAVASCRIPT: &str = "application/x-javascript";
+const FORMCALC: &str = "application/x-formcalc";
+
+/// A script's language, by its `contentType`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Language {
+    JavaScript,
+    FormCalc,
+}
+
+impl Language {
+    /// Script element `s`'s language; None if it's neither JavaScript nor FormCalc.
+    fn of(x: &Xml, s: XmlId) -> Option<Language> {
+        match x.attr(s, "contentType") {
+            Some(JAVASCRIPT) => Some(Language::JavaScript),
+            None | Some(FORMCALC) => Some(Language::FormCalc),
+            Some(_) => None,
+        }
+    }
+}
 
 /// A message a script shows (`xfa.host.messageBox`, `app.alert`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,6 +107,8 @@ pub struct Scripts {
     /// Each script compiled, by its element (and whether as a calculation), with the names it
     /// declares (which hide the form's names of theirs).
     compiled: HashMap<(XmlId, bool), (Script, Vec<String>)>,
+    /// Each FormCalc script parsed, by its element.
+    formcalc: HashMap<XmlId, Result<formcalc::Program, String>>,
     /// The script objects left out: their scripts ran past the time limit.
     left_out: HashSet<XmlId>,
     /// Did the last script run past the time limit (the context is still in it)?
@@ -172,6 +195,7 @@ impl Scripts {
             context: Context::default(),
             host: Rc::new(RefCell::new(Host::default())),
             compiled: HashMap::new(),
+            formcalc: HashMap::new(),
             left_out: HashSet::new(),
             stopped: false,
             template: form.template().clone(),
@@ -428,13 +452,13 @@ impl Scripts {
         })
     }
 
-    /// The JavaScript scripts of template element `t`'s events for `activity`.
+    /// The scripts of template element `t`'s events for `activity`.
     fn scripts_for(&self, t: XmlId, activity: &str) -> Vec<XmlId> {
         let x = &self.template;
         x.children(t)
             .filter(|&e| x.name(e) == "event" && x.attr(e, "activity") == Some(activity))
             .filter_map(|e| x.child(e, "script"))
-            .filter(|&s| x.attr(s, "contentType") == Some(JAVASCRIPT))
+            .filter(|&s| Language::of(x, s).is_some())
             .collect()
     }
 
@@ -471,7 +495,11 @@ impl Scripts {
         }
         let t = self.read(|f| f.node(id).template);
         for script in self.scripts_for(t, activity) {
-            self.run(id, script, false);
+            if Language::of(&self.template, script) == Some(Language::FormCalc) {
+                self.run_formcalc(id, script);
+            } else {
+                self.run(id, script, false);
+            }
         }
     }
 
@@ -490,12 +518,18 @@ impl Scripts {
                 let x = &self.template;
                 // `override` is about what the reader may type over the value: it runs anyway.
                 let Some(calculate) = x.child(t, "calculate") else { continue };
-                let Some(script) =
-                    x.child(calculate, "script").filter(|&s| x.attr(s, "contentType") == Some(JAVASCRIPT))
-                else {
-                    continue;
+                let Some(script) = x.child(calculate, "script") else { continue };
+                let result = match Language::of(x, script) {
+                    Some(Language::JavaScript) => self.run(n, script, true),
+                    Some(Language::FormCalc) => {
+                        // Its last expression's value; an assignment's is what it assigned.
+                        if let Some(value) = self.run_formcalc(n, script) {
+                            self.write(|f| f.is_attached(n) && set_raw_value(f, n, value.into_text()));
+                        }
+                        continue;
+                    }
+                    None => continue,
                 };
-                let result = self.run(n, script, true);
                 self.run_pending();
                 let Some(result) = result else { continue };
                 let settable =
@@ -559,6 +593,21 @@ impl Scripts {
             self.reset();
         }
         result
+    }
+
+    /// Runs FormCalc script `script` on node `id`: its value, None if it has none or failed
+    /// (its error logged).
+    fn run_formcalc(&mut self, id: NodeId, script: XmlId) -> Option<formcalc::Value> {
+        let program =
+            self.formcalc.entry(script).or_insert_with(|| formcalc::parse(&self.template.text(script))).clone();
+        let outcome = program.and_then(|p| self.write(|f| p.run(f, id)));
+        match outcome {
+            Ok(value) => value,
+            Err(e) => {
+                self.log(&template_path(&self.template, script), &e);
+                None
+            }
+        }
     }
 
     fn compile(&mut self, code: &str) -> Result<Script, String> {
@@ -982,7 +1031,7 @@ fn radio(form: &Form, id: NodeId) -> Option<(NodeId, String)> {
 
 /// Node `id`'s value as scripts see it: a radio button's is its group's when that's the one it
 /// stands for, else null.
-fn raw_value(form: &Form, id: NodeId) -> Option<String> {
+pub(crate) fn raw_value(form: &Form, id: NodeId) -> Option<String> {
     match radio(form, id) {
         Some((group, on)) => form.value(group).filter(|v| *v == on),
         None => form.value(id),
@@ -996,7 +1045,7 @@ fn shown(form: &Form, id: NodeId) -> Option<String> {
 
 /// Sets node `id`'s value as a script does: a radio button's sets its group's to the value it
 /// stands for (if it's that), or empties it (if it was).
-fn set_raw_value(form: &mut Form, id: NodeId, value: Option<String>) -> bool {
+pub(crate) fn set_raw_value(form: &mut Form, id: NodeId, value: Option<String>) -> bool {
     match radio(form, id) {
         Some((group, on)) if value.as_deref() == Some(on.as_str()) => form.set_value(group, value),
         Some((group, on)) if form.value(group).as_deref() == Some(on.as_str()) => form.set_value(group, None),

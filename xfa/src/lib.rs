@@ -11,6 +11,7 @@
 
 mod checksum;
 mod form;
+mod formcalc;
 mod look;
 mod picture;
 mod scripts;

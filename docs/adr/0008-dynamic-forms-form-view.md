@@ -16,6 +16,11 @@ that stay within a known subset of XFA: the one used by the travel-expense form 
 - **The form's own JavaScript, run in Boa** (a pure-Rust engine, so it meets the Rust-only
   rule). Boa gets a minimal XFA object model with only the API these forms call. An unknown
   call fails that script alone, and the error goes to the log.
+- **FormCalc arithmetic, evaluated in Rust** (since 2026-12-07): numbers, strings, `+ - * /`,
+  unary minus, parentheses, references and assignments to them, with FormCalc's rule that an
+  empty field counts as 0. That's what Designer writes for calculated totals. A FormCalc script
+  that doesn't parse into this subset puts the form outside the subset, so no form shows wrong
+  totals silently.
 - **Saving writes only the `datasets` and `form` packets** in an incremental update on the
   unchanged original. The form packet's checksum is Base64(SHA-1(N(template) || N(datasets))),
   where N is PDFium's XML normalization. We worked it out by experiment and checked it on
@@ -32,6 +37,9 @@ don't fill it partly, because that could save wrong data or a form state Reader 
   and since the fonts aren't embedded, the page breaks would never match Reader's.
 - **Implementing the rules of one form in Rust:** cheaper for the first form, but it helps no
   other form, and it duplicates logic the file already carries.
+- **Translating FormCalc to JavaScript:** their rules differ (an empty operand counts as 0, `+`
+  never joins strings, `;` starts a comment), so the translation would need a runtime of its
+  own; a small evaluator for the subset is simpler.
 - **No scripts (the reader shows and hides sections by hand):** sections and table rows would
   be wrong whenever the reader forgets one, and Reader would then show a different form.
 - **Changing the template (for example, binding fields or adding a script that sets
