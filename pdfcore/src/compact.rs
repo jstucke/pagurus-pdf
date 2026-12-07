@@ -1,6 +1,13 @@
-//! The compacted rewrite (ADR 0007): a document's bytes written anew as one revision holding
-//! only what the document still uses, so that what an edit removed, earlier revisions and
-//! leftover objects are gone from the file.
+//! What a save writes ([`prepare_save`]), and the compacted rewrite (ADR 0007): a document's
+//! bytes written anew as one revision holding only what the document still uses, so that what an
+//! edit removed, earlier revisions and leftover objects are gone from the file.
+//!
+//! A save writes the compacted rewrite of a document that's neither signed, certified, encrypted
+//! nor carries usage rights, once reading it back shows the same pages, comments on each page,
+//! attached files and form packets as the document. A rewrite would break a signature or usage
+//! rights (ADR 0008), and isn't written encrypted: those documents are saved as given (their
+//! edits an incremental update, ADR 0003), as is a damaged one (whose xref hayro rebuilt), which
+//! takes no edits. When the rewrite fails or loses something, the bytes as given, with why.
 //!
 //! What's kept is every object reachable from the trailer's `/Root` and `/Info`, read through
 //! hayro, renumbered 1..n in the order they're reached (the catalog first) with generation 0.
@@ -30,11 +37,74 @@ use hayro::hayro_syntax::object::{Array, Dict as HayroDict, MaybeRef, Name, Obje
 use hayro::hayro_syntax::xref::XRef;
 
 use crate::writer::{self, Obj, Value, WriteError};
-use crate::{Bytes, Document, OpenError, objects};
+use crate::{Bytes, Document, EditRestrictions, OpenError, objects, restrictions};
+
+/// What a save of a document writes ([`prepare_save`]).
+#[derive(Debug, Clone)]
+pub struct SaveBytes {
+    pub bytes: Bytes,
+    pub outcome: SaveOutcome,
+}
+
+/// Which bytes [`SaveBytes`] holds, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SaveOutcome {
+    /// The compacted rewrite, which reads back as the document it came from.
+    Compacted,
+    /// The bytes as given: the document is signed, certified, encrypted or carries usage rights.
+    Incremental,
+    /// The bytes as given: the document's cross-reference data is damaged (hayro rebuilt it), so
+    /// no edit applied to it.
+    Damaged,
+    /// The bytes as given, though they should have been compacted: `reason` says why they
+    /// weren't, so removed content may still be in them.
+    Fallback { reason: String },
+}
+
+/// What a save of `bytes`, a document's current bytes, writes (see the module's documentation).
+pub fn prepare_save(bytes: &Bytes) -> SaveBytes {
+    match compacted(bytes) {
+        Ok(compacted) => SaveBytes { bytes: compacted, outcome: SaveOutcome::Compacted },
+        Err(outcome) => SaveBytes { bytes: bytes.clone(), outcome },
+    }
+}
+
+/// `bytes` as a checked compacted rewrite, or why a save writes them as given.
+fn compacted(bytes: &Bytes) -> Result<Bytes, SaveOutcome> {
+    let fallback = |e: &dyn fmt::Display| SaveOutcome::Fallback { reason: e.to_string() };
+    // Before the work of reading every object.
+    if writer::encrypt(bytes).is_some() {
+        return Err(SaveOutcome::Incremental);
+    }
+    let pdf = match crate::load(bytes.clone()) {
+        Ok(pdf) => pdf,
+        Err(e) if e.is_encryption() => return Err(SaveOutcome::Incremental),
+        Err(e) => return Err(fallback(&e)),
+    };
+    // Encrypted by an earlier trailer that hayro found when its last one wouldn't do, or signed,
+    // certified or carrying usage rights.
+    if restrictions::is_encrypted(&pdf) || restrictions::read(None, pdf.xref()) != EditRestrictions::None {
+        return Err(SaveOutcome::Incremental);
+    }
+    let compacted = rewrite(bytes, &pdf, false).map_err(|e| match e {
+        CompactError::Damaged => SaveOutcome::Damaged,
+        CompactError::Encrypted => SaveOutcome::Incremental,
+        e => fallback(&e),
+    })?;
+    checked(compacted, &Document::unencrypted(pdf).inventory()).map_err(|reason| SaveOutcome::Fallback { reason })
+}
+
+/// `compacted`'s bytes, if they hold what `expected` says the document they came from does.
+fn checked(compacted: Compacted, expected: &Inventory) -> Result<Bytes, String> {
+    if compacted.inventory != *expected {
+        return Err(format!("the compacted document holds {:?}, not {expected:?}", compacted.inventory));
+    }
+    Ok(compacted.bytes)
+}
 
 /// What a document holds, as far as a save checks that a compacted rewrite lost nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Inventory {
+pub(crate) struct Inventory {
     /// How many pages it has.
     pub pages: usize,
     /// How many comments each page has ([`Document::comments`]).
@@ -48,14 +118,14 @@ pub struct Inventory {
 
 /// A compacted rewrite: its bytes, and what they hold, read back from them.
 #[derive(Debug, Clone)]
-pub struct Compacted {
+pub(crate) struct Compacted {
     pub bytes: Bytes,
     pub inventory: Inventory,
 }
 
 /// Why a document couldn't be compacted.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CompactError {
+pub(crate) enum CompactError {
     /// The document doesn't open.
     Open(OpenError),
     /// It's encrypted; writing encrypted objects isn't supported.
@@ -77,8 +147,6 @@ impl fmt::Display for CompactError {
     }
 }
 
-impl std::error::Error for CompactError {}
-
 impl From<WriteError> for CompactError {
     fn from(e: WriteError) -> CompactError {
         match e {
@@ -90,7 +158,7 @@ impl From<WriteError> for CompactError {
 
 impl Document {
     /// What the document holds, for comparing it with a compacted rewrite of it.
-    pub fn inventory(&self) -> Inventory {
+    pub(crate) fn inventory(&self) -> Inventory {
         Inventory {
             pages: self.page_count(),
             comments: (0..self.page_count()).map(|i| self.comments(i).len()).collect(),
@@ -101,23 +169,6 @@ impl Document {
             },
         }
     }
-}
-
-/// `bytes` as a compacted rewrite (see the module's documentation), with what it holds.
-pub fn compact(bytes: &Bytes) -> Result<Compacted, CompactError> {
-    // Before the work of reading every object.
-    if writer::encrypt(bytes).is_some() {
-        return Err(CompactError::Encrypted);
-    }
-    let pdf = crate::load(bytes.clone()).map_err(|e| match e {
-        e if e.is_encryption() => CompactError::Encrypted,
-        e => CompactError::Open(e),
-    })?;
-    // Encrypted by an earlier trailer that hayro found when its last one wouldn't do.
-    if crate::restrictions::is_encrypted(&pdf) {
-        return Err(CompactError::Encrypted);
-    }
-    rewrite(bytes, &pdf, false)
 }
 
 /// `bytes`, a document that opens with `password`, as a compacted rewrite without its encryption

@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use pdfcore::{Bytes, Comment, Document, EditRestrictions, Link, OpenError, TextMarkKind, TextPage, WebAddress};
+use pdfcore::{
+    Bytes, Comment, Document, EditRestrictions, Link, OpenError, SaveBytes, TextMarkKind, TextPage, WebAddress,
+};
 use rune::{FileDialogOptions, Pixels, TextEdit, Tx};
 use rune_kit::TreeModel;
 
@@ -261,6 +263,9 @@ pub(crate) struct State {
     pub(crate) form_adding_file: bool,
     /// Where copies of the form to mail go, each in a folder of its own (see `mail`).
     pub(crate) mail_root: PathBuf,
+    /// What a save writes (see `save`): `pdfcore::prepare_save`, which tests swap for one whose
+    /// compacted rewrite fails.
+    pub(crate) prepare_save: fn(&Bytes) -> SaveBytes,
     /// A text mark waits for it likewise (see `marks`).
     pub(crate) mark_pending: Option<PendingMark>,
     /// The kind of text mark the Mark button makes (see `marks`): the last one picked this
@@ -353,6 +358,7 @@ pub(crate) fn new_state(headless: bool) -> State {
         form_asks_mail: None,
         form_adding_file: false,
         mail_root: crate::mail::default_root(),
+        prepare_save: pdfcore::prepare_save,
         mark_pending: None,
         mark_kind: TextMarkKind::Highlight,
         mark_swatch: Swatch::Yellow,

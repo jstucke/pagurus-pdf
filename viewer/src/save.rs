@@ -6,14 +6,11 @@
 //! rename), sync to disk, and rename into place (removing the temporary file on any error). On
 //! failure, the document stays open and dirty and an error toast explains why.
 //!
-//! What's written (ADR 0007): for a document that's neither signed, encrypted nor carries usage
-//! rights, the compacted rewrite of its bytes, once reading it back shows the same pages,
-//! comments on each page and attached files; if it doesn't, the incremental bytes and a toast
-//! saying removed content may still be recoverable. For a signed document, or one with usage
-//! rights (which a compacted rewrite would break, ADR 0008), the incremental bytes. So is an
-//! encrypted one, whose one edit, a filled-in form, is encrypted as the document is (see
-//! `pdfcore::apply_edits_with_password`); a damaged one (one whose xref hayro rebuilt) takes no
-//! edits and is written as opened.
+//! What's written is what `pdfcore::prepare_save` says (ADR 0007, 0008): for a document that's
+//! neither signed, encrypted nor carries usage rights, the compacted rewrite of its bytes, once
+//! it reads back as the document did; for the others, the incremental bytes (an encrypted
+//! document's one edit, a filled-in form, encrypted as the document is). When the rewrite fails,
+//! the incremental bytes and a toast saying removed content may still be recoverable.
 //!
 //! The first in-place save in a session asks before overwriting the original file (with a
 //! `Save As…` escape hatch), adding a signed-document note for approval-signed files (saying
@@ -29,10 +26,10 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use pdfcore::{Bytes, CompactError, Compacted, Document, EditRestrictions};
+use pdfcore::{SaveBytes, SaveOutcome};
 use rune::{FileDialogOptions, FileDialogResult, Tx};
 
-use crate::state::{Doc, State};
+use crate::state::State;
 
 /// Note shown when saving an approval-signed PDF in place.
 pub(crate) const SIGNED_SAVE_NOTE: &str =
@@ -83,47 +80,6 @@ fn suggested_pdf_name(name: &str) -> String {
     } else {
         format!("{name}.pdf")
     }
-}
-
-#[cfg(test)]
-thread_local! {
-    /// Makes the next check of a compacted rewrite fail, for tests of the fallback.
-    pub(crate) static FAIL_COMPACT_CHECK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// The bytes a save of `doc` writes (see the module's documentation), and why they aren't
-/// compacted when they should be.
-pub(crate) fn bytes_to_save(doc: &Doc) -> (Bytes, Option<String>) {
-    if doc.restrictions != EditRestrictions::None {
-        return (doc.bytes.clone(), None);
-    }
-    let compacted = match pdfcore::compact(&doc.bytes) {
-        Ok(compacted) => compacted,
-        // Nothing was removed from it: no edit applies to a damaged document.
-        Err(CompactError::Damaged) => {
-            eprintln!("Saving {} as it was opened: {}", doc.name, CompactError::Damaged);
-            return (doc.bytes.clone(), None);
-        }
-        Err(e) => return (doc.bytes.clone(), Some(format!("couldn't compact the document: {e}"))),
-    };
-    match checked(compacted, &doc.bytes) {
-        Ok(compacted) => (compacted, None),
-        Err(why) => (doc.bytes.clone(), Some(why)),
-    }
-}
-
-/// `compacted`'s bytes, if they hold the same pages, comments on each page and attached files
-/// as `bytes`, which they were compacted from.
-fn checked(compacted: Compacted, bytes: &Bytes) -> Result<Bytes, String> {
-    let expected = Document::open(bytes.clone()).map_err(|e| format!("the document doesn't open: {e}"))?.inventory();
-    #[cfg(test)]
-    if FAIL_COMPACT_CHECK.replace(false) {
-        return Err("the check failed on purpose (test)".into());
-    }
-    if compacted.inventory != expected {
-        return Err(format!("the compacted document holds {:?}, not {:?}", compacted.inventory, expected));
-    }
-    Ok(compacted.bytes)
 }
 
 /// How a save went.
@@ -182,6 +138,17 @@ pub(crate) fn write_atomic(target: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 impl State {
+    /// What a save of the open document writes (see the module's documentation), noting in the
+    /// log when it's written as opened because it's damaged.
+    pub(crate) fn bytes_to_save(&self) -> Option<SaveBytes> {
+        let doc = self.doc.as_ref()?;
+        let saving = (self.prepare_save)(&doc.bytes);
+        if saving.outcome == SaveOutcome::Damaged {
+            eprintln!("Saving {} as it was opened: its cross-reference data is damaged.", doc.name);
+        }
+        Some(saving)
+    }
+
     /// Would saving the open document in place overwrite an original file the reader hasn't
     /// confirmed overwriting in this session yet?
     fn needs_overwrite_warning(&self) -> bool {
@@ -272,7 +239,7 @@ impl State {
     /// documentation). When `as_new` is true (Save As…), switches the open document's path and
     /// title to `path` and suppresses the overwrite warning for it.
     fn save_to_path(&mut self, path: &Path, as_new: bool) -> Saved {
-        let Some((bytes, not_compacted)) = self.doc.as_ref().map(bytes_to_save) else { return Saved::Failed };
+        let Some(SaveBytes { bytes, outcome }) = self.bytes_to_save() else { return Saved::Failed };
         if let Err(e) = write_atomic(path, &bytes) {
             self.show_save_error(file_name(path), e.to_string());
             return Saved::Failed;
@@ -294,19 +261,15 @@ impl State {
             fv.flag_all();
             fv.flags_note()
         });
-        match not_compacted {
-            Some(why) => {
-                eprintln!("Saved {} without compacting it: {why}", path.display());
-                self.show_saved_uncompacted(file_name(path));
-                Saved::NotCompacted
-            }
-            None => {
-                if let Some(note) = flags {
-                    self.show_saved_with_flags(file_name(path), note);
-                }
-                Saved::Written
-            }
+        if let SaveOutcome::Fallback { reason } = outcome {
+            eprintln!("Saved {} without compacting it: {reason}", path.display());
+            self.show_saved_uncompacted(file_name(path));
+            return Saved::NotCompacted;
         }
+        if let Some(note) = flags {
+            self.show_saved_with_flags(file_name(path), note);
+        }
+        Saved::Written
     }
 
     /// Opens the Open file dialog, prompting first if the open document has unsaved changes.
