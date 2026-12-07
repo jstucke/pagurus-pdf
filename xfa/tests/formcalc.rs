@@ -92,10 +92,16 @@ fn the_subset_operators_strings_and_assignments() {
         ("\"say \"\"hi\"\"\"", "say \"hi\""),
         ("A = 5\nA * 2", "10"),
         ("$ = 1 ; a comment: $ = 2\n// another\n", "1"),
+        ("; Designer ends lines with CR\r$ = 4 // and here\r$ = $ + 1", "5"),
+        ("// a comment\n$ = 6", "6"),
+        (r#"+"05""#, "5"),
+        (r#"+"x""#, "0"),
+        ("$.rawValue = A.rawValue * 3", "6"),
+        ("$ = F.A.rawValue + xfa.form.F.A", "4"),
         ("B = A + 1 $ = B", "3"),
     ];
     for (code, expected) in cases {
-        let code = code.replace("&", "&amp;").replace('<', "&lt;").replace('"', "&quot;");
+        let code = code.replace("&", "&amp;").replace('<', "&lt;").replace('"', "&quot;").replace('\r', "&#xD;");
         let body = format!(
             r#"<field name="A"><ui><numericEdit/></ui><value><integer>2</integer></value></field>
               <field name="B"><ui><textEdit/></ui></field>
@@ -121,7 +127,7 @@ fn an_event_script_in_formcalc_runs_on_its_event() {
 
 #[test]
 fn a_reference_to_nothing_or_dividing_by_zero_is_logged_and_the_field_keeps_its_value() {
-    for code in ["Missing * 2", "A / 0", "F = 1"] {
+    for code in ["Missing * 2", "A / 0", "F = 1", "1e308 * 10"] {
         let body = format!(
             r#"<field name="A"><ui><numericEdit/></ui><value><integer>2</integer></value></field>
               <field name="Out"><ui><textEdit/></ui><calculate><script contentType="application/x-formcalc">{code}</script></calculate></field>"#
@@ -156,6 +162,14 @@ fn a_formcalc_script_outside_the_subset_is_a_gap() {
         "(1 + 2",
         "\"open",
         "A.rawValue.length()",
+        "Row[+1]",
+        "1e309",
+        "Row[-1]",
+        "$.parent",
+        "A.presence = \"hidden\"",
+        "A.rawValue.B",
+        "xfa.event.newText",
+        "xfa.datasets.data.F.A",
     ] {
         let body = format!(
             r#"<field name="A"><calculate><script>{}</script></calculate></field>"#,

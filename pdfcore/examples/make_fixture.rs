@@ -1730,7 +1730,7 @@ const FORM_DATASETS: &str = r#"<xfa:datasets xmlns:xfa="http://www.xfa.org/schem
 <xfa:data>
 <Form1>
 <Title>Test form</Title>
-<Person><Name>Ada Lovelace</Name><Born>1815-12-10</Born><Code>12345</Code><Count>3</Count><Fee>7.5</Fee></Person>
+<Person><Name>Ada Lovelace</Name><Born>1815-12-10</Born><Code>12345</Code><Count>3</Count><Fee>0</Fee></Person>
 <Travel><Mode>other</Mode><Address><Street>Main Street 1</Street></Address><Documents>Ticket</Documents></Travel>
 <Trip><Place>Berlin</Place></Trip>
 <Trip><Place>Paris</Place></Trip>
