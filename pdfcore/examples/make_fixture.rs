@@ -1526,8 +1526,8 @@ const FORM_CONFIG: &str = r#"<config xmlns="http://www.xfa.org/schema/xci/3.0/">
 /// `Address`, and a field with a `calculate`;
 /// `Trip` (a required place), repeating 0 to 3 times from data groups, with "+"/"-" buttons in a
 /// positioned box (the "+" says so at the limit, in a message box) beside an "Add file" button
-/// (`app.execMenuItem("AddFileAttachment")`); `Meals`, a table whose rows
-/// (up to 5) are transparent, their fields flat in `Form1`'s data; `Costs`, a table of unbound rows (only in the
+/// (`app.execMenuItem("AddFileAttachment")`); `Meals`, a table whose rows (up to 5) are
+/// transparent, their fields flat in `Form1`'s data; `Costs`, a table of unbound rows (only in the
 /// form state) with a bound, required field each (the second empty), also flat; an unbound field
 /// (`Note`), radio buttons (`Choice`), a hidden draw (`Hint`), a line, rich text, and `Extra`,
 /// bound by a plain reference (`$.More.Extra`).
