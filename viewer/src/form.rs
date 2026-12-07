@@ -315,7 +315,13 @@ impl FormView {
 
     /// What field `id` shows (its input while nothing is typed): its value through its picture.
     pub(crate) fn shown(&self, id: NodeId) -> String {
-        self.form.formatted_value(id).unwrap_or_default()
+        self.formatted(id).unwrap_or_default()
+    }
+
+    /// What field `id` shows for its value; None if it's null (a dropdown's item shown as
+    /// nothing isn't).
+    pub(crate) fn formatted(&self, id: NodeId) -> Option<String> {
+        self.form.formatted_value(id)
     }
 
     /// Each text input takes its field's value again where it shows something else (an edit,

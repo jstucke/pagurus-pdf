@@ -185,3 +185,25 @@ fn a_text_field_takes_what_its_comb_or_max_chars_allows() {
         r#"<ui><textEdit/></ui><format><picture>text{99-99}</picture></format><value><text maxChars="4"/></value>"#;
     assert_eq!(kept(pictured, "12-34"), "12-34", "a display picture's literals don't count");
 }
+
+#[test]
+fn a_number_field_takes_the_literals_of_its_edit_picture_and_every_alternative() {
+    let edit = "<ui><picture>num{z9' Stk.'}</picture><numericEdit/></ui><value><decimal/></value>";
+    assert_eq!(kept(edit, "12 Stk.x"), "12 Stk.", "the edit picture's literal");
+    let either =
+        "<ui><numericEdit/></ui><format><picture>num{z9' kg'}|num{z9' t'}</picture></format><value><decimal/></value>";
+    assert_eq!(kept(either, "3 kg 4 tx"), "3 kg 4 t", "both alternatives' literals");
+}
+
+#[test]
+fn a_number_field_with_a_text_pattern_takes_what_its_places_do() {
+    let pattern = "<ui><numericEdit/></ui><format><picture>text{AA-99}</picture></format><value><text/></value>";
+    assert_eq!(kept(pattern, "AB-12"), "AB-12", "a letter for `A`, as format and parse take it");
+    assert_eq!(kept(pattern, "A€B"), "AB", "nothing a place or literal takes");
+}
+
+#[test]
+fn an_edit_pictures_literals_dont_count_against_max_chars() {
+    let edit = r#"<ui><picture>text{99-99}</picture><textEdit/></ui><value><text maxChars="4"/></value>"#;
+    assert_eq!(kept(edit, "12-34"), "12-34");
+}

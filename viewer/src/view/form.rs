@@ -604,7 +604,7 @@ fn choice(c: &Ctx, id: NodeId, look: &Look) -> El {
         .appearance(SelectAppearance::Field)
         .fill()
         .label(name)
-        .current(Some(c.fv.shown(id)).filter(|s| !s.is_empty()).as_deref())
+        .current(c.fv.formatted(id).as_deref())
         .open(c.fv.open_list() == Some(id))
         .on_toggle(move |s: &mut State| s.toggle_form_list(id))
         .on_close(move |s: &mut State| s.close_form_list())
