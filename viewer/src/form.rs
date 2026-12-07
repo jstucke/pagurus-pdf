@@ -617,7 +617,8 @@ impl State {
     /// Changes the form by `change` (with its scripts) as one edit, if it changed anything;
     /// returns whether the edit was made. The scripts' messages queue for their dialog, and
     /// Add file… and the email they ask for wait for no dialog to show
-    /// ([`State::form_asks_add_file`], [`State::form_asks_mail`]). On a form that can't be filled in nothing changes.
+    /// ([`State::form_asks_add_file`], [`State::form_asks_mail`]). On a form that can't be filled
+    /// in nothing changes.
     fn fill(&mut self, change: impl FnOnce(&mut Form, &mut Scripts), tx: &mut Tx) -> bool {
         let Some(fv) = self.form_view_mut() else { return false };
         if !fv.fillable {

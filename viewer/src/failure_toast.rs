@@ -2,8 +2,7 @@
 //! link), a document that couldn't be saved or was saved without compacting it (or a form saved
 //! with fields flagged), pages that couldn't be inserted, a file that couldn't be attached, a
 //! copy of an attached file that couldn't be saved, a print: sent, or why not, or a form that
-//! couldn't be mailed. Each stays for
-//! [`TOAST_SECS`] unless closed first. Drawn by `view::failure_toast`.
+//! couldn't be mailed. Each stays for [`TOAST_SECS`] unless closed first. Drawn by `view::failure_toast`.
 
 use std::time::Duration;
 

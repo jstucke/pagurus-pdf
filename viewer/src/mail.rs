@@ -9,7 +9,9 @@
 //! The portal hands the mail program the copy's path, which it reads as late as sending, so
 //! the copy stays: in a folder of its own, named as the document, under
 //! `$XDG_RUNTIME_DIR/pagurus-pdf/mail` (which only the reader can read, and which goes at
-//! logout). A copy no mail program got (no email service, or none opened) is removed at once.
+//! logout; without it, a folder of the reader's own in the temporary folder). A copy no mail
+//! program can have got (no email service, or none opened) is removed at once; a cancelled one
+//! stays, as the window closing mid-request answers so too, after the mail program may have it.
 
 use std::fs::{self, DirBuilder};
 use std::io;
@@ -93,18 +95,15 @@ impl State {
     /// How asking for the email with the copy at `path` went.
     fn mail_composed(&mut self, path: &Path, composed: EmailComposed) {
         let why = match composed {
-            EmailComposed::Opened => return,
-            EmailComposed::Cancelled => None,
-            EmailComposed::NoService => Some("No email service found (xdg-desktop-portal).".to_string()),
-            EmailComposed::Unavailable(why) => Some(crate::print::sentence(&why)),
+            EmailComposed::Opened | EmailComposed::Cancelled => return,
+            EmailComposed::NoService => "No email service found (xdg-desktop-portal).".to_string(),
+            EmailComposed::Unavailable(why) => crate::print::sentence(&why),
         };
         // No mail program has the copy.
         if let Some(folder) = path.parent() {
             let _ = fs::remove_dir_all(folder);
         }
-        if let Some(why) = why {
-            self.show_mail_error(why);
-        }
+        self.show_mail_error(why);
     }
 }
 
