@@ -517,11 +517,17 @@ impl State {
         let id = self.next_id;
         self.next_id += 1;
         doc.id = id;
+        // The form view's model in step, without merging again; only if the form state changed,
+        // so a file edit leaves typing not yet committed, and an open list, as they are.
+        let form_before = doc.edits.form_state(doc.edits.applied).cloned();
         doc.edits.set_applied(applied);
         doc.bytes = bytes.clone();
-        // The form view's model in step, without merging again.
         let form_state = doc.edits.form_state(applied).cloned();
-        if let Some(fv) = doc.form.as_mut() {
+        let form_changed = match (&form_before, &form_state) {
+            (Some(a), Some(b)) => !Rc::ptr_eq(a, b),
+            (a, b) => a.is_some() != b.is_some(),
+        };
+        if form_changed && let Some(fv) = doc.form.as_mut() {
             fv.take_state(form_state.as_deref());
         }
         if let Some(w) = &self.workers {
