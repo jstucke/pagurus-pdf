@@ -85,3 +85,25 @@ fn an_encrypted_form_whose_permissions_forbid_changes_takes_no_file_with_the_use
         assert_eq!(apply_edits_with_password(&base, "user", &[attach("a.txt")]), Err(EditError::Encrypted), "{name}");
     }
 }
+
+#[test]
+fn the_files_an_encrypted_document_had_keep_their_names_and_data_beside_a_new_one() {
+    // RC4 and AES-256, each with a file whose name tree, specification and stream the update
+    // writes anew (read decrypted, encrypted again); bit 4 is clear, so with the owner password.
+    for name in ["viewer-test-password.pdf", "viewer-test-password-aes256.pdf"] {
+        let out = apply_edits_with_password(&fixture(name), "owner", &[attach("receipt.txt")])
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        for password in ["user", "owner"] {
+            let doc = Document::open_with_password(out.clone(), password).unwrap();
+            let files = doc.attached_files();
+            let data = |file: &str| {
+                let i = files.iter().position(|f| f.name == file).unwrap_or_else(|| panic!("{name}: {file}"));
+                doc.attached_file_data(i)
+            };
+            assert_eq!(files.len(), 2, "{name}");
+            assert_eq!(data("notes.txt").as_deref(), Some(&b"Kept under lock."[..]), "{name}");
+            assert_eq!(data("receipt.txt").as_deref(), Some(DATA), "{name}");
+        }
+        qpdf_check_with_password(&out, name, "user");
+    }
+}

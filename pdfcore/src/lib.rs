@@ -16,8 +16,7 @@
 //!   [`Document::opens_with_attached_files`] whether it asks to show them,
 //! - [`Document::restrictions`] says what the document allows to change ([`EditRestrictions`]):
 //!   only filling in forms and attaching files (where its permissions allow it) if encrypted,
-//!   little if certified
-//!   by a signature,
+//!   little if certified by a signature,
 //! - [`Document::form_packets`] gives a dynamic form's packets ([`FormPackets`]), which the
 //!   `xfa` crate makes a form of,
 //! - [`Document::allows_printing`] says whether an encrypted document's permissions allow
