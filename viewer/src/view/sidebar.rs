@@ -43,32 +43,25 @@ pub(super) fn sidebar(s: &State, window_w: f32, k: &Kit, t: &tok::Theme, layer: 
         .child(grip(shown, window_w))
 }
 
-/// The switcher between the tabs, Pages, Outline, Comments and Files; Outline is disabled
-/// without an outline, Comments without pages, saying why (see [`State::sidebar_tab_blocked`]).
-/// No Pages tab without pages (the form view, a dynamic form that isn't supported).
+/// The switcher between the tabs, Pages, Outline, Comments and Files, always all four; one that
+/// can't show is disabled, saying why (see [`State::sidebar_tab_blocked`]).
 fn switcher(s: &State, k: &Kit) -> El {
-    let all = [
+    const TABS: [(SidebarTab, &str); 4] = [
         (SidebarTab::Pages, "Pages"),
         (SidebarTab::Outline, "Outline"),
         (SidebarTab::Comments, "Comments"),
         (SidebarTab::Files, "Files"),
     ];
-    let shown: Vec<_> = all.into_iter().filter(|(t, _)| *t != SidebarTab::Pages || !s.no_pages()).collect();
-    let tabs: Vec<SidebarTab> = shown.iter().map(|(t, _)| *t).collect();
-    let names: Vec<&str> = shown.iter().map(|(_, n)| *n).collect();
-    let chosen = tabs.iter().position(|&t| t == s.sidebar_tab());
-    let outline = tabs.iter().position(|&t| t == SidebarTab::Outline);
-    let blocked: Vec<(usize, &str)> =
-        tabs.iter().enumerate().filter_map(|(i, &t)| Some((i, s.sidebar_tab_blocked(t)?))).collect();
+    let names = TABS.map(|(_, n)| n);
+    let chosen = TABS.iter().position(|&(t, _)| t == s.sidebar_tab());
     let mut control = SegmentedControl::new(&names, chosen)
         .label("Sidebar")
         .width(None)
-        .on_pick(move |s: &mut State, i, _| s.choose_sidebar_tab(tabs[i]));
-    if let (false, Some(outline)) = (s.has_outline(), outline) {
-        control = control.segment_state(outline, rune_kit::State::Disabled);
-    }
-    for (i, why) in blocked {
-        control = control.segment_state(i, rune_kit::State::Disabled).help(i, why);
+        .on_pick(|s: &mut State, i, _| s.choose_sidebar_tab(TABS[i].0));
+    for (i, (tab, _)) in TABS.iter().enumerate() {
+        if let Some(why) = s.sidebar_tab_blocked(*tab) {
+            control = control.segment_state(i, rune_kit::State::Disabled).help(i, why);
+        }
     }
     control.build(k).key("sidebar-tabs")
 }

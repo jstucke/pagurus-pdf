@@ -30,7 +30,7 @@ fn pages_shown(rt: &Runtime<State>) -> bool {
 }
 
 #[test]
-fn without_an_outline_the_sidebar_shows_pages_and_its_outline_tab_is_disabled() {
+fn without_an_outline_the_sidebar_shows_pages_and_its_outline_tab_is_disabled_saying_why() {
     let mut rt = app();
     let none = without_outline();
     open_document(&mut rt, &none);
@@ -39,6 +39,9 @@ fn without_an_outline_the_sidebar_shows_pages_and_its_outline_tab_is_disabled() 
     assert!(sidebar_shown(&rt), "F9 shows it");
     assert!(pages_shown(&rt));
     assert_eq!(switcher(&rt), [("Pages".into(), true, false), ("Outline".into(), false, true)]);
+    let why = "This document has no outline";
+    assert_eq!(sidebar_segment(&rt, "Outline"), (true, Some(why.to_string())));
+    assert_eq!(tooltip_over(&mut rt, "segment1").as_deref(), Some(why));
     std::fs::remove_file(none).ok();
 }
 
@@ -48,6 +51,7 @@ fn the_switcher_chooses_the_tab_and_a_document_asking_for_its_outline_opens_on_i
     open_sidebar(&mut rt);
     assert!(pages_shown(&rt), "Pages to start with");
     assert_eq!(switcher(&rt), [("Pages".into(), true, false), ("Outline".into(), false, false)]);
+    assert_eq!(sidebar_segment(&rt, "Outline"), (false, None), "nothing to say with an outline");
     click_on(&mut rt, "segment1");
     settle(&mut rt);
     assert!(overlay(&rt, "outline").is_some() && !pages_shown(&rt));
