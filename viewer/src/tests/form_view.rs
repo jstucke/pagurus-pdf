@@ -5,7 +5,7 @@
 use rune::accesskit::Role;
 use rune::{FileDialogKind, ScriptedFileDialog};
 
-use super::attached_files::{files_shown, names};
+use super::attached_files::{files_shown, names, open_files};
 use super::edits::{press, redo_key, sizes, toolbar_button, undo_key};
 use super::read_only::description;
 use super::save::{TempDir, answer_file_dialog, ctrl_shift_s};
@@ -132,6 +132,10 @@ fn the_sidebar_has_all_its_tabs_pages_and_comments_grayed_out_saying_why() {
     assert_eq!(tooltip_over(&mut rt, PAGES_TAB).as_deref(), Some(why));
     assert!(rt.presented("thumb0").is_none());
     assert!(files_shown(&rt), "Files stands in for the reader's Pages");
+    // Grayed out: a click doesn't choose it.
+    click_on(&mut rt, COMMENTS_TAB);
+    settle(&mut rt);
+    assert_eq!(rt.state.sidebar_tab, crate::sidebar::SidebarTab::Pages, "still the reader's Pages");
     drop_sample(&mut rt);
     assert!(overlay(&rt, "thumbnails").is_some(), "the reader's Pages comes back with pages");
 }
@@ -151,17 +155,9 @@ fn pages_and_comments_are_read_only_but_attached_files_change() {
     // Select all and copy take nothing from the placeholder page.
     command(&mut rt, 'a');
     assert!(rt.state.sel.is_none());
-    open_form_files(&mut rt);
+    open_files(&mut rt);
     press(&mut rt, "add-file");
     assert!(rt.file_dialog().is_some(), "the Add file dialog");
-}
-
-/// Opens the sidebar on its Files tab.
-pub(super) fn open_form_files(rt: &mut Runtime<State>) {
-    open_sidebar(rt);
-    click_on(rt, FILES_TAB);
-    settle(rt);
-    assert!(files_shown(rt), "the Files tab shows");
 }
 
 #[test]

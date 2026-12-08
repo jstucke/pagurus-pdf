@@ -384,7 +384,7 @@ fn a_form_filled_in_and_a_file_attached_in_the_form_view_save_encrypted_and_reop
     std::fs::write(&receipt, "12 km, 3.60 EUR").unwrap();
     let mut rt = app_on(file.to_str().unwrap());
     fill_in_name(&mut rt, "Grace Hopper");
-    super::form_view::open_form_files(&mut rt);
+    super::attached_files::open_files(&mut rt);
     super::attached_files::add_file(&mut rt, &receipt);
     assert_eq!(super::attached_files::names(&rt), ["receipt.txt, 15 B"]);
     // One undo takes the file out, the next the name.
@@ -409,7 +409,7 @@ fn a_form_filled_in_and_a_file_attached_in_the_form_view_save_encrypted_and_reop
 
     let mut again = app_on(file.to_str().unwrap());
     assert_eq!(value(&again, "Form1.Person.Name").as_deref(), Some("Grace Hopper"), "reopens filled in");
-    super::form_view::open_form_files(&mut again);
+    super::attached_files::open_files(&mut again);
     assert_eq!(super::attached_files::names(&again), ["receipt.txt, 15 B"], "with the file");
 }
 
@@ -419,7 +419,7 @@ fn a_file_dropped_while_typing_in_a_field_keeps_the_typing() {
     let receipt = dir.path("receipt.txt");
     std::fs::write(&receipt, "12 km, 3.60 EUR").unwrap();
     let mut rt = app_on(FORM);
-    super::form_view::open_form_files(&mut rt);
+    super::attached_files::open_files(&mut rt);
     typing_over(&mut rt, "Form1.Person.Name");
     type_text(&mut rt, "Grace Hopper");
     // Onto the Files tab's empty list.
