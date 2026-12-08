@@ -146,6 +146,11 @@ impl Doc {
         }
     }
 
+    /// Does it show its pages (it isn't a dynamic form)?
+    pub(crate) fn shows_pages(&self) -> bool {
+        matches!(self.content, DocContent::Pages)
+    }
+
     /// [`Doc::form`], to change.
     pub(crate) fn form_mut(&mut self) -> Option<&mut FormView> {
         match &mut self.content {
