@@ -169,6 +169,11 @@ _Avoid_: Set, bundle
 A reviewer's verdict on a comment: Accepted, Rejected, Cancelled or Completed.
 _Avoid_: Status
 
+**Comment list**:
+The open document's comments listed in the sidebar, by page and where they sit on it; choosing
+one jumps to it and opens its comment card. A reply shows only as its comment's reply count.
+_Avoid_: Comments panel, review pane, annotation list
+
 **Comment card**:
 The panel that opens beside a comment and shows its author, date, the file it carries (an
 attachment's), its text, review states and replies. The reader can change the text there, a text
@@ -186,7 +191,7 @@ The places a reader left by jumping in the open document; Back returns to the on
 _Avoid_: Navigation stack, back stack
 
 **Sidebar**:
-The panel beside the pages, to their left; it switches between page thumbnails, the outline and the attached files.
+The panel beside the pages, to their left; it switches between page thumbnails, the outline, the comment list and the attached files.
 The reader drags its edge to make it wider or narrower.
 _Avoid_: Panel, drawer, outline view
 
