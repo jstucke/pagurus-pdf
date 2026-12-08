@@ -355,3 +355,24 @@ fn a_save_prompt_shows_alone_and_the_scripts_message_after_it() {
     super::edits::press(&mut rt, "saveprompt-cancel");
     assert!(overlay(&rt, "formmessage-dialog").is_some(), "the message still waits to be read");
 }
+
+#[test]
+fn mailing_waits_for_the_reader_to_agree_to_attach_a_big_file_the_script_asked_for() {
+    let dir = super::save::TempDir::new("mail-doc-big-file");
+    let big = dir.path("scan.bin");
+    std::fs::File::create(&big).unwrap().set_len(60 * 1024 * 1024).unwrap();
+    let mut rt = app_on(FORM);
+    rt.state.mail_root = dir.path("mail");
+    rt.update(|s, _| {
+        let mail = xfa::Mail { subject: "Trip".into(), ..Default::default() };
+        s.form_effects.enqueue(Vec::new(), vec![xfa::Request::AddFileAttachment, xfa::Request::MailDoc(mail)]);
+    });
+    settle(&mut rt);
+    answer_add_file(&mut rt, Some(big));
+    assert!(overlay(&rt, "attachprompt-dialog").is_some(), "Attach files? asks");
+    assert!(rt.print_request().is_none(), "not before the reader answers");
+    super::edits::press(&mut rt, "attachprompt-attach");
+    let (_, copy) = email_asked(&rt);
+    let doc = pdfcore::Document::open(Arc::new(copy)).unwrap();
+    assert!(doc.attached_files().iter().any(|f| f.name == "scan.bin"), "the copy has the file added");
+}

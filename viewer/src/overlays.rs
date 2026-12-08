@@ -42,7 +42,8 @@ pub(crate) struct Overlays {
     pub(crate) comment_menu: Option<CommentMenu>,
     /// Is the toolbar's More menu open (see `view::toolbar`)?
     pub(crate) more_menu: bool,
-    /// What the password field edits while its dialog is closed; never shown, wiped each time.
+    /// What the password field edits while its dialog is closed; never shown, replaced by an
+    /// empty field each time it's handed out.
     spare: TextEdit,
 }
 
