@@ -26,8 +26,8 @@ impl State {
     /// Why nothing can be printed, if so: the document doesn't allow it (see `read_only`), or
     /// the system can't print.
     pub(crate) fn print_blocked(&self) -> Option<&'static str> {
-        let doc = self.doc.as_ref().and_then(|d| d.block_reason(Action::Print));
-        doc.or((!self.print_supported).then_some(UNSUPPORTED))
+        let by_doc = self.doc.as_ref().and_then(|d| d.block_reason(Action::Print));
+        by_doc.or((!self.print_supported).then_some(UNSUPPORTED))
     }
 
     /// Print… and `Ctrl+P`: shows the print dialog for the open document, first asking for its

@@ -58,7 +58,7 @@ use xfa::{
 };
 
 use crate::layout::PAD;
-use crate::state::{Doc, DocContent, State};
+use crate::state::{Doc, State};
 
 /// Why the view modes, the tools and page navigation are disabled, in the form view and for a
 /// dynamic form that isn't supported.
@@ -732,7 +732,7 @@ impl State {
     /// supported? What's for the pages (the Pages tab, the tools, view modes, page navigation,
     /// selecting text, printing) is disabled then.
     pub(crate) fn no_pages(&self) -> bool {
-        self.doc.as_ref().is_some_and(|d| !matches!(d.content, DocContent::Pages))
+        self.doc.as_ref().is_some_and(|d| !d.shows_pages())
     }
 
     /// The width the fits fit to the viewport, in document points: the widest page's, or the

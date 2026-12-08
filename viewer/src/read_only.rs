@@ -47,6 +47,10 @@ impl Action {
     }
 }
 
+/// Why a form the document lets be filled in is read-only: saving it would change the catalog
+/// (see [`crate::form::FormView::catalog_bound`]); the form view says so above the form.
+pub(crate) const CATALOG_BOUND: &str =
+    "This form is read-only: it is stored in a way that can't be saved without changing the document's structure.";
 /// Why the pages of a document in the form view can't change.
 const FORM_PAGES: &str = "Pages of a form in the form view can't change";
 /// Why its comments can't.
@@ -55,13 +59,11 @@ const FORM_COMMENTS: &str = "Can't add comments to a form in the form view";
 const FORM_PRINT: &str = "Print this form from Adobe Reader";
 /// Why the pages of a dynamic form that isn't supported can't change, nor its comments.
 const UNSUPPORTED: &str = "The pages of this form aren't shown";
-/// Why it can't be filled in.
-const UNSUPPORTED_FILL: &str = "This dynamic form isn't supported";
 /// Why a document that shows its pages isn't filled in (no edit asks for it).
 const NO_FORM: &str = "Only a dynamic form in the form view can be filled in";
 
-/// Why an action is blocked by an encrypted document's permissions, and by a certifying
-/// signature, for each action the restrictions can block.
+// Why the restrictions block each action they can: an encrypted document's permissions (the
+// `ENCRYPTED_` ones), or a certifying signature (the `SIGNED_` ones).
 const ENCRYPTED_PAGES: &str = "Can't edit pages of an encrypted PDF yet";
 const SIGNED_PAGES: &str = "The document's signature doesn't allow page changes";
 const ENCRYPTED_COMMENTS: &str = "Can't add comments to an encrypted PDF yet";
@@ -75,7 +77,7 @@ impl Doc {
     /// Why the document doesn't let the reader do `action`, to show where it's disabled; `None`
     /// if it does.
     pub(crate) fn block_reason(&self, action: Action) -> Option<&'static str> {
-        let content = match (&self.content, action) {
+        let by_content = match (&self.content, action) {
             (
                 DocContent::Pages,
                 Action::EditPages | Action::EditComments | Action::EditAttachedFiles | Action::Print,
@@ -83,13 +85,17 @@ impl Doc {
             (DocContent::Pages, Action::FillForm) => Some(NO_FORM),
             (DocContent::Form(_), Action::EditPages) => Some(FORM_PAGES),
             (DocContent::Form(_), Action::EditComments) => Some(FORM_COMMENTS),
-            (DocContent::Form(_), Action::EditAttachedFiles | Action::FillForm) => None,
+            (DocContent::Form(_), Action::EditAttachedFiles) => None,
+            // What the restrictions say comes first: a catalog-bound form is one they allow.
+            (DocContent::Form(fv), Action::FillForm) => {
+                return restriction(self.restrictions, action).or(fv.catalog_bound().then_some(CATALOG_BOUND));
+            }
             (DocContent::UnsupportedForm(_), Action::EditPages | Action::EditComments) => Some(UNSUPPORTED),
             (DocContent::UnsupportedForm(_), Action::EditAttachedFiles) => None,
-            (DocContent::UnsupportedForm(_), Action::FillForm) => Some(UNSUPPORTED_FILL),
+            (DocContent::UnsupportedForm(_), Action::FillForm) => Some(crate::form::UNSUPPORTED_TITLE),
             (DocContent::Form(_) | DocContent::UnsupportedForm(_), Action::Print) => Some(FORM_PRINT),
         };
-        content.or_else(|| restriction(self.restrictions, action))
+        by_content.or_else(|| restriction(self.restrictions, action))
     }
 
     /// Does the document take `edit`? Exactly where [`Doc::block_reason`] doesn't block what it
@@ -119,8 +125,10 @@ fn restriction(restrictions: EditRestrictions, action: Action) -> Option<&'stati
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+    use std::sync::Arc;
+    use std::time::SystemTime;
 
-    use pdfcore::{Edit, EditRestrictions};
+    use pdfcore::{Color, Edit, EditRestrictions, LocalTime, TextMark, TextMarkKind};
 
     use super::Action;
     use crate::state::{Doc, new_state};
@@ -134,6 +142,7 @@ mod tests {
         s.doc.take().unwrap_or_else(|| panic!("{fixture} opens: {:?}", s.error))
     }
 
+    // The reasons, as the reader reads them.
     const ENC_PAGES: &str = "Can't edit pages of an encrypted PDF yet";
     const SIG_PAGES: &str = "The document's signature doesn't allow page changes";
     const ENC_COMMENTS: &str = "Can't add comments to an encrypted PDF yet";
@@ -143,6 +152,8 @@ mod tests {
     const ENC_FILL: &str = "The document's permissions don't allow filling in the form";
     const SIG_FILL: &str = "The document's signature doesn't allow filling in the form";
     const NO_FORM: &str = "Only a dynamic form in the form view can be filled in";
+    const CATALOG: &str =
+        "This form is read-only: it is stored in a way that can't be saved without changing the document's structure.";
     const FORM_PAGES: &str = "Pages of a form in the form view can't change";
     const FORM_COMMENTS: &str = "Can't add comments to a form in the form view";
     const FORM_PRINT: &str = "Print this form from Adobe Reader";
@@ -154,19 +165,10 @@ mod tests {
     type Blocks = (EditRestrictions, [Option<&'static str>; 3], Option<&'static str>);
 
     fn restrictions() -> Vec<Blocks> {
-        let enc =
-            |fill_forms, attach_files| EditRestrictions::Encrypted { fill_forms, attach_files, approval_signed: false };
-        vec![
+        let mut all = vec![
             (EditRestrictions::None, [None, None, None], None),
             (EditRestrictions::HasApprovalSignature, [None, None, None], None),
             (EditRestrictions::UsageRights, [None, None, None], None),
-            (enc(false, false), [Some(ENC_PAGES), Some(ENC_COMMENTS), Some(ENC_FILES)], Some(ENC_FILL)),
-            (enc(true, true), [Some(ENC_PAGES), Some(ENC_COMMENTS), None], None),
-            (
-                EditRestrictions::Encrypted { fill_forms: true, attach_files: false, approval_signed: true },
-                [Some(ENC_PAGES), Some(ENC_COMMENTS), Some(ENC_FILES)],
-                None,
-            ),
             (
                 EditRestrictions::CertifiedDocMdp { p: 1 },
                 [Some(SIG_PAGES), Some(SIG_COMMENTS), Some(SIG_FILES)],
@@ -174,30 +176,48 @@ mod tests {
             ),
             (EditRestrictions::CertifiedDocMdp { p: 2 }, [Some(SIG_PAGES), Some(SIG_COMMENTS), Some(SIG_FILES)], None),
             (EditRestrictions::CertifiedDocMdp { p: 3 }, [Some(SIG_PAGES), None, Some(SIG_FILES)], None),
-        ]
+        ];
+        for fill_forms in [false, true] {
+            for attach_files in [false, true] {
+                for approval_signed in [false, true] {
+                    let r = EditRestrictions::Encrypted { fill_forms, attach_files, approval_signed };
+                    let files = (!attach_files).then_some(ENC_FILES);
+                    all.push((r, [Some(ENC_PAGES), Some(ENC_COMMENTS), files], (!fill_forms).then_some(ENC_FILL)));
+                }
+            }
+        }
+        all
     }
 
     /// One edit of each kind, and the action it is.
     fn edits() -> Vec<(Edit, Action)> {
-        use std::sync::Arc;
+        let time = LocalTime { time: SystemTime::UNIX_EPOCH, utc_offset_minutes: 0 };
+        let color = Color { r: 255, g: 255, b: 0 };
+        let mark = TextMark { kind: TextMarkKind::Highlight, color, author: None, time, pages: Vec::new() };
         vec![
-            (Edit::DeletePages { pages: vec![0] }, Action::EditPages),
             (Edit::RotatePages { pages: vec![0], delta_deg: 90 }, Action::EditPages),
+            (Edit::DeletePages { pages: vec![0] }, Action::EditPages),
             (Edit::ReorderPages { new_order: vec![0] }, Action::EditPages),
-            (Edit::DeleteComment { page: 0, order: 0 }, Action::EditComments),
+            (Edit::InsertPages { at: 0, sources: Vec::new() }, Action::EditPages),
+            (Edit::AttachFiles { files: Vec::new() }, Action::EditAttachedFiles),
             (Edit::RemoveAttachedFile { index: 0 }, Action::EditAttachedFiles),
+            (Edit::AddTextMark(mark), Action::EditComments),
+            (Edit::SetText { page: 0, order: 0, text: String::new(), time }, Action::EditComments),
+            (Edit::SetColor { page: 0, order: 0, color, time }, Action::EditComments),
+            (Edit::DeleteComment { page: 0, order: 0 }, Action::EditComments),
             (Edit::FillForm { datasets: Arc::new(Vec::new()), form: Arc::new(Vec::new()) }, Action::FillForm),
         ]
     }
 
     /// Every action on every kind of content under every kind of restrictions: what's blocked,
-    /// why, and that edits are taken exactly where their action isn't blocked.
+    /// why, and that each kind of edit is taken exactly where its action isn't blocked.
     #[test]
     fn every_action_on_every_content_under_every_restriction() {
         let contents = [
             ("viewer-test.pdf", "pages"),
             ("viewer-test-form.pdf", "form"),
-            ("viewer-test-form-unsupported.pdf", "unsupported"),
+            ("viewer-test-form-inline.pdf", "catalog-bound form"),
+            ("viewer-test-form-unsupported.pdf", "unsupported form"),
         ];
         for (fixture, content) in contents {
             let mut doc = doc(fixture);
@@ -206,6 +226,9 @@ mod tests {
                 let expected = match content {
                     "pages" => [pages, comments, files, Some(NO_FORM), None],
                     "form" => [Some(FORM_PAGES), Some(FORM_COMMENTS), files, fill, Some(FORM_PRINT)],
+                    "catalog-bound form" => {
+                        [Some(FORM_PAGES), Some(FORM_COMMENTS), files, fill.or(Some(CATALOG)), Some(FORM_PRINT)]
+                    }
                     _ => [Some(UNSUPPORTED), Some(UNSUPPORTED), files, Some(UNSUPPORTED_FILL), Some(FORM_PRINT)],
                 };
                 let actions = [
@@ -219,6 +242,7 @@ mod tests {
                     assert_eq!(doc.block_reason(action), want, "{content}, {r:?}, {action:?}");
                 }
                 for (edit, action) in edits() {
+                    assert_eq!(Action::of(&edit), action, "{edit:?}");
                     assert_eq!(
                         doc.allows_edit(&edit),
                         doc.block_reason(action).is_none(),

@@ -30,14 +30,12 @@ use xfa::{Align, Control, Font, Kind, Layout, Look, NodeId, Placement, Presence,
 
 use crate::form::{Drawn, FLAGS_SAVE, FormView, INVALID_HELP, MISSING_HELP, REQUIRED_HELP, SHEET_MARGIN};
 use crate::layout::PAD;
+use crate::read_only::CATALOG_BOUND;
 use crate::state::State;
 
 // Colors are in linear light.
 /// The form's text, on its white sheet whatever the theme.
 const INK: Color = Color { r: 0.012, g: 0.012, b: 0.015, a: 1.0 };
-/// Why a form the document lets be filled in is read-only: saving it would change the catalog.
-const CATALOG_BOUND: &str =
-    "This form is read-only: it is stored in a way that can't be saved without changing the document's structure.";
 
 /// What a placeholder says.
 const MUTED: Color = Color { r: 0.15, g: 0.16, b: 0.18, a: 1.0 };
