@@ -1,11 +1,13 @@
 //! The sidebar: the switcher between its tabs, then the pages' thumbnails (`pages.rs`), the
-//! outline's tree (`outline.rs`) or the attached files (`files.rs`), and the grip at its right
+//! outline's tree (`outline.rs`), the comment list (`comment_list.rs`) or the attached files
+//! (`files.rs`), and the grip at its right
 //! edge that drags it wider or narrower (its width is in `crate::sidebar`).
 
 use rune::tok::{self, space};
 use rune::{Cursor, Drag, El, Phase, col, el};
 use rune_kit::{Kit, SegmentedControl};
 
+use super::comment_list::comments_tab;
 use super::files::files_tab;
 use super::outline::tree;
 use super::pages::pages_tab;
@@ -35,27 +37,38 @@ pub(super) fn sidebar(s: &State, window_w: f32, k: &Kit, t: &tok::Theme, layer: 
             // The room inside the padding and the grip.
             SidebarTab::Pages => pages_tab(s, shown - space::S1 - GRIP, k, t, layer),
             SidebarTab::Outline => tree(s, k),
+            SidebarTab::Comments => comments_tab(s, k, t),
             SidebarTab::Files => files_tab(s, k, t, layer),
         })
         .child(grip(shown, window_w))
 }
 
-/// The switcher between the tabs, Pages, Outline and Files; Outline is disabled without an
-/// outline.
+/// The switcher between the tabs, Pages, Outline, Comments and Files; Outline is disabled
+/// without an outline, Comments without pages, saying why (see [`State::sidebar_tab_blocked`]).
 /// No Pages tab without pages (the form view, a dynamic form that isn't supported).
 fn switcher(s: &State, k: &Kit) -> El {
-    let all = [(SidebarTab::Pages, "Pages"), (SidebarTab::Outline, "Outline"), (SidebarTab::Files, "Files")];
+    let all = [
+        (SidebarTab::Pages, "Pages"),
+        (SidebarTab::Outline, "Outline"),
+        (SidebarTab::Comments, "Comments"),
+        (SidebarTab::Files, "Files"),
+    ];
     let shown: Vec<_> = all.into_iter().filter(|(t, _)| *t != SidebarTab::Pages || !s.no_pages()).collect();
     let tabs: Vec<SidebarTab> = shown.iter().map(|(t, _)| *t).collect();
     let names: Vec<&str> = shown.iter().map(|(_, n)| *n).collect();
     let chosen = tabs.iter().position(|&t| t == s.sidebar_tab());
     let outline = tabs.iter().position(|&t| t == SidebarTab::Outline);
+    let blocked: Vec<(usize, &str)> =
+        tabs.iter().enumerate().filter_map(|(i, &t)| Some((i, s.sidebar_tab_blocked(t)?))).collect();
     let mut control = SegmentedControl::new(&names, chosen)
         .label("Sidebar")
         .width(None)
         .on_pick(move |s: &mut State, i, _| s.choose_sidebar_tab(tabs[i]));
     if let (false, Some(outline)) = (s.has_outline(), outline) {
         control = control.segment_state(outline, rune_kit::State::Disabled);
+    }
+    for (i, why) in blocked {
+        control = control.segment_state(i, rune_kit::State::Disabled).help(i, why);
     }
     control.build(k).key("sidebar-tabs")
 }

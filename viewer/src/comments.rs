@@ -73,7 +73,7 @@ pub(crate) fn name(comment: &Comment) -> String {
 }
 
 /// What a comment of `kind` is called ("Highlight").
-fn kind_name(kind: CommentKind) -> &'static str {
+pub(crate) fn kind_name(kind: CommentKind) -> &'static str {
     match kind {
         CommentKind::Note => "Note",
         CommentKind::TextBox => "Text box",
@@ -128,16 +128,21 @@ pub(crate) fn review_line(state: &ReviewState) -> String {
 /// on the page already), and how many replies it has ("2 replies", "1 reply"). The file comes
 /// before the text, as in the card. A comment with none of these says its kind.
 pub(crate) fn tooltip_rows(comment: &Comment) -> Vec<String> {
-    let replies = match comment.replies.len() {
-        0 => None,
-        1 => Some("1 reply".to_string()),
-        n => Some(format!("{n} replies")),
-    };
+    let replies = reply_count(comment);
     let byline = byline(comment.author.as_deref(), comment.date);
     let attachment = comment.attachment.as_ref().map(attachment_line);
     let text = comment.text.as_deref().filter(|_| comment.kind != CommentKind::TextBox).map(tooltip_text);
     let rows: Vec<String> = [byline, attachment, text, replies].into_iter().flatten().collect();
     if rows.is_empty() { vec![kind_name(comment.kind).to_string()] } else { rows }
+}
+
+/// How many replies `comment` has ("2 replies", "1 reply"); None without any.
+pub(crate) fn reply_count(comment: &Comment) -> Option<String> {
+    match comment.replies.len() {
+        0 => None,
+        1 => Some("1 reply".to_string()),
+        n => Some(format!("{n} replies")),
+    }
 }
 
 /// An attachment's line in the card, naming the file it carries: "File: budget.xlsx (12 KB)", or without
@@ -148,7 +153,7 @@ pub(crate) fn attachment_line(attachment: &Attachment) -> String {
 
 /// The start of a comment's text `text` for its tooltip: at most [`TOOLTIP_LINES`] lines and
 /// about [`TOOLTIP_CHARS`] characters (cut after a word where there is one), with "…" when cut.
-fn tooltip_text(text: &str) -> String {
+pub(crate) fn tooltip_text(text: &str) -> String {
     let lines: Vec<&str> = text.lines().collect();
     let mut text = lines[..lines.len().min(TOOLTIP_LINES)].join("\n");
     let mut cut = lines.len() > TOOLTIP_LINES;

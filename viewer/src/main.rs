@@ -11,6 +11,7 @@
 mod annotations;
 mod attach;
 mod attached_files;
+mod comment_list;
 mod comments;
 mod edit;
 mod failure_toast;

@@ -39,6 +39,7 @@ use pdfcore::{Document, Edit, Point};
 use rune::Tx;
 use xfa::FormState;
 
+use crate::comment_list::CommentList;
 use crate::pages::{SCROLL, SelectedPages, row_key};
 use crate::position::Position;
 use crate::read_only::Action;
@@ -555,6 +556,7 @@ impl State {
         }
         self.submitted.clear();
         self.attached_files.refresh(document.attached_files());
+        self.comment_list = CommentList::read(&document);
         // The file it was open on may be gone.
         self.overlays.file_menu = None;
         self.title = self.window_title();
