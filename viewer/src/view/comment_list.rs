@@ -4,25 +4,30 @@
 //!
 //! A row shows its comment's kind as an icon beside who wrote it and when, the start of its
 //! text (its kind's name without one), the file it carries, its latest review state and how many
-//! replies it has. Assistive technology reads its name (kind and author), then the rest.
+//! replies it has. Assistive technology reads its name (kind and author), then its page and the
+//! rest. Only the lines in and near the view are built.
+
+use std::borrow::Cow;
+use std::rc::Rc;
 
 use pdfcore::CommentKind;
 use rune::tok::{self, radius, space};
-use rune::{El, Icon, ScrollSpec, col, icon, row, text};
+use rune::{Color, El, GrowthSpec, Icon, ScrollSpec, col, el, icon, row, text};
 use rune_kit::Kit;
 
 use super::icons::{
     CARET_UP, CIRCLE, HIGHLIGHTER, LINE_SEGMENT, LINE_SEGMENTS, NOTE, PAPERCLIP, POLYGON, SCRIBBLE, SQUARE, STAMP,
     SWAP, TEXT_STRIKETHROUGH, TEXT_UNDERLINE, TEXTBOX, WAVE_SINE,
 };
-use crate::comment_list::{LIST, Row, SCROLL, page_key, row_key, row_texts};
-use crate::comments::name;
+use crate::comment_list::{LIST, Line, Row, SCROLL, page_key, row_key};
 use crate::state::State;
 
 /// How many lines of a comment's text its row shows at most, as its tooltip does.
 const TEXT_LINES: usize = 3;
 /// The kind icon's size.
 const ICON: f32 = 16.0;
+/// About how tall a line of the list is, until it's laid out.
+const ESTIMATED_ROW_H: f32 = 72.0;
 
 /// The Comments tab.
 pub(super) fn comments_tab(s: &State, k: &Kit, t: &tok::Theme) -> El {
@@ -32,47 +37,52 @@ pub(super) fn comments_tab(s: &State, k: &Kit, t: &tok::Theme) -> El {
         .px(space::S1)
         .child(text("Comments").role("heading").level(2).font(k.ty.body_medium).color(k.c.text_strong));
     let tab = col().key("comments-tab").w_full().grow(1.0).min_h(0.0).gap(space::S1).child(heading);
-    let rows = s.comment_list.rows();
-    if rows.is_empty() {
+    if s.comment_list.rows().is_empty() {
         return tab.child(empty(s, k));
     }
-    let mut items = Vec::new();
-    for (i, r) in rows.iter().enumerate() {
-        if i == 0 || rows[i - 1].id.page != r.id.page {
-            items.push(page_heading(r.id.page, k));
+    let kit = Rc::new(k.clone());
+    let ink = t.text;
+    let line = move |s: &State, i: usize| -> El {
+        let list = &s.comment_list;
+        match list.lines().get(i) {
+            Some(Line::Page(page)) => page_heading(*page, &kit),
+            Some(&Line::Comment(r)) => comment_row(&list.rows()[r], &kit, ink),
+            None => el(),
         }
-        items.push(comment_row(r, k, t));
-    }
-    let viewport = col()
-        .key(SCROLL)
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(ScrollSpec { stick_bottom: false })
-        .child(col().w_full().gap(space::S1).children(items));
+    };
+    let lines = col().key("comment-lines").w_full().growth(GrowthSpec::default()).virtual_rows(
+        s.comment_list.lines().len(),
+        ESTIMATED_ROW_H,
+        |s: &State, i| Cow::Owned(s.comment_list.line_key(i)),
+        line,
+    );
+    let viewport =
+        col().key(SCROLL).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(lines);
     tab.child(col().key(LIST).role("list").label("Comments").w_full().grow(1.0).min_h(0.0).child(viewport))
 }
 
-/// The heading over page `page`'s comments.
+/// The heading over page `page`'s comments. Assistive technology hears the page with each row
+/// instead, as a list holds only its items.
 fn page_heading(page: usize, k: &Kit) -> El {
     text(format!("Page {}", page + 1))
         .key(page_key(page))
-        .role("heading")
-        .level(3)
         .font(k.ty.body_medium)
         .color(k.c.text_muted)
+        .w_full()
         .px(space::S2)
         .pt(space::S1)
+        .pb(space::S1)
+        .a11y_hidden()
 }
 
-/// The row of comment `r`.
-fn comment_row(r: &Row, k: &Kit, t: &tok::Theme) -> El {
+/// The row of comment `r`, its icon in `ink`.
+fn comment_row(r: &Row, k: &Kit, ink: Color) -> El {
     let key = row_key(r.id);
-    let texts = row_texts(&r.comment);
-    let muted = |s: String| text(s).font(k.ty.body).color(k.c.text_muted).truncate().w_full();
+    let texts = &r.texts;
+    let muted = |s: &str| text(s.to_string()).font(k.ty.body).color(k.c.text_muted).truncate().w_full();
     let mut lines = col().w_full().grow(1.0).min_w(0.0);
     if let Some(byline) = &texts.byline {
-        lines = lines.child(muted(byline.clone()));
+        lines = lines.child(muted(byline));
     }
     lines = lines.child(
         text(texts.text.clone())
@@ -82,32 +92,23 @@ fn comment_row(r: &Row, k: &Kit, t: &tok::Theme) -> El {
             .max_lines(TEXT_LINES)
             .w_full(),
     );
-    // Assistive technology hears the author in the name, and the date on its own.
-    let mut description: Vec<String> = r.comment.date.iter().map(ToString::to_string).collect();
-    // Without text its kind is in the name already.
-    if r.comment.text.is_some() {
-        description.push(texts.text);
-    }
-    for line in [texts.file, texts.review, texts.replies].into_iter().flatten() {
-        lines = lines.child(muted(line.clone()));
-        description.push(line);
+    for line in [&texts.file, &texts.review, &texts.replies].into_iter().flatten() {
+        lines = lines.child(muted(line));
     }
     let look = row()
         .w_full()
         .gap(space::S2)
         .items_start()
-        .child(icon(kind_icon(r.comment.kind), ICON).color(t.text).mt(2.0))
+        .child(icon(kind_icon(r.comment.kind), ICON).color(ink).mt(2.0))
         .child(lines);
     col()
         .key(key)
         .role("listitem")
-        .label(name(&r.comment))
-        .description(description.join("\n"))
+        .label(texts.name.clone())
+        .description(texts.description.clone())
         .w_full()
-        .px(space::S2)
-        .py(space::S1)
-        .radius(radius::MD)
-        .child(look.a11y_hidden())
+        .pb(space::S1)
+        .child(col().w_full().px(space::S2).py(space::S1).radius(radius::MD).child(look.a11y_hidden()))
 }
 
 /// The icon of a comment of `kind`.

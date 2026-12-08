@@ -30,8 +30,7 @@ fn comments_shown(rt: &Runtime<State>) -> bool {
     overlay(rt, "comments-tab").is_some()
 }
 
-/// What the list says, top to bottom, as assistive technology reads it: "# Page N" for a page's
-/// heading, a row's name and description otherwise.
+/// The list's rows, top to bottom, as assistive technology reads them: name and description.
 fn list(rt: &Runtime<State>) -> Vec<(String, String)> {
     let tree = rt.accessibility_tree();
     let node = |id| &tree.nodes.iter().find(|(i, _)| *i == id).unwrap().1;
@@ -41,7 +40,6 @@ fn list(rt: &Runtime<State>) -> Vec<(String, String)> {
     while let Some(id) = todo.pop() {
         let n = node(id);
         match n.role() {
-            Role::Heading => out.push((format!("# {}", n.label().unwrap_or_default()), String::new())),
             Role::ListItem => {
                 out.push((n.label().unwrap_or_default().to_string(), n.description().unwrap_or_default().to_string()))
             }
@@ -51,9 +49,32 @@ fn list(rt: &Runtime<State>) -> Vec<(String, String)> {
     out
 }
 
-/// The list's lines: the page headings and the rows' names.
+/// The rows' names, with "# Page N" before the first row of each page (which a row's
+/// description starts with).
 fn names(rt: &Runtime<State>) -> Vec<String> {
-    list(rt).into_iter().map(|(name, _)| name).collect()
+    let mut out = Vec::new();
+    let mut page = None;
+    for (name, description) in list(rt) {
+        let on = description.lines().next().unwrap_or_default().to_string();
+        if page.as_ref() != Some(&on) {
+            out.push(format!("# {on}"));
+            page = Some(on);
+        }
+        out.push(name);
+    }
+    out
+}
+
+/// The page headings the list shows, top to bottom.
+fn headings(rt: &Runtime<State>) -> Vec<String> {
+    let mut shown: Vec<(f32, String)> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("comments-page")))
+        .filter_map(|e| Some((rt.presented(e.key.as_deref()?)?.0[1], e.text?)))
+        .collect();
+    shown.sort_by(|a, b| a.0.total_cmp(&b.0));
+    shown.into_iter().map(|(_, text)| text).collect()
 }
 
 /// The description of the row named `name`.
@@ -116,6 +137,7 @@ fn the_comments_tab_lists_each_pages_comments_under_its_heading_top_to_bottom_th
             "Highlight by Anna",
         ]
     );
+    assert_eq!(headings(&rt), ["Page 1", "Page 2"]);
 }
 
 #[test]
@@ -124,9 +146,9 @@ fn a_row_says_when_the_comment_was_written_its_text_its_file_latest_review_state
     open_comments(&mut rt);
     assert_eq!(
         row_description(&rt, "Note by Anna"),
-        "2026-11-16 14:03\nPlease check this sentence.\nAccepted by Ben\n2 replies"
+        "Page 1\n2026-11-16 14:03\nPlease check this sentence.\nAccepted by Ben\n2 replies"
     );
-    assert_eq!(row_description(&rt, "Note"), "2026-11-14\nNobody signed this one.");
+    assert_eq!(row_description(&rt, "Note"), "Page 1\n2026-11-14\nNobody signed this one.");
     let budget = row_description(&rt, "Attachment by Anna");
     assert!(budget.contains("\nFile: budget.xlsx ("), "names its file: {budget}");
     let notes = row_description(&rt, "Attachment by Ben");
@@ -172,6 +194,7 @@ fn the_list_follows_edits() {
     click_on(&mut rt, COMMENTS_TAB);
     settle(&mut rt);
     assert_eq!(names(&rt), ["# Page 1", "Highlight by Anna"]);
+    assert_eq!(headings(&rt), ["Page 1"]);
 }
 
 #[test]
