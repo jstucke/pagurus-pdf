@@ -118,6 +118,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed |= s.apply_texts();
     }
     changed |= s.poll_form_effects(tx);
+    s.overlays.forget_late_typing();
     if s.copy_pending && s.missing_text().is_empty() {
         s.copy_now(tx);
         changed = true;

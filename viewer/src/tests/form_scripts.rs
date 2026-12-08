@@ -376,3 +376,21 @@ fn mailing_waits_for_the_reader_to_agree_to_attach_a_big_file_the_script_asked_f
     let doc = pdfcore::Document::open(Arc::new(copy)).unwrap();
     assert!(doc.attached_files().iter().any(|f| f.name == "scan.bin"), "the copy has the file added");
 }
+
+#[test]
+fn where_files_cant_change_the_email_asked_with_add_file_goes_at_once() {
+    let dir = super::save::TempDir::new("mail-doc-blocked-add-file");
+    let mut rt = started_with(FORM_AES256);
+    super::password::enter(&mut rt, "user");
+    rt.state.mail_root = dir.path("mail");
+    // One update, as one poll: nothing wakes the window again (the toast's timer starts earlier).
+    rt.update(|s, tx| {
+        let mail = xfa::Mail { subject: "Trip".into(), ..Default::default() };
+        s.form_effects.enqueue(Vec::new(), vec![xfa::Request::AddFileAttachment, xfa::Request::MailDoc(mail)]);
+        s.poll_form_effects(tx);
+    });
+    let (message, _) = email_asked(&rt);
+    assert_eq!(message.subject, "Trip");
+    settle(&mut rt);
+    assert!(overlay_texts(&rt, "attachfailed").iter().any(|t| t.contains("don't allow changes to attached files")));
+}

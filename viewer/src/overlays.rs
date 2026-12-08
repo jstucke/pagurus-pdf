@@ -28,7 +28,6 @@ pub(crate) enum Modal {
 }
 
 /// The dialog and the menus showing.
-#[derive(Default)]
 pub(crate) struct Overlays {
     modal: Option<Modal>,
     /// The context menu open on a thumbnail (see `pages`).
@@ -42,9 +41,23 @@ pub(crate) struct Overlays {
     pub(crate) comment_menu: Option<CommentMenu>,
     /// Is the toolbar's More menu open (see `view::toolbar`)?
     pub(crate) more_menu: bool,
-    /// What the password field edits while its dialog is closed; never shown, replaced by an
-    /// empty field each time it's handed out.
+    /// What the password field edits while its dialog is closed; never shown, and wiped each
+    /// frame (see [`Overlays::forget_late_typing`]).
     spare: TextEdit,
+}
+
+impl Default for Overlays {
+    fn default() -> Overlays {
+        Overlays {
+            modal: None,
+            thumb_menu: None,
+            file_menu: None,
+            mark_menu: None,
+            comment_menu: None,
+            more_menu: false,
+            spare: password_field(),
+        }
+    }
 }
 
 impl Overlays {
@@ -146,10 +159,28 @@ impl Overlays {
     pub(crate) fn password_text_mut(&mut self) -> &mut TextEdit {
         match &mut self.modal {
             Some(Modal::Password { text, .. }) => text,
-            _ => {
-                self.spare = password_field();
-                &mut self.spare
-            }
+            _ => &mut self.spare,
         }
+    }
+
+    /// Wipes what reached the password field after its dialog closed (a key or a paste of the
+    /// same frame); `poll` calls it each frame, so nothing typed outlives it.
+    pub(crate) fn forget_late_typing(&mut self) {
+        if !self.spare.text.is_empty() {
+            self.spare = password_field();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typing_that_arrives_after_the_password_dialog_closed_is_forgotten() {
+        let mut overlays = Overlays::default();
+        overlays.password_text_mut().text = "hunter2".into();
+        overlays.forget_late_typing();
+        assert_eq!(overlays.spare.text, "");
     }
 }

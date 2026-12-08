@@ -28,7 +28,7 @@ fn asking(rt: &Runtime<State>) -> bool {
     overlay(rt, "password-dialog").is_some()
 }
 
-/// What the password field holds: empty while the dialog is closed, its typing wiped.
+/// What the password field holds (empty while the dialog is closed).
 fn typed(rt: &Runtime<State>) -> String {
     rt.state.overlays.password().map_or_else(String::new, |(_, text)| text.text.clone())
 }
@@ -141,6 +141,9 @@ fn cancel_or_esc_with_nothing_open_shows_the_empty_window_without_an_error() {
         assert!(!asking(&rt) && rt.state.doc.is_none(), "esc {esc}");
         assert!(rt.presented("empty-title").is_some());
         assert!(rt.presented("error").is_none());
+        rt.update(|s, _| s.open(Path::new(PASSWORD), None));
+        settle(&mut rt);
+        assert!(asking(&rt));
         assert_eq!(typed(&rt), "", "what was typed is gone");
     }
 }
@@ -232,7 +235,6 @@ fn closing_the_window_with_unsaved_changes_shows_only_their_dialog() {
     assert!(!simulate_close_request(&mut rt));
     assert_eq!(save_prompt_texts(&rt)[0], "Save changes?");
     assert!(!asking(&rt));
-    assert_eq!(typed(&rt), "");
 }
 
 #[test]
@@ -246,7 +248,6 @@ fn opening_the_file_again_or_another_one_forgets_the_password() {
 
     drop_sample(&mut rt);
     assert_eq!(rt.state.doc.as_ref().unwrap().password.as_str(), "");
-    assert_eq!(typed(&rt), "");
 }
 
 #[test]
@@ -496,7 +497,6 @@ fn unlocking_leaves_the_page_zoom_and_selection_and_printing_again_doesnt_ask() 
     enter(&mut rt, "owner");
     assert_eq!(view(&rt), before);
     assert_eq!(copied(&mut rt), selected);
-    assert_eq!(typed(&rt), "");
     choose(&mut rt, &[("print-pages", "ranges"), ("page-ranges", "1")]);
     let printed = pdfcore::Document::open(Arc::new(job_sent(&rt).1)).expect("opens without a password");
     assert_eq!(printed.page_count(), 1);
@@ -524,10 +524,10 @@ fn after_cancel_or_esc_or_opening_the_file_again_print_asks_again() {
             press(&mut rt, "password-cancel");
         }
         assert!(!asking(&rt) && rt.print_request().is_none(), "esc {esc}");
-        assert_eq!(typed(&rt), "", "what was typed is gone");
         assert_eq!(rt.state.page_count(), 2);
 
         ask_to_unlock(&mut rt);
+        assert_eq!(typed(&rt), "", "what was typed is gone");
         enter(&mut rt, "owner");
         rt.resolve_print_dialog(PrintPrepared::Cancelled).unwrap();
         settle(&mut rt);
