@@ -12,6 +12,7 @@ use rune_kit::TreeModel;
 
 use crate::annotations::AnnotationGesture;
 use crate::attached_files::AttachedFiles;
+use crate::comment_list::CommentList;
 use crate::comments::CommentId;
 use crate::edit::{EditList, PageId};
 use crate::failure_toast::FailureToast;
@@ -239,6 +240,8 @@ pub(crate) struct State {
     pub(crate) outline_released: Option<String>,
     /// The open document's attached files, as the sidebar's Files tab lists them.
     pub(crate) attached_files: AttachedFiles,
+    /// The open document's comments, as the sidebar's Comments tab lists them.
+    pub(crate) comment_list: CommentList,
     /// The comment whose card is open (see `comments`); None while none is.
     pub(crate) card: Option<CommentId>,
     /// Whether the open card showed as of the last frame (see [`State::card_shows`]).
@@ -344,6 +347,7 @@ pub(crate) fn new_state(headless: bool) -> State {
         outline_page_rows: 1,
         outline_released: None,
         attached_files: AttachedFiles::default(),
+        comment_list: CommentList::default(),
         overlays: Overlays::default(),
         form_effects: FormEffects::default(),
         warned_overwrite_session: false,
@@ -398,7 +402,7 @@ impl State {
         tx: Option<&mut Tx>,
     ) -> Result<(), OpenError> {
         let opened = Document::open_with_password(bytes.clone(), password.as_str()).map(|d| {
-            let files = (d.attached_files(), d.opens_with_attached_files());
+            let files = (d.attached_files(), d.opens_with_attached_files(), CommentList::read(&d));
             let (content, opening_messages) = match FormView::of(&d) {
                 Some(Ok((fv, messages))) => (DocContent::Form(Box::new(fv)), messages),
                 Some(Err(why)) => (DocContent::UnsupportedForm(why), Vec::new()),
@@ -416,7 +420,7 @@ impl State {
             sizes,
             entries,
             asks_for_outline,
-            (files, asks_for_files),
+            (files, asks_for_files, comment_list),
             (restrictions, allows_printing, (content, opening_messages)),
         ) = opened?;
         let id = self.next_id;
@@ -460,6 +464,7 @@ impl State {
             self.sidebar_tab = SidebarTab::Outline;
         }
         self.attached_files = AttachedFiles::new(files);
+        self.comment_list = comment_list;
         if asks_for_files {
             self.sidebar_open = true;
             self.sidebar_tab = SidebarTab::Files;
@@ -486,6 +491,7 @@ impl State {
             tx.scroll_to_instant("viewport", 0.0, 0.0);
             tx.scroll_to_instant(crate::pages::SCROLL, 0.0, 0.0);
             tx.scroll_to_instant(crate::attached_files::SCROLL, 0.0, 0.0);
+            tx.scroll_to_instant(crate::comment_list::SCROLL, 0.0, 0.0);
         }
         Ok(())
     }

@@ -1,0 +1,232 @@
+//! The comment list (see the glossary) on the sidebar's Comments tab: every comment of the open
+//! document that reacts (no replies, no hidden ones, a group as its head), read from all its
+//! pages when it opens and after every edit (see `edit`), as the attached files are.
+//!
+//! The list goes by page, and on a page from the top of a comment's area down, then from its
+//! left, as the reader sees the page (page points are after its rotation); comments level with
+//! each other go in the page's annotation order.
+
+use pdfcore::{Comment, Document, Rect};
+
+use crate::comments::{CommentId, attachment_line, byline, kind_name, reply_count, review_line, tooltip_text};
+
+/// The list's key.
+pub(crate) const LIST: &str = "comments";
+/// The key of the list's scroll viewport.
+pub(crate) const SCROLL: &str = "comments-scroll";
+
+/// The key of the row of comment `id`.
+pub(crate) fn row_key(id: CommentId) -> String {
+    format!("comment-row{}-{}", id.page, id.order)
+}
+
+/// The key of the heading over page `page`'s comments.
+pub(crate) fn page_key(page: usize) -> String {
+    format!("comments-page{page}")
+}
+
+/// One comment of the list.
+pub(crate) struct Row {
+    pub(crate) id: CommentId,
+    pub(crate) comment: Comment,
+}
+
+/// The open document's comments, as the Comments tab lists them.
+#[derive(Default)]
+pub(crate) struct CommentList {
+    /// In the list's order.
+    rows: Vec<Row>,
+}
+
+impl CommentList {
+    /// Every comment of `document` that reacts, in the list's order.
+    pub(crate) fn read(document: &Document) -> CommentList {
+        let rows = (0..document.page_count())
+            .flat_map(|page| {
+                document
+                    .comments(page)
+                    .into_iter()
+                    .map(move |comment| Row { id: CommentId { page, order: comment.order }, comment })
+            })
+            .collect();
+        CommentList::new(rows)
+    }
+
+    /// `rows` in the list's order.
+    fn new(rows: Vec<Row>) -> CommentList {
+        let mut placed: Vec<(Place, Row)> =
+            rows.into_iter().map(|r| (Place::of(r.id, bounds(&r.comment)), r)).collect();
+        placed.sort_by(|(a, _), (b, _)| a.cmp(b));
+        CommentList { rows: placed.into_iter().map(|(_, r)| r).collect() }
+    }
+
+    /// The comments, in the list's order.
+    pub(crate) fn rows(&self) -> &[Row] {
+        &self.rows
+    }
+}
+
+/// What a comment's row says, besides its kind's icon.
+#[derive(Debug, PartialEq)]
+pub(crate) struct RowTexts {
+    /// Who wrote it and when, as far as the document says (see [`byline`]).
+    pub(crate) byline: Option<String>,
+    /// The start of its text, as its tooltip shows it (see [`tooltip_text`]); its kind's name
+    /// without one.
+    pub(crate) text: String,
+    /// The file it carries (see [`attachment_line`]).
+    pub(crate) file: Option<String>,
+    /// Its latest review state (see [`review_line`]).
+    pub(crate) review: Option<String>,
+    /// How many replies it has (see [`reply_count`]).
+    pub(crate) replies: Option<String>,
+}
+
+/// What `comment`'s row says. A text box's text shows too, unlike in its tooltip: the list has
+/// no page showing it.
+pub(crate) fn row_texts(comment: &Comment) -> RowTexts {
+    RowTexts {
+        byline: byline(comment.author.as_deref(), comment.date),
+        text: comment.text.as_deref().map_or_else(|| kind_name(comment.kind).to_string(), tooltip_text),
+        file: comment.attachment.as_ref().map(attachment_line),
+        // In date order: the last is the latest.
+        review: comment.review_states.last().map(review_line),
+        replies: reply_count(comment),
+    }
+}
+
+/// The bounds of `comment`'s area, in page points; None if it has none.
+fn bounds(comment: &Comment) -> Option<Rect> {
+    comment.area.part_bounds().into_iter().reduce(|a, b| a.union(b))
+}
+
+/// Where a comment goes in the list: its page, the top and the left of its area (`bounds`, the
+/// top of the page without one), then its place in the page's annotation order.
+#[derive(Debug, PartialEq)]
+struct Place {
+    page: usize,
+    top: f64,
+    left: f64,
+    order: usize,
+}
+
+impl Place {
+    fn of(id: CommentId, bounds: Option<Rect>) -> Place {
+        let (top, left) = bounds.map_or((0.0, 0.0), |b| (b.y0, b.x0));
+        Place { page: id.page, top, left, order: id.order }
+    }
+
+    fn cmp(&self, other: &Place) -> std::cmp::Ordering {
+        self.page
+            .cmp(&other.page)
+            .then(self.top.total_cmp(&other.top))
+            .then(self.left.total_cmp(&other.left))
+            .then(self.order.cmp(&other.order))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pdfcore::{Attachment, CommentKind, Reply, ReviewState, Verdict};
+
+    use super::*;
+
+    /// A comment's page, its place in the page's annotation order, and the top-left corner of
+    /// its area if it has one.
+    type At = (usize, usize, Option<(f64, f64)>);
+
+    /// The comments at `places` in the list's order, as (page, order).
+    fn listed(places: &[At]) -> Vec<(usize, usize)> {
+        let mut places: Vec<Place> = places
+            .iter()
+            .map(|&(page, order, at)| {
+                Place::of(CommentId { page, order }, at.map(|(x, y)| Rect::new(x, y, x + 10.0, y + 10.0)))
+            })
+            .collect();
+        places.sort_by(Place::cmp);
+        places.into_iter().map(|p| (p.page, p.order)).collect()
+    }
+
+    #[test]
+    fn comments_go_by_page_then_top_to_bottom_then_left_to_right() {
+        let at = |x, y| Some((x, y));
+        assert_eq!(
+            listed(&[
+                (1, 0, at(10.0, 10.0)),
+                (0, 0, at(10.0, 500.0)),
+                (0, 1, at(300.0, 100.0)),
+                (0, 2, at(20.0, 100.0))
+            ]),
+            [(0, 2), (0, 1), (0, 0), (1, 0)],
+        );
+    }
+
+    #[test]
+    fn comments_level_with_each_other_go_in_annotation_order_and_one_without_an_area_goes_first() {
+        let at = |x, y| Some((x, y));
+        assert_eq!(listed(&[(0, 3, at(50.0, 50.0)), (0, 1, at(50.0, 50.0)), (0, 2, None)]), [(0, 2), (0, 1), (0, 3)]);
+    }
+
+    /// A comment of `kind` with `text`, saying nothing else.
+    fn bare(kind: CommentKind, text: Option<&str>) -> Comment {
+        Comment {
+            kind,
+            author: None,
+            date: None,
+            text: text.map(str::to_string),
+            color: None,
+            attachment: None,
+            review_states: Vec::new(),
+            replies: Vec::new(),
+            area: Default::default(),
+            order: 0,
+        }
+    }
+
+    fn reply(text: &str) -> Reply {
+        Reply { author: None, date: None, text: text.to_string() }
+    }
+
+    fn state(verdict: Verdict, author: &str) -> ReviewState {
+        ReviewState { verdict, author: Some(author.to_string()) }
+    }
+
+    #[test]
+    fn a_row_says_who_wrote_the_comment_and_when_its_texts_first_lines_its_latest_review_state_and_its_replies() {
+        let note = Comment {
+            author: Some("Anna".into()),
+            review_states: vec![state(Verdict::Rejected, "Ben"), state(Verdict::Accepted, "Zoë")],
+            replies: vec![reply("Yes"), reply("No")],
+            ..bare(CommentKind::Note, Some("1\n2\n3\n4"))
+        };
+        assert_eq!(
+            row_texts(&note),
+            RowTexts {
+                byline: Some("Anna".into()),
+                text: "1\n2\n3…".into(),
+                file: None,
+                review: Some("Accepted by Zoë".into()),
+                replies: Some("2 replies".into()),
+            }
+        );
+        let one = Comment { replies: vec![reply("Yes")], ..bare(CommentKind::Note, Some("Hi")) };
+        assert_eq!(row_texts(&one).replies.as_deref(), Some("1 reply"));
+    }
+
+    #[test]
+    fn a_row_without_text_says_the_kind_and_an_attachments_row_names_its_file() {
+        let plain = row_texts(&bare(CommentKind::Highlight, None));
+        assert_eq!(plain, RowTexts { byline: None, text: "Highlight".into(), file: None, review: None, replies: None });
+        let attachment = Comment {
+            attachment: Some(Attachment { name: "notes.txt".into(), size: None }),
+            ..bare(CommentKind::Attachment, None)
+        };
+        let attachment = row_texts(&attachment);
+        assert_eq!((attachment.text.as_str(), attachment.file.as_deref()), ("Attachment", Some("File: notes.txt")));
+    }
+
+    #[test]
+    fn a_text_boxs_row_shows_its_text_which_the_list_has_no_page_for() {
+        assert_eq!(row_texts(&bare(CommentKind::TextBox, Some("On the page"))).text, "On the page");
+    }
+}

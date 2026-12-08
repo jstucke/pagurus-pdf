@@ -151,10 +151,10 @@ fn pages_and_comments_are_read_only_but_attached_files_change() {
     assert!(rt.file_dialog().is_some(), "the Add file dialog");
 }
 
-/// Opens the sidebar on its Files tab, the second in the form view.
+/// Opens the sidebar on its Files tab, the third in the form view (after Outline and Comments).
 pub(super) fn open_form_files(rt: &mut Runtime<State>) {
     open_sidebar(rt);
-    click_on(rt, "segment1");
+    click_on(rt, "segment2");
     settle(rt);
     assert!(files_shown(rt), "the Files tab shows");
 }

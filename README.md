@@ -12,7 +12,8 @@ A fast, native PDF viewer for Linux, written purely in Rust: view, comment on an
 - **Text selection that follows the reading order**: across columns and pages; double-click a
   word, triple-click a line; copy with line and paragraph breaks intact.
 - **Comments**: highlight, underline, squiggly and strike-out marks in five colors; read
-  comments and their replies; add, edit, recolor and delete comments.
+  comments and their replies; add, edit, recolor and delete comments; list them all in the
+  sidebar, page by page.
 - **Organize pages**: thumbnails; rotate, delete and reorder pages (drag or keys); insert pages
   from other PDFs.
 - **Attached files**: list, save a copy, add and remove.

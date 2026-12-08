@@ -1,11 +1,13 @@
-//! The sidebar (see the glossary): whether it shows, which of its tabs, Pages, Outline or Files,
-//! and its width.
+//! The sidebar (see the glossary): whether it shows, which of its tabs, Pages, Outline, Comments
+//! or Files, and its width.
 //!
 //! It shows while it's open and a document is; its open state and the tab the reader chose stay
 //! as another document opens. The Outline tab shows only for a document with an outline: without
 //! one the sidebar shows Pages, and the reader's choice comes back with the next document that
 //! has one. A document that asks to open with its outline shown (`/PageMode /UseOutlines`) opens
-//! the sidebar on Outline. Files is always there with a document; one that asks to open with its
+//! the sidebar on Outline. Comments shows wherever pages do: without them (the form view, a
+//! dynamic form that isn't supported) it's grayed out, saying why, and the sidebar shows Files
+//! instead, the reader's choice coming back with the next document that has pages. Files is always there with a document; one that asks to open with its
 //! attached files shown (`/PageMode /UseAttachments`) opens the sidebar on Files.
 //!
 //! Its width is the reader's, set by dragging the sidebar's edge, kept across documents. In a
@@ -14,6 +16,11 @@
 //! without its collapsing and peeking.
 
 use crate::state::State;
+
+/// Why a tab that needs pages is grayed out in the form view.
+const FORM_FILLED_IN: &str = "Not available: this form is shown for filling in";
+/// Why it is for a dynamic form that isn't supported.
+const FORM_NOT_SHOWN: &str = "Not available: this form can't be shown";
 
 /// The narrowest and widest the reader can make the sidebar, in points.
 pub(crate) const MIN_W: f32 = 160.0;
@@ -31,6 +38,8 @@ pub(crate) enum SidebarTab {
     Pages,
     /// The outline's tree (see `crate::outline`).
     Outline,
+    /// The comment list (see `crate::comment_list`).
+    Comments,
     /// The attached files (see `crate::attached_files`).
     Files,
 }
@@ -42,7 +51,7 @@ impl State {
     }
 
     /// The tab the sidebar shows: the reader's, but Pages where they chose Outline for a
-    /// document without an outline.
+    /// document without an outline, and Files where they chose Comments without pages.
     pub(crate) fn sidebar_tab(&self) -> SidebarTab {
         // No pages show (`State::no_pages`).
         let pages = if self.no_pages() { SidebarTab::Files } else { SidebarTab::Pages };
@@ -50,6 +59,7 @@ impl State {
             SidebarTab::Pages if self.no_pages() && self.has_outline() => SidebarTab::Outline,
             SidebarTab::Pages => pages,
             SidebarTab::Outline if !self.has_outline() => pages,
+            SidebarTab::Comments if self.no_pages() => SidebarTab::Files,
             tab => tab,
         }
     }
@@ -62,11 +72,22 @@ impl State {
         }
     }
 
-    /// The reader chose `tab` in the switcher (Outline only with an outline to show).
+    /// Why the switcher grays out `tab`, if it does and says why: Comments without pages.
+    pub(crate) fn sidebar_tab_blocked(&self, tab: SidebarTab) -> Option<&'static str> {
+        let doc = self.doc.as_ref()?;
+        match tab {
+            SidebarTab::Comments if doc.form().is_some() => Some(FORM_FILLED_IN),
+            SidebarTab::Comments if self.no_pages() => Some(FORM_NOT_SHOWN),
+            _ => None,
+        }
+    }
+
+    /// The reader chose `tab` in the switcher (Outline only with an outline to show, Pages and
+    /// Comments only with pages).
     pub(crate) fn choose_sidebar_tab(&mut self, tab: SidebarTab) {
         let shown = match tab {
             SidebarTab::Outline => self.has_outline(),
-            SidebarTab::Pages => !self.no_pages(),
+            SidebarTab::Pages | SidebarTab::Comments => !self.no_pages(),
             SidebarTab::Files => true,
         };
         if shown {

@@ -4,6 +4,7 @@
 //! link?", save confirmation / unsaved changes, the password).
 
 mod comment_card;
+mod comment_list;
 mod comment_menu;
 mod dialog;
 mod document;

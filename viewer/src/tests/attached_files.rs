@@ -23,7 +23,7 @@ const ATTACHED_OPEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/vi
 /// Opens the sidebar on its Files tab.
 pub(super) fn open_files(rt: &mut Runtime<State>) {
     open_sidebar(rt);
-    click_on(rt, "segment2");
+    click_on(rt, "segment3");
     settle(rt);
     assert!(files_shown(rt), "the Files tab shows");
 }
@@ -191,7 +191,7 @@ fn the_switcher_always_offers_files_and_the_choice_stays_across_documents() {
         tree.nodes.iter().find(|(_, n)| n.role() == rune::accesskit::Role::RadioButton && n.label() == Some("Files"));
     assert!(files.is_some_and(|(_, n)| !n.is_disabled()), "enabled with a document");
     assert!(sidebar_shown(&rt), "the document opens the sidebar on Outline");
-    click_on(&mut rt, "segment2");
+    click_on(&mut rt, "segment3");
     settle(&mut rt);
     assert!(files_shown(&rt));
     open_document(&mut rt, Path::new(ATTACHED));
