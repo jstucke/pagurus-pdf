@@ -23,7 +23,7 @@ const ATTACHED_OPEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/vi
 /// Opens the sidebar on its Files tab.
 pub(super) fn open_files(rt: &mut Runtime<State>) {
     open_sidebar(rt);
-    click_on(rt, "segment3");
+    click_on(rt, FILES_TAB);
     settle(rt);
     assert!(files_shown(rt), "the Files tab shows");
 }
@@ -191,7 +191,7 @@ fn the_switcher_always_offers_files_and_the_choice_stays_across_documents() {
         tree.nodes.iter().find(|(_, n)| n.role() == rune::accesskit::Role::RadioButton && n.label() == Some("Files"));
     assert!(files.is_some_and(|(_, n)| !n.is_disabled()), "enabled with a document");
     assert!(sidebar_shown(&rt), "the document opens the sidebar on Outline");
-    click_on(&mut rt, "segment3");
+    click_on(&mut rt, FILES_TAB);
     settle(&mut rt);
     assert!(files_shown(&rt));
     open_document(&mut rt, Path::new(ATTACHED));
@@ -573,7 +573,7 @@ fn a_pdf_dropped_on_the_reading_view_or_pages_still_opens_or_inserts_with_files_
 
     let mut rt = app_on(ATTACHED);
     open_sidebar(&mut rt);
-    click_on(&mut rt, "segment0");
+    click_on(&mut rt, PAGES_TAB);
     settle(&mut rt);
     let [x, y, w, h] = rt.presented("thumb0").expect("Pages shows").0;
     rt.drop_files(vec![ATTACHED_OPEN.into()], Some((x + w / 2.0, y + h / 2.0)));

@@ -14,9 +14,6 @@ const COMMENTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-
 const FORM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-form.pdf");
 const UNSUPPORTED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-form-unsupported.pdf");
 
-/// The switcher's Comments segment, between Outline and Files.
-const COMMENTS_TAB: &str = "segment2";
-
 /// Opens the sidebar on its Comments tab.
 fn open_comments(rt: &mut Runtime<State>) {
     open_sidebar(rt);
@@ -170,7 +167,7 @@ fn the_list_follows_edits() {
     undo_key(&mut rt);
     assert_eq!(names(&rt), before, "back");
     // Page 1 deleted: page 2's comment is page 1's now.
-    click_on(&mut rt, "segment0");
+    click_on(&mut rt, PAGES_TAB);
     settle(&mut rt);
     press(&mut rt, "delete-pages");
     click_on(&mut rt, COMMENTS_TAB);

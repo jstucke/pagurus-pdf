@@ -129,8 +129,11 @@ fn the_sidebar_has_all_its_tabs_pages_and_comments_grayed_out_saying_why() {
     let why = "Not available: this form is shown for filling in";
     assert_eq!(sidebar_segment(&rt, "Pages"), (true, Some(why.to_string())));
     assert_eq!(sidebar_segment(&rt, "Comments"), (true, Some(why.to_string())));
-    assert_eq!(tooltip_over(&mut rt, "segment0").as_deref(), Some(why));
+    assert_eq!(tooltip_over(&mut rt, PAGES_TAB).as_deref(), Some(why));
     assert!(rt.presented("thumb0").is_none());
+    assert!(files_shown(&rt), "Files stands in for the reader's Pages");
+    drop_sample(&mut rt);
+    assert!(overlay(&rt, "thumbnails").is_some(), "the reader's Pages comes back with pages");
 }
 
 #[test]
@@ -156,7 +159,7 @@ fn pages_and_comments_are_read_only_but_attached_files_change() {
 /// Opens the sidebar on its Files tab.
 pub(super) fn open_form_files(rt: &mut Runtime<State>) {
     open_sidebar(rt);
-    click_on(rt, "segment3");
+    click_on(rt, FILES_TAB);
     settle(rt);
     assert!(files_shown(rt), "the Files tab shows");
 }
@@ -169,8 +172,8 @@ fn a_dynamic_form_outside_the_subset_says_what_it_uses_instead_of_showing_its_pa
     assert_eq!(shown_text(&rt, "form-unsupported-title"), "This dynamic form isn't supported");
     assert_eq!(shown_text(&rt, "form-unsupported-why"), "It uses barcode fields.");
     assert!(rt.presented("form-unsupported-hint").is_some());
-    // Nothing of the pages: the Pages tab grayed out, printing and page navigation disabled, pages and
-    // comments can't change.
+    // Nothing of the pages: the Pages tab grayed out, printing and page navigation disabled,
+    // pages and comments can't change.
     for key in ["print", "continuous", "singlepage", "hand", "select", "prev", "next", "fitheight"] {
         assert!(toolbar_button(&rt, key).2, "{key} disabled");
     }
@@ -188,7 +191,7 @@ fn a_dynamic_form_outside_the_subset_says_what_it_uses_instead_of_showing_its_pa
     assert_eq!(tab_labels(&rt), ["Pages", "Outline", "Comments", "Files"]);
     let why = "Not available: this form can't be shown";
     assert_eq!(sidebar_segment(&rt, "Pages"), (true, Some(why.to_string())));
-    assert_eq!(tooltip_over(&mut rt, "segment0").as_deref(), Some(why));
+    assert_eq!(tooltip_over(&mut rt, PAGES_TAB).as_deref(), Some(why));
     assert!(files_shown(&rt));
     assert_eq!(rt.state.files_blocked(), None);
     press(&mut rt, "add-file");

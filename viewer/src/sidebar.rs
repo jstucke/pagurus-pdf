@@ -54,17 +54,16 @@ impl State {
         self.sidebar_open && self.doc.is_some()
     }
 
-    /// The tab the sidebar shows: the reader's, but Pages where they chose Outline for a
-    /// document without an outline, and Files where they chose Comments without pages.
+    /// The tab the sidebar shows: the reader's, where it can show (see
+    /// [`State::sidebar_tab_blocked`]). Where it can't: for Pages, the outline if there is one;
+    /// else Pages, else Files.
     pub(crate) fn sidebar_tab(&self) -> SidebarTab {
-        // No pages show (`State::no_pages`).
-        let pages = if self.no_pages() { SidebarTab::Files } else { SidebarTab::Pages };
+        let shows = |tab| self.sidebar_tab_blocked(tab).is_none();
         match self.sidebar_tab {
-            SidebarTab::Pages if self.no_pages() && self.has_outline() => SidebarTab::Outline,
-            SidebarTab::Pages => pages,
-            SidebarTab::Outline if !self.has_outline() => pages,
-            SidebarTab::Comments if self.no_pages() => SidebarTab::Files,
-            tab => tab,
+            tab if shows(tab) => tab,
+            SidebarTab::Pages if shows(SidebarTab::Outline) => SidebarTab::Outline,
+            _ if shows(SidebarTab::Pages) => SidebarTab::Pages,
+            _ => SidebarTab::Files,
         }
     }
 
@@ -76,8 +75,8 @@ impl State {
         }
     }
 
-    /// Why `tab` can't show, which the switcher grays it out saying: Pages and Comments without
-    /// pages, Outline without an outline. None without a document, when no sidebar shows.
+    /// Why `tab` can't show: Pages and Comments without pages, Outline without an outline. The
+    /// switcher grays it out with this as its tooltip. None without a document (no sidebar).
     pub(crate) fn sidebar_tab_blocked(&self, tab: SidebarTab) -> Option<&'static str> {
         let doc = self.doc.as_ref()?;
         match tab {
