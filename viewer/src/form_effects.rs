@@ -22,6 +22,7 @@ pub(crate) enum FormAction {
 /// The open document's form's script requests, waiting their turn.
 #[derive(Default)]
 pub(crate) struct FormEffects {
+    /// The messages the scripts showed, the first in a dialog.
     messages: VecDeque<Message>,
     /// Add file… was asked for and hasn't shown yet.
     add_file: bool,
@@ -56,14 +57,14 @@ impl FormEffects {
     }
 
     /// Does a message's dialog show?
-    pub(crate) fn has_dialog(&self) -> bool {
+    pub(crate) fn shows_message(&self) -> bool {
         !self.messages.is_empty()
     }
 
     /// What to do next for document `opened_id`, the open one; nothing while a dialog shows
     /// (`other_dialog_open`, or a message).
     pub(crate) fn next_action(&mut self, opened_id: u64, other_dialog_open: bool) -> Option<FormAction> {
-        if other_dialog_open || self.has_dialog() {
+        if other_dialog_open || self.shows_message() {
             return None;
         }
         if self.add_file {
@@ -114,10 +115,12 @@ impl State {
 mod tests {
     use super::*;
 
+    /// A message of `text`, without a title.
     fn message(text: &str) -> Message {
         Message { title: String::new(), text: text.into() }
     }
 
+    /// A request to mail the form with `subject`.
     fn mail(subject: &str) -> Request {
         Request::MailDoc(Mail { subject: subject.into(), ..Default::default() })
     }
@@ -131,7 +134,7 @@ mod tests {
         fx.dismiss_message();
         assert_eq!(fx.current_message().map(|m| m.text.as_str()), Some("two"));
         fx.dismiss_message();
-        assert!(!fx.has_dialog());
+        assert!(!fx.shows_message());
         assert_eq!(fx.next_action(1, false), Some(FormAction::AddFile), "Add file… first, wherever it was asked");
         assert_eq!(fx.next_action(1, false), None, "the email waits for the file");
         fx.finish_add_file(1);

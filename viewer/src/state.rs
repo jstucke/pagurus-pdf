@@ -493,7 +493,7 @@ impl State {
     /// Is a modal dialog open (see `overlays`), or a form script's message? Nothing behind it
     /// takes keys or dropped files meanwhile.
     pub(crate) fn dialog_open(&self) -> bool {
-        self.overlays.has_modal() || self.form_effects.has_dialog()
+        self.overlays.has_modal() || self.form_effects.shows_message()
     }
 
     /// How many pages the open document has (0 without one).
