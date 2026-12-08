@@ -3359,6 +3359,12 @@ fn open_sidebar(rt: &mut Runtime<State>) {
     assert!(sidebar_shown(rt));
 }
 
+/// The switcher's segments, in order.
+const PAGES_TAB: &str = "segment0";
+const OUTLINE_TAB: &str = "segment1";
+const COMMENTS_TAB: &str = "segment2";
+const FILES_TAB: &str = "segment3";
+
 /// The switcher's segment named `name` as assistive technology reads it: disabled, and its
 /// description (why it's disabled).
 fn sidebar_segment(rt: &Runtime<State>, name: &str) -> (bool, Option<String>) {
@@ -3380,7 +3386,7 @@ fn tooltip_over(rt: &mut Runtime<State>, key: &str) -> Option<String> {
 /// Opens the sidebar on its Outline tab.
 fn open_outline(rt: &mut Runtime<State>) {
     open_sidebar(rt);
-    click_on(rt, "segment1");
+    click_on(rt, OUTLINE_TAB);
     settle(rt);
     assert!(overlay(rt, "outline").is_some(), "the outline shows");
 }
