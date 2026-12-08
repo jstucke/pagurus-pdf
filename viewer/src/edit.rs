@@ -28,19 +28,20 @@
 //! a later comment there moves up as it's made or redone, and back as it's undone. After every
 //! rebuild the Files tab lists the files the document now has.
 //!
-//! A read-only document (see the glossary) takes no edit its restrictions forbid: the page
-//! actions are disabled, saying why ([`State::page_edits_blocked`]), and an edit asked for
+//! A read-only document (see the glossary) takes no edit it doesn't allow (see `read_only`): the
+//! page actions are disabled, saying why ([`State::page_edits_blocked`]), and an edit asked for
 //! anyway is ignored.
 
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
-use pdfcore::{Document, Edit, EditRestrictions, Point};
+use pdfcore::{Document, Edit, Point};
 use rune::Tx;
 use xfa::FormState;
 
 use crate::pages::{SCROLL, SelectedPages, row_key};
 use crate::position::Position;
+use crate::read_only::Action;
 use crate::state::{Page, State, largest};
 
 /// A page of the open document, for as long as it's open: unlike its number, this stays the
@@ -222,10 +223,6 @@ struct Undone {
     prev_saved: Option<usize>,
 }
 
-/// Why the page actions are disabled on an encrypted document.
-const ENCRYPTED: &str = "Can't edit pages of an encrypted PDF yet";
-/// Why they are on a document whose certifying signature forbids page changes.
-const SIGNED: &str = "The document's signature doesn't allow page changes";
 /// Why Delete is disabled when every page is selected.
 const EVERY_PAGE: &str = "Can't delete every page";
 
@@ -265,31 +262,7 @@ impl State {
     /// Why the open document's pages can't change, to show on the page actions; `None` if they
     /// can.
     pub(crate) fn page_edits_blocked(&self) -> Option<&'static str> {
-        if self.unsupported_form() {
-            return Some(crate::form::UNSUPPORTED_BLOCKED);
-        }
-        self.edits_blocked(EditRestrictions::can_edit_pages, ENCRYPTED, SIGNED, Some(crate::form::PAGES_BLOCKED))
-    }
-
-    /// Whether the open document takes the edits `can` allows: `None` if it does, else why
-    /// not, `encrypted` for an encrypted document, `signed` for one whose signature forbids
-    /// them and `form` for one in the form view, if they're among those it doesn't take (there
-    /// the form is filled in, and attached files change as anywhere else).
-    pub(crate) fn edits_blocked(
-        &self,
-        can: fn(EditRestrictions) -> bool,
-        encrypted: &'static str,
-        signed: &'static str,
-        form: Option<&'static str>,
-    ) -> Option<&'static str> {
-        let doc = self.doc.as_ref()?;
-        let restrictions = doc.restrictions;
-        match restrictions {
-            _ if doc.form.is_some() && form.is_some() => form,
-            _ if can(restrictions) => None,
-            EditRestrictions::Encrypted { .. } => Some(encrypted),
-            _ => Some(signed),
-        }
+        self.doc.as_ref()?.block_reason(Action::EditPages)
     }
 
     /// The pages the page actions act on: the selected ones, or the page the reader is on if
@@ -447,19 +420,11 @@ impl State {
     }
 
     /// Adds `edit` (bringing in pages `new_ids`, leaving form state `form`) and shows the
-    /// result; see [`State::edit`]. A document in the form view takes form edits and attached
-    /// file edits only (which leave the form state as it was), and only such a document takes
-    /// form edits; a dynamic form that isn't supported takes attached file edits only (its pages
-    /// don't show).
+    /// result; see [`State::edit`]. Only an edit the document allows is made (see `read_only`);
+    /// attached file edits leave the form state as it was.
     fn push_edit(&mut self, edit: Edit, new_ids: Vec<PageId>, form: Option<Rc<FormState>>, tx: &mut Tx) -> bool {
         let Some(doc) = self.doc.as_mut() else { return false };
-        let is_form_edit = matches!(edit, Edit::FillForm { .. });
-        let is_file_edit = matches!(edit, Edit::AttachFiles { .. } | Edit::RemoveAttachedFile { .. });
-        if !edit.allowed_by(doc.restrictions)
-            || (doc.form.is_some() && !is_form_edit && !is_file_edit)
-            || (doc.form.is_none() && is_form_edit)
-            || (doc.unsupported_form.is_some() && !is_file_edit)
-        {
+        if !doc.allows_edit(&edit) {
             return false;
         }
         let changed = edit.changed_pages();
@@ -527,7 +492,7 @@ impl State {
             (Some(a), Some(b)) => !Rc::ptr_eq(a, b),
             (a, b) => a.is_some() != b.is_some(),
         };
-        if form_changed && let Some(fv) = doc.form.as_mut() {
+        if form_changed && let Some(fv) = doc.form_mut() {
             fv.take_state(form_state.as_deref());
         }
         if let Some(w) = &self.workers {

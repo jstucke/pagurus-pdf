@@ -26,9 +26,10 @@
 
 use std::time::SystemTime;
 
-use pdfcore::{Color, Edit, EditRestrictions, LocalTime, Point, TextMark, TextMarkKind};
+use pdfcore::{Color, Edit, LocalTime, Point, TextMark, TextMarkKind};
 use rune::{PointerPress, Tx};
 
+use crate::read_only::Action;
 use crate::selection::{Selection, page_range};
 use crate::state::State;
 
@@ -116,11 +117,6 @@ fn in_quad(q: &[Point; 4], p: Point) -> bool {
     !(pos && neg)
 }
 
-/// Why comments can't change on an encrypted document.
-const ENCRYPTED: &str = "Can't add comments to an encrypted PDF yet";
-/// Why they can't on a document whose certifying signature forbids comments.
-const SIGNED: &str = "The document's signature doesn't allow comments";
-
 /// Who makes comments here: the OS account's real name (its first field, as Unix keeps more in
 /// it after commas), else its login name; None if neither is known.
 pub(crate) fn os_author() -> Option<String> {
@@ -138,10 +134,7 @@ pub(crate) fn now() -> LocalTime {
 impl State {
     /// Why the open document's comments can't change; `None` if they can.
     pub(crate) fn comment_edits_blocked(&self) -> Option<&'static str> {
-        if self.unsupported_form() {
-            return Some(crate::form::UNSUPPORTED_BLOCKED);
-        }
-        self.edits_blocked(EditRestrictions::can_edit_comments, ENCRYPTED, SIGNED, Some(crate::form::COMMENTS_BLOCKED))
+        self.doc.as_ref()?.block_reason(Action::EditComments)
     }
 
     /// Can the selection be marked: is there one, on a document that takes comments?

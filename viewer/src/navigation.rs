@@ -9,7 +9,7 @@ use rune::{Tx, WheelEvent};
 use crate::layout::{GAP, PAD};
 use crate::position::Position;
 use crate::schedule::SETTLE;
-use crate::state::State;
+use crate::state::{DocContent, State};
 use crate::view_mode::ViewMode;
 
 pub(crate) const MIN_ZOOM: f32 = 0.1;
@@ -74,7 +74,7 @@ impl State {
             return;
         }
         // Without pages there's no page height to fit: the form view fits its width.
-        let fit = if doc.form.is_some() || doc.unsupported_form.is_some() { Fit::Width } else { fit };
+        let fit = if !matches!(doc.content, DocContent::Pages) { Fit::Width } else { fit };
         let width = (vw - 2.0 * PAD) / fit_w;
         let height = (vh - 2.0 * PAD) / doc.max_h;
         let z = match fit {

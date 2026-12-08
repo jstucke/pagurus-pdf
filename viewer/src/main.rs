@@ -29,6 +29,7 @@ mod pan;
 mod password;
 mod position;
 mod print;
+mod read_only;
 mod save;
 mod schedule;
 mod selection;

@@ -24,19 +24,14 @@ use std::time::SystemTime;
 
 use std::io::Read as _;
 
-use pdfcore::{Edit, EditRestrictions, FileSize, NewFile};
+use pdfcore::{Edit, FileSize, NewFile};
 use rune::{FileDialogOptions, Tx};
 
 use crate::attached_files::{LIST, row_key};
+use crate::read_only::Action;
 use crate::save::file_name;
 use crate::sidebar::SidebarTab;
 use crate::state::State;
-
-/// Why Add file… is disabled on an encrypted document whose permissions don't allow changes
-/// (`/P` bit 4) and that its owner password didn't open.
-const ENCRYPTED: &str = "The document's permissions don't allow changes to attached files";
-/// Why it is on a document whose certifying signature forbids changes.
-const SIGNED: &str = "The document's signature doesn't allow changes to attached files";
 
 /// Files of more than this many bytes together are attached only once the reader agrees: 50 MB.
 pub(crate) const ASK_ABOVE: u64 = 50 * 1024 * 1024;
@@ -70,9 +65,9 @@ fn read(path: &Path) -> std::io::Result<(Vec<u8>, Option<SystemTime>)> {
 
 impl State {
     /// Why the open document's attached files can't change, to show on Add file…; `None` if
-    /// they can (see [`EditRestrictions::can_edit_attached_files`]), in the form view too.
+    /// they can, in the form view too (see `read_only`).
     pub(crate) fn files_blocked(&self) -> Option<&'static str> {
-        self.edits_blocked(EditRestrictions::can_edit_attached_files, ENCRYPTED, SIGNED, None)
+        self.doc.as_ref()?.block_reason(Action::EditAttachedFiles)
     }
 
     /// Add file…: asks for a file and attaches it, if the document it was asked for is still
