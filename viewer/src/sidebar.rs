@@ -7,8 +7,9 @@
 //! has one. A document that asks to open with its outline shown (`/PageMode /UseOutlines`) opens
 //! the sidebar on Outline. Comments shows wherever pages do: without them (the form view, a
 //! dynamic form that isn't supported) it's grayed out, saying why, and the sidebar shows Files
-//! instead, the reader's choice coming back with the next document that has pages. Files is always there with a document; one that asks to open with its
-//! attached files shown (`/PageMode /UseAttachments`) opens the sidebar on Files.
+//! instead, the reader's choice coming back with the next document that has pages. Files is
+//! always there with a document; one that asks to open with its attached files shown
+//! (`/PageMode /UseAttachments`) opens the sidebar on Files.
 //!
 //! Its width is the reader's, set by dragging the sidebar's edge, kept across documents. In a
 //! narrow window it shows at most half the window, without changing the reader's width, so it
