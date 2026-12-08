@@ -69,8 +69,6 @@ pub(crate) struct AttachedFiles {
     places: Vec<usize>,
     /// The selected file's place in `files`; None while none is.
     selected: Option<usize>,
-    /// Where the context menu opened, while it's open on the selected file's row.
-    pub(crate) menu: Option<PointerPress>,
 }
 
 impl AttachedFiles {
@@ -80,7 +78,7 @@ impl AttachedFiles {
         // Stable, so files of the same name keep the document's order.
         files.sort_by_cached_key(|(_, f)| f.name.to_lowercase());
         let (places, files) = files.into_iter().unzip();
-        AttachedFiles { files, places, selected: None, menu: None }
+        AttachedFiles { files, places, selected: None }
     }
 
     /// The files, in the list's order.
@@ -100,7 +98,7 @@ impl AttachedFiles {
     }
 
     /// The document's files now `files`, in the document's order: the file selected stays
-    /// selected if it's still there (the first of equal ones), and the context menu closes.
+    /// selected if it's still there (the first of equal ones).
     pub(crate) fn refresh(&mut self, files: Vec<AttachedFile>) {
         let selected = self.selected_file().map(|(f, _)| f.clone());
         *self = AttachedFiles::new(files);
@@ -143,7 +141,7 @@ impl State {
     /// now in its place in the list (the last if it was the last). Nothing if Remove is
     /// disabled.
     pub(crate) fn remove_selected_file(&mut self, tx: &mut Tx) {
-        self.attached_files.menu = None;
+        self.overlays.file_menu = None;
         if self.remove_file_blocked().is_some() {
             return;
         }
@@ -173,14 +171,14 @@ impl State {
     pub(crate) fn open_file_menu(&mut self, i: usize, at: PointerPress, tx: &mut Tx) {
         self.press_file(i, tx);
         if self.attached_files.selected == Some(i) {
-            self.attached_files.menu = Some(at);
+            self.overlays.file_menu = Some(at);
         }
     }
 
     /// Save a copy…: decodes the selected file and asks where to write it, or says it couldn't
     /// be read. Nothing without a selected file.
     pub(crate) fn save_file_copy(&mut self, tx: &mut Tx) {
-        self.attached_files.menu = None;
+        self.overlays.file_menu = None;
         let (Some((file, place)), Some(doc)) = (self.attached_files.selected_file(), &self.doc) else { return };
         let name = file.name.clone();
         let data = Document::open_with_password(doc.bytes.clone(), doc.password.as_str())

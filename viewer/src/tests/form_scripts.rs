@@ -134,14 +134,14 @@ fn add_file_asked_for_with_a_message_opens_once_the_message_is_closed() {
     // As a script that shows a message and asks for Add file… leaves them.
     let message = xfa::Message { title: String::new(), text: "Attach the receipts.".into() };
     rt.update(|s, _| {
-        s.form_messages.push(message.clone());
-        s.form_asks_add_file = true;
+        s.form_effects.enqueue(vec![message.clone()], vec![xfa::Request::AddFileAttachment]);
     });
     settle(&mut rt);
     assert!(rt.file_dialog().is_none(), "not over the message");
     click_key(&mut rt, "formmessage-ok");
     answer_add_file(&mut rt, None);
-    assert!(rt.file_dialog().is_none() && !rt.state.form_asks_add_file, "asked once");
+    settle(&mut rt);
+    assert!(rt.file_dialog().is_none(), "asked once");
 }
 
 #[test]
@@ -246,15 +246,19 @@ fn mailing_waits_for_the_scripts_messages_to_close() {
     rt.state.mail_root = dir.path("mail");
     let message = xfa::Message { title: String::new(), text: "Check the dates.".into() };
     rt.update(|s, _| {
-        s.form_messages.push(message.clone());
-        s.form_asks_mail = Some(xfa::Mail { subject: "Trip".into(), ..Default::default() });
+        s.form_effects.enqueue(
+            vec![message.clone()],
+            vec![xfa::Request::MailDoc(xfa::Mail { subject: "Trip".into(), ..Default::default() })],
+        );
     });
     settle(&mut rt);
     assert!(rt.print_request().is_none(), "not over the message");
     click_key(&mut rt, "formmessage-ok");
     let (message, _) = email_asked(&rt);
     assert_eq!(message.subject, "Trip");
-    assert!(rt.state.form_asks_mail.is_none(), "asked once");
+    rt.resolve_email(rune::EmailComposed::Opened).unwrap();
+    settle(&mut rt);
+    assert!(rt.print_request().is_none(), "asked once");
 }
 
 #[test]
@@ -278,8 +282,13 @@ fn mailing_waits_for_an_add_file_the_script_asked_for_too() {
     let mut rt = app_on(FORM);
     rt.state.mail_root = dir.path("mail");
     rt.update(|s, _| {
-        s.form_asks_add_file = true;
-        s.form_asks_mail = Some(xfa::Mail { subject: "Trip".into(), ..Default::default() });
+        s.form_effects.enqueue(
+            Vec::new(),
+            vec![
+                xfa::Request::AddFileAttachment,
+                xfa::Request::MailDoc(xfa::Mail { subject: "Trip".into(), ..Default::default() }),
+            ],
+        );
     });
     settle(&mut rt);
     assert!(rt.print_request().is_none(), "not while the Add file dialog shows");
@@ -295,11 +304,54 @@ fn opening_another_document_drops_an_email_still_waiting() {
     let mut rt = app_on(FORM);
     let message = xfa::Message { title: String::new(), text: "Check the dates.".into() };
     rt.update(|s, _| {
-        s.form_messages.push(message.clone());
-        s.form_asks_mail = Some(xfa::Mail { subject: "Trip".into(), ..Default::default() });
+        s.form_effects.enqueue(
+            vec![message.clone()],
+            vec![xfa::Request::MailDoc(xfa::Mail { subject: "Trip".into(), ..Default::default() })],
+        );
     });
     settle(&mut rt);
     rt.update(|s, _| s.open(std::path::Path::new(SAMPLE), None));
     settle(&mut rt);
-    assert!(rt.state.form_asks_mail.is_none() && rt.print_request().is_none(), "nothing mailed for the new one");
+    assert!(rt.state.form_effects.current_message().is_none(), "its message went with it");
+    assert!(rt.print_request().is_none(), "nothing mailed for the new one");
+}
+
+#[test]
+fn an_add_file_answer_for_a_document_since_closed_doesnt_let_the_new_ones_email_go_early() {
+    let dir = super::save::TempDir::new("mail-doc-stale-add-file");
+    let mut rt = app_on(FORM);
+    rt.state.mail_root = dir.path("mail");
+    click_key(&mut rt, "xfa:Form1.AddFile");
+    // The first document's Add file dialog answers, and before its answer arrives another
+    // document opens, whose script asks for Add file… and an email.
+    rt.resolve_file_dialog(None).unwrap();
+    rt.update(|s, tx| {
+        s.open(std::path::Path::new(FORM), Some(&mut *tx));
+        let mail = xfa::Mail { subject: "Trip".into(), ..Default::default() };
+        s.form_effects.enqueue(Vec::new(), vec![xfa::Request::AddFileAttachment, xfa::Request::MailDoc(mail)]);
+        s.poll_form_effects(tx);
+    });
+    settle(&mut rt);
+    assert!(rt.print_request().is_none(), "not while the new document's Add file dialog shows");
+    answer_add_file(&mut rt, None);
+    let (message, _) = email_asked(&rt);
+    assert_eq!(message.subject, "Trip");
+}
+
+#[test]
+fn a_save_prompt_shows_alone_and_the_scripts_message_after_it() {
+    let mut rt = app_on(FORM);
+    typing_over(&mut rt, "Form1.Person.Name");
+    type_text(&mut rt, "Grace");
+    key(&mut rt, Key::Tab);
+    settle(&mut rt);
+    let message = xfa::Message { title: String::new(), text: "Check the dates.".into() };
+    rt.update(|s, _| s.form_effects.enqueue(vec![message], Vec::new()));
+    settle(&mut rt);
+    assert!(overlay(&rt, "formmessage-dialog").is_some());
+    assert!(!super::save::simulate_close_request(&mut rt), "unsaved changes");
+    assert!(overlay(&rt, "saveprompt-dialog").is_some());
+    assert!(overlay(&rt, "formmessage-dialog").is_none(), "one dialog at a time");
+    super::edits::press(&mut rt, "saveprompt-cancel");
+    assert!(overlay(&rt, "formmessage-dialog").is_some(), "the message still waits to be read");
 }

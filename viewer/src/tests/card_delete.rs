@@ -183,7 +183,7 @@ fn a_comments_menu_whose_comment_an_edit_moved_closes_and_the_keys_work_again() 
     rt.update(|s, tx| s.rotate_pages(vec![0], crate::edit::Rotation::Right, tx));
     settle(&mut rt);
     assert!(labels(&rt).is_empty(), "closed");
-    assert_eq!(rt.state.comment_menu, None);
+    assert_eq!(rt.state.overlays.comment_menu, None);
     undo_key(&mut rt);
     assert!(!rt.state.can_undo(), "Ctrl+Z reached the document");
     right_click_comment(&mut rt, UNDERLINE);
@@ -191,7 +191,7 @@ fn a_comments_menu_whose_comment_an_edit_moved_closes_and_the_keys_work_again() 
         s.edit(pdfcore::Edit::DeleteComment { page: 0, order: 0 }, tx);
     });
     settle(&mut rt);
-    assert_eq!(rt.state.comment_menu, None, "a delete moves the places after it");
+    assert_eq!(rt.state.overlays.comment_menu, None, "a delete moves the places after it");
 }
 
 #[test]

@@ -8,6 +8,7 @@ use rune::Tx;
 
 use pdfcore::{Action, Link, WebAddress};
 
+use crate::overlays::Modal;
 use crate::state::State;
 
 /// A link of the open document: its page, and its index among that page's links.
@@ -37,7 +38,7 @@ impl State {
     /// Asks about `address` in the "Open link?" dialog, or opens it at once if `ask` is false.
     pub(crate) fn ask_or_open(&mut self, address: WebAddress, ask: bool) {
         if ask {
-            self.asking_to_open = Some(address);
+            self.overlays.show(Modal::Link(address));
         } else {
             self.open_address(&address);
         }
@@ -45,13 +46,13 @@ impl State {
 
     /// The "Open link?" dialog's Open: opens the address it asked about.
     pub(crate) fn open_asked_link(&mut self) {
-        if let Some(address) = self.asking_to_open.take() {
+        if let Some(address) = self.overlays.close_link() {
             self.open_address(&address);
         }
     }
 
     /// The "Open link?" dialog's Cancel (or Esc, or a click outside it).
     pub(crate) fn cancel_asked_link(&mut self) {
-        self.asking_to_open = None;
+        self.overlays.close_link();
     }
 }

@@ -28,6 +28,7 @@ use pdfcore::{Edit, FileSize, NewFile};
 use rune::{FileDialogOptions, Tx};
 
 use crate::attached_files::{LIST, row_key};
+use crate::overlays::Modal;
 use crate::read_only::Action;
 use crate::save::file_name;
 use crate::sidebar::SidebarTab;
@@ -77,27 +78,29 @@ impl State {
     }
 
     /// Add file… as a form's script asks for it: as [`State::ask_add_file`], but where the
-    /// files can't change a toast says why, and the Files tab opens on the file chosen.
-    pub(crate) fn ask_add_file_for_form(&mut self, tx: &mut Tx) {
+    /// files can't change a toast says why, and the Files tab opens on the file chosen. Returns
+    /// whether the dialog shows; its answer finishes the request (see `form_effects`).
+    pub(crate) fn ask_add_file_for_form(&mut self, tx: &mut Tx) -> bool {
         if let Some(why) = self.files_blocked() {
             self.show_attach_error(why.to_string());
-            return;
+            return false;
         }
-        self.ask_file(true, tx);
+        self.ask_file(true, tx)
     }
 
-    /// Asks for a file to attach; `for_form`: as a form's script asked (see above).
-    fn ask_file(&mut self, for_form: bool, tx: &mut Tx) {
-        let Some(doc) = &self.doc else { return };
+    /// Asks for a file to attach; `for_form`: as a form's script asked (see above). Returns
+    /// whether the dialog shows.
+    fn ask_file(&mut self, for_form: bool, tx: &mut Tx) -> bool {
+        let Some(doc) = &self.doc else { return false };
         if self.files_blocked().is_some() {
-            return;
+            return false;
         }
         let opened = doc.opened_id;
         let options = FileDialogOptions { title: "Add file".into(), ..Default::default() };
-        self.form_adding_file = for_form;
         tx.open_file(options, move |s: &mut State, result, tx| {
             if for_form {
-                s.form_adding_file = false;
+                // Only this document's: one opened since has requests of its own.
+                s.form_effects.finish_add_file(opened);
             }
             // An answer for a document no longer open does nothing.
             if !s.doc.as_ref().is_some_and(|d| d.opened_id == opened) {
@@ -109,6 +112,7 @@ impl State {
                 Err(e) => s.show_attach_error(format!("Couldn't show the Add file dialog: {e}")),
             }
         });
+        true
     }
 
     /// Attaches files `paths`, in order, as one edit, first asking if they're more than
@@ -144,7 +148,7 @@ impl State {
             return;
         }
         if total > ASK_ABOVE {
-            self.attach_prompt = Some(AttachPrompt { paths: paths.to_vec(), total, show });
+            self.overlays.show(Modal::Attach(AttachPrompt { paths: paths.to_vec(), total, show }));
             return;
         }
         self.attach(paths, show, tx);
@@ -152,14 +156,14 @@ impl State {
 
     /// "Attach files?" answered Attach: attaches them.
     pub(crate) fn confirm_attach_prompt(&mut self, tx: &mut Tx) {
-        if let Some(prompt) = self.attach_prompt.take() {
+        if let Some(prompt) = self.overlays.close_attach() {
             self.attach(&prompt.paths, prompt.show, tx);
         }
     }
 
     /// "Attach files?" canceled: attaches nothing.
     pub(crate) fn cancel_attach_prompt(&mut self) {
-        self.attach_prompt = None;
+        self.overlays.close_attach();
     }
 
     /// Reads files `paths` and attaches them, in order, as one edit; nothing if any of them

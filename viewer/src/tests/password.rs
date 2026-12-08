@@ -28,6 +28,16 @@ fn asking(rt: &Runtime<State>) -> bool {
     overlay(rt, "password-dialog").is_some()
 }
 
+/// What the password field holds: empty while the dialog is closed, its typing wiped.
+fn typed(rt: &Runtime<State>) -> String {
+    rt.state.overlays.password().map_or_else(String::new, |(_, text)| text.text.clone())
+}
+
+/// Has the password field the focus?
+fn field_focused(rt: &Runtime<State>) -> bool {
+    rt.state.overlays.password().is_some_and(|(_, text)| text.focused)
+}
+
 /// Types `password` into what has focus and presses Enter.
 pub(super) fn enter(rt: &mut Runtime<State>, password: &str) {
     type_key(rt, password, Mods::default());
@@ -72,7 +82,7 @@ fn the_field_is_focused_labeled_and_secure_and_its_text_never_shows() {
     let (_, inside) = overlay(&rt, "password-dialog").unwrap();
     let field = inside.iter().find(|e| e.key.as_deref() == Some("password-field")).expect("the field");
     assert!(rt.element_is_secure(&field.path));
-    assert!(rt.state.password_text.focused);
+    assert!(field_focused(&rt));
 
     let tree = rt.accessibility_tree();
     let (id, _) = tree
@@ -93,7 +103,7 @@ fn a_wrong_password_empties_the_field_says_so_and_can_be_retried() {
         enter(&mut rt, wrong);
         assert!(asking(&rt) && rt.state.doc.is_none());
         assert!(overlay_texts(&rt, "password-dialog").contains(&"Wrong password. Try again.".to_string()));
-        assert_eq!(rt.state.password_text.text, "");
+        assert_eq!(typed(&rt), "");
     }
     // Also with the Open button, which hands the focus back.
     type_key(&mut rt, "nope", Mods::default());
@@ -131,7 +141,7 @@ fn cancel_or_esc_with_nothing_open_shows_the_empty_window_without_an_error() {
         assert!(!asking(&rt) && rt.state.doc.is_none(), "esc {esc}");
         assert!(rt.presented("empty-title").is_some());
         assert!(rt.presented("error").is_none());
-        assert_eq!(rt.state.password_text.text, "", "what was typed is gone");
+        assert_eq!(typed(&rt), "", "what was typed is gone");
     }
 }
 
@@ -222,7 +232,7 @@ fn closing_the_window_with_unsaved_changes_shows_only_their_dialog() {
     assert!(!simulate_close_request(&mut rt));
     assert_eq!(save_prompt_texts(&rt)[0], "Save changes?");
     assert!(!asking(&rt));
-    assert_eq!(rt.state.password_text.text, "");
+    assert_eq!(typed(&rt), "");
 }
 
 #[test]
@@ -236,7 +246,7 @@ fn opening_the_file_again_or_another_one_forgets_the_password() {
 
     drop_sample(&mut rt);
     assert_eq!(rt.state.doc.as_ref().unwrap().password.as_str(), "");
-    assert_eq!(rt.state.password_text.text, "");
+    assert_eq!(typed(&rt), "");
 }
 
 #[test]
@@ -408,7 +418,7 @@ fn the_toolbar_and_the_more_menu_ask_for_the_owner_password_too() {
     press(&mut rt, "more");
     press(&mut rt, "more-print");
     settle(&mut rt);
-    assert!(asking(&rt) && !rt.state.more_menu);
+    assert!(asking(&rt) && !rt.state.overlays.more_menu);
     enter(&mut rt, "owner");
     assert_eq!(dialog_shown(&rt).0, "viewer-test-encrypted-no-print.pdf");
 }
@@ -442,7 +452,7 @@ fn a_password_that_isnt_the_owner_password_empties_the_field_says_so_and_can_be_
         enter(&mut rt, wrong);
         assert!(asking(&rt) && rt.print_request().is_none(), "{wrong}");
         assert!(overlay_texts(&rt, "password-dialog").contains(&MISS.to_string()));
-        assert_eq!(rt.state.password_text.text, "");
+        assert_eq!(typed(&rt), "");
     }
     // Also with the Unlock button, which hands the focus back.
     type_key(&mut rt, "nope", Mods::default());
@@ -486,7 +496,7 @@ fn unlocking_leaves_the_page_zoom_and_selection_and_printing_again_doesnt_ask() 
     enter(&mut rt, "owner");
     assert_eq!(view(&rt), before);
     assert_eq!(copied(&mut rt), selected);
-    assert_eq!(rt.state.password_text.text, "");
+    assert_eq!(typed(&rt), "");
     choose(&mut rt, &[("print-pages", "ranges"), ("page-ranges", "1")]);
     let printed = pdfcore::Document::open(Arc::new(job_sent(&rt).1)).expect("opens without a password");
     assert_eq!(printed.page_count(), 1);
@@ -514,7 +524,7 @@ fn after_cancel_or_esc_or_opening_the_file_again_print_asks_again() {
             press(&mut rt, "password-cancel");
         }
         assert!(!asking(&rt) && rt.print_request().is_none(), "esc {esc}");
-        assert_eq!(rt.state.password_text.text, "", "what was typed is gone");
+        assert_eq!(typed(&rt), "", "what was typed is gone");
         assert_eq!(rt.state.page_count(), 2);
 
         ask_to_unlock(&mut rt);
@@ -536,7 +546,7 @@ fn a_file_chosen_behind_the_dialog_asks_for_its_own_password_with_the_field_focu
     ask_to_unlock(&mut rt);
     key(&mut rt, Key::Tab);
     settle(&mut rt);
-    assert!(!rt.state.password_text.focused, "moved on");
+    assert!(!field_focused(&rt), "moved on");
     answer_file_dialog(&mut rt, ScriptedFileDialog { kind: FileDialogKind::Open, path: Some(PASSWORD.into()) });
     assert_eq!(overlay_texts(&rt, "password-dialog")[0], "Password required");
     enter(&mut rt, "user");

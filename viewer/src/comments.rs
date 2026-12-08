@@ -311,28 +311,28 @@ impl State {
         if let Some(AnnotationId::Comment(id)) = self.annotation_at(x, y) {
             self.commit_card_text(tx);
             if self.comment(id).is_some() {
-                self.comment_menu = Some(CommentMenu { id, at });
+                self.overlays.comment_menu = Some(CommentMenu { id, at });
             }
         }
     }
 
     /// Edit comment (Open comment) in a comment's menu: closes it and opens the card.
     pub(crate) fn open_menu_comment(&mut self, tx: &mut Tx) {
-        if let Some(menu) = self.comment_menu.take() {
+        if let Some(menu) = self.overlays.comment_menu.take() {
             self.open_card(menu.id, tx);
         }
     }
 
     /// A color in a text mark's menu: closes it and recolors the mark.
     pub(crate) fn set_menu_comment_color(&mut self, swatch: Swatch, tx: &mut Tx) {
-        if let Some(menu) = self.comment_menu.take() {
+        if let Some(menu) = self.overlays.comment_menu.take() {
             self.set_color(menu.id, swatch, tx);
         }
     }
 
     /// Delete in a comment's menu: closes it and deletes the comment.
     pub(crate) fn delete_menu_comment(&mut self, tx: &mut Tx) {
-        if let Some(menu) = self.comment_menu.take() {
+        if let Some(menu) = self.overlays.comment_menu.take() {
             self.delete_comment(menu.id, tx);
         }
     }

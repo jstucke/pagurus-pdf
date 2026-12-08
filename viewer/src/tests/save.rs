@@ -843,7 +843,7 @@ fn a_document_with_usage_rights_is_saved_incrementally_without_the_signed_note()
     // A later save goes ahead without a prompt, and is incremental again.
     rotate_page_1(&mut rt);
     ctrl_s(&mut rt);
-    assert!(rt.state.save_prompt.is_none());
+    assert!(!matches!(rt.state.overlays.modal(), Some(crate::overlays::Modal::Save(_))));
     assert!(!rt.state.dirty());
     let again = fs::read(&file).unwrap();
     assert!(again != saved && again == *rt.state.doc.as_ref().unwrap().bytes, "the new incremental bytes");

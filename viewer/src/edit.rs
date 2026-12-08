@@ -547,11 +547,16 @@ impl State {
         self.card_follows(&document, &changed_ids);
         // A comment's menu names its comment by place, which a page move or a delete may give
         // another; and its page's comments may be read again.
-        if structural || comments_moved.is_some() || self.comment_menu.is_some_and(|m| self.comment(m.id).is_none()) {
-            self.comment_menu = None;
+        if structural
+            || comments_moved.is_some()
+            || self.overlays.comment_menu.is_some_and(|m| self.comment(m.id).is_none())
+        {
+            self.overlays.comment_menu = None;
         }
         self.submitted.clear();
         self.attached_files.refresh(document.attached_files());
+        // The file it was open on may be gone.
+        self.overlays.file_menu = None;
         self.title = self.window_title();
         // The widest or tallest page may have changed.
         self.refit();

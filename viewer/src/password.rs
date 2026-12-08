@@ -116,26 +116,22 @@ impl State {
     }
 
     fn show_password_prompt(&mut self, name: String, purpose: Purpose) {
-        self.dismiss_overlays();
-        self.save_prompt = None;
-        // The dialog's autofocus doesn't move a focus already inside the one this replaces.
-        self.password_text.focused = true;
-        self.password_prompt = Some(PasswordPrompt { name, purpose, wrong: false });
+        self.overlays.show_password(PasswordPrompt { name, purpose, wrong: false });
     }
 
     /// The password dialog's default button: tries the field's password. Nothing while the field
     /// is empty.
     pub(crate) fn submit_password(&mut self, tx: &mut Tx) {
-        if self.password_text.text.is_empty() {
+        let Some((prompt, text)) = self.overlays.password() else { return };
+        if text.text.is_empty() {
             return;
         }
-        match self.password_prompt.as_ref().map(|p| &p.purpose) {
-            Some(Purpose::Open { path, bytes, over }) => {
+        match &prompt.purpose {
+            Purpose::Open { path, bytes, over } => {
                 let (path, bytes, over) = (path.clone(), bytes.clone(), *over);
                 self.open_with_typed_password(path, bytes, over, tx);
             }
-            Some(Purpose::Print) => self.unlock_printing(tx),
-            None => {}
+            Purpose::Print => self.unlock_printing(tx),
         }
     }
 
@@ -147,7 +143,7 @@ impl State {
         if self.dirty() && self.doc.as_ref().map(|d| (d.opened_id, d.id)) != over {
             return self.open_unsaved_prompt(PendingAction::OpenFile(path));
         }
-        let password = Password::new(&self.password_text.text);
+        let password = self.typed_password();
         match self.open_bytes(&path, bytes, password, Some(&mut *tx)) {
             Ok(()) => {}
             Err(OpenError::WrongPassword) => self.reject_password(tx),
@@ -161,8 +157,8 @@ impl State {
     /// If the field's password is the open document's owner password, keeps it with the document,
     /// which stays as it shows, and prints; otherwise says it's wrong.
     fn unlock_printing(&mut self, tx: &mut Tx) {
+        let password = self.typed_password();
         let Some(doc) = &mut self.doc else { return };
-        let password = Password::new(&self.password_text.text);
         // A document that opens without a password opens with any: only the permission tells.
         let unlocked = Document::open_with_password(doc.bytes.clone(), password.as_str());
         if !unlocked.is_ok_and(|d| d.allows_printing()) {
@@ -176,10 +172,10 @@ impl State {
 
     /// Clears the field and says that its password was wrong.
     fn reject_password(&mut self, tx: &mut Tx) {
-        self.password_text.clear();
-        // Back from the default button, if that was pressed.
-        self.password_text.focused = true;
-        if let Some(prompt) = &mut self.password_prompt {
+        if let Some((prompt, text)) = self.overlays.password_mut() {
+            text.clear();
+            // Back from the default button, if that was pressed.
+            text.focused = true;
             prompt.wrong = true;
             // Said each time: the line under the field stays the same on a second miss.
             tx.announce(prompt.wrong_text(), LiveRegion::Assertive);
@@ -188,7 +184,11 @@ impl State {
 
     /// Closes the password dialog, wiping what was typed (Cancel, Esc, or the right password).
     pub(crate) fn close_password_prompt(&mut self) {
-        self.password_prompt = None;
-        self.password_text = password_field();
+        self.overlays.close_password();
+    }
+
+    /// The password typed in the dialog's field (empty while it's closed).
+    fn typed_password(&self) -> Password {
+        Password::new(self.overlays.password().map_or("", |(_, text)| text.text.as_str()))
     }
 }

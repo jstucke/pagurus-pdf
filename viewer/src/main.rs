@@ -15,6 +15,7 @@ mod comments;
 mod edit;
 mod failure_toast;
 mod form;
+mod form_effects;
 mod history;
 mod insert;
 mod layout;
@@ -24,6 +25,7 @@ mod marks;
 mod navigation;
 mod opener;
 mod outline;
+mod overlays;
 mod pages;
 mod pan;
 mod password;
@@ -102,8 +104,8 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     // After it, as a mark clears the selection the Mark menu was for.
     changed |= s.close_stale_mark_menu();
     // The More menu goes with its button, once the window is wide enough for every button.
-    if s.more_menu && !s.more_shown.get() {
-        s.more_menu = false;
+    if s.overlays.more_menu && !s.more_shown.get() {
+        s.overlays.more_menu = false;
         changed = true;
     }
     changed |= s.poll_failure_toast(tx);
@@ -115,18 +117,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         }
         changed |= s.apply_texts();
     }
-    if s.form_asks_add_file && !s.dialog_open() {
-        s.form_asks_add_file = false;
-        s.ask_add_file_for_form(tx);
-        changed = true;
-    }
-    // After an Add file… the form asked for, so the copy has the file.
-    if s.form_asks_mail.is_some() && !s.form_asks_add_file && !s.form_adding_file && !s.dialog_open() {
-        if let Some(mail) = s.form_asks_mail.take() {
-            s.mail_form(mail, tx);
-        }
-        changed = true;
-    }
+    changed |= s.poll_form_effects(tx);
     if s.copy_pending && s.missing_text().is_empty() {
         s.copy_now(tx);
         changed = true;
@@ -162,12 +153,7 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     // Modal dialogs and the sidebar's context menus take the keys they use; the document behind
     // them takes none. Consume Ctrl/Cmd+W and Ctrl/Cmd+Q while a modal is open so Rune's macOS
     // unhandled-Close fallback cannot close the window behind an unsaved-changes dialog.
-    let menu_open = s.thumb_menu.is_some()
-        || s.attached_files.menu.is_some()
-        || s.mark_menu.is_some()
-        || s.comment_menu.is_some()
-        || s.more_menu;
-    if s.dialog_open() || menu_open {
+    if s.dialog_open() || s.overlays.has_menu() {
         return (e.is_command('w') || e.is_command('q')) && !e.mods.alt && !e.mods.shift;
     }
     // Esc closes the comment card before it does anything else (its typing first, there while

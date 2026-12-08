@@ -265,7 +265,7 @@ fn the_right_click_menu_closes_when_the_selection_goes_and_the_toolbars_stays() 
     rt.update(|s, _| s.sel = None);
     settle(&mut rt);
     assert!(menu_items(&rt).is_empty(), "no menu for a selection that's gone");
-    assert!(rt.state.mark_menu.is_none());
+    assert!(rt.state.overlays.mark_menu.is_none());
 
     select_on(&mut rt, 2, SECOND);
     open_menu(&mut rt);
@@ -285,7 +285,7 @@ fn closing_the_window_with_unsaved_changes_closes_the_mark_menu_under_the_prompt
         s.on_close_request(tx);
     });
     settle(&mut rt);
-    assert!(rt.state.mark_menu.is_none(), "only the prompt shows");
+    assert!(rt.state.overlays.mark_menu.is_none(), "only the prompt shows");
 }
 
 #[test]

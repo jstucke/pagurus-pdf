@@ -22,6 +22,7 @@ mod toolbar;
 use rune::tok::{self, space, type_};
 use rune::{Align, Color, Cx, El, PointerButton, col, row, text};
 
+use crate::overlays::Modal;
 use crate::state::{DocContent, State};
 
 /// The tooltip row under a web address, on a web link and an outline entry.
@@ -80,23 +81,22 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     layer.append(&mut sidebar_layer);
     layer.append(&mut mark_layer);
-    // Over the toast: the dialogs are modal.
-    if let Some(address) = &s.asking_to_open {
-        link_dialog(address, &k, &mut layer);
-    }
-    if let Some(message) = s.form_messages.first() {
-        form_message_dialog(message, &k, &mut layer);
-    }
-    if let Some(prompt) = &s.attach_prompt {
-        attach_dialog(prompt, &k, &mut layer);
-    }
-    if let Some(prompt) = &s.save_prompt
-        && let Some(doc) = &s.doc
-    {
-        save_dialog(prompt, &doc.name, doc.edits.removes_content(), &k, &mut layer);
-    }
-    if let Some(prompt) = &s.password_prompt {
-        password_dialog(prompt, &s.password_text, &k, &mut layer);
+    // Over the toast: the dialogs are modal, one at a time; a form script's message waits for
+    // the dialog showing.
+    match s.overlays.modal() {
+        Some(Modal::Link(address)) => link_dialog(address, &k, &mut layer),
+        Some(Modal::Attach(prompt)) => attach_dialog(prompt, &k, &mut layer),
+        Some(Modal::Save(prompt)) => {
+            if let Some(doc) = &s.doc {
+                save_dialog(prompt, &doc.name, doc.edits.removes_content(), &k, &mut layer);
+            }
+        }
+        Some(Modal::Password { prompt, text }) => password_dialog(prompt, text, &k, &mut layer),
+        None => {
+            if let Some(message) = s.form_effects.current_message() {
+                form_message_dialog(message, &k, &mut layer);
+            }
+        }
     }
     let content = col()
         .w_full()

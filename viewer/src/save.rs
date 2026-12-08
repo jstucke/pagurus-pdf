@@ -31,6 +31,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use pdfcore::{SaveBytes, SaveOutcome};
 use rune::{FileDialogOptions, FileDialogResult, Tx};
 
+use crate::overlays::Modal;
 use crate::state::{Doc, State};
 
 /// Note shown when saving an approval-signed PDF in place.
@@ -156,18 +157,6 @@ impl State {
             && (!doc.warned_signed || (doc.edits.removes_content() && !doc.warned_signed_removals))
     }
 
-    /// Closes every menu and dialog but the save prompts.
-    pub(crate) fn dismiss_overlays(&mut self) {
-        self.thumb_menu = None;
-        self.attached_files.menu = None;
-        self.mark_menu = None;
-        self.comment_menu = None;
-        self.more_menu = false;
-        self.asking_to_open = None;
-        self.attach_prompt = None;
-        self.close_password_prompt();
-    }
-
     /// Saves the open document in place (Ctrl+S or toolbar Save), any typing committed
     /// first, warning on the first in-place save in a session or on the first in-place save of
     /// an approval-signed document.
@@ -179,8 +168,7 @@ impl State {
         let overwrite_note = self.needs_overwrite_warning();
         let signed_note = self.needs_signed_warning();
         if overwrite_note || signed_note {
-            self.dismiss_overlays();
-            self.save_prompt = Some(SavePrompt::Overwrite { overwrite_note, signed_note });
+            self.overlays.show(Modal::Save(SavePrompt::Overwrite { overwrite_note, signed_note }));
         } else {
             self.save_in_place();
         }
@@ -199,8 +187,7 @@ impl State {
             ..Default::default()
         }
         .filter("PDF documents", &["pdf"]);
-        self.dismiss_overlays();
-        self.save_prompt = None;
+        self.overlays.dismiss_all();
         tx.save_file(options, move |s: &mut State, result, _| s.finish_save_as(opened_id, result));
     }
 
@@ -246,7 +233,7 @@ impl State {
             }
         }
         // Any prompt opened while an async Save As was in flight is now stale.
-        self.save_prompt = None;
+        self.overlays.close_save();
         self.title = self.window_title();
         self.clear_save_error();
         // A form saved half-filled: every problem is flagged now, and a toast counts them.
@@ -314,12 +301,12 @@ impl State {
     }
 
     pub(crate) fn open_unsaved_prompt(&mut self, action: PendingAction) {
-        self.dismiss_overlays();
-        self.save_prompt = Some(SavePrompt::Unsaved {
+        let prompt = SavePrompt::Unsaved {
             action,
             overwrite_note: self.needs_overwrite_warning(),
             signed_note: self.needs_signed_warning(),
-        });
+        };
+        self.overlays.show(Modal::Save(prompt));
     }
 
     fn run_pending_action(&mut self, action: PendingAction, discarded_doc: Option<(u64, u64)>, tx: &mut Tx) {
@@ -333,7 +320,7 @@ impl State {
 
     /// Clicking Save in either save modal.
     pub(crate) fn confirm_save_prompt(&mut self, tx: &mut Tx) {
-        let Some(prompt) = self.save_prompt.take() else { return };
+        let Some(prompt) = self.overlays.close_save() else { return };
         let (overwrite_note, signed_note, action) = match prompt {
             SavePrompt::Overwrite { overwrite_note, signed_note } => (overwrite_note, signed_note, None),
             SavePrompt::Unsaved { action, overwrite_note, signed_note } => (overwrite_note, signed_note, Some(action)),
@@ -361,7 +348,7 @@ impl State {
 
     /// Clicking Discard in the unsaved-changes modal.
     pub(crate) fn discard_save_prompt(&mut self, tx: &mut Tx) {
-        if let Some(SavePrompt::Unsaved { action, .. }) = self.save_prompt.take() {
+        if let Some(SavePrompt::Unsaved { action, .. }) = self.overlays.close_save() {
             let discarded_doc = self.doc.as_ref().map(|d| (d.opened_id, d.id));
             self.run_pending_action(action, discarded_doc, tx);
         }
@@ -369,7 +356,7 @@ impl State {
 
     /// Clicking Cancel (or Esc / close button / outside) in either save modal.
     pub(crate) fn cancel_save_prompt(&mut self) {
-        self.save_prompt = None;
+        self.overlays.close_save();
     }
 }
 
