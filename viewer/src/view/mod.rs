@@ -22,7 +22,7 @@ mod toolbar;
 use rune::tok::{self, space, type_};
 use rune::{Align, Color, Cx, El, PointerButton, col, row, text};
 
-use crate::state::State;
+use crate::state::{DocContent, State};
 
 /// The tooltip row under a web address, on a web link and an outline entry.
 const OPEN_AT_ONCE: &str = "Ctrl+click to open";
@@ -62,10 +62,10 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
                 let window_w = cx.layout_size("main").map_or(f32::INFINITY, |[w, _]| w);
                 main = main.child(sidebar(s, window_w, &k, &t, &mut sidebar_layer));
             }
-            let document = match (&doc.form, &doc.unsupported_form) {
-                (Some(fv), _) => form::form_document(s, fv, &k, &mut mark_layer),
-                (None, Some(why)) => unsupported_form(why, &t),
-                (None, None) => document(s, doc, &k, &mut mark_layer),
+            let document = match &doc.content {
+                DocContent::Form(fv) => form::form_document(s, fv, &k, &mut mark_layer),
+                DocContent::UnsupportedForm(why) => unsupported_form(why, &t),
+                DocContent::Pages => document(s, doc, &k, &mut mark_layer),
             };
             main.child(col().key("docarea").grow(1.0).min_w(0.0).h_full().child(document))
         }

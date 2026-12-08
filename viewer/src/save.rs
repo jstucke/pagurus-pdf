@@ -31,7 +31,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use pdfcore::{SaveBytes, SaveOutcome};
 use rune::{FileDialogOptions, FileDialogResult, Tx};
 
-use crate::state::State;
+use crate::state::{Doc, State};
 
 /// Note shown when saving an approval-signed PDF in place.
 pub(crate) const SIGNED_SAVE_NOTE: &str =
@@ -250,7 +250,7 @@ impl State {
         self.title = self.window_title();
         self.clear_save_error();
         // A form saved half-filled: every problem is flagged now, and a toast counts them.
-        let flags = self.doc.as_mut().and_then(|d| d.form.as_mut()).and_then(|fv| {
+        let flags = self.doc.as_mut().and_then(Doc::form_mut).and_then(|fv| {
             fv.flag_all();
             fv.flags_note()
         });

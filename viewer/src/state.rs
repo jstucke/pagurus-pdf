@@ -122,11 +122,37 @@ pub(crate) struct Doc {
     pub(crate) max_w: f32,
     /// Tallest page, in points.
     pub(crate) max_h: f32,
-    /// The form the form view shows instead of the pages, for a dynamic form (see `form`).
-    pub(crate) form: Option<FormView>,
+    /// What the main area shows: the pages, or for a dynamic form the form view or why it can't.
+    pub(crate) content: DocContent,
+}
+
+/// What an open document shows in the main area (see `form`).
+pub(crate) enum DocContent {
+    /// Its pages.
+    Pages,
+    /// The form view, in place of the pages of a dynamic form.
+    Form(Box<FormView>),
     /// For a dynamic form that can't show in the form view, why, in one line: the main area
-    /// says so in place of the pages (see `form`).
-    pub(crate) unsupported_form: Option<String>,
+    /// says so in place of the pages.
+    UnsupportedForm(String),
+}
+
+impl Doc {
+    /// The form view it shows, if it's a dynamic form that does.
+    pub(crate) fn form(&self) -> Option<&FormView> {
+        match &self.content {
+            DocContent::Form(fv) => Some(fv),
+            _ => None,
+        }
+    }
+
+    /// [`Doc::form`], to change.
+    pub(crate) fn form_mut(&mut self) -> Option<&mut FormView> {
+        match &mut self.content {
+            DocContent::Form(fv) => Some(fv),
+            _ => None,
+        }
+    }
 }
 
 /// The widest and tallest of page sizes `sizes`, in points (at least 1).
@@ -403,17 +429,17 @@ impl State {
     ) -> Result<(), OpenError> {
         let opened = Document::open_with_password(bytes.clone(), password.as_str()).map(|d| {
             let files = (d.attached_files(), d.opens_with_attached_files());
-            let (form, opening_messages, unsupported_form) = match FormView::of(&d) {
-                Some(Ok((fv, messages))) => (Some(fv), messages, None),
-                Some(Err(why)) => (None, Vec::new(), Some(why)),
-                None => (None, Vec::new(), None),
+            let (content, opening_messages) = match FormView::of(&d) {
+                Some(Ok((fv, messages))) => (DocContent::Form(Box::new(fv)), messages),
+                Some(Err(why)) => (DocContent::UnsupportedForm(why), Vec::new()),
+                None => (DocContent::Pages, Vec::new()),
             };
             (
                 d.page_sizes(),
                 d.outline(),
                 d.opens_with_outline(),
                 files,
-                (d.restrictions(), d.allows_printing(), (form, opening_messages, unsupported_form)),
+                (d.restrictions(), d.allows_printing(), (content, opening_messages)),
             )
         });
         let (
@@ -421,7 +447,7 @@ impl State {
             entries,
             asks_for_outline,
             (files, asks_for_files),
-            (restrictions, allows_printing, (form, opening_messages, unsupported_form)),
+            (restrictions, allows_printing, (content, opening_messages)),
         ) = opened?;
         let id = self.next_id;
         self.next_id += 1;
@@ -453,8 +479,7 @@ impl State {
             warned_signed_removals: false,
             max_w,
             max_h,
-            form,
-            unsupported_form,
+            content,
         });
         self.error = None;
         self.sel = None;

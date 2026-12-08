@@ -7,6 +7,7 @@
 
 use rune::{PageSetup, PrintJob, PrintOptions, PrintPages, PrintPrepared, PrintSent, PrintSettings, Tx};
 
+use crate::read_only::Action;
 use crate::state::State;
 
 /// The title of a toast saying why nothing was printed.
@@ -22,14 +23,11 @@ pub(crate) struct PrintMemory {
 }
 
 impl State {
-    /// Why nothing can be printed, if so: on a system that can't print, or for a dynamic form
-    /// (in the form view or not supported: it would print the placeholder page). A document
-    /// whose permissions forbid printing doesn't block it, as Print… asks for its owner password.
+    /// Why nothing can be printed, if so: the document doesn't allow it (see `read_only`), or
+    /// the system can't print.
     pub(crate) fn print_blocked(&self) -> Option<&'static str> {
-        if self.no_pages() {
-            return Some(crate::form::PRINT_BLOCKED);
-        }
-        (!self.print_supported).then_some(UNSUPPORTED)
+        let doc = self.doc.as_ref().and_then(|d| d.block_reason(Action::Print));
+        doc.or((!self.print_supported).then_some(UNSUPPORTED))
     }
 
     /// Print… and `Ctrl+P`: shows the print dialog for the open document, first asking for its

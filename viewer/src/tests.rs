@@ -66,7 +66,7 @@ fn started_with(path: &str) -> Runtime<State> {
 
 /// The open document's form view (it shows in one).
 fn form_view(rt: &Runtime<State>) -> &crate::form::FormView {
-    rt.state.doc.as_ref().unwrap().form.as_ref().expect("in the form view")
+    rt.state.doc.as_ref().unwrap().form().expect("in the form view")
 }
 
 fn settle(rt: &mut Runtime<State>) {

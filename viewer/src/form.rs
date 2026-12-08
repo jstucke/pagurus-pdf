@@ -58,19 +58,11 @@ use xfa::{
 };
 
 use crate::layout::PAD;
-use crate::state::State;
+use crate::state::{Doc, DocContent, State};
 
-/// Why the pages of a document in the form view can't change.
-pub(crate) const PAGES_BLOCKED: &str = "Pages of a form in the form view can't change";
-/// Why its comments can't.
-pub(crate) const COMMENTS_BLOCKED: &str = "Can't add comments to a form in the form view";
-/// Why it can't be printed.
-pub(crate) const PRINT_BLOCKED: &str = "Print this form from Adobe Reader";
 /// Why the view modes, the tools and page navigation are disabled, in the form view and for a
 /// dynamic form that isn't supported.
 pub(crate) const NO_PAGES: &str = "A dynamic form shows no pages";
-/// Why the pages of a dynamic form that isn't supported can't change, nor its comments.
-pub(crate) const UNSUPPORTED_BLOCKED: &str = "The pages of this form aren't shown";
 
 /// The heading of the message a dynamic form that isn't supported shows.
 pub(crate) const UNSUPPORTED_TITLE: &str = "This dynamic form isn't supported";
@@ -559,17 +551,17 @@ fn walk(
 impl State {
     /// The form view of the open document, if it shows in one.
     fn form_view_ref(&self) -> Option<&FormView> {
-        self.doc.as_ref().and_then(|d| d.form.as_ref())
+        self.doc.as_ref().and_then(Doc::form)
     }
 
     /// [`State::form_view_ref`], to change.
     fn form_view_mut(&mut self) -> Option<&mut FormView> {
-        self.doc.as_mut().and_then(|d| d.form.as_mut())
+        self.doc.as_mut().and_then(Doc::form_mut)
     }
 
     /// The text input of form field `id` (see [`FormView::texts`]).
     pub(crate) fn form_text(&mut self, id: NodeId) -> &mut TextEdit {
-        match self.doc.as_mut().and_then(|d| d.form.as_mut()).and_then(|f| f.texts.get_mut(&id)) {
+        match self.doc.as_mut().and_then(Doc::form_mut).and_then(|f| f.texts.get_mut(&id)) {
             Some(text) => text,
             None => &mut self.stray_text,
         }
@@ -733,27 +725,21 @@ impl State {
 
     /// Does the open document show in the form view?
     pub(crate) fn form_view(&self) -> bool {
-        self.doc.as_ref().is_some_and(|d| d.form.is_some())
-    }
-
-    /// Is the open document a dynamic form that isn't supported (it shows a message in place of
-    /// its pages)?
-    pub(crate) fn unsupported_form(&self) -> bool {
-        self.doc.as_ref().is_some_and(|d| d.unsupported_form.is_some())
+        self.doc.as_ref().is_some_and(|d| d.form().is_some())
     }
 
     /// Does the open document show no pages: it's in the form view, or a dynamic form that isn't
     /// supported? What's for the pages (the Pages tab, the tools, view modes, page navigation,
     /// selecting text, printing) is disabled then.
     pub(crate) fn no_pages(&self) -> bool {
-        self.doc.as_ref().is_some_and(|d| d.form.is_some() || d.unsupported_form.is_some())
+        self.doc.as_ref().is_some_and(|d| !matches!(d.content, DocContent::Pages))
     }
 
     /// The width the fits fit to the viewport, in document points: the widest page's, or the
     /// form view's sheet.
     pub(crate) fn fit_width(&self) -> Option<f32> {
         let doc = self.doc.as_ref()?;
-        Some(doc.form.as_ref().map_or(doc.max_w, |f| f.sheet_width()))
+        Some(doc.form().map_or(doc.max_w, |f| f.sheet_width()))
     }
 
     /// The form view's zoom to `zoom`, keeping what's under viewport point `at` there.
