@@ -392,7 +392,7 @@ fn group_buttons(s: &State, g: Group, pages: usize, t: &tok::Theme) -> Vec<El> {
 /// Menu item `label`, keyed `more-<key>`, that closes the More menu and does `f`.
 fn more_item(label: &str, key: &str, f: impl Fn(&mut State, &mut Tx) + 'static) -> MenuItem {
     MenuItem::new(label).key(format!("more-{key}")).on_select_tx(move |s: &mut State, tx| {
-        s.more_menu = false;
+        s.overlays.more_menu = false;
         f(s, tx);
     })
 }
@@ -401,13 +401,13 @@ fn more_item(label: &str, key: &str, f: impl Fn(&mut State, &mut Tx) + 'static) 
 /// the toolbar's order, a separator between groups.
 fn more_menu(s: &State, moved: &[Group], pages: usize, t: &tok::Theme, k: &Kit, layer: &mut Vec<El>) -> El {
     let trigger =
-        with_icon(button_base("more", t), &DOTS_THREE, "More", t).on_press(|s: &mut State| s.more_menu = true);
+        with_icon(button_base("more", t), &DOTS_THREE, "More", t).on_press(|s: &mut State| s.overlays.more_menu = true);
     let mut menu = Menu::new("moremenu")
         .label("More")
         .trigger(trigger)
-        .open(s.more_menu)
+        .open(s.overlays.more_menu)
         .placement(Placement::BottomEnd)
-        .on_close(|s: &mut State| s.more_menu = false);
+        .on_close(|s: &mut State| s.overlays.more_menu = false);
     let order = [
         Group::SaveAsPrint,
         Group::UndoRedo,

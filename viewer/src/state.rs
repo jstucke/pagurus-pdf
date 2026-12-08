@@ -6,29 +6,28 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use pdfcore::{
-    Bytes, Comment, Document, EditRestrictions, Link, OpenError, SaveBytes, TextMarkKind, TextPage, WebAddress,
-};
+use pdfcore::{Bytes, Comment, Document, EditRestrictions, Link, OpenError, SaveBytes, TextMarkKind, TextPage};
 use rune::{FileDialogOptions, Pixels, TextEdit, Tx};
 use rune_kit::TreeModel;
 
 use crate::annotations::AnnotationGesture;
-use crate::attach::AttachPrompt;
 use crate::attached_files::AttachedFiles;
-use crate::comments::{CommentId, CommentMenu};
+use crate::comments::CommentId;
 use crate::edit::{EditList, PageId};
 use crate::failure_toast::FailureToast;
 use crate::form::FormView;
+use crate::form_effects::FormEffects;
 use crate::history::History;
 use crate::layout::{Layout, LayoutKey};
-use crate::marks::{MarkMenu, PendingMark, Swatch};
+use crate::marks::{PendingMark, Swatch};
 use crate::navigation::Fit;
 use crate::opener::{FailedOpens, HeadlessOpener, Opener, SystemOpener};
 use crate::outline::{self, Entry};
-use crate::pages::{DropTarget, SelectedPages, ThumbGesture, ThumbMenu, ThumbsInView};
-use crate::password::{Password, PasswordPrompt, password_field};
+use crate::overlays::Overlays;
+use crate::pages::{DropTarget, SelectedPages, ThumbGesture, ThumbsInView};
+use crate::password::Password;
 use crate::print::PrintMemory;
-use crate::save::{SavePrompt, file_name};
+use crate::save::file_name;
 use crate::selection::{DragMode, Selection};
 use crate::sidebar::{SidebarTab, SidebarWidth};
 use crate::tool::Tool;
@@ -221,8 +220,6 @@ pub(crate) struct State {
     pub(crate) sidebar_width: SidebarWidth,
     /// The pages selected in the Pages view (see `pages`).
     pub(crate) selected_pages: SelectedPages,
-    /// The context menu open on a thumbnail; None while none is.
-    pub(crate) thumb_menu: Option<ThumbMenu>,
     /// The thumbnails' rows in view, as the grid last reported them.
     pub(crate) thumbs_in_view: ThumbsInView,
     /// The thumbnails' scroll viewport rect `[x, y, w, h]` in window points.
@@ -255,21 +252,13 @@ pub(crate) struct State {
     /// What a form field's text input edits when its field is gone (the document closed under
     /// it); never shown.
     pub(crate) stray_text: TextEdit,
-    /// The web address the "Open link?" dialog asks about; None while it's closed.
-    pub(crate) asking_to_open: Option<WebAddress>,
-    /// The messages the form's scripts showed (see `form`), the first in a dialog; empty while
-    /// it's closed.
-    pub(crate) form_messages: Vec<xfa::Message>,
+    /// The dialog and the menus showing (see `overlays`).
+    pub(crate) overlays: Overlays,
+    /// What the form's scripts asked for: their messages, Add file… and an email (see
+    /// `form_effects`).
+    pub(crate) form_effects: FormEffects,
     /// True once the reader confirmed an in-place overwrite warning in this session.
     pub(crate) warned_overwrite_session: bool,
-    /// The save / unsaved-changes modal showing over the window; None while closed.
-    pub(crate) save_prompt: Option<SavePrompt>,
-    /// The files the "Attach files?" dialog asks about (see `attach`); None while it's closed.
-    pub(crate) attach_prompt: Option<AttachPrompt>,
-    /// What the password dialog asks for (see `password`); None while it's closed.
-    pub(crate) password_prompt: Option<PasswordPrompt>,
-    /// The password dialog's field; empty while it's closed.
-    pub(crate) password_text: TextEdit,
     /// Opens web addresses (see `opener`).
     pub(crate) opener: Box<dyn Opener>,
     /// The web addresses that didn't open, as the opener reports them.
@@ -285,13 +274,6 @@ pub(crate) struct State {
     pub(crate) submitted: Vec<(usize, Kind, u32)>,
     /// Ctrl+C waits for the text of selected pages that haven't been extracted yet.
     pub(crate) copy_pending: bool,
-    /// A form's script asked for Add file…, which opens once no dialog shows (see `attach`).
-    pub(crate) form_asks_add_file: bool,
-    /// A form's script asked to mail the form, which a new email does once no dialog shows
-    /// (see `mail`).
-    pub(crate) form_asks_mail: Option<xfa::Mail>,
-    /// The Open dialog of an Add file… a form's script asked for shows (see `attach`).
-    pub(crate) form_adding_file: bool,
     /// Where copies of the form to mail go, each in a folder of its own (see `mail`).
     pub(crate) mail_root: PathBuf,
     /// What a save writes (see `save`): `pdfcore::prepare_save`, which tests swap for one whose
@@ -304,12 +286,6 @@ pub(crate) struct State {
     pub(crate) mark_kind: TextMarkKind,
     /// The color of new marks: the last one picked this session.
     pub(crate) mark_swatch: Swatch,
-    /// Where the Mark menu is open; None while it's closed.
-    pub(crate) mark_menu: Option<MarkMenu>,
-    /// Where a comment's menu is open (see `comments`); None while it's closed.
-    pub(crate) comment_menu: Option<CommentMenu>,
-    /// Is the toolbar's More menu open (see `view::toolbar`)?
-    pub(crate) more_menu: bool,
     /// Did the last view show the More button: were some toolbar buttons moved into its menu?
     pub(crate) more_shown: Cell<bool>,
     /// Who makes comments here (see `marks`), read once.
@@ -359,7 +335,6 @@ pub(crate) fn new_state(headless: bool) -> State {
         sidebar_tab: SidebarTab::default(),
         sidebar_width: SidebarWidth::default(),
         selected_pages: SelectedPages::default(),
-        thumb_menu: None,
         thumbs_in_view: ThumbsInView::default(),
         thumb_viewport: [0.0; 4],
         thumb_scroll: Rc::new(Cell::new([0.0, 0.0])),
@@ -369,13 +344,9 @@ pub(crate) fn new_state(headless: bool) -> State {
         outline_page_rows: 1,
         outline_released: None,
         attached_files: AttachedFiles::default(),
-        asking_to_open: None,
-        form_messages: Vec::new(),
+        overlays: Overlays::default(),
+        form_effects: FormEffects::default(),
         warned_overwrite_session: false,
-        save_prompt: None,
-        attach_prompt: None,
-        password_prompt: None,
-        password_text: password_field(),
         opener: if headless { Box::new(HeadlessOpener) } else { Box::new(SystemOpener::new()) },
         // Wakes nothing until `setup` has the window's waker.
         failed_opens: FailedOpens::new(Arc::new(|| {})),
@@ -385,17 +356,11 @@ pub(crate) fn new_state(headless: bool) -> State {
         title: None,
         submitted: Vec::new(),
         copy_pending: false,
-        form_asks_add_file: false,
-        form_asks_mail: None,
-        form_adding_file: false,
         mail_root: crate::mail::default_root(),
         prepare_save: pdfcore::prepare_save,
         mark_pending: None,
         mark_kind: TextMarkKind::Highlight,
         mark_swatch: Swatch::Yellow,
-        mark_menu: None,
-        comment_menu: None,
-        more_menu: false,
         more_shown: Cell::new(false),
         author: crate::marks::os_author(),
         layout_cache: RefCell::new(None),
@@ -499,20 +464,12 @@ impl State {
             self.sidebar_open = true;
             self.sidebar_tab = SidebarTab::Files;
         }
-        self.asking_to_open = None;
-        self.form_messages = opening_messages;
-        self.save_prompt = None;
-        self.attach_prompt = None;
-        self.close_password_prompt();
+        self.overlays.dismiss_all();
+        self.form_effects.reset();
+        self.form_effects.enqueue(opening_messages, Vec::new());
         self.card = None;
         self.copy_pending = false;
-        self.form_asks_add_file = false;
-        self.form_asks_mail = None;
-        self.form_adding_file = false;
         self.mark_pending = None;
-        self.mark_menu = None;
-        self.comment_menu = None;
-        self.more_menu = false;
         self.page = 0;
         self.selected_pages = SelectedPages::only(0);
         self.clear_sidebar_transient();
@@ -533,14 +490,10 @@ impl State {
         Ok(())
     }
 
-    /// Is a modal dialog open ("Open link?", a save prompt, "Attach files?" or the password
-    /// dialog)? Nothing behind it takes keys or dropped files meanwhile.
+    /// Is a modal dialog open (see `overlays`), or a form script's message? Nothing behind it
+    /// takes keys or dropped files meanwhile.
     pub(crate) fn dialog_open(&self) -> bool {
-        self.asking_to_open.is_some()
-            || !self.form_messages.is_empty()
-            || self.save_prompt.is_some()
-            || self.attach_prompt.is_some()
-            || self.password_prompt.is_some()
+        self.overlays.has_modal() || self.form_effects.has_dialog()
     }
 
     /// How many pages the open document has (0 without one).

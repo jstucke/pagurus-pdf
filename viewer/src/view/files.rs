@@ -90,7 +90,7 @@ fn action_strip(s: &State, t: &tok::Theme) -> El {
 /// and Remove, which is disabled, saying why, on a document whose files can't change.
 fn file_menu(s: &State, list: El, k: &Kit, layer: &mut Vec<El>) -> El {
     let mut remove = MenuItem::new("Remove").icon(&TRASH).on_select_tx(|s: &mut State, tx| s.remove_selected_file(tx));
-    let mut menu = context_menu("filemenu", list, s.attached_files.menu);
+    let mut menu = context_menu("filemenu", list, s.overlays.file_menu);
     if let Some(why) = s.files_blocked() {
         remove = remove.disabled(true).description(why);
         // Wide enough for the reason to show whole.
@@ -100,7 +100,7 @@ fn file_menu(s: &State, list: El, k: &Kit, layer: &mut Vec<El>) -> El {
         MenuItem::new("Save a copy…").icon(&FILE_ARROW_DOWN).on_select_tx(|s: &mut State, tx| s.save_file_copy(tx)),
     )
     .item(remove)
-    .on_close(|s: &mut State| s.attached_files.menu = None)
+    .on_close(|s: &mut State| s.overlays.file_menu = None)
     .build(k, layer)
     .w_full()
     .grow(1.0)

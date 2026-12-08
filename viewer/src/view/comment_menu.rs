@@ -15,10 +15,10 @@ use crate::state::State;
 /// (its own checked), and Delete as in the card; on a read-only document Open comment alone.
 pub(super) fn comment_context_menu(s: &State, area: El, k: &Kit, layer: &mut Vec<El>) -> El {
     // Open only on a comment there is.
-    let menu = s.comment_menu.filter(|m| s.comment(m.id).is_some());
+    let menu = s.overlays.comment_menu.filter(|m| s.comment(m.id).is_some());
     let mut m = context_menu("commentmenu", area, menu.map(|m| m.at))
         .label("Comment")
-        .on_close(|s: &mut State| s.comment_menu = None);
+        .on_close(|s: &mut State| s.overlays.comment_menu = None);
     if let Some(comment) = menu.and_then(|m| s.comment(m.id)) {
         let editable = s.comment_edits_blocked().is_none();
         let open = if editable { "Edit comment" } else { "Open comment" };

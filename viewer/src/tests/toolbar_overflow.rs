@@ -92,7 +92,7 @@ fn the_more_menu_offers_what_moved_and_its_entries_work() {
     resize(&mut rt, 480.0, WINDOW.1);
     assert!(!drawn_key(&rt, "continuous"), "the view modes moved first");
     press(&mut rt, "more");
-    assert!(rt.state.more_menu);
+    assert!(rt.state.overlays.more_menu);
     let labels: Vec<_> = menu_entries(&rt).into_iter().map(|(l, _, _)| l).collect();
     for want in ["Continuous", "Single page", "Fit width", "Fit height", "Back", "Forward"] {
         assert!(labels.iter().any(|l| l == want), "{want} in {labels:?}");
@@ -103,7 +103,7 @@ fn the_more_menu_offers_what_moved_and_its_entries_work() {
     assert!(back.2, "Back is disabled with no history");
     press(&mut rt, "more-singlepage");
     assert_eq!(rt.state.view_mode, ViewMode::SinglePage, "the entry did what the button does");
-    assert!(!rt.state.more_menu, "and closed the menu");
+    assert!(!rt.state.overlays.more_menu, "and closed the menu");
 }
 
 #[test]
@@ -111,9 +111,9 @@ fn the_more_menu_closes_once_the_window_is_wide_enough_for_every_button() {
     let mut rt = app();
     resize(&mut rt, 480.0, WINDOW.1);
     press(&mut rt, "more");
-    assert!(rt.state.more_menu);
+    assert!(rt.state.overlays.more_menu);
     resize(&mut rt, 1000.0, WINDOW.1);
-    assert!(!rt.state.more_menu, "no More button, so no More menu");
+    assert!(!rt.state.overlays.more_menu, "no More button, so no More menu");
     resize(&mut rt, 480.0, WINDOW.1);
     assert!(menu_entries(&rt).is_empty(), "it doesn't open again by itself");
 }
@@ -125,5 +125,5 @@ fn escape_closes_the_more_menu() {
     press(&mut rt, "more");
     key(&mut rt, Key::Escape);
     settle(&mut rt);
-    assert!(!rt.state.more_menu);
+    assert!(!rt.state.overlays.more_menu);
 }

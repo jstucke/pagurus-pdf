@@ -169,7 +169,7 @@ pub(super) fn password_dialog(prompt: &PasswordPrompt, typed: &TextEdit, k: &Kit
                 .outline(1.0, 0.0, ring)
                 .color(k.c.text_base)
                 .caret(k.c.text_base, k.selection())
-                .on_edit(|s: &mut State| &mut s.password_text),
+                .on_edit(|s: &mut State| s.overlays.password_text_mut()),
         );
     if prompt.wrong {
         body = body.child(

@@ -69,16 +69,19 @@ pub(super) fn mark_buttons(s: &State, t: &tok::Theme, k: &Kit, layer: &mut Vec<E
         caret,
         t,
     );
-    let options =
-        if choosable { options.on_press(|s: &mut State| s.mark_menu = Some(MarkMenu::Toolbar)) } else { options };
-    let menu = Menu::new("markmenu").trigger(options).open(s.mark_menu == Some(MarkMenu::Toolbar));
+    let options = if choosable {
+        options.on_press(|s: &mut State| s.overlays.mark_menu = Some(MarkMenu::Toolbar))
+    } else {
+        options
+    };
+    let menu = Menu::new("markmenu").trigger(options).open(s.overlays.mark_menu == Some(MarkMenu::Toolbar));
     row().key("mark-controls").child(mark).child(with_mark_entries(menu, s).build(k, layer))
 }
 
 /// `area` (the document's viewport) with the Mark menu as its context menu, open where a
 /// right-click inside the selection landed.
 pub(super) fn mark_context_menu(s: &State, area: El, k: &Kit, layer: &mut Vec<El>) -> El {
-    let at = match s.mark_menu {
+    let at = match s.overlays.mark_menu {
         Some(MarkMenu::At(at)) => Some(at),
         _ => None,
     };
@@ -96,7 +99,7 @@ fn with_mark_entries(menu: Menu, s: &State) -> Menu {
         Some(why) => item.disabled(true).description(why),
         None => item,
     };
-    let mut menu = menu.label("Mark").on_close(|s: &mut State| s.mark_menu = None);
+    let mut menu = menu.label("Mark").on_close(|s: &mut State| s.overlays.mark_menu = None);
     if blocked.is_some() {
         menu = menu.min_width(BLOCKED_MENU_W);
     }

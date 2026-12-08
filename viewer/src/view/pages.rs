@@ -90,13 +90,13 @@ fn thumb_menu(s: &State, list: El, k: &Kit, layer: &mut Vec<El>) -> El {
     let rotate = |rotation| {
         move |s: &mut State, tx: &mut rune::Tx| {
             let pages = s.thumb_menu_pages();
-            s.thumb_menu = None;
+            s.overlays.thumb_menu = None;
             s.rotate_pages(pages, rotation, tx);
         }
     };
     let delete = |s: &mut State, tx: &mut rune::Tx| {
         let pages = s.thumb_menu_pages();
-        s.thumb_menu = None;
+        s.overlays.thumb_menu = None;
         s.delete_pages(pages, tx);
     };
     let blocked = s.page_edits_blocked();
@@ -112,14 +112,14 @@ fn thumb_menu(s: &State, list: El, k: &Kit, layer: &mut Vec<El>) -> El {
     let insert = |after: bool| {
         move |s: &mut State, tx: &mut rune::Tx| {
             let pages = s.thumb_menu_pages();
-            s.thumb_menu = None;
+            s.overlays.thumb_menu = None;
             let at = if after { slot_after(&pages) } else { pages.into_iter().min().unwrap_or(0) };
             s.ask_insert_pages(at, tx);
         }
     };
     let insert_item =
         |label, after| with_reason(MenuItem::new(label).icon(&FILE_PLUS).on_select_tx(insert(after)), blocked);
-    let menu = context_menu("thumbmenu", list, s.thumb_menu.map(|m| m.at));
+    let menu = context_menu("thumbmenu", list, s.overlays.thumb_menu.map(|m| m.at));
     // Wide enough for the reason to show whole.
     let menu = if blocked.or(delete_blocked).is_some() { menu.min_width(BLOCKED_MENU_W) } else { menu };
     menu.item(item("Rotate left", &ROTATE_LEFT, rotate(Rotation::Left)))
@@ -127,7 +127,7 @@ fn thumb_menu(s: &State, list: El, k: &Kit, layer: &mut Vec<El>) -> El {
         .item(delete_item)
         .item(insert_item("Insert pages before…", false))
         .item(insert_item("Insert pages after…", true))
-        .on_close(|s: &mut State| s.thumb_menu = None)
+        .on_close(|s: &mut State| s.overlays.thumb_menu = None)
         .build(k, layer)
         .w_full()
         .grow(1.0)

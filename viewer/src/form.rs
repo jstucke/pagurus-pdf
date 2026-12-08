@@ -54,7 +54,7 @@ use pdfcore::{Document, Edit, FormPacketsError};
 use rune::{Pixels, TextEdit, Tx};
 use xfa::{
     Content, Control, Form, FormState, Header, Kind, Look, Message, Node, NodeId, Outcome, Packets, Problem, ReadError,
-    Request, RichText,
+    RichText,
 };
 
 use crate::layout::PAD;
@@ -615,9 +615,7 @@ impl State {
 
     /// Closes the message a form's script showed; the next one, if any, shows.
     pub(crate) fn close_form_message(&mut self) {
-        if !self.form_messages.is_empty() {
-            self.form_messages.remove(0);
-        }
+        self.form_effects.dismiss_message();
     }
 
     /// Commits the typing in every form field (see [`State::commit_form_text`]).
@@ -678,9 +676,8 @@ impl State {
     }
 
     /// Changes the form by `change` as one edit, if it changed anything; returns whether the edit
-    /// was made. The scripts' messages queue for their dialog, and Add file… and the email they
-    /// ask for wait for no dialog to show ([`State::form_asks_add_file`],
-    /// [`State::form_asks_mail`]). On a form that can't be filled in nothing changes.
+    /// was made. The scripts' messages and what they ask for queue in `form_effects`. On a form
+    /// that can't be filled in nothing changes.
     fn fill(&mut self, change: impl FnOnce(&mut Form) -> Outcome, tx: &mut Tx) -> bool {
         let Some(fv) = self.form_view_mut() else { return false };
         if !fv.fillable {
@@ -691,20 +688,10 @@ impl State {
         if outcome.validated {
             fv.flag_all = true;
         }
-        self.form_messages.extend(outcome.messages);
         let made = outcome.changed && self.fill_edit(before, tx);
-        // Not after an edit that couldn't be made: the form went back.
-        if made || !outcome.changed {
-            for request in outcome.requests {
-                match request {
-                    Request::AddFileAttachment => self.form_asks_add_file = true,
-                    // The first asked for: one email per press.
-                    Request::MailDoc(mail) => {
-                        self.form_asks_mail.get_or_insert(mail);
-                    }
-                }
-            }
-        }
+        // No requests after an edit that couldn't be made: the form went back.
+        let requests = if made || !outcome.changed { outcome.requests } else { Vec::new() };
+        self.form_effects.enqueue(outcome.messages, requests);
         made
     }
 

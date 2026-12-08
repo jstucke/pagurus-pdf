@@ -199,8 +199,8 @@ impl State {
     /// Clears transient sidebar interaction state: the thumbnails' and the attached files'
     /// context menus and the thumbnails' pointer gesture.
     pub(crate) fn clear_sidebar_transient(&mut self) {
-        self.thumb_menu = None;
-        self.attached_files.menu = None;
+        self.overlays.thumb_menu = None;
+        self.overlays.file_menu = None;
         self.thumb_gesture = None;
         self.file_drop = None;
     }
@@ -418,13 +418,13 @@ impl State {
     /// A right-click on page `page`'s thumbnail, at window point `at`: opens its context menu.
     pub(crate) fn open_thumb_menu(&mut self, page: usize, at: PointerPress) {
         self.thumb_gesture = None;
-        self.thumb_menu = Some(ThumbMenu { page, at });
+        self.overlays.thumb_menu = Some(ThumbMenu { page, at });
     }
 
     /// The pages the open context menu acts on: the selection if its thumbnail is in it, else
     /// its page alone.
     pub(crate) fn thumb_menu_pages(&self) -> Vec<usize> {
-        match self.thumb_menu {
+        match self.overlays.thumb_menu {
             Some(m) if self.selected_pages.contains(m.page) => self.selected_pages.pages(),
             Some(m) => vec![m.page],
             None => Vec::new(),

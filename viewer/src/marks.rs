@@ -160,7 +160,7 @@ impl State {
     /// A kind picked in the Mark menu: closes it, makes it the kind the Mark button makes, and
     /// marks the selection with it, if there's one.
     pub(crate) fn choose_mark_kind(&mut self, kind: TextMarkKind, tx: &mut Tx) {
-        self.mark_menu = None;
+        self.overlays.mark_menu = None;
         if self.comment_edits_blocked().is_some() {
             return;
         }
@@ -171,9 +171,9 @@ impl State {
     /// Closes the Mark menu a right-click opened if the selection it was for is gone (a mark or
     /// an edit cleared it); the toolbar's stays, as it chooses without one. True if it did.
     pub(crate) fn close_stale_mark_menu(&mut self) -> bool {
-        let stale = matches!(self.mark_menu, Some(MarkMenu::At(_))) && self.sel.is_none_or(|s| s.is_empty());
+        let stale = matches!(self.overlays.mark_menu, Some(MarkMenu::At(_))) && self.sel.is_none_or(|s| s.is_empty());
         if stale {
-            self.mark_menu = None;
+            self.overlays.mark_menu = None;
         }
         stale
     }
@@ -189,7 +189,7 @@ impl State {
     /// it's inside the selection, else the menu of a comment there (see `comments`).
     pub(crate) fn open_menu_at(&mut self, x: f32, y: f32, at: PointerPress, tx: &mut Tx) {
         if self.hit(x, y).is_some_and(|(page, p)| self.selection_contains(page, p)) {
-            self.mark_menu = Some(MarkMenu::At(at));
+            self.overlays.mark_menu = Some(MarkMenu::At(at));
         } else {
             self.open_comment_menu_at(x, y, at, tx);
         }

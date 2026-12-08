@@ -1,0 +1,154 @@
+//! What shows over the window: at most one modal dialog ("Open link?", a save prompt,
+//! "Attach files?", the password dialog) and the context menus. Showing a dialog closes the
+//! menus and any other dialog, so dialogs never stack; nothing behind one takes keys or dropped
+//! files meanwhile (see [`crate::state::State::dialog_open`], which counts a form script's
+//! message too: see `form_effects`).
+
+use pdfcore::WebAddress;
+use rune::{PointerPress, TextEdit};
+
+use crate::attach::AttachPrompt;
+use crate::comments::CommentMenu;
+use crate::marks::MarkMenu;
+use crate::pages::ThumbMenu;
+use crate::password::{PasswordPrompt, password_field};
+use crate::save::SavePrompt;
+
+/// A modal dialog.
+pub(crate) enum Modal {
+    /// "Open link?", asking about this web address (see `links`).
+    Link(WebAddress),
+    /// A save prompt: before overwriting, or about unsaved changes (see `save`).
+    Save(SavePrompt),
+    /// "Attach files?" (see `attach`).
+    Attach(AttachPrompt),
+    /// The password dialog (see `password`), with its field: closing the dialog wipes what was
+    /// typed.
+    Password { prompt: PasswordPrompt, text: Box<TextEdit> },
+}
+
+/// The dialog and the menus showing.
+#[derive(Default)]
+pub(crate) struct Overlays {
+    modal: Option<Modal>,
+    /// The context menu open on a thumbnail (see `pages`).
+    pub(crate) thumb_menu: Option<ThumbMenu>,
+    /// Where the context menu opened on the selected attached file's row (see
+    /// `attached_files`).
+    pub(crate) file_menu: Option<PointerPress>,
+    /// Where the Mark menu is open (see `marks`).
+    pub(crate) mark_menu: Option<MarkMenu>,
+    /// Where a comment's menu is open (see `comments`).
+    pub(crate) comment_menu: Option<CommentMenu>,
+    /// Is the toolbar's More menu open (see `view::toolbar`)?
+    pub(crate) more_menu: bool,
+    /// What the password field edits while its dialog is closed; never shown, wiped each time.
+    spare: TextEdit,
+}
+
+impl Overlays {
+    /// The dialog showing.
+    pub(crate) fn modal(&self) -> Option<&Modal> {
+        self.modal.as_ref()
+    }
+
+    /// Shows `modal` in place of any other dialog, closing the menus.
+    pub(crate) fn show(&mut self, modal: Modal) {
+        self.dismiss_menus();
+        self.modal = Some(modal);
+    }
+
+    /// Shows the password dialog asking `prompt`, its field empty and focused (the dialog's
+    /// autofocus doesn't move a focus already inside the one it replaces).
+    pub(crate) fn show_password(&mut self, prompt: PasswordPrompt) {
+        let mut text = password_field();
+        text.focused = true;
+        self.show(Modal::Password { prompt, text: Box::new(text) });
+    }
+
+    /// Is a dialog showing?
+    pub(crate) fn has_modal(&self) -> bool {
+        self.modal.is_some()
+    }
+
+    /// Is a menu open?
+    pub(crate) fn has_menu(&self) -> bool {
+        self.thumb_menu.is_some()
+            || self.file_menu.is_some()
+            || self.mark_menu.is_some()
+            || self.comment_menu.is_some()
+            || self.more_menu
+    }
+
+    /// Closes every menu.
+    pub(crate) fn dismiss_menus(&mut self) {
+        self.thumb_menu = None;
+        self.file_menu = None;
+        self.mark_menu = None;
+        self.comment_menu = None;
+        self.more_menu = false;
+    }
+
+    /// Closes every menu and the dialog.
+    pub(crate) fn dismiss_all(&mut self) {
+        self.dismiss_menus();
+        self.modal = None;
+    }
+
+    /// Closes "Open link?", if it shows; returns the address it asked about.
+    pub(crate) fn close_link(&mut self) -> Option<WebAddress> {
+        match self.modal.take_if(|m| matches!(m, Modal::Link(_)))? {
+            Modal::Link(address) => Some(address),
+            _ => None,
+        }
+    }
+
+    /// Closes the save prompt, if it shows; returns it.
+    pub(crate) fn close_save(&mut self) -> Option<SavePrompt> {
+        match self.modal.take_if(|m| matches!(m, Modal::Save(_)))? {
+            Modal::Save(prompt) => Some(prompt),
+            _ => None,
+        }
+    }
+
+    /// Closes "Attach files?", if it shows; returns it.
+    pub(crate) fn close_attach(&mut self) -> Option<AttachPrompt> {
+        match self.modal.take_if(|m| matches!(m, Modal::Attach(_)))? {
+            Modal::Attach(prompt) => Some(prompt),
+            _ => None,
+        }
+    }
+
+    /// Closes the password dialog, if it shows, wiping what was typed.
+    pub(crate) fn close_password(&mut self) {
+        self.modal.take_if(|m| matches!(m, Modal::Password { .. }));
+    }
+
+    /// The password dialog, if it shows, and its field.
+    pub(crate) fn password(&self) -> Option<(&PasswordPrompt, &TextEdit)> {
+        match &self.modal {
+            Some(Modal::Password { prompt, text }) => Some((prompt, &**text)),
+            _ => None,
+        }
+    }
+
+    /// [`Overlays::password`], to change.
+    pub(crate) fn password_mut(&mut self) -> Option<(&mut PasswordPrompt, &mut TextEdit)> {
+        match &mut self.modal {
+            Some(Modal::Password { prompt, text }) => Some((prompt, &mut **text)),
+            _ => None,
+        }
+    }
+
+    /// What the password field edits: its dialog's field, or while that's closed (an edit
+    /// arriving late) an empty one nothing reads.
+    pub(crate) fn password_text_mut(&mut self) -> &mut TextEdit {
+        match &mut self.modal {
+            Some(Modal::Password { text, .. }) => text,
+            _ => {
+                self.spare = password_field();
+                &mut self.spare
+            }
+        }
+    }
+}

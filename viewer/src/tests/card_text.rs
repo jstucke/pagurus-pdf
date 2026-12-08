@@ -180,7 +180,10 @@ fn save_as_print_close_and_open_commit_the_typing_first() {
     click_comment(&mut rt, 0, ANNAS_NOTE);
     type_text(&mut rt, " Saved in place.");
     ctrl_s(&mut rt);
-    assert!(rt.state.save_prompt.is_some() && rt.state.dirty(), "the typing to save");
+    assert!(
+        matches!(rt.state.overlays.modal(), Some(crate::overlays::Modal::Save(_))) && rt.state.dirty(),
+        "the typing to save"
+    );
     assert_eq!(carded(&rt).text.as_deref(), Some("Please check this sentence. Saved in place."));
 
     // Save As: the file has the text typed.
@@ -212,7 +215,10 @@ fn save_as_print_close_and_open_commit_the_typing_first() {
     type_text(&mut rt, "Opened over.");
     rt.update(|s, tx| s.request_open_path(SAMPLE.into(), tx));
     settle(&mut rt);
-    assert!(rt.state.save_prompt.is_some(), "Save / Discard / Cancel first");
+    assert!(
+        matches!(rt.state.overlays.modal(), Some(crate::overlays::Modal::Save(_))),
+        "Save / Discard / Cancel first"
+    );
     assert_eq!(carded(&rt).text.as_deref(), Some("Opened over."));
 }
 
