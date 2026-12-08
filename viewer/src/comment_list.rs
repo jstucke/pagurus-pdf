@@ -130,6 +130,7 @@ mod tests {
     use pdfcore::{Attachment, CommentKind, Reply, ReviewState, Verdict};
 
     use super::*;
+    use crate::comments::tests::bare;
 
     /// A comment's page, its place in the page's annotation order, and the top-left corner of
     /// its area if it has one.
@@ -167,20 +168,40 @@ mod tests {
         assert_eq!(listed(&[(0, 3, at(50.0, 50.0)), (0, 1, at(50.0, 50.0)), (0, 2, None)]), [(0, 2), (0, 1), (0, 3)]);
     }
 
-    /// A comment of `kind` with `text`, saying nothing else.
-    fn bare(kind: CommentKind, text: Option<&str>) -> Comment {
-        Comment {
-            kind,
-            author: None,
-            date: None,
-            text: text.map(str::to_string),
-            color: None,
-            attachment: None,
-            review_states: Vec::new(),
-            replies: Vec::new(),
-            area: Default::default(),
-            order: 0,
+    /// A PDF of one page, 200 points wide and 100 high, turned a quarter clockwise, with a note
+    /// at its bottom left ("A") and one at its top right ("B"), "B" first in its annotations.
+    fn turned_page() -> Document {
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Rotate 90 /Annots [4 0 R 5 0 R] >>",
+            "<< /Type /Annot /Subtype /Text /Rect [180 80 190 90] /Contents (B) >>",
+            "<< /Type /Annot /Subtype /Text /Rect [10 10 20 20] /Contents (A) >>",
+        ];
+        let mut pdf = b"%PDF-1.7\n".to_vec();
+        let mut offsets = Vec::new();
+        for (i, o) in objects.iter().enumerate() {
+            offsets.push(pdf.len());
+            pdf.extend(format!("{} 0 obj\n{o}\nendobj\n", i + 1).bytes());
         }
+        let xref = pdf.len();
+        pdf.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).bytes());
+        for offset in offsets {
+            pdf.extend(format!("{offset:010} 00000 n \n").bytes());
+        }
+        pdf.extend(
+            format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).bytes(),
+        );
+        Document::open(std::sync::Arc::new(pdf)).expect("a valid PDF")
+    }
+
+    #[test]
+    fn the_list_reads_a_turned_page_as_the_reader_sees_it_not_in_annotation_order() {
+        // Turned a quarter clockwise, the page's bottom left is its top left, and its top
+        // right its bottom right.
+        let list = CommentList::read(&turned_page());
+        let texts: Vec<_> = list.rows().iter().map(|r| r.comment.text.as_deref()).collect();
+        assert_eq!(texts, [Some("A"), Some("B")]);
     }
 
     fn reply(text: &str) -> Reply {

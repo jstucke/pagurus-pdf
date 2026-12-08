@@ -1,7 +1,7 @@
 //! The sidebar: the switcher between its tabs, then the pages' thumbnails (`pages.rs`), the
 //! outline's tree (`outline.rs`), the comment list (`comment_list.rs`) or the attached files
-//! (`files.rs`), and the grip at its right
-//! edge that drags it wider or narrower (its width is in `crate::sidebar`).
+//! (`files.rs`), and the grip at its right edge that drags it wider or narrower (its width is in
+//! `crate::sidebar`).
 
 use rune::tok::{self, space};
 use rune::{Cursor, Drag, El, Phase, col, el};

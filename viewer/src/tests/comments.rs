@@ -101,7 +101,7 @@ fn hidden_comments_and_replies_are_just_page() {
 }
 
 /// The tooltip after resting on `at` for a second.
-fn tooltip_at(rt: &mut Runtime<State>, at: (f32, f32)) -> Option<String> {
+pub(super) fn tooltip_at(rt: &mut Runtime<State>, at: (f32, f32)) -> Option<String> {
     rt.pointer_move(at.0, at.1);
     for _ in 0..60 {
         rt.frame(1.0 / 60.0);

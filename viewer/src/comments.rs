@@ -397,7 +397,7 @@ impl State {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -415,7 +415,7 @@ mod tests {
     }
 
     /// A comment of `kind` with `text`, saying nothing else.
-    fn bare(kind: CommentKind, text: Option<&str>) -> Comment {
+    pub(crate) fn bare(kind: CommentKind, text: Option<&str>) -> Comment {
         Comment {
             kind,
             author: None,

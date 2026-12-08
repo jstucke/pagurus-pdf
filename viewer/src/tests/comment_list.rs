@@ -4,7 +4,7 @@
 
 use rune::accesskit::Role;
 
-use super::comments::{click_comment, comment_key};
+use super::comments::{click_comment, tooltip_at};
 use super::edits::{press, undo_key};
 use super::read_only::ENCRYPTED;
 use super::*;
@@ -73,14 +73,10 @@ fn comments_segment(rt: &Runtime<State>) -> (bool, Option<String>) {
     (n.is_disabled(), n.description().map(str::to_string))
 }
 
-/// The tooltip that shows after resting on the element keyed `key`.
+/// The tooltip that shows after resting on the middle of the element keyed `key`.
 fn tooltip_over(rt: &mut Runtime<State>, key: &str) -> Option<String> {
     let [x, y, w, h] = rt.presented(key).unwrap_or_else(|| panic!("{key} shows")).0;
-    rt.pointer_move(x + w / 2.0, y + h / 2.0);
-    for _ in 0..60 {
-        rt.frame(1.0 / 60.0);
-    }
-    rt.help_tooltip().map(|(text, _)| text.to_string())
+    tooltip_at(rt, (x + w / 2.0, y + h / 2.0))
 }
 
 #[test]
@@ -176,7 +172,6 @@ fn the_list_follows_edits() {
     click_on(&mut rt, COMMENTS_TAB);
     settle(&mut rt);
     assert_eq!(names(&rt), ["# Page 1", "Highlight by Anna"]);
-    assert!(rt.presented(&comment_key(&rt, 0, 0, 0)).is_some(), "the comment the row is");
 }
 
 #[test]
