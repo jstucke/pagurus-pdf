@@ -5,7 +5,7 @@
 //! as another document opens. Every tab is always in the switcher; one that can't show is grayed
 //! out, saying why (`State::sidebar_tab_blocked`), and the reader's choice comes back with the
 //! next document where it can. Outline shows only for a document with an outline: without one
-//! the sidebar shows Pages. A document that asks to open with its outline shown
+//! the sidebar shows Pages (Files without pages). A document that asks to open with its outline shown
 //! (`/PageMode /UseOutlines`) opens the sidebar on Outline. Pages and Comments show wherever
 //! pages do: without them (the form view, a dynamic form that isn't supported) the sidebar shows
 //! Outline for Pages if there is one, else Files. Files always shows with a document; one that
