@@ -64,16 +64,14 @@ impl FormEffects {
     /// What to do next for document `opened_id`, the open one; nothing while a dialog shows
     /// (`other_dialog_open`, or a message).
     pub(crate) fn next_action(&mut self, opened_id: u64, other_dialog_open: bool) -> Option<FormAction> {
-        if other_dialog_open || self.shows_message() {
+        // One Add file dialog at a time: the system shows no second one.
+        if other_dialog_open || self.shows_message() || self.adding_file_for.is_some() {
             return None;
         }
         if self.add_file {
             self.add_file = false;
             self.adding_file_for = Some(opened_id);
             return Some(FormAction::AddFile);
-        }
-        if self.adding_file_for.is_some() {
-            return None;
         }
         self.mail.take().map(FormAction::Mail)
     }
@@ -93,21 +91,24 @@ impl FormEffects {
 }
 
 impl State {
-    /// Does what the form's scripts asked for next, if no dialog shows; returns whether it did
-    /// anything.
+    /// Does what the form's scripts asked for, in turn, until a dialog shows or nothing is left
+    /// (an Add file… where files can't change shows a toast, and the email goes on at once);
+    /// returns whether it did anything.
     pub(crate) fn poll_form_effects(&mut self, tx: &mut Tx) -> bool {
         let Some(opened) = self.doc.as_ref().map(|d| d.opened_id) else { return false };
-        let other_dialog_open = self.dialog_open();
-        match self.form_effects.next_action(opened, other_dialog_open) {
-            Some(FormAction::AddFile) => {
-                if !self.ask_add_file_for_form(tx) {
-                    self.form_effects.finish_add_file(opened);
+        let mut did = false;
+        while let Some(action) = self.form_effects.next_action(opened, self.dialog_open()) {
+            match action {
+                FormAction::AddFile => {
+                    if !self.ask_add_file_for_form(tx) {
+                        self.form_effects.finish_add_file(opened);
+                    }
                 }
+                FormAction::Mail(mail) => self.mail_form(mail, tx),
             }
-            Some(FormAction::Mail(mail)) => self.mail_form(mail, tx),
-            None => return false,
+            did = true;
         }
-        true
+        did
     }
 }
 
@@ -179,5 +180,20 @@ mod tests {
         fx.reset();
         assert!(fx.current_message().is_none());
         assert_eq!(fx.next_action(1, false), None);
+    }
+
+    #[test]
+    fn add_file_asked_again_while_its_dialog_shows_waits_for_that_dialog() {
+        let mut fx = FormEffects::default();
+        fx.enqueue(Vec::new(), vec![Request::AddFileAttachment]);
+        assert_eq!(fx.next_action(1, false), Some(FormAction::AddFile));
+        // Another press asks again, with an email, while the first dialog shows.
+        fx.enqueue(Vec::new(), vec![Request::AddFileAttachment, mail("Trip")]);
+        assert_eq!(fx.next_action(1, false), None, "one Add file dialog at a time");
+        fx.finish_add_file(1);
+        assert_eq!(fx.next_action(1, false), Some(FormAction::AddFile), "then the second");
+        assert_eq!(fx.next_action(1, false), None, "the email waits for it");
+        fx.finish_add_file(1);
+        assert!(matches!(fx.next_action(1, false), Some(FormAction::Mail(_))));
     }
 }
