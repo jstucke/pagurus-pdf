@@ -2,14 +2,15 @@
 //! or Files, and its width.
 //!
 //! It shows while it's open and a document is; its open state and the tab the reader chose stay
-//! as another document opens. The Outline tab shows only for a document with an outline: without
-//! one the sidebar shows Pages, and the reader's choice comes back with the next document that
-//! has one. A document that asks to open with its outline shown (`/PageMode /UseOutlines`) opens
-//! the sidebar on Outline. Comments shows wherever pages do: without them (the form view, a
-//! dynamic form that isn't supported) it's grayed out, saying why, and the sidebar shows Files
-//! instead, the reader's choice coming back with the next document that has pages. Files is
-//! always there with a document; one that asks to open with its attached files shown
-//! (`/PageMode /UseAttachments`) opens the sidebar on Files.
+//! as another document opens. Every tab is always in the switcher; one that can't show is grayed
+//! out, saying why (`State::sidebar_tab_blocked`), and the reader's choice comes back with the
+//! next document where it can. Outline shows only for a document with an outline: without one
+//! the sidebar shows Pages. A document that asks to open with its outline shown
+//! (`/PageMode /UseOutlines`) opens the sidebar on Outline. Pages and Comments show wherever
+//! pages do: without them (the form view, a dynamic form that isn't supported) the sidebar shows
+//! Outline for Pages if there is one, else Files. Files always shows with a document; one that
+//! asks to open with its attached files shown (`/PageMode /UseAttachments`) opens the sidebar on
+//! Files.
 //!
 //! Its width is the reader's, set by dragging the sidebar's edge, kept across documents. In a
 //! narrow window it shows at most half the window, without changing the reader's width, so it
@@ -18,6 +19,8 @@
 
 use crate::state::State;
 
+/// Why Outline is grayed out without an outline.
+const NO_OUTLINE: &str = "This document has no outline";
 /// Why a tab that needs pages is grayed out in the form view.
 const FORM_FILLED_IN: &str = "Not available: this form is shown for filling in";
 /// Why it is for a dynamic form that isn't supported.
@@ -73,25 +76,21 @@ impl State {
         }
     }
 
-    /// Why the switcher grays out `tab`, if it does and says why: Comments without pages.
+    /// Why `tab` can't show, which the switcher grays it out saying: Pages and Comments without
+    /// pages, Outline without an outline. None without a document, when no sidebar shows.
     pub(crate) fn sidebar_tab_blocked(&self, tab: SidebarTab) -> Option<&'static str> {
         let doc = self.doc.as_ref()?;
         match tab {
-            SidebarTab::Comments if doc.form().is_some() => Some(FORM_FILLED_IN),
-            SidebarTab::Comments if self.no_pages() => Some(FORM_NOT_SHOWN),
+            SidebarTab::Pages | SidebarTab::Comments if doc.form().is_some() => Some(FORM_FILLED_IN),
+            SidebarTab::Pages | SidebarTab::Comments if self.no_pages() => Some(FORM_NOT_SHOWN),
+            SidebarTab::Outline if !self.has_outline() => Some(NO_OUTLINE),
             _ => None,
         }
     }
 
-    /// The reader chose `tab` in the switcher (Outline only with an outline to show, Pages and
-    /// Comments only with pages).
+    /// The reader chose `tab` in the switcher, if it can show.
     pub(crate) fn choose_sidebar_tab(&mut self, tab: SidebarTab) {
-        let shown = match tab {
-            SidebarTab::Outline => self.has_outline(),
-            SidebarTab::Pages | SidebarTab::Comments => !self.no_pages(),
-            SidebarTab::Files => true,
-        };
-        if shown {
+        if self.sidebar_tab_blocked(tab).is_none() {
             self.sidebar_tab = tab;
             self.clear_sidebar_transient();
         }

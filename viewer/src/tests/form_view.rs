@@ -38,12 +38,12 @@ fn chosen(rt: &Runtime<State>, path: &str) -> String {
         .unwrap_or_else(|| panic!("no value in dropdown {path}"))
 }
 
-/// The sidebar's tabs.
+/// The sidebar's tabs: the switcher's segments.
 fn tab_labels(rt: &Runtime<State>) -> Vec<String> {
     let tree = rt.accessibility_tree();
     tree.nodes
         .iter()
-        .filter(|(_, n)| n.role() == Role::RadioButton || n.role() == Role::Tab)
+        .filter(|(_, n)| n.role() == Role::RadioButton && n.author_id().is_some_and(|k| k.starts_with("segment")))
         .filter_map(|(_, n)| n.label().map(str::to_string))
         .collect()
 }
@@ -122,12 +122,14 @@ fn printing_view_modes_tools_and_page_navigation_are_disabled() {
 }
 
 #[test]
-fn the_sidebar_has_no_pages_tab() {
+fn the_sidebar_has_all_its_tabs_pages_and_comments_grayed_out_saying_why() {
     let mut rt = app_on(FORM);
     open_sidebar(&mut rt);
-    let tabs = tab_labels(&rt);
-    assert!(!tabs.iter().any(|t| t == "Pages"), "{tabs:?}");
-    assert!(tabs.iter().any(|t| t == "Files"), "{tabs:?}");
+    assert_eq!(tab_labels(&rt), ["Pages", "Outline", "Comments", "Files"]);
+    let why = "Not available: this form is shown for filling in";
+    assert_eq!(sidebar_segment(&rt, "Pages"), (true, Some(why.to_string())));
+    assert_eq!(sidebar_segment(&rt, "Comments"), (true, Some(why.to_string())));
+    assert_eq!(tooltip_over(&mut rt, "segment0").as_deref(), Some(why));
     assert!(rt.presented("thumb0").is_none());
 }
 
@@ -151,10 +153,10 @@ fn pages_and_comments_are_read_only_but_attached_files_change() {
     assert!(rt.file_dialog().is_some(), "the Add file dialog");
 }
 
-/// Opens the sidebar on its Files tab, the third in the form view (after Outline and Comments).
+/// Opens the sidebar on its Files tab.
 pub(super) fn open_form_files(rt: &mut Runtime<State>) {
     open_sidebar(rt);
-    click_on(rt, "segment2");
+    click_on(rt, "segment3");
     settle(rt);
     assert!(files_shown(rt), "the Files tab shows");
 }
@@ -167,7 +169,7 @@ fn a_dynamic_form_outside_the_subset_says_what_it_uses_instead_of_showing_its_pa
     assert_eq!(shown_text(&rt, "form-unsupported-title"), "This dynamic form isn't supported");
     assert_eq!(shown_text(&rt, "form-unsupported-why"), "It uses barcode fields.");
     assert!(rt.presented("form-unsupported-hint").is_some());
-    // Nothing of the pages: no Pages tab, printing and page navigation disabled, pages and
+    // Nothing of the pages: the Pages tab grayed out, printing and page navigation disabled, pages and
     // comments can't change.
     for key in ["print", "continuous", "singlepage", "hand", "select", "prev", "next", "fitheight"] {
         assert!(toolbar_button(&rt, key).2, "{key} disabled");
@@ -183,8 +185,11 @@ fn a_dynamic_form_outside_the_subset_says_what_it_uses_instead_of_showing_its_pa
     assert!(rt.state.sel.is_none());
     // The document stays open: its attached files as usual.
     open_sidebar(&mut rt);
-    let tabs = tab_labels(&rt);
-    assert!(!tabs.iter().any(|t| t == "Pages") && tabs.iter().any(|t| t == "Files"), "{tabs:?}");
+    assert_eq!(tab_labels(&rt), ["Pages", "Outline", "Comments", "Files"]);
+    let why = "Not available: this form can't be shown";
+    assert_eq!(sidebar_segment(&rt, "Pages"), (true, Some(why.to_string())));
+    assert_eq!(tooltip_over(&mut rt, "segment0").as_deref(), Some(why));
+    assert!(files_shown(&rt));
     assert_eq!(rt.state.files_blocked(), None);
     press(&mut rt, "add-file");
     assert!(rt.file_dialog().is_some(), "the Add file dialog");
@@ -275,7 +280,7 @@ fn opening_a_document_after_a_form_shows_its_pages_again() {
     let fresh = app_on(super::SAMPLE).state.zoom;
     assert!((rt.state.zoom - fresh).abs() < 1e-3, "fit as when opened first: {} vs {fresh}", rt.state.zoom);
     open_sidebar(&mut rt);
-    assert!(tab_labels(&rt).iter().any(|t| t == "Pages"), "the Pages tab back");
+    assert_eq!(sidebar_segment(&rt, "Pages"), (false, None), "Pages back");
 }
 
 #[test]

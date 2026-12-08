@@ -3359,6 +3359,24 @@ fn open_sidebar(rt: &mut Runtime<State>) {
     assert!(sidebar_shown(rt));
 }
 
+/// The switcher's segment named `name` as assistive technology reads it: disabled, and its
+/// description (why it's disabled).
+fn sidebar_segment(rt: &Runtime<State>, name: &str) -> (bool, Option<String>) {
+    let tree = rt.accessibility_tree();
+    let (_, n) = tree
+        .nodes
+        .iter()
+        .find(|(_, n)| n.role() == rune::accesskit::Role::RadioButton && n.label() == Some(name))
+        .unwrap_or_else(|| panic!("the {name} segment"));
+    (n.is_disabled(), n.description().map(str::to_string))
+}
+
+/// The tooltip that shows after resting on the middle of the element keyed `key`.
+fn tooltip_over(rt: &mut Runtime<State>, key: &str) -> Option<String> {
+    let [x, y, w, h] = rt.presented(key).unwrap_or_else(|| panic!("{key} shows")).0;
+    comments::tooltip_at(rt, (x + w / 2.0, y + h / 2.0))
+}
+
 /// Opens the sidebar on its Outline tab.
 fn open_outline(rt: &mut Runtime<State>) {
     open_sidebar(rt);

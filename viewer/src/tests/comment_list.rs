@@ -4,7 +4,7 @@
 
 use rune::accesskit::Role;
 
-use super::comments::{click_comment, tooltip_at};
+use super::comments::click_comment;
 use super::edits::{press, undo_key};
 use super::read_only::ENCRYPTED;
 use super::*;
@@ -80,24 +80,6 @@ fn headings(rt: &Runtime<State>) -> Vec<String> {
 /// The description of the row named `name`.
 fn row_description(rt: &Runtime<State>, name: &str) -> String {
     list(rt).into_iter().find(|(n, _)| n == name).unwrap_or_else(|| panic!("a row {name}")).1
-}
-
-/// The switcher's Comments segment as assistive technology reads it: disabled, and its
-/// description.
-fn comments_segment(rt: &Runtime<State>) -> (bool, Option<String>) {
-    let tree = rt.accessibility_tree();
-    let (_, n) = tree
-        .nodes
-        .iter()
-        .find(|(_, n)| n.role() == Role::RadioButton && n.label() == Some("Comments"))
-        .expect("the Comments segment");
-    (n.is_disabled(), n.description().map(str::to_string))
-}
-
-/// The tooltip that shows after resting on the middle of the element keyed `key`.
-fn tooltip_over(rt: &mut Runtime<State>, key: &str) -> Option<String> {
-    let [x, y, w, h] = rt.presented(key).unwrap_or_else(|| panic!("{key} shows")).0;
-    tooltip_at(rt, (x + w / 2.0, y + h / 2.0))
 }
 
 #[test]
@@ -201,14 +183,14 @@ fn the_list_follows_edits() {
 fn without_pages_comments_is_grayed_out_saying_why_and_the_sidebar_shows_files() {
     let mut rt = app_on(COMMENTS);
     open_comments(&mut rt);
-    assert_eq!(comments_segment(&rt), (false, None));
+    assert_eq!(sidebar_segment(&rt, "Comments"), (false, None));
     open_document(&mut rt, Path::new(FORM));
     let why = "Not available: this form is shown for filling in";
-    assert_eq!(comments_segment(&rt), (true, Some(why.to_string())));
+    assert_eq!(sidebar_segment(&rt, "Comments"), (true, Some(why.to_string())));
     assert!(overlay(&rt, "files-tab").is_some() && !comments_shown(&rt), "Files instead");
-    assert_eq!(tooltip_over(&mut rt, "segment1").as_deref(), Some(why), "the second segment, without Pages");
+    assert_eq!(tooltip_over(&mut rt, COMMENTS_TAB).as_deref(), Some(why));
     open_document(&mut rt, Path::new(UNSUPPORTED));
-    assert_eq!(comments_segment(&rt), (true, Some("Not available: this form can't be shown".to_string())));
+    assert_eq!(sidebar_segment(&rt, "Comments"), (true, Some("Not available: this form can't be shown".to_string())));
     open_document(&mut rt, Path::new(COMMENTS));
     assert!(comments_shown(&rt), "the reader's choice comes back with pages");
 }
