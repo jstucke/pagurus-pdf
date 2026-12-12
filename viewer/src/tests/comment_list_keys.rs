@@ -64,7 +64,7 @@ fn right_click_row(rt: &mut Runtime<State>, id: CommentId) -> (f32, f32) {
     at
 }
 
-/// Comment documents whose comments can't change.
+/// Makes the open document one whose comments can't change.
 fn read_only(rt: &mut Runtime<State>) {
     rt.state.doc.as_mut().unwrap().restrictions =
         EditRestrictions::Encrypted { fill_forms: false, attach_files: false, approval_signed: false };
@@ -158,8 +158,56 @@ fn esc_closes_the_card_then_goes_back_to_the_document() {
     assert_eq!(rt.state.card, None, "the card closes");
     assert!(list_has_keys(&rt));
     press_key(&mut rt, Key::Escape);
-    assert!(!list_has_keys(&rt), "Esc leaves the list");
+    assert_eq!(focused(&rt), None, "Esc goes back to the document");
     assert_eq!(selected(&rt), row_named("Note by Anna", 1), "still selected");
+}
+
+#[test]
+fn a_held_esc_closes_the_card_and_stays_in_the_list() {
+    let mut rt = app_on(COMMENTS);
+    open_comments(&mut rt);
+    choose_named(&mut rt, 0, "Note by Anna");
+    key(&mut rt, Key::Escape);
+    for _ in 0..5 {
+        rt.repeat_key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+        rt.frame(1.0 / 60.0);
+    }
+    settle(&mut rt);
+    assert_eq!(rt.state.card, None, "the card closes");
+    assert!(list_has_keys(&rt), "the repeats don't leave the list: {:?}", focused(&rt));
+}
+
+#[test]
+fn deleting_every_comment_leaves_the_empty_tab_and_the_keys_with_the_document() {
+    let mut rt = app_on(COMMENTS);
+    open_comments(&mut rt);
+    choose_named(&mut rt, 0, "Note by Anna");
+    let n = rt.state.comment_list.rows().len();
+    for _ in 0..n {
+        press_key(&mut rt, Key::Delete);
+    }
+    assert!(rt.state.comment_list.rows().is_empty());
+    assert!(overlay(&rt, "comments-empty").is_some(), "the tab says there are none");
+    assert_eq!(focused(&rt), None, "the document has the keys, not the tab switcher");
+}
+
+#[test]
+fn a_right_click_on_a_row_takes_the_keys_from_a_card_out_of_view() {
+    let mut rt = app_on(COMMENTS);
+    open_comments(&mut rt);
+    click_comment(&mut rt, 0, 0);
+    assert!(rt.state.card_text.focused);
+    rt.update(|s, tx| s.go_to_page(1, tx));
+    settle(&mut rt);
+    assert!(!rt.state.card_shows(), "the card's comment is out of view");
+    let highlight = page_2_highlight(&rt);
+    right_click_row(&mut rt, highlight);
+    press_key(&mut rt, Key::Escape);
+    assert!(labels(&rt).is_empty(), "the menu closed");
+    assert!(!rt.state.card_text.focused, "the card's field doesn't take the keys back");
+    rt.update(|s, tx| s.go_to_page(0, tx));
+    settle(&mut rt);
+    assert!(list_has_keys(&rt), "the list keeps them as the card shows again: {:?}", focused(&rt));
 }
 
 #[test]
@@ -249,6 +297,7 @@ fn the_rows_menu_deletes_selecting_the_next_row_and_edit_comment_jumps_to_it_and
     assert_eq!(selected(&rt), row_named("Highlight by Ben", 1), "the next row");
     assert_eq!(rt.state.card, None);
     assert_eq!(rt.state.scroll.get(), at, "no jump");
+    assert!(list_has_keys(&rt), "the keys are back in the list: {:?}", focused(&rt));
     let highlight = page_2_highlight(&rt);
     right_click_row(&mut rt, highlight);
     click_on(&mut rt, "commentrowmenu-edit");
@@ -272,6 +321,7 @@ fn on_a_read_only_document_the_rows_menu_only_opens_the_comment() {
     assert_eq!(rt.state.card, Some(highlight));
     assert!(entirely_in_view(&rt, highlight));
     assert!(card(&rt).is_some(), "the card shows");
+    assert!(list_has_keys(&rt), "no field to type in: the list keeps the keys: {:?}", focused(&rt));
 }
 
 #[test]
@@ -290,7 +340,20 @@ fn the_rows_menu_and_delete_work_on_a_page_not_read_yet() {
     assert_eq!(labels(&rt), ["Edit comment", "Yellow", "Green", "Blue", "Pink", "Red", "Delete"]);
     press_key(&mut rt, Key::Escape);
     assert!(labels(&rt).is_empty());
-    rt.update(|s, _| s.doc.as_mut().unwrap().pages[1].comments.clear());
+    let unread = |rt: &mut Runtime<State>| rt.update(|s, _| s.doc.as_mut().unwrap().pages[1].comments.clear());
+    unread(&mut rt);
+    right_click_row(&mut rt, highlight);
+    click_on(&mut rt, "commentrowmenu-swatch-blue");
+    settle(&mut rt);
+    assert_eq!(reopened(&rt).comments(1)[0].color, Some(Swatch::Blue.color()), "recolored");
+    unread(&mut rt);
+    right_click_row(&mut rt, highlight);
+    click_on(&mut rt, "commentrowmenu-edit");
+    settle(&mut rt);
+    assert_eq!(card(&rt).map(|(_, text)| text).as_deref(), Some("Sideways, and still here."), "its card");
+    press_key(&mut rt, Key::Escape);
+    unread(&mut rt);
+    rt.update(|_, tx| tx.focus(LIST, false));
     press_key(&mut rt, Key::Delete);
     assert_eq!(comments_on(&rt, 1), 0, "deleted");
     assert_eq!(selected(&rt), row_named("Line by Ben", 1));
