@@ -209,7 +209,7 @@ fn the_open_dropdown_goes_once_the_tabs_fit_or_the_sidebar_hides() {
     assert_eq!(dropdown(&rt).map(|d| d.2), Some(false), "it doesn't open again by itself");
     open_dropdown(&mut rt);
     // F9 doesn't reach the viewer while the menu holds the keys, as with every menu.
-    rt.update(|s, _| s.toggle_sidebar());
+    rt.update(|s, tx| s.toggle_sidebar(tx));
     settle(&mut rt);
     assert!(!sidebar_shown(&rt));
     assert!(!rt.state.overlays.sidebar_menu, "hidden with the sidebar");

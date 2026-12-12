@@ -46,6 +46,38 @@ pub(crate) struct CommentId {
     pub(crate) order: usize,
 }
 
+impl CommentId {
+    /// The comment after the pages moved (`moved` gives an old page number's new one, None for a
+    /// page that went); None if its page went.
+    pub(crate) fn after_pages_moved(self, moved: &dyn Fn(usize) -> Option<usize>) -> Option<CommentId> {
+        Some(CommentId { page: moved(self.page)?, ..self })
+    }
+
+    /// The comment after a step over a comment delete on page `page` that takes out places
+    /// `gone` of its annotations (made or redone if `forward`, else undone): a later comment
+    /// there moves with it; None if the delete takes this one out.
+    pub(crate) fn after_delete(self, page: usize, gone: &[usize], forward: bool) -> Option<CommentId> {
+        if self.page != page {
+            return Some(self);
+        }
+        let mut order = self.order;
+        if forward {
+            if gone.contains(&order) {
+                return None;
+            }
+            order -= gone.iter().filter(|&&p| p < order).count();
+        } else {
+            // In order, each place that comes back at or before it moves it on one.
+            for &p in gone {
+                if p <= order {
+                    order += 1;
+                }
+            }
+        }
+        Some(CommentId { order, ..self })
+    }
+}
+
 /// Where a comment's menu is open: on comment `id`, where the right-click landed (window points).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct CommentMenu {
@@ -225,12 +257,14 @@ impl State {
     }
 
     /// Opens comment `id`'s card, closing any other (its typing committed first), its field
-    /// focused where the document takes comment edits.
+    /// focused where the document takes comment edits. The comment list follows it while it
+    /// shows (see `comment_list`).
     pub(crate) fn open_card(&mut self, id: CommentId, tx: &mut Tx) {
         self.commit_card_text(tx);
         self.card = Some(id);
         self.take_card_text();
         self.card_text.focused = self.comment_edits_blocked().is_none();
+        self.list_follows_card(tx);
     }
 
     /// The card's field takes its comment's text as the document has it, dropping any typing.

@@ -10,12 +10,12 @@ use super::read_only::ENCRYPTED;
 use super::*;
 
 /// Made by `cargo run -p pdfcore --example make_fixture` (see `comments`).
-const COMMENTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-comments.pdf");
+pub(super) const COMMENTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-comments.pdf");
 const FORM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-form.pdf");
 const UNSUPPORTED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-form-unsupported.pdf");
 
 /// Opens the sidebar on its Comments tab.
-fn open_comments(rt: &mut Runtime<State>) {
+pub(super) fn open_comments(rt: &mut Runtime<State>) {
     open_sidebar(rt);
     choose_tab(rt, "Comments");
     assert!(comments_shown(rt), "the Comments tab shows");
@@ -30,13 +30,13 @@ fn comments_shown(rt: &Runtime<State>) -> bool {
 fn list(rt: &Runtime<State>) -> Vec<(String, String)> {
     let tree = rt.accessibility_tree();
     let node = |id| &tree.nodes.iter().find(|(i, _)| *i == id).unwrap().1;
-    let list = tree.nodes.iter().find(|(_, n)| n.role() == Role::List && n.label() == Some("Comments"));
+    let list = tree.nodes.iter().find(|(_, n)| n.role() == Role::ListBox && n.label() == Some("Comments"));
     let mut out = Vec::new();
     let mut todo: Vec<_> = list.map(|(id, _)| *id).into_iter().collect();
     while let Some(id) = todo.pop() {
         let n = node(id);
         match n.role() {
-            Role::ListItem => {
+            Role::ListBoxOption => {
                 out.push((n.label().unwrap_or_default().to_string(), n.description().unwrap_or_default().to_string()))
             }
             _ => todo.extend(n.children().iter().rev()),

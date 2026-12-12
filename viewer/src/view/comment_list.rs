@@ -5,7 +5,8 @@
 //! A row shows its comment's kind as an icon beside who wrote it and when, the start of its
 //! text (its kind's name without one), the file it carries, its latest review state and how many
 //! replies it has. Assistive technology reads its name (kind and author), then its page and the
-//! rest. Only the lines in and near the view are built.
+//! rest. The selected row is filled; a click on a row chooses it (see `crate::comment_list`).
+//! Only the lines in and near the view are built.
 
 use std::borrow::Cow;
 use std::rc::Rc;
@@ -15,6 +16,7 @@ use rune::tok::{self, radius, space};
 use rune::{Color, El, GrowthSpec, Icon, ScrollSpec, col, el, icon, row, text};
 use rune_kit::Kit;
 
+use super::SELECTED;
 use super::icons::{
     CARET_UP, CIRCLE, HIGHLIGHTER, LINE_SEGMENT, LINE_SEGMENTS, NOTE, PAPERCLIP, POLYGON, SCRIBBLE, SQUARE, STAMP,
     SWAP, TEXT_STRIKETHROUGH, TEXT_UNDERLINE, TEXTBOX, WAVE_SINE,
@@ -46,7 +48,10 @@ pub(super) fn comments_tab(s: &State, k: &Kit, t: &tok::Theme) -> El {
         let list = &s.comment_list;
         match list.lines().get(i) {
             Some(Line::Page(page)) => page_heading(*page, &kit),
-            Some(&Line::Comment(r)) => comment_row(&list.rows()[r], &kit, ink),
+            Some(&Line::Comment(r)) => {
+                let row = &list.rows()[r];
+                comment_row(row, list.selected() == Some(row.id), &kit, ink)
+            }
             None => el(),
         }
     };
@@ -58,7 +63,7 @@ pub(super) fn comments_tab(s: &State, k: &Kit, t: &tok::Theme) -> El {
     );
     let viewport =
         col().key(SCROLL).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(lines);
-    tab.child(col().key(LIST).role("list").label("Comments").w_full().grow(1.0).min_h(0.0).child(viewport))
+    tab.child(col().key(LIST).role("listbox").label("Comments").w_full().grow(1.0).min_h(0.0).child(viewport))
 }
 
 /// The heading over page `page`'s comments. Assistive technology hears the page with each row
@@ -75,8 +80,8 @@ fn page_heading(page: usize, k: &Kit) -> El {
         .a11y_hidden()
 }
 
-/// The row of comment `r`, its icon in `ink`.
-fn comment_row(r: &Row, k: &Kit, ink: Color) -> El {
+/// The row of comment `r`, filled if it's `selected`, its icon in `ink`.
+fn comment_row(r: &Row, selected: bool, k: &Kit, ink: Color) -> El {
     let key = row_key(r.id);
     let texts = &r.texts;
     let muted = |s: &str| text(s.to_string()).font(k.ty.body).color(k.c.text_muted).truncate().w_full();
@@ -101,14 +106,21 @@ fn comment_row(r: &Row, k: &Kit, ink: Color) -> El {
         .items_start()
         .child(icon(kind_icon(r.comment.kind), ICON).color(ink).mt(2.0))
         .child(lines);
+    let id = r.id;
+    let mut fill = col().w_full().px(space::S2).py(space::S1).radius(radius::MD).hover(k.c.hover);
+    if selected {
+        fill = fill.fill(SELECTED);
+    }
     col()
         .key(key)
-        .role("listitem")
+        .role("option")
         .label(texts.name.clone())
         .description(texts.description.clone())
+        .focus_selected(selected)
         .w_full()
         .pb(space::S1)
-        .child(col().w_full().px(space::S2).py(space::S1).radius(radius::MD).child(look.a11y_hidden()))
+        .on_press_tx(move |s: &mut State, tx| s.choose_comment(id, tx))
+        .child(fill.child(look.a11y_hidden()))
 }
 
 /// The icon of a comment of `kind`.

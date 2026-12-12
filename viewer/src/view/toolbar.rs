@@ -268,7 +268,7 @@ pub(super) fn toolbar(s: &State, width: f32, t: &tok::Theme, k: &Kit, layer: &mu
     if s.doc.is_some() {
         // Pressed while the sidebar shows.
         let sidebar = icon_button(&SIDEBAR, "Sidebar (F9)", "sidebar", s.sidebar_shown(), t)
-            .on_press(|s: &mut State| s.toggle_sidebar());
+            .on_press_tx(|s: &mut State, tx| s.toggle_sidebar(tx));
         bar = bar.child(sidebar).child(el().w(space::S1));
     }
     bar = bar.child(

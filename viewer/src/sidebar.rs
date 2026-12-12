@@ -17,6 +17,8 @@
 //! widens again with the window. The logic is after rune-kit's split view grip (`PaneState`),
 //! without its collapsing and peeking.
 
+use rune::Tx;
+
 use crate::state::State;
 
 /// Why Outline is grayed out without an outline.
@@ -67,11 +69,13 @@ impl State {
         }
     }
 
-    /// The sidebar button and F9: shows or hides the sidebar, if a document is open.
-    pub(crate) fn toggle_sidebar(&mut self) {
+    /// The sidebar button and F9: shows or hides the sidebar, if a document is open. Shown on
+    /// the Comments tab, the comment list follows the open card (see `comment_list`).
+    pub(crate) fn toggle_sidebar(&mut self, tx: &mut Tx) {
         if self.doc.is_some() {
             self.sidebar_open = !self.sidebar_open;
             self.clear_sidebar_transient();
+            self.list_follows_card(tx);
         }
     }
 
@@ -87,11 +91,13 @@ impl State {
         }
     }
 
-    /// The reader chose `tab` in the switcher, if it can show.
-    pub(crate) fn choose_sidebar_tab(&mut self, tab: SidebarTab) {
+    /// The reader chose `tab` in the switcher, if it can show. On Comments, the comment list
+    /// follows the open card (see `comment_list`).
+    pub(crate) fn choose_sidebar_tab(&mut self, tab: SidebarTab, tx: &mut Tx) {
         if self.sidebar_tab_blocked(tab).is_none() {
             self.sidebar_tab = tab;
             self.clear_sidebar_transient();
+            self.list_follows_card(tx);
         }
     }
 }

@@ -20,6 +20,7 @@ mod attached_files;
 mod card_color;
 mod card_delete;
 mod card_text;
+mod choosing_comments;
 mod comment_list;
 mod comments;
 mod delete;
