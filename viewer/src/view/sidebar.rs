@@ -49,7 +49,7 @@ pub(super) fn sidebar(s: &State, window_w: f32, k: &Kit, t: &tok::Theme, layer: 
         .child(match s.sidebar_tab() {
             SidebarTab::Pages => pages_tab(s, room, k, t, layer),
             SidebarTab::Outline => tree(s, k),
-            SidebarTab::Comments => comments_tab(s, k, t),
+            SidebarTab::Comments => comments_tab(s, k, t, layer),
             SidebarTab::Files => files_tab(s, k, t, layer),
         })
         .child(grip(shown, window_w))

@@ -18,7 +18,7 @@ use crate::position::Position;
 use crate::view_mode::ViewMode;
 
 /// The comment named `name` in the list (the first of that name on page `page`).
-fn named(rt: &Runtime<State>, page: usize, name: &str) -> CommentId {
+pub(super) fn named(rt: &Runtime<State>, page: usize, name: &str) -> CommentId {
     let rows = rt.state.comment_list.rows();
     rows.iter()
         .find(|r| r.id.page == page && r.texts.name == name)
@@ -27,7 +27,7 @@ fn named(rt: &Runtime<State>, page: usize, name: &str) -> CommentId {
 }
 
 /// Page 2's only comment, a highlight by Anna, out of view as the document opens.
-fn page_2_highlight(rt: &Runtime<State>) -> CommentId {
+pub(super) fn page_2_highlight(rt: &Runtime<State>) -> CommentId {
     named(rt, 1, "Highlight by Anna")
 }
 
@@ -44,14 +44,14 @@ fn in_viewport(rt: &Runtime<State>, id: CommentId) -> ([f32; 2], [f32; 2]) {
 }
 
 /// Is comment `id`'s area entirely in the viewport?
-fn entirely_in_view(rt: &Runtime<State>, id: CommentId) -> bool {
+pub(super) fn entirely_in_view(rt: &Runtime<State>, id: CommentId) -> bool {
     let ([x0, y0], [x1, y1]) = in_viewport(rt, id);
     let [w, h] = rt.state.viewport;
     x0 >= 0.0 && y0 >= 0.0 && x1 <= w && y1 <= h
 }
 
 /// Clicks comment `id`'s row, scrolled into view in the list first.
-fn choose(rt: &mut Runtime<State>, id: CommentId) {
+pub(super) fn choose(rt: &mut Runtime<State>, id: CommentId) {
     rt.update(|_, tx| tx.scroll_into_view_in(LIST, row_key(id)));
     settle(rt);
     click_on(rt, &row_key(id));
@@ -59,7 +59,7 @@ fn choose(rt: &mut Runtime<State>, id: CommentId) {
 }
 
 /// The selected row, as assistive technology reads it: its name and its page.
-fn selected(rt: &Runtime<State>) -> Option<(String, String)> {
+pub(super) fn selected(rt: &Runtime<State>) -> Option<(String, String)> {
     let tree = rt.accessibility_tree();
     let n =
         tree.nodes.iter().map(|(_, n)| n).find(|n| n.role() == Role::ListBoxOption && n.is_selected() == Some(true))?;
@@ -68,11 +68,11 @@ fn selected(rt: &Runtime<State>) -> Option<(String, String)> {
 }
 
 /// The row of comment `name` on page `page` (counted from 1), for comparing with [`selected`].
-fn row_named(name: &str, page: usize) -> Option<(String, String)> {
+pub(super) fn row_named(name: &str, page: usize) -> Option<(String, String)> {
     Some((name.to_string(), format!("Page {page}")))
 }
 
-/// Esc, which closes the card (its field has the keys), then Back.
+/// Esc, which closes the card, then Back.
 fn back(rt: &mut Runtime<State>) {
     press_key(rt, Key::Escape);
     assert_eq!(rt.state.card, None);
@@ -80,7 +80,7 @@ fn back(rt: &mut Runtime<State>) {
 }
 
 /// Is comment `id`'s row drawn entirely inside the list's viewport?
-fn row_in_view(rt: &Runtime<State>, id: CommentId) -> bool {
+pub(super) fn row_in_view(rt: &Runtime<State>, id: CommentId) -> bool {
     let (Some((row, _)), Some((list, _))) = (rt.presented(&row_key(id)), rt.presented(crate::comment_list::SCROLL))
     else {
         return false;

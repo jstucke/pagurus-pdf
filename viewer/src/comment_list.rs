@@ -7,7 +7,8 @@
 //! each other go in the page's annotation order. What each row says is worked out as the list
 //! is read, so a frame only builds the rows in view (the list may be long).
 //!
-//! Choosing a row (a click on it) selects it, jumps to its comment and opens its card. The view
+//! Choosing a row (a click on it, or a key) selects it, jumps to its comment and opens its card,
+//! the list keeping the keys. The view
 //! stays put where the comment's area is entirely in view already; otherwise it brings the
 //! area's top near the viewport's top, a small margin below it, and its left into view where
 //! that's out of it sideways; in Single page it turns to the comment's page. A run of such
@@ -19,12 +20,22 @@
 //! page selects its row and scrolls it into view, as switching to the tab (or showing the
 //! sidebar on it) does with a card open. The selected comment stays selected after the card
 //! closes, and follows edits as the card does (see `edit`); it goes with its comment.
+//!
+//! The list is one focus stop, as the Files list (see `attached_files`): a click on a row gives
+//! it the keys; Up and Down choose the previous or next comment (from nothing, the first), Home
+//! and End the first and last; Delete or Backspace deletes the selected comment, as the card's
+//! Delete does, where the document takes comment edits; Esc closes the card, else goes back to
+//! the document. After a delete from the list the next row (else the one before) is selected,
+//! without a jump or its card. A right-click on a row selects it and opens its comment's menu
+//! there (see `view::comment_menu`); its Edit comment chooses the comment, its field taking the
+//! keys, and its Delete deletes as the Delete key does.
 
 use pdfcore::{Comment, Document, Point, Rect};
-use rune::Tx;
+use rune::{Key, KeyEvent, Mods, PointerPress, Tx};
 
 use crate::comments::{
-    CommentId, attachment_line, byline, card_anchor, kind_name, name, reply_count, review_line, tooltip_text,
+    CommentId, CommentMenu, attachment_line, byline, card_anchor, kind_name, name, reply_count, review_line,
+    tooltip_text,
 };
 use crate::position::Position;
 use crate::sidebar::SidebarTab;
@@ -162,16 +173,96 @@ impl CommentList {
 }
 
 impl State {
-    /// Chooses comment `id` in the list: selects it, jumps to it (see the module's doc) as part
-    /// of a run of tree jumps, and opens its card.
+    /// Chooses comment `id` in the list: [`State::open_listed_comment`], the list keeping (or
+    /// taking) the keys rather than the card's field.
     pub(crate) fn choose_comment(&mut self, id: CommentId, tx: &mut Tx) {
+        if self.open_listed_comment(id, tx) {
+            self.card_text.focused = false;
+            tx.focus(LIST, false);
+        }
+    }
+
+    /// Selects comment `id` in the list, jumps to it (see the module's doc) as part of a run of
+    /// tree jumps, and opens its card. False if the list hasn't got it.
+    pub(crate) fn open_listed_comment(&mut self, id: CommentId, tx: &mut Tx) -> bool {
         if self.no_pages() || self.comment_list.row(id).is_none() {
-            return;
+            return false;
         }
         self.comment_list.selected = Some(id);
         self.remember_tree_jump(tx, |s, tx| s.show_comment(id, tx));
         self.take_listed_comments(id.page);
         self.open_card(id, tx);
+        true
+    }
+
+    /// Deletes comment `id` (see [`State::delete_comment`]) and selects the row after its own,
+    /// else the one before, scrolled into view, without a jump or its card.
+    pub(crate) fn delete_listed_comment(&mut self, id: CommentId, tx: &mut Tx) {
+        let Some(at) = self.comment_list.rows.iter().position(|r| r.id == id) else { return };
+        self.take_listed_comments(id.page);
+        if !self.delete_comment(id, tx) {
+            return;
+        }
+        // One row went (a group and replies are in their head's row), so the next is at `at`.
+        let rows = &self.comment_list.rows;
+        let next = rows.get(at).or_else(|| rows.get(at.checked_sub(1)?)).map(|r| r.id);
+        self.comment_list.selected = next;
+        if let Some(next) = next {
+            tx.scroll_into_view_in(LIST, row_key(next));
+        }
+    }
+
+    /// A right-click on comment `id`'s row, at window point `at`: selects it, the list taking the
+    /// keys (they come back to it as the menu closes), and opens its comment's menu there. The
+    /// card's typing is committed first, as on the page (see `comments`).
+    pub(crate) fn open_comment_row_menu(&mut self, id: CommentId, at: PointerPress, tx: &mut Tx) {
+        if self.comment_list.row(id).is_none() {
+            return;
+        }
+        self.commit_card_text(tx);
+        self.comment_list.selected = Some(id);
+        self.take_listed_comments(id.page);
+        tx.focus(LIST, false);
+        if self.comment(id).is_some() {
+            self.overlays.comment_menu = Some(CommentMenu { id, at, in_list: true });
+        }
+    }
+
+    /// A key in the list, which has the focus. True if the list used it; the rest go on to the
+    /// window's keys.
+    pub(crate) fn comments_key(&mut self, e: &KeyEvent, tx: &mut Tx) -> bool {
+        if e.mods != Mods::default() {
+            return false;
+        }
+        let rows = &self.comment_list.rows;
+        let at = self.comment_list.selected.and_then(|id| rows.iter().position(|r| r.id == id));
+        let last = rows.len().checked_sub(1);
+        let to = match (&e.key, at, last) {
+            // Esc closes the comment card before it does anything else.
+            (Key::Escape, ..) if self.card.is_some() => {
+                self.close_card();
+                return true;
+            }
+            (Key::Escape, ..) => {
+                tx.blur();
+                return true;
+            }
+            // Backspace too, as in the Files list.
+            (Key::Delete | Key::Backspace, ..) => {
+                if let Some(id) = self.comment_list.selected {
+                    self.delete_listed_comment(id, tx);
+                }
+                return true;
+            }
+            (Key::Up | Key::Down | Key::Home | Key::End, _, None) => return true,
+            (Key::Down, None, _) | (Key::Home, ..) => 0,
+            (Key::Down, Some(at), Some(last)) => (at + 1).min(last),
+            (Key::Up, at, _) => at.unwrap_or(0).saturating_sub(1),
+            (Key::End, _, Some(last)) => last,
+            _ => return false,
+        };
+        self.choose_comment(rows[to].id, tx);
+        true
     }
 
     /// Brings comment `id` into view: nothing where its area is entirely in view; otherwise its

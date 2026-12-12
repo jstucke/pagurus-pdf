@@ -5,8 +5,9 @@
 //! A row shows its comment's kind as an icon beside who wrote it and when, the start of its
 //! text (its kind's name without one), the file it carries, its latest review state and how many
 //! replies it has. Assistive technology reads its name (kind and author), then its page and the
-//! rest. The selected row is filled; a click on a row chooses it (see `crate::comment_list`).
-//! Only the lines in and near the view are built.
+//! rest. The selected row is filled; a click on a row chooses it, the list taking the keys, and
+//! a right-click opens its comment's menu (see `crate::comment_list`). Only the lines in and
+//! near the view are built.
 
 use std::borrow::Cow;
 use std::rc::Rc;
@@ -17,6 +18,7 @@ use rune::{Color, El, GrowthSpec, Icon, ScrollSpec, col, el, icon, row, text};
 use rune_kit::Kit;
 
 use super::SELECTED;
+use super::comment_menu::comment_context_menu;
 use super::icons::{
     CARET_UP, CIRCLE, HIGHLIGHTER, LINE_SEGMENT, LINE_SEGMENTS, NOTE, PAPERCLIP, POLYGON, SCRIBBLE, SQUARE, STAMP,
     SWAP, TEXT_STRIKETHROUGH, TEXT_UNDERLINE, TEXTBOX, WAVE_SINE,
@@ -31,8 +33,8 @@ const ICON: f32 = 16.0;
 /// About how tall a line of the list is, until it's laid out.
 const ESTIMATED_ROW_H: f32 = 72.0;
 
-/// The Comments tab.
-pub(super) fn comments_tab(s: &State, k: &Kit, t: &tok::Theme) -> El {
+/// The Comments tab. A row's open menu goes in `layer`.
+pub(super) fn comments_tab(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     let heading = row()
         .key("comments-heading")
         .w_full()
@@ -63,7 +65,13 @@ pub(super) fn comments_tab(s: &State, k: &Kit, t: &tok::Theme) -> El {
     );
     let viewport =
         col().key(SCROLL).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(lines);
-    tab.child(col().key(LIST).role("listbox").label("Comments").w_full().grow(1.0).min_h(0.0).child(viewport))
+    // Focus stays on the list; the selected row is what a screen reader follows.
+    let mut list = col().key(LIST).role("listbox").label("Comments").focusable(true).w_full().grow(1.0).min_h(0.0);
+    if let Some(id) = s.comment_list.selected() {
+        list = list.active_descendant(row_key(id));
+    }
+    let list = list.on_key(|s: &mut State, e, tx| s.comments_key(e, tx)).child(viewport);
+    tab.child(comment_context_menu(s, list, true, k, layer))
 }
 
 /// The heading over page `page`'s comments. Assistive technology hears the page with each row
@@ -120,6 +128,7 @@ fn comment_row(r: &Row, selected: bool, k: &Kit, ink: Color) -> El {
         .w_full()
         .pb(space::S1)
         .on_press_tx(move |s: &mut State, tx| s.choose_comment(id, tx))
+        .on_secondary_press(move |s: &mut State, at, tx| s.open_comment_row_menu(id, at, tx))
         .child(fill.child(look.a11y_hidden()))
 }
 

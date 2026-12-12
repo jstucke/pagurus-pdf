@@ -142,7 +142,7 @@ pub(super) fn document(s: &State, doc: &Doc, k: &Kit, layer: &mut Vec<El>) -> El
         true
     });
     let area = mark_context_menu(s, area, k, layer);
-    comment_context_menu(s, area, k, layer)
+    comment_context_menu(s, area, false, k, layer)
 }
 
 /// Link `id`'s quad `quad` (`link`) over its page (see [`annotation_el`]), with the link's

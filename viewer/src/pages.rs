@@ -196,11 +196,15 @@ impl State {
         self.sidebar_shown() && self.sidebar_tab() == SidebarTab::Pages
     }
 
-    /// Clears transient sidebar interaction state: the thumbnails' and the attached files'
-    /// context menus, the switcher's dropdown menu and the thumbnails' pointer gesture.
+    /// Clears transient sidebar interaction state: the thumbnails', the attached files' and the
+    /// comment list's context menus, the switcher's dropdown menu and the thumbnails' pointer
+    /// gesture.
     pub(crate) fn clear_sidebar_transient(&mut self) {
         self.overlays.thumb_menu = None;
         self.overlays.file_menu = None;
+        if self.overlays.comment_menu.is_some_and(|m| m.in_list) {
+            self.overlays.comment_menu = None;
+        }
         self.overlays.sidebar_menu = false;
         self.thumb_gesture = None;
         self.file_drop = None;
