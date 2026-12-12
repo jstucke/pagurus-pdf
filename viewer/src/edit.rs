@@ -17,16 +17,18 @@
 //! again, as the pages they lead to have other numbers now (a link to a deleted page leads
 //! nowhere, as does an outline entry, which stays as a heading). The text selection clears, the
 //! history forgets only places on deleted pages and remaps moved ones, and the comment card
-//! and the comment list's selection stay on their comment (moving with its page), the card
-//! closing and the selection going once that is gone, after this or any other edit. After a delete, the page now where the first deleted one was is selected, and the view goes there if its page went; undoing a
-//! delete selects the pages it brings back. After a reorder, the moved pages stay selected and
-//! the view follows the current page.
+//! and the comment list's selected comment stay on their comment (moving with its page), the
+//! card closing and the selected comment going once that is gone, after this or any other edit.
+//! After a delete, the page now where the first deleted one was is selected, and the view goes
+//! there if its page went; undoing a delete selects the pages it brings back. After a reorder,
+//! the moved pages stay selected and the view follows the current page.
 //!
 //! Attaching and removing files (see `attached_files`) are edits too, changing no page; so are
 //! text marks (see `marks`) and the changes to comments (see `comments`), changing the pages
 //! they're on. A comment delete takes places out of its page's annotations, so the open card
-//! and the selection on a later comment there move up as it's made or redone, and back as it's
-//! undone. After every rebuild the Files and Comments tabs list what the document now has.
+//! and the selected comment, on a later comment there, move up as it's made or redone, and back
+//! as it's undone. After every rebuild the Files and Comments tabs list what the document now
+//! has.
 //!
 //! A read-only document (see the glossary) takes no edit it doesn't allow (see `read_only`): the
 //! page actions are disabled, saying why ([`State::page_edits_blocked`]), and an edit asked for
@@ -327,7 +329,7 @@ impl State {
     }
 
     /// After an edit, undo or redo that moved pages: the page the reader is on, the history, the
-    /// comment card and the comment list's selection go with their pages (`moved` gives an old
+    /// comment card and the comment list's selected comment go with their pages (`moved` gives an old
     /// page number's new one, None for a page that went). `slot` is the page now where the first
     /// page that went was, and `came_back` the pages an undo brought back: they're selected.
     fn pages_moved(&mut self, moved: &dyn Fn(usize) -> Option<usize>, slot: Option<usize>, came_back: &[usize]) {
@@ -336,12 +338,7 @@ impl State {
         self.sel = None;
         self.clear_sidebar_transient();
         self.history.remap(moved);
-        match self.card.map(|c| c.after_pages_moved(moved)) {
-            Some(Some(card)) => self.card = Some(card),
-            Some(None) => self.close_card(),
-            None => {}
-        }
-        self.comment_list.follow(|id| id.after_pages_moved(moved));
+        self.comments_follow(|id| id.after_pages_moved(moved));
         if !came_back.is_empty() {
             self.selected_pages = SelectedPages::of(came_back, self.page);
         } else if let Some(slot) = slot {
@@ -351,18 +348,16 @@ impl State {
         }
     }
 
-    /// After a step over a comment delete on page `page` that takes out places `gone` of its
-    /// annotations (made or redone if `forward`, else undone): the open card and the comment
-    /// list's selection on a later comment there move with it (see [`CommentId::after_delete`]);
-    /// the card on one it takes out closes, and the selection on it goes.
-    fn comments_move(&mut self, page: usize, gone: &[usize], forward: bool) {
-        let follow = |id: CommentId| id.after_delete(page, gone, forward);
-        match self.card.map(follow) {
+    /// The open card and the comment list's selected comment follow an edit: `moved` gives where
+    /// a comment is now (see [`CommentId::after_pages_moved`], [`CommentId::after_delete`]), None
+    /// if it went; the card on one that went closes, and the selected comment goes.
+    fn comments_follow(&mut self, moved: impl Fn(CommentId) -> Option<CommentId>) {
+        match self.card.map(&moved) {
             Some(Some(card)) => self.card = Some(card),
             Some(None) => self.close_card(),
             None => {}
         }
-        self.comment_list.follow(follow);
+        self.comment_list.follow(moved);
     }
 
     /// After a rebuild to `document`, which changed pages `changed`: the card stays on its
@@ -534,7 +529,7 @@ impl State {
             }
         }
         if let Some((page, gone, forward)) = &comments_moved {
-            self.comments_move(*page, gone, *forward);
+            self.comments_follow(|id| id.after_delete(*page, gone, *forward));
         }
         self.card_follows(&document, &changed_ids);
         // A comment's menu names its comment by place, which a page move or a delete may give

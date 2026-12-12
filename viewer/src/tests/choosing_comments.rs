@@ -2,7 +2,7 @@
 //! selects it, jumps to its comment (or not, where it's in view already) and opens its card; a
 //! run of such jumps is one place in the history; in Single page it turns the page. While the
 //! Comments tab shows, a card opened on the page selects its row, as switching to the tab does;
-//! the selection stays after the card closes and follows edits.
+//! the selected comment stays selected after the card closes and follows edits.
 
 use pdfcore::Point;
 use rune::accesskit::Role;
@@ -33,8 +33,7 @@ fn page_2_highlight(rt: &Runtime<State>) -> CommentId {
 
 /// The bounds of comment `id`'s area, in page points, as the list has it.
 fn bounds(rt: &Runtime<State>, id: CommentId) -> pdfcore::Rect {
-    let row = rt.state.comment_list.rows().iter().find(|r| r.id == id).expect("a row");
-    row.comment.area.part_bounds().into_iter().reduce(|a, b| a.union(b)).expect("an area")
+    crate::comment_list::bounds(&rt.state.comment_list.row(id).expect("a row").comment).expect("an area")
 }
 
 /// Where comment `id`'s area shows in the viewport: its top-left and bottom-right corners.
@@ -68,8 +67,8 @@ fn selected(rt: &Runtime<State>) -> Option<(String, String)> {
     Some((n.label().unwrap_or_default().to_string(), page))
 }
 
-/// The selection as (name, page), for comparing with [`selected`].
-fn sel(name: &str, page: usize) -> Option<(String, String)> {
+/// The row of comment `name` on page `page` (counted from 1), for comparing with [`selected`].
+fn row_named(name: &str, page: usize) -> Option<(String, String)> {
     Some((name.to_string(), format!("Page {page}")))
 }
 
@@ -100,7 +99,7 @@ fn a_click_on_a_row_in_view_selects_it_and_opens_its_card_without_moving_the_vie
     choose(&mut rt, note);
     assert_eq!(rt.state.card, Some(note), "its card opens");
     assert!(card(&rt).is_some_and(|(_, text)| text == "Please check this sentence."), "{:?}", card(&rt));
-    assert_eq!(selected(&rt), sel("Note by Anna", 1));
+    assert_eq!(selected(&rt), row_named("Note by Anna", 1));
     assert_eq!(rt.state.scroll.get(), before, "the view stays put");
     assert!(!rt.state.history.can_go_back(), "no place in the history");
 }
@@ -118,7 +117,7 @@ fn a_click_on_a_row_out_of_view_brings_its_comment_near_the_top_and_back_returns
     let ([_, top], _) = in_viewport(&rt, highlight);
     assert!((1.0..=40.0).contains(&top), "near the top, with a small margin: {top}");
     assert!(entirely_in_view(&rt, highlight));
-    assert_eq!(selected(&rt), sel("Highlight by Anna", 2));
+    assert_eq!(selected(&rt), row_named("Highlight by Anna", 2));
     back(&mut rt);
     assert_eq!(rt.state.scroll.get(), before, "Back goes to where the view was");
 }
@@ -203,7 +202,7 @@ fn on_the_comments_tab_a_card_opened_on_the_page_selects_its_row_and_scrolls_it_
     settle(&mut rt);
     click_comment(&mut rt, 1, 0);
     assert_eq!(rt.state.card, Some(highlight));
-    assert_eq!(selected(&rt), sel("Highlight by Anna", 2));
+    assert_eq!(selected(&rt), row_named("Highlight by Anna", 2));
     assert!(row_in_view(&rt, highlight), "scrolled into view");
 }
 
@@ -217,7 +216,7 @@ fn on_another_tab_the_list_doesnt_follow_the_card_until_it_switches_to_comments(
     click_comment(&mut rt, 1, 0);
     assert!(rt.state.comment_list.selected().is_none(), "the list doesn't follow on the Pages tab");
     choose_tab(&mut rt, "Comments");
-    assert_eq!(selected(&rt), sel("Highlight by Anna", 2), "switching to it selects the card's row");
+    assert_eq!(selected(&rt), row_named("Highlight by Anna", 2), "switching to it selects the card's row");
     let highlight = page_2_highlight(&rt);
     assert!(row_in_view(&rt, highlight), "in view");
     // Showing the sidebar on Comments is switching to it too.
@@ -233,50 +232,49 @@ fn on_another_tab_the_list_doesnt_follow_the_card_until_it_switches_to_comments(
     assert_eq!(rt.state.comment_list.selected(), Some(highlight), "the hidden list doesn't follow");
     leave_card_text(&mut rt);
     press_key(&mut rt, Key::Function(9));
-    assert_eq!(selected(&rt), sel("Note by Anna", 1));
+    assert_eq!(selected(&rt), row_named("Note by Anna", 1));
 }
 
 #[test]
-fn the_selection_stays_after_the_card_closes() {
+fn the_selected_comment_stays_selected_after_the_card_closes() {
     let mut rt = app_on(COMMENTS);
     open_comments(&mut rt);
     let note = named(&rt, 0, "Note by Anna");
     choose(&mut rt, note);
-    rt.update(|s, _| s.close_card());
-    settle(&mut rt);
+    press_key(&mut rt, Key::Escape);
     assert_eq!(rt.state.card, None);
-    assert_eq!(selected(&rt), sel("Note by Anna", 1));
+    assert_eq!(selected(&rt), row_named("Note by Anna", 1));
 }
 
 #[test]
-fn the_selection_follows_moved_pages_and_comments_deleted_before_it_and_undo() {
+fn the_selected_comment_follows_moved_pages_and_comments_deleted_before_it_and_undo() {
     let mut rt = app_on(COMMENTS);
     open_comments(&mut rt);
     // Page 1 deleted: the highlight is on page 1 now, and still selected.
     let highlight = page_2_highlight(&rt);
     choose(&mut rt, highlight);
-    rt.update(|s, _| s.close_card());
+    press_key(&mut rt, Key::Escape);
     choose_tab(&mut rt, "Pages");
     rt.update(|s, tx| s.go_to_page(0, tx));
     settle(&mut rt);
     press(&mut rt, "delete-pages");
     choose_tab(&mut rt, "Comments");
-    assert_eq!(selected(&rt), sel("Highlight by Anna", 1));
+    assert_eq!(selected(&rt), row_named("Highlight by Anna", 1));
     undo_key(&mut rt);
-    assert_eq!(selected(&rt), sel("Highlight by Anna", 2), "back on page 2");
+    assert_eq!(selected(&rt), row_named("Highlight by Anna", 2), "back on page 2");
     // Anna's note, before Ben's line on page 1, deleted from its card: the line stays selected.
     let line = named(&rt, 0, "Line by Ben");
     choose(&mut rt, line);
-    rt.update(|s, _| s.close_card());
+    press_key(&mut rt, Key::Escape);
     choose_tab(&mut rt, "Pages");
     rt.update(|s, tx| s.go_to_page(0, tx));
     settle(&mut rt);
     click_comment(&mut rt, 0, 0);
     press(&mut rt, "card-delete");
     choose_tab(&mut rt, "Comments");
-    assert_eq!(selected(&rt), sel("Line by Ben", 1), "the line stays selected");
+    assert_eq!(selected(&rt), row_named("Line by Ben", 1), "the line stays selected");
     undo_key(&mut rt);
-    assert_eq!(selected(&rt), sel("Line by Ben", 1), "and after the undo");
+    assert_eq!(selected(&rt), row_named("Line by Ben", 1), "and after the undo");
     // The selected comment deleted: nothing is selected.
     let line = named(&rt, 0, "Line by Ben");
     choose(&mut rt, line);
@@ -285,7 +283,7 @@ fn the_selection_follows_moved_pages_and_comments_deleted_before_it_and_undo() {
 }
 
 #[test]
-fn the_selection_goes_with_a_new_mark_an_undo_takes_away() {
+fn the_selected_comment_goes_with_a_new_mark_an_undo_takes_away() {
     let mut rt = app_on(COMMENTS);
     open_comments(&mut rt);
     rt.update(|s, tx| s.go_to_page(1, tx));
@@ -298,8 +296,25 @@ fn the_selection_goes_with_a_new_mark_an_undo_takes_away() {
     choose(&mut rt, mark);
     press_key(&mut rt, Key::Escape);
     undo_key(&mut rt);
-    assert_eq!(rt.state.comment_list.selected(), None, "the mark is gone, and with it the selection");
+    assert_eq!(rt.state.comment_list.selected(), None, "the mark is gone, and is no longer selected");
     redo_key(&mut rt);
     assert!(rt.state.comment_list.row(mark).is_some(), "back with a redo");
     assert_eq!(rt.state.comment_list.selected(), None, "but not selected");
+}
+
+#[test]
+fn where_the_card_opens_beside_a_part_below_the_areas_top_out_of_view_that_part_comes_near_the_top() {
+    let mut rt = app_on(COMMENTS);
+    open_comments(&mut rt);
+    // Anna's replaced text: its card opens beside the struck-out word, below the caret its area
+    // starts with. In a short window, zoomed in, the two don't fit the view together.
+    let replaced = named(&rt, 0, "Replaced text by Anna");
+    resize(&mut rt, 1000.0, 130.0);
+    rt.update(|s, tx| s.set_zoom(8.0, None, tx));
+    settle(&mut rt);
+    // Chosen by hand: the list has no room for its rows in a window this short.
+    rt.update(|s, tx| s.choose_comment(replaced, tx));
+    settle(&mut rt);
+    assert_eq!(rt.state.card, Some(replaced));
+    assert!(rt.state.card_shows(), "its card shows: viewport {:?}", rt.state.viewport);
 }

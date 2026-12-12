@@ -17,13 +17,15 @@
 //!
 //! While the sidebar shows the Comments tab, the list follows the card: a card opened on the
 //! page selects its row and scrolls it into view, as switching to the tab (or showing the
-//! sidebar on it) does with a card open. The selection stays after the card closes, and follows
-//! edits as the card does (see `edit`); it goes with its comment.
+//! sidebar on it) does with a card open. The selected comment stays selected after the card
+//! closes, and follows edits as the card does (see `edit`); it goes with its comment.
 
 use pdfcore::{Comment, Document, Point, Rect};
 use rune::Tx;
 
-use crate::comments::{CommentId, attachment_line, byline, kind_name, name, reply_count, review_line, tooltip_text};
+use crate::comments::{
+    CommentId, attachment_line, byline, card_anchor, kind_name, name, reply_count, review_line, tooltip_text,
+};
 use crate::position::Position;
 use crate::sidebar::SidebarTab;
 use crate::state::State;
@@ -116,7 +118,7 @@ impl CommentList {
         self.selected = selected.filter(|&id| self.row(id).is_some());
     }
 
-    /// The selection follows an edit: `moved` gives where its comment is now, None if it went.
+    /// The selected comment follows an edit: `moved` gives where it is now, None if it went.
     pub(crate) fn follow(&mut self, moved: impl Fn(CommentId) -> Option<CommentId>) {
         self.selected = self.selected.and_then(moved);
     }
@@ -174,9 +176,13 @@ impl State {
 
     /// Brings comment `id` into view: nothing where its area is entirely in view; otherwise its
     /// top near the viewport's top and, where it's out of view sideways, its left near the
-    /// viewport's left. In Single page it turns to its page.
+    /// viewport's left. In Single page it turns to its page. The card shows only while the top
+    /// of what it opens beside does (see [`State::card_shows`]): in an area taller than the
+    /// viewport, where that's further down, it's that top that comes near the viewport's top.
     fn show_comment(&mut self, id: CommentId, tx: &mut Tx) {
-        let Some(area) = self.comment_list.row(id).and_then(|r| bounds(&r.comment)) else {
+        let Some((area, anchor)) =
+            self.comment_list.row(id).and_then(|r| Some((bounds(&r.comment)?, card_anchor(&r.comment)?)))
+        else {
             return self.go_to_page(id.page, tx);
         };
         let at = |x: f64, y: f64| self.viewport_point(Position { page: id.page, point: Point::new(x, y) });
@@ -190,7 +196,9 @@ impl State {
         if self.view_mode == ViewMode::SinglePage {
             self.show_page(id.page, tx);
         }
-        let corner = Position { page: id.page, point: Point::new(area.x0, area.y0) };
+        let anchor_below = (anchor.y0 - area.y0) as f32 * self.zoom + MARGIN > h;
+        let top = if anchor_below { anchor.y0 } else { area.y0 };
+        let corner = Position { page: id.page, point: Point::new(area.x0, top) };
         let Some([to_left, y]) = self.scroll_for(corner, [MARGIN, MARGIN]) else { return };
         let x = if across { self.scroll.get()[0] } else { to_left };
         self.jump_to(x, y, tx);
@@ -272,7 +280,7 @@ pub(crate) fn row_texts(page: usize, comment: &Comment) -> RowTexts {
 }
 
 /// The bounds of `comment`'s area, in page points; None if it has none.
-fn bounds(comment: &Comment) -> Option<Rect> {
+pub(crate) fn bounds(comment: &Comment) -> Option<Rect> {
     comment.area.part_bounds().into_iter().reduce(|a, b| a.union(b))
 }
 
