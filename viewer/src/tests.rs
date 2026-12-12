@@ -38,6 +38,7 @@ mod read_only;
 mod reorder;
 mod save;
 mod scroll_bar;
+mod sidebar_switcher;
 mod toolbar_overflow;
 
 /// The viewer on the test document, headless at 2x, settled.
@@ -3359,11 +3360,31 @@ fn open_sidebar(rt: &mut Runtime<State>) {
     assert!(sidebar_shown(rt));
 }
 
-/// The switcher's segments, in order.
+/// The switcher's segments, in order, where the tabs show (see [`widen_sidebar`]).
 const PAGES_TAB: &str = "segment0";
 const OUTLINE_TAB: &str = "segment1";
 const COMMENTS_TAB: &str = "segment2";
-const FILES_TAB: &str = "segment3";
+
+/// Chooses the sidebar's tab named `name` with clicks: on its segment where the tabs show, else
+/// in the dropdown that stands in for them in a narrow sidebar (the default width is one).
+fn choose_tab(rt: &mut Runtime<State>, name: &str) {
+    if rt.presented("sidebar-tabs").is_some() {
+        let i = ["Pages", "Outline", "Comments", "Files"].iter().position(|&n| n == name).expect("a tab");
+        click_on(rt, &format!("segment{i}"));
+    } else {
+        click_on(rt, "sidebar-select-trigger");
+        settle(rt);
+        click_on(rt, &format!("sidebar-menu-{}", name.to_lowercase()));
+    }
+    settle(rt);
+}
+
+/// Drags the shown sidebar 400 points wide, wide enough for its tabs.
+fn widen_sidebar(rt: &mut Runtime<State>) {
+    let by = 400.0 - sidebar_width(rt);
+    drag_grip(rt, by);
+    assert!(rt.presented("sidebar-tabs").is_some(), "the tabs show");
+}
 
 /// The switcher's segment named `name` as assistive technology reads it: disabled, and its
 /// description (why it's disabled).
@@ -3386,8 +3407,7 @@ fn tooltip_over(rt: &mut Runtime<State>, key: &str) -> Option<String> {
 /// Opens the sidebar on its Outline tab.
 fn open_outline(rt: &mut Runtime<State>) {
     open_sidebar(rt);
-    click_on(rt, OUTLINE_TAB);
-    settle(rt);
+    choose_tab(rt, "Outline");
     assert!(overlay(rt, "outline").is_some(), "the outline shows");
 }
 

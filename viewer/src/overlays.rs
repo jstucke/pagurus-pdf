@@ -41,6 +41,9 @@ pub(crate) struct Overlays {
     pub(crate) comment_menu: Option<CommentMenu>,
     /// Is the toolbar's More menu open (see `view::toolbar`)?
     pub(crate) more_menu: bool,
+    /// Is the sidebar's dropdown open, the switcher where its tabs don't fit (see
+    /// `view::sidebar`)?
+    pub(crate) sidebar_menu: bool,
     /// What the password field edits while its dialog is closed; never shown, and wiped each
     /// frame (see [`Overlays::forget_late_typing`]).
     spare: TextEdit,
@@ -55,6 +58,7 @@ impl Default for Overlays {
             mark_menu: None,
             comment_menu: None,
             more_menu: false,
+            sidebar_menu: false,
             spare: password_field(),
         }
     }
@@ -92,6 +96,7 @@ impl Overlays {
             || self.mark_menu.is_some()
             || self.comment_menu.is_some()
             || self.more_menu
+            || self.sidebar_menu
     }
 
     /// Closes every menu.
@@ -101,6 +106,7 @@ impl Overlays {
         self.mark_menu = None;
         self.comment_menu = None;
         self.more_menu = false;
+        self.sidebar_menu = false;
     }
 
     /// Closes every menu and the dialog.

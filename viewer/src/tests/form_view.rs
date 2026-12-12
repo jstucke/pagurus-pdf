@@ -125,6 +125,7 @@ fn printing_view_modes_tools_and_page_navigation_are_disabled() {
 fn the_sidebar_has_all_its_tabs_pages_and_comments_grayed_out_saying_why() {
     let mut rt = app_on(FORM);
     open_sidebar(&mut rt);
+    widen_sidebar(&mut rt);
     assert_eq!(tab_labels(&rt), ["Pages", "Outline", "Comments", "Files"]);
     let why = "Not available: this form is shown for filling in";
     assert_eq!(sidebar_segment(&rt, "Pages"), (true, Some(why.to_string())));
@@ -133,8 +134,7 @@ fn the_sidebar_has_all_its_tabs_pages_and_comments_grayed_out_saying_why() {
     assert!(rt.presented("thumb0").is_none());
     assert!(files_shown(&rt), "Files stands in for the reader's Pages");
     // Grayed out: a click doesn't choose it.
-    click_on(&mut rt, COMMENTS_TAB);
-    settle(&mut rt);
+    choose_tab(&mut rt, "Comments");
     assert_eq!(rt.state.sidebar_tab, crate::sidebar::SidebarTab::Pages, "still the reader's Pages");
     drop_sample(&mut rt);
     assert!(overlay(&rt, "thumbnails").is_some(), "the reader's Pages comes back with pages");
@@ -184,6 +184,7 @@ fn a_dynamic_form_outside_the_subset_says_what_it_uses_instead_of_showing_its_pa
     assert!(rt.state.sel.is_none());
     // The document stays open: its attached files as usual.
     open_sidebar(&mut rt);
+    widen_sidebar(&mut rt);
     assert_eq!(tab_labels(&rt), ["Pages", "Outline", "Comments", "Files"]);
     let why = "Not available: this form can't be shown";
     assert_eq!(sidebar_segment(&rt, "Pages"), (true, Some(why.to_string())));
@@ -279,6 +280,7 @@ fn opening_a_document_after_a_form_shows_its_pages_again() {
     let fresh = app_on(super::SAMPLE).state.zoom;
     assert!((rt.state.zoom - fresh).abs() < 1e-3, "fit as when opened first: {} vs {fresh}", rt.state.zoom);
     open_sidebar(&mut rt);
+    widen_sidebar(&mut rt);
     assert_eq!(sidebar_segment(&rt, "Pages"), (false, None), "Pages back");
 }
 

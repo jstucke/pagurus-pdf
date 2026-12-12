@@ -109,6 +109,11 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         s.overlays.more_menu = false;
         changed = true;
     }
+    // So does the sidebar's dropdown with it, once its tabs fit or it hides.
+    if s.overlays.sidebar_menu && !(s.sidebar_shown() && s.sidebar_dropdown_shown.get()) {
+        s.overlays.sidebar_menu = false;
+        changed = true;
+    }
     changed |= s.poll_failure_toast(tx);
     changed |= s.schedule();
     if s.headless {

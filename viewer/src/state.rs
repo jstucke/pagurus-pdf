@@ -291,6 +291,8 @@ pub(crate) struct State {
     pub(crate) mark_swatch: Swatch,
     /// Did the last view show the More button: were some toolbar buttons moved into its menu?
     pub(crate) more_shown: Cell<bool>,
+    /// Did the last view show the sidebar's dropdown: were its tabs too wide for it?
+    pub(crate) sidebar_dropdown_shown: Cell<bool>,
     /// Who makes comments here (see `marks`), read once.
     pub(crate) author: Option<String>,
     /// The page layout and what it was computed for, computed once per change.
@@ -366,6 +368,7 @@ pub(crate) fn new_state(headless: bool) -> State {
         mark_kind: TextMarkKind::Highlight,
         mark_swatch: Swatch::Yellow,
         more_shown: Cell::new(false),
+        sidebar_dropdown_shown: Cell::new(false),
         author: crate::marks::os_author(),
         layout_cache: RefCell::new(None),
         headless,
