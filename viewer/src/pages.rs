@@ -197,10 +197,11 @@ impl State {
     }
 
     /// Clears transient sidebar interaction state: the thumbnails' and the attached files'
-    /// context menus and the thumbnails' pointer gesture.
+    /// context menus, the switcher's dropdown menu and the thumbnails' pointer gesture.
     pub(crate) fn clear_sidebar_transient(&mut self) {
         self.overlays.thumb_menu = None;
         self.overlays.file_menu = None;
+        self.overlays.sidebar_menu = false;
         self.thumb_gesture = None;
         self.file_drop = None;
     }

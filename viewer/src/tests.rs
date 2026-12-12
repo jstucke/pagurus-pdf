@@ -3379,9 +3379,9 @@ fn choose_tab(rt: &mut Runtime<State>, name: &str) {
     settle(rt);
 }
 
-/// Drags the shown sidebar 400 points wide, wide enough for its tabs.
+/// Drags the shown sidebar 440 points wide, wide enough for its tabs.
 fn widen_sidebar(rt: &mut Runtime<State>) {
-    let by = 400.0 - sidebar_width(rt);
+    let by = 440.0 - sidebar_width(rt);
     drag_grip(rt, by);
     assert!(rt.presented("sidebar-tabs").is_some(), "the tabs show");
 }
