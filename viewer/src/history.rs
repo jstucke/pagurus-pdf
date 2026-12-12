@@ -101,8 +101,9 @@ impl State {
         false
     }
 
-    /// A jump from the outline tree, as `go` does: remembered as [`State::remember_jump`] does,
-    /// unless it carries on a run of tree jumps (the view is still where the last one landed).
+    /// A jump from the outline tree (or the comment list, or the thumbnails' keys), as `go`
+    /// does: remembered as [`State::remember_jump`] does, unless it carries on a run of tree
+    /// jumps (the view is still where the last one landed).
     pub(crate) fn remember_tree_jump(&mut self, tx: &mut Tx, go: impl FnOnce(&mut State, &mut Tx)) {
         let carries_on = self.history.tree_run.zip(self.here()).is_some_and(|(landed, here)| same_place(landed, here));
         // The run's first place is remembered: by this jump, or by the run's first.
