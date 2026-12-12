@@ -97,7 +97,7 @@ fn tabs(chosen: usize, blocked: [Option<&str>; 4], k: &Kit) -> El {
     let mut control = SegmentedControl::new(&TABS.map(|(_, n)| n), Some(chosen))
         .label("Sidebar")
         .width(None)
-        .on_pick(|s: &mut State, i, _| s.choose_sidebar_tab(TABS[i].0));
+        .on_pick(|s: &mut State, i, tx| s.choose_sidebar_tab(TABS[i].0, tx));
     for (i, why) in blocked.into_iter().enumerate() {
         if let Some(why) = why {
             control = control.segment_state(i, rune_kit::State::Disabled).help(i, why);
@@ -132,9 +132,9 @@ fn dropdown(s: &State, chosen: usize, blocked: [Option<&str>; 4], k: &Kit, layer
         let item = MenuItem::new(name).key(format!("sidebar-menu-{}", name.to_lowercase())).checked(i == chosen);
         menu = menu.item(match why {
             Some(why) => item.disabled(true).description(why),
-            None => item.on_select(move |s: &mut State| {
+            None => item.on_select_tx(move |s: &mut State, tx| {
                 s.overlays.sidebar_menu = false;
-                s.choose_sidebar_tab(tab);
+                s.choose_sidebar_tab(tab, tx);
             }),
         });
     }

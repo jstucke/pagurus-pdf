@@ -17,16 +17,16 @@
 //! again, as the pages they lead to have other numbers now (a link to a deleted page leads
 //! nowhere, as does an outline entry, which stays as a heading). The text selection clears, the
 //! history forgets only places on deleted pages and remaps moved ones, and the comment card
-//! stays on its comment (moving with its page), closing once that is gone, after this or any
-//! other edit. After a delete, the page now where the first deleted one was is selected, and the view goes there if its page went; undoing a
+//! and the comment list's selection stay on their comment (moving with its page), the card
+//! closing and the selection going once that is gone, after this or any other edit. After a delete, the page now where the first deleted one was is selected, and the view goes there if its page went; undoing a
 //! delete selects the pages it brings back. After a reorder, the moved pages stay selected and
 //! the view follows the current page.
 //!
 //! Attaching and removing files (see `attached_files`) are edits too, changing no page; so are
 //! text marks (see `marks`) and the changes to comments (see `comments`), changing the pages
-//! they're on. A comment delete takes places out of its page's annotations, so the open card on
-//! a later comment there moves up as it's made or redone, and back as it's undone. After every
-//! rebuild the Files tab lists the files the document now has.
+//! they're on. A comment delete takes places out of its page's annotations, so the open card
+//! and the selection on a later comment there move up as it's made or redone, and back as it's
+//! undone. After every rebuild the Files and Comments tabs list what the document now has.
 //!
 //! A read-only document (see the glossary) takes no edit it doesn't allow (see `read_only`): the
 //! page actions are disabled, saying why ([`State::page_edits_blocked`]), and an edit asked for
@@ -39,7 +39,7 @@ use pdfcore::{Document, Edit, Point};
 use rune::Tx;
 use xfa::FormState;
 
-use crate::comment_list::CommentList;
+use crate::comments::CommentId;
 use crate::pages::{SCROLL, SelectedPages, row_key};
 use crate::position::Position;
 use crate::read_only::Action;
@@ -326,24 +326,22 @@ impl State {
         self.step_edit(true, tx);
     }
 
-    /// After an edit, undo or redo that moved pages: the page the reader is on, the history and
-    /// the comment card go with their pages (`moved` gives an old page number's new one, None
-    /// for a page that went). `slot` is the page now where the first page that went was, and
-    /// `came_back` the pages an undo brought back: they're selected.
+    /// After an edit, undo or redo that moved pages: the page the reader is on, the history, the
+    /// comment card and the comment list's selection go with their pages (`moved` gives an old
+    /// page number's new one, None for a page that went). `slot` is the page now where the first
+    /// page that went was, and `came_back` the pages an undo brought back: they're selected.
     fn pages_moved(&mut self, moved: &dyn Fn(usize) -> Option<usize>, slot: Option<usize>, came_back: &[usize]) {
         let last = self.page_count().saturating_sub(1);
         self.page = moved(self.page).or(slot).unwrap_or(0).min(last);
         self.sel = None;
         self.clear_sidebar_transient();
         self.history.remap(moved);
-        match self.card.map(|c| (c, moved(c.page))) {
-            Some((mut c, Some(page))) => {
-                c.page = page;
-                self.card = Some(c);
-            }
-            Some((_, None)) => self.close_card(),
+        match self.card.map(|c| c.after_pages_moved(moved)) {
+            Some(Some(card)) => self.card = Some(card),
+            Some(None) => self.close_card(),
             None => {}
         }
+        self.comment_list.follow(|id| id.after_pages_moved(moved));
         if !came_back.is_empty() {
             self.selected_pages = SelectedPages::of(came_back, self.page);
         } else if let Some(slot) = slot {
@@ -354,24 +352,17 @@ impl State {
     }
 
     /// After a step over a comment delete on page `page` that takes out places `gone` of its
-    /// annotations (made or redone if `forward`, else undone): the open card on a later comment
-    /// there moves with it, and the card on one it takes out closes.
-    fn card_moves(&mut self, page: usize, gone: &[usize], forward: bool) {
-        let Some(mut card) = self.card.filter(|c| c.page == page) else { return };
-        if forward {
-            if gone.contains(&card.order) {
-                return self.close_card();
-            }
-            card.order -= gone.iter().filter(|&&p| p < card.order).count();
-        } else {
-            // In order, each place that comes back at or before it moves it on one.
-            for &p in gone {
-                if p <= card.order {
-                    card.order += 1;
-                }
-            }
+    /// annotations (made or redone if `forward`, else undone): the open card and the comment
+    /// list's selection on a later comment there move with it (see [`CommentId::after_delete`]);
+    /// the card on one it takes out closes, and the selection on it goes.
+    fn comments_move(&mut self, page: usize, gone: &[usize], forward: bool) {
+        let follow = |id: CommentId| id.after_delete(page, gone, forward);
+        match self.card.map(follow) {
+            Some(Some(card)) => self.card = Some(card),
+            Some(None) => self.close_card(),
+            None => {}
         }
-        self.card = Some(card);
+        self.comment_list.follow(follow);
     }
 
     /// After a rebuild to `document`, which changed pages `changed`: the card stays on its
@@ -543,7 +534,7 @@ impl State {
             }
         }
         if let Some((page, gone, forward)) = &comments_moved {
-            self.card_moves(*page, gone, *forward);
+            self.comments_move(*page, gone, *forward);
         }
         self.card_follows(&document, &changed_ids);
         // A comment's menu names its comment by place, which a page move or a delete may give
@@ -556,7 +547,7 @@ impl State {
         }
         self.submitted.clear();
         self.attached_files.refresh(document.attached_files());
-        self.comment_list = CommentList::read(&document);
+        self.comment_list.refresh(&document);
         // The file it was open on may be gone.
         self.overlays.file_menu = None;
         self.title = self.window_title();

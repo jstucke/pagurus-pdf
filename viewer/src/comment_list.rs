@@ -6,15 +6,37 @@
 //! left, as the reader sees the page (page points are after its rotation); comments level with
 //! each other go in the page's annotation order. What each row says is worked out as the list
 //! is read, so a frame only builds the rows in view (the list may be long).
+//!
+//! Choosing a row (a click on it) selects it, jumps to its comment and opens its card. The view
+//! stays put where the comment's area is entirely in view already; otherwise it brings the
+//! area's top near the viewport's top, a small margin below it, and its left into view where
+//! that's out of it sideways; in Single page it turns to the comment's page. A run of such
+//! jumps is one place in the history, as the outline tree's are (see `history`). The card opens
+//! even where its page's comments, read with the page's text, aren't yet: they're taken from
+//! the list.
+//!
+//! While the sidebar shows the Comments tab, the list follows the card: a card opened on the
+//! page selects its row and scrolls it into view, as switching to the tab (or showing the
+//! sidebar on it) does with a card open. The selection stays after the card closes, and follows
+//! edits as the card does (see `edit`); it goes with its comment.
 
-use pdfcore::{Comment, Document, Rect};
+use pdfcore::{Comment, Document, Point, Rect};
+use rune::Tx;
 
 use crate::comments::{CommentId, attachment_line, byline, kind_name, name, reply_count, review_line, tooltip_text};
+use crate::position::Position;
+use crate::sidebar::SidebarTab;
+use crate::state::State;
+use crate::view_mode::ViewMode;
 
 /// The list's key.
 pub(crate) const LIST: &str = "comments";
 /// The key of the list's scroll viewport.
 pub(crate) const SCROLL: &str = "comments-scroll";
+
+/// How far below the viewport's top a jump brings a comment's area, and how far from its left
+/// where it moves sideways, in screen points.
+const MARGIN: f32 = 16.0;
 
 /// The key of the row of comment `id`.
 pub(crate) fn row_key(id: CommentId) -> String {
@@ -50,6 +72,8 @@ pub(crate) struct CommentList {
     rows: Vec<Row>,
     /// The rows with a heading before each page's first.
     lines: Vec<Line>,
+    /// The selected comment; None while none is.
+    selected: Option<CommentId>,
 }
 
 impl CommentList {
@@ -81,7 +105,38 @@ impl CommentList {
             }
             lines.push(Line::Comment(i));
         }
-        CommentList { rows, lines }
+        CommentList { rows, lines, selected: None }
+    }
+
+    /// The document's comments now those of `document`: the selected comment stays selected if
+    /// it's still there (its id moved with any edit already, see [`CommentList::follow`]).
+    pub(crate) fn refresh(&mut self, document: &Document) {
+        let selected = self.selected;
+        *self = CommentList::read(document);
+        self.selected = selected.filter(|&id| self.row(id).is_some());
+    }
+
+    /// The selection follows an edit: `moved` gives where its comment is now, None if it went.
+    pub(crate) fn follow(&mut self, moved: impl Fn(CommentId) -> Option<CommentId>) {
+        self.selected = self.selected.and_then(moved);
+    }
+
+    /// The selected comment, if one is.
+    pub(crate) fn selected(&self) -> Option<CommentId> {
+        self.selected
+    }
+
+    /// The row of comment `id`, if the list has it.
+    pub(crate) fn row(&self, id: CommentId) -> Option<&Row> {
+        self.rows.iter().find(|r| r.id == id)
+    }
+
+    /// Page `page`'s comments, in the page's annotation order, as it reads them with its text.
+    fn comments_on(&self, page: usize) -> Vec<Comment> {
+        let mut comments: Vec<Comment> =
+            self.rows.iter().filter(|r| r.id.page == page).map(|r| r.comment.clone()).collect();
+        comments.sort_by_key(|c| c.order);
+        comments
     }
 
     /// The comments, in the list's order.
@@ -100,6 +155,65 @@ impl CommentList {
             Some(Line::Page(page)) => page_key(*page),
             Some(&Line::Comment(r)) => row_key(self.rows[r].id),
             None => String::new(),
+        }
+    }
+}
+
+impl State {
+    /// Chooses comment `id` in the list: selects it, jumps to it (see the module's doc) as part
+    /// of a run of tree jumps, and opens its card.
+    pub(crate) fn choose_comment(&mut self, id: CommentId, tx: &mut Tx) {
+        if self.no_pages() || self.comment_list.row(id).is_none() {
+            return;
+        }
+        self.comment_list.selected = Some(id);
+        self.remember_tree_jump(tx, |s, tx| s.show_comment(id, tx));
+        self.take_listed_comments(id.page);
+        self.open_card(id, tx);
+    }
+
+    /// Brings comment `id` into view: nothing where its area is entirely in view; otherwise its
+    /// top near the viewport's top and, where it's out of view sideways, its left near the
+    /// viewport's left. In Single page it turns to its page.
+    fn show_comment(&mut self, id: CommentId, tx: &mut Tx) {
+        let Some(area) = self.comment_list.row(id).and_then(|r| bounds(&r.comment)) else {
+            return self.go_to_page(id.page, tx);
+        };
+        let at = |x: f64, y: f64| self.viewport_point(Position { page: id.page, point: Point::new(x, y) });
+        let (Some([x0, y0]), Some([x1, y1])) = (at(area.x0, area.y0), at(area.x1, area.y1)) else { return };
+        let [w, h] = self.viewport;
+        let shown = self.view_mode == ViewMode::Continuous || id.page == self.page;
+        let across = x0 >= 0.0 && x1 <= w;
+        if shown && across && y0 >= 0.0 && y1 <= h {
+            return;
+        }
+        if self.view_mode == ViewMode::SinglePage {
+            self.show_page(id.page, tx);
+        }
+        let corner = Position { page: id.page, point: Point::new(area.x0, area.y0) };
+        let Some([to_left, y]) = self.scroll_for(corner, [MARGIN, MARGIN]) else { return };
+        let x = if across { self.scroll.get()[0] } else { to_left };
+        self.jump_to(x, y, tx);
+    }
+
+    /// Page `page`'s comments, taken from the list where they aren't read yet (they come with the
+    /// page's text), so a card can open there.
+    fn take_listed_comments(&mut self, page: usize) {
+        let comments = self.comment_list.comments_on(page);
+        if let Some(p) = self.doc.as_mut().and_then(|d| d.pages.get_mut(page))
+            && p.comments.is_empty()
+        {
+            p.comments = comments;
+        }
+    }
+
+    /// While the sidebar shows the Comments tab, the open card's row is selected and scrolled
+    /// into view.
+    pub(crate) fn list_follows_card(&mut self, tx: &mut Tx) {
+        let Some(id) = self.card.filter(|&id| self.comment_list.row(id).is_some()) else { return };
+        if self.sidebar_shown() && self.sidebar_tab() == SidebarTab::Comments {
+            self.comment_list.selected = Some(id);
+            tx.scroll_into_view_in(LIST, row_key(id));
         }
     }
 }

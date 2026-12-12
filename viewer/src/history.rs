@@ -2,10 +2,10 @@
 //! left, to go Forward to again, as in a browser. A place is a [`Position`], the page point at
 //! the viewport's top-left, so a zoom or a view-mode change in between doesn't move it.
 //!
-//! Jumps (links, outline entries, Home, End) are recorded; scrolling and page turns aren't. A
-//! run of jumps from the outline tree, with nothing else moving the view in between, is one
-//! jump: only the place before the first is recorded, so one Back undoes a browse through the
-//! tree.
+//! Jumps (links, outline entries, comments chosen in the comment list, Home, End) are recorded;
+//! scrolling and page turns aren't. A run of jumps from the outline tree (or the comment list),
+//! with nothing else moving the view in between, is one jump: only the place before the first
+//! is recorded, so one Back undoes a browse through the tree.
 
 use rune::Tx;
 

@@ -367,9 +367,9 @@ fn the_rows_context_menu_keeps_the_windows_keys_and_goes_with_the_sidebar() {
     press_key(&mut rt, Key::Function(9));
     assert!(sidebar_shown(&rt), "F9 doesn't reach the window behind the menu");
     // Should the sidebar close and open again under it, the menu goes with it.
-    rt.update(|s, _| {
-        s.toggle_sidebar();
-        s.toggle_sidebar();
+    rt.update(|s, tx| {
+        s.toggle_sidebar(tx);
+        s.toggle_sidebar(tx);
     });
     settle(&mut rt);
     assert!(files_shown(&rt));
