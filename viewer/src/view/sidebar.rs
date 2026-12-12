@@ -74,11 +74,12 @@ fn switcher_metrics(k: &Kit) -> SegmentedMetrics {
     k.metrics.segmented.unwrap_or_else(|| SegmentedMetrics::kit(k))
 }
 
-/// About how wide a tab's label draws, erring wide. Not the toolbar's estimate (7 points a
-/// character), which is for its digits: these labels' letters average up to 8.3 points
-/// ("Comments" draws 66.3 points wide in our body text).
-fn label_width(label: &str) -> f32 {
-    8.5 * label.chars().count() as f32
+/// About how wide a tab's label draws in text `size` points tall, erring wide. Not the toolbar's
+/// estimate (7 points a character), which is for its digits. The font is the desktop's: at 13
+/// points "Comments" draws 66.3 points wide in Inter and about 74 in DejaVu Sans, one of the
+/// widest; this allows 78.
+fn label_width(label: &str, size: f32) -> f32 {
+    0.75 * size * label.chars().count() as f32
 }
 
 /// Do the four tabs' labels fit a switcher `room` points wide? Its segments are equally wide,
@@ -86,7 +87,7 @@ fn label_width(label: &str) -> f32 {
 fn tabs_fit(room: f32, k: &Kit) -> bool {
     let m = switcher_metrics(k);
     let n = TABS.len() as f32;
-    let widest = TABS.iter().map(|(_, l)| label_width(l)).fold(0.0, f32::max);
+    let widest = TABS.iter().map(|(_, l)| label_width(l, k.ty.ui.size)).fold(0.0, f32::max);
     2.0 * m.inset + (n - 1.0) * m.gap + n * (widest + 2.0 * m.padding_x) <= room
 }
 
@@ -110,11 +111,13 @@ fn tabs(chosen: usize, blocked: [Option<&str>; 4], k: &Kit) -> El {
 /// them (a menu has no tooltips).
 fn dropdown(s: &State, chosen: usize, blocked: [Option<&str>; 4], k: &Kit, layer: &mut Vec<El>) -> El {
     let open = s.overlays.sidebar_menu;
-    let trigger = Select::new("sidebar-select", &TABS.map(|(_, n)| n))
+    // Only the trigger: the menu below lists the tabs.
+    let trigger = Select::new::<&str>("sidebar-select", &[])
         .label("Sidebar")
         .current(Some(TABS[chosen].1))
         .open(open)
-        .on_toggle(|s: &mut State| s.overlays.sidebar_menu = !s.overlays.sidebar_menu)
+        // While the menu is open, its scrim takes the presses.
+        .on_toggle(|s: &mut State| s.overlays.sidebar_menu = true)
         .trigger(k);
     let mut menu = Menu::new("sidebar-menu")
         .label("Sidebar")

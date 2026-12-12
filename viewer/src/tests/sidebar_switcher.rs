@@ -28,15 +28,15 @@ fn a_sidebar_too_narrow_for_the_four_labels_shows_a_dropdown_and_tabs_once_they_
     assert_eq!(sidebar_width(&rt), 240.0);
     assert_eq!(dropdown(&rt), Some(("Sidebar".into(), Some("Pages".into()), false)), "the default width is too narrow");
     assert!(!tabs_shown(&rt));
-    drag_grip(&mut rt, 160.0);
-    assert_eq!(sidebar_width(&rt), 400.0);
+    drag_grip(&mut rt, 200.0);
+    assert_eq!(sidebar_width(&rt), 440.0);
     assert!(tabs_shown(&rt), "wide enough for the tabs");
     assert_eq!(dropdown(&rt), None);
     let tree = rt.accessibility_tree();
     let (_, tabs) = tree.nodes.iter().find(|(_, n)| n.role() == Role::RadioGroup).expect("the tabs");
     assert_eq!(tabs.label(), Some("Sidebar"), "named as the dropdown is");
     drag_grip(&mut rt, -60.0);
-    assert_eq!(sidebar_width(&rt), 340.0);
+    assert_eq!(sidebar_width(&rt), 380.0);
     assert!(dropdown(&rt).is_some() && !tabs_shown(&rt), "the dropdown again");
 }
 
@@ -44,7 +44,7 @@ fn a_sidebar_too_narrow_for_the_four_labels_shows_a_dropdown_and_tabs_once_they_
 fn a_narrower_window_turns_the_tabs_into_the_dropdown_and_a_wider_one_back() {
     let mut rt = app();
     open_sidebar(&mut rt);
-    drag_grip(&mut rt, 160.0);
+    drag_grip(&mut rt, 200.0);
     assert!(tabs_shown(&rt));
     // The sidebar shows at most half the window.
     resize(&mut rt, 700.0, WINDOW.1);
@@ -58,13 +58,17 @@ fn a_narrower_window_turns_the_tabs_into_the_dropdown_and_a_wider_one_back() {
 fn where_the_tabs_show_no_label_is_cut_short() {
     let mut rt = app();
     open_sidebar(&mut rt);
-    drag_grip(&mut rt, 160.0);
+    resize(&mut rt, 1400.0, WINDOW.1);
+    drag_grip(&mut rt, 260.0);
+    assert_eq!(sidebar_width(&rt), 500.0);
+    assert!(tabs_shown(&rt));
     // Narrow the sidebar a point at a time down to the narrowest that shows the tabs.
     while tabs_shown(&rt) {
         assert_eq!(cut_labels(&rt), Vec::<String>::new(), "at {} points", sidebar_width(&rt));
         drag_grip(&mut rt, -1.0);
     }
-    assert!(sidebar_width(&rt) > 300.0, "not hidden until far too narrow: {}", sidebar_width(&rt));
+    let w = sidebar_width(&rt);
+    assert!(w > 300.0 && w < 500.0, "the tabs went, but not until far too narrow: {w}");
 }
 
 /// The switcher's labels that are cut short.
@@ -129,13 +133,14 @@ fn a_tab_that_cant_show_is_grayed_out_in_the_dropdown_with_its_reason_and_choose
     let why = "This document has no outline".to_string();
     let outline = entries(&rt).into_iter().find(|e| e.0 == "Outline").expect("Outline");
     assert_eq!(outline, ("Outline".into(), false, true, Some(why.clone())));
-    let (_, inside) = overlay(&rt, "sidebar-menu-outline").expect("its row");
-    let reason = inside.iter().find(|e| e.text.as_deref() == Some(why.as_str())).expect("the reason shows under it");
-    assert!(!reason.text_cut, "whole");
+    assert_eq!(drawn_reasons(&rt), [(why.clone(), false)], "the reason shows under it, whole");
+    click_on(&mut rt, "sidebar-menu-comments");
+    settle(&mut rt);
+    open_dropdown(&mut rt);
     click_on(&mut rt, "sidebar-menu-outline");
     settle(&mut rt);
-    assert_eq!(rt.state.sidebar_tab, crate::sidebar::SidebarTab::Pages, "the reader's choice stays");
-    assert_eq!(dropdown(&rt).map(|d| d.1), Some(Some("Pages".into())));
+    assert_eq!(rt.state.sidebar_tab, crate::sidebar::SidebarTab::Comments, "the reader's choice stays");
+    assert_eq!(dropdown(&rt), Some(("Sidebar".into(), Some("Comments".into()), true)), "and the menu open");
     std::fs::remove_file(none).ok();
 }
 
@@ -146,26 +151,34 @@ fn in_the_form_view_pages_and_comments_are_grayed_out_in_the_dropdown_saying_why
     open_sidebar(&mut rt);
     assert_eq!(dropdown(&rt).map(|d| d.1), Some(Some("Files".into())), "Files stands in for Pages");
     open_dropdown(&mut rt);
-    let why = Some("Not available: this form is shown for filling in".to_string());
+    let filled_in = "Not available: this form is shown for filling in";
+    let why = Some(filled_in.to_string());
     let grayed: Vec<_> = entries(&rt).into_iter().filter(|e| e.2).map(|e| (e.0, e.3)).collect();
     let no_outline = Some("This document has no outline".to_string());
     assert_eq!(grayed, [("Pages".into(), why.clone()), ("Outline".into(), no_outline), ("Comments".into(), why)]);
-    assert_eq!(cut_texts(&rt), Vec::<String>::new(), "the reasons show whole");
-    // A dynamic form that can't be shown says so.
+    let whole = |why: &str| (why.to_string(), false);
+    let reasons = [whole(filled_in), whole("This document has no outline"), whole(filled_in)];
+    assert_eq!(drawn_reasons(&rt), reasons, "the reasons show whole");
+    // A dynamic form that can't be shown says so. Opening it closes the menu.
     let unsupported = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-form-unsupported.pdf");
-    key(&mut rt, Key::Escape);
     open_document(&mut rt, Path::new(unsupported));
+    assert_eq!(dropdown(&rt).map(|d| d.2), Some(false), "closed by the document opening");
     open_dropdown(&mut rt);
-    let why = Some("Not available: this form can't be shown".to_string());
+    let why = "Not available: this form can't be shown";
     let grayed: Vec<_> = entries(&rt).into_iter().filter(|e| e.2 && e.0 != "Outline").map(|e| (e.0, e.3)).collect();
-    assert_eq!(grayed, [("Pages".into(), why.clone()), ("Comments".into(), why)]);
-    assert_eq!(cut_texts(&rt), Vec::<String>::new(), "the reasons show whole");
+    assert_eq!(grayed, [("Pages".into(), Some(why.to_string())), ("Comments".into(), Some(why.to_string()))]);
+    let reasons = [whole(why), whole("This document has no outline"), whole(why)];
+    assert_eq!(drawn_reasons(&rt), reasons, "the reasons show whole");
 }
 
-/// The open dropdown's texts that are cut short.
-fn cut_texts(rt: &Runtime<State>) -> Vec<String> {
+/// The open dropdown's reasons, as drawn: each with whether it's cut short.
+fn drawn_reasons(rt: &Runtime<State>) -> Vec<(String, bool)> {
     let (_, inside) = overlay(rt, "sidebar-menu-menu").expect("the menu");
-    inside.into_iter().filter(|e| e.text_cut).filter_map(|e| e.text).collect()
+    inside
+        .into_iter()
+        .filter(|e| e.key.as_deref() == Some("description"))
+        .map(|e| (e.text.unwrap_or_default(), e.text_cut))
+        .collect()
 }
 
 #[test]
@@ -187,11 +200,11 @@ fn the_open_dropdown_goes_once_the_tabs_fit_or_the_sidebar_hides() {
     resize(&mut rt, 900.0, WINDOW.1);
     assert!(rt.state.overlays.sidebar_menu, "still too narrow: it stays open");
     // A wider sidebar, without the pointer (a press on the grip would close the menu).
-    rt.update(|s, _| s.sidebar_width.step(20, 900.0));
+    rt.update(|s, _| s.sidebar_width.step(30, 900.0));
     settle(&mut rt);
     assert!(tabs_shown(&rt));
     assert!(!rt.state.overlays.sidebar_menu, "no dropdown, so no menu");
-    rt.update(|s, _| s.sidebar_width.step(-20, 900.0));
+    rt.update(|s, _| s.sidebar_width.step(-30, 900.0));
     settle(&mut rt);
     assert_eq!(dropdown(&rt).map(|d| d.2), Some(false), "it doesn't open again by itself");
     open_dropdown(&mut rt);
@@ -223,4 +236,16 @@ fn the_keyboard_opens_the_dropdown_and_chooses_a_tab_skipping_one_that_cant_show
     let focused = rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
     assert_eq!(focused.as_deref(), Some("sidebar-select-trigger"), "the keys go back to the dropdown");
     std::fs::remove_file(none).ok();
+}
+
+#[test]
+fn the_dropdown_works_in_the_narrowest_sidebar() {
+    let mut rt = app();
+    open_sidebar(&mut rt);
+    drag_grip(&mut rt, -200.0);
+    assert_eq!(sidebar_width(&rt), 160.0);
+    let [x, _, w, _] = rt.presented("sidebar-select-trigger").expect("the dropdown drawn").0;
+    assert!(x + w <= 160.0, "inside the sidebar: {x} + {w}");
+    choose_tab(&mut rt, "Files");
+    assert!(overlay(&rt, "files-tab").is_some(), "the Files tab shows");
 }
