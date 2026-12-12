@@ -22,6 +22,7 @@ mod card_delete;
 mod card_text;
 mod choosing_comments;
 mod comment_list;
+mod comment_list_keys;
 mod comments;
 mod delete;
 mod edits;

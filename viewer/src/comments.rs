@@ -78,11 +78,13 @@ impl CommentId {
     }
 }
 
-/// Where a comment's menu is open: on comment `id`, where the right-click landed (window points).
+/// Where a comment's menu is open: on comment `id`, where the right-click landed (window points),
+/// on the page or on its row in the comment list.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct CommentMenu {
     pub(crate) id: CommentId,
     pub(crate) at: PointerPress,
+    pub(crate) in_list: bool,
 }
 
 /// How many lines of a comment's text its tooltip shows at most.
@@ -328,12 +330,12 @@ impl State {
 
     /// Commits any typing in the card, then deletes comment `id` with its replies, popup and
     /// group, as one edit; the card closes if it's on it, and moves with it if it's on a later
-    /// comment of its page (see `edit`).
-    pub(crate) fn delete_comment(&mut self, id: CommentId, tx: &mut Tx) {
+    /// comment of its page (see `edit`). True if it went.
+    pub(crate) fn delete_comment(&mut self, id: CommentId, tx: &mut Tx) -> bool {
         self.commit_card_text(tx);
-        if self.comment(id).is_some() && self.comment_edits_blocked().is_none() {
-            self.edit(Edit::DeleteComment { page: id.page, order: id.order }, tx);
-        }
+        self.comment(id).is_some()
+            && self.comment_edits_blocked().is_none()
+            && self.edit(Edit::DeleteComment { page: id.page, order: id.order }, tx)
     }
 
     /// The card's Delete button: deletes its comment.
@@ -350,15 +352,20 @@ impl State {
         if let Some(AnnotationId::Comment(id)) = self.annotation_at(x, y) {
             self.commit_card_text(tx);
             if self.comment(id).is_some() {
-                self.overlays.comment_menu = Some(CommentMenu { id, at });
+                self.overlays.comment_menu = Some(CommentMenu { id, at, in_list: false });
             }
         }
     }
 
-    /// Edit comment (Open comment) in a comment's menu: closes it and opens the card.
+    /// Edit comment (Open comment) in a comment's menu: closes it and opens the card; from the
+    /// comment list, after a jump to the comment (see `comment_list`).
     pub(crate) fn open_menu_comment(&mut self, tx: &mut Tx) {
-        if let Some(menu) = self.overlays.comment_menu.take() {
-            self.open_card(menu.id, tx);
+        match self.overlays.comment_menu.take() {
+            Some(menu) if menu.in_list => {
+                self.open_listed_comment(menu.id, tx);
+            }
+            Some(menu) => self.open_card(menu.id, tx),
+            None => {}
         }
     }
 
@@ -369,10 +376,15 @@ impl State {
         }
     }
 
-    /// Delete in a comment's menu: closes it and deletes the comment.
+    /// Delete in a comment's menu: closes it and deletes the comment; from the comment list, as
+    /// its Delete key does (see `comment_list`).
     pub(crate) fn delete_menu_comment(&mut self, tx: &mut Tx) {
-        if let Some(menu) = self.overlays.comment_menu.take() {
-            self.delete_comment(menu.id, tx);
+        match self.overlays.comment_menu.take() {
+            Some(menu) if menu.in_list => self.delete_listed_comment(menu.id, tx),
+            Some(menu) => {
+                self.delete_comment(menu.id, tx);
+            }
+            None => {}
         }
     }
 
