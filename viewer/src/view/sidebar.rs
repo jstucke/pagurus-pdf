@@ -1,7 +1,7 @@
-//! The sidebar: the switcher between its tabs (a dropdown where they don't fit), then the pages' thumbnails (`pages.rs`), the
-//! outline's tree (`outline.rs`), the comment list (`comment_list.rs`) or the attached files
-//! (`files.rs`), and the grip at its right edge that drags it wider or narrower (its width is in
-//! `crate::sidebar`).
+//! The sidebar: the switcher between its tabs (a dropdown where they don't fit), then the pages'
+//! thumbnails (`pages.rs`), the outline's tree (`outline.rs`), the comment list (`comment_list.rs`)
+//! or the attached files (`files.rs`), and the grip at its right edge that drags it wider or
+//! narrower (its width is in `crate::sidebar`).
 
 use rune::tok::{self, space};
 use rune::{Cursor, Drag, El, Phase, col, el, row};
@@ -16,6 +16,9 @@ use crate::state::State;
 
 /// The grip's width: it sits inside the sidebar's edge, as rune-kit's does.
 const GRIP: f32 = 6.0;
+
+/// How wide the dropdown's menu is where a tab can't show, so the reason under it shows whole.
+const BLOCKED_MENU_W: f32 = 330.0;
 
 /// The tabs, in the switcher's order, with their labels.
 const TABS: [(SidebarTab, &str); 4] = [
@@ -59,7 +62,9 @@ pub(super) fn sidebar(s: &State, window_w: f32, k: &Kit, t: &tok::Theme, layer: 
 fn switcher(s: &State, room: f32, k: &Kit, layer: &mut Vec<El>) -> El {
     let fits = tabs_fit(room, k);
     s.sidebar_dropdown_shown.set(!fits);
-    let switcher = if fits { tabs(s, k) } else { dropdown(s, k, layer) };
+    let chosen = TABS.iter().position(|&(t, _)| t == s.sidebar_tab()).unwrap_or(0);
+    let blocked = TABS.map(|(tab, _)| s.sidebar_tab_blocked(tab));
+    let switcher = if fits { tabs(chosen, blocked, k) } else { dropdown(s, chosen, blocked, k, layer) };
     // As tall as the tabs either way, so what's under it stays put as it changes.
     row().key("sidebar-switcher").h(switcher_metrics(k).height).center_y().child(switcher)
 }
@@ -69,18 +74,11 @@ fn switcher_metrics(k: &Kit) -> SegmentedMetrics {
     k.metrics.segmented.unwrap_or_else(|| SegmentedMetrics::kit(k))
 }
 
-/// About how wide a tab's label draws, erring wide. The toolbar's estimate (7 points a
-/// character) is for its digits; these labels' letters average up to 8.3 points ("Comments"
-/// draws 66.3 points wide in our body text).
+/// About how wide a tab's label draws, erring wide. Not the toolbar's estimate (7 points a
+/// character), which is for its digits: these labels' letters average up to 8.3 points
+/// ("Comments" draws 66.3 points wide in our body text).
 fn label_width(label: &str) -> f32 {
     8.5 * label.chars().count() as f32
-}
-
-/// How wide the dropdown's menu is at least for `reason` to show whole under a tab's name:
-/// the reason, about 6 points a character in the menu's smaller text, erring wide (these draw
-/// at 4.8 to 5.5), and the row's padding, its check and the menu's own padding.
-fn menu_width(reason: &str) -> f32 {
-    6.0 * reason.chars().count() as f32 + 12.0 + 6.0 + 8.0 + 16.0 + 2.0 * 4.0
 }
 
 /// Do the four tabs' labels fit a switcher `room` points wide? Its segments are equally wide,
@@ -92,33 +90,29 @@ fn tabs_fit(room: f32, k: &Kit) -> bool {
     2.0 * m.inset + (n - 1.0) * m.gap + n * (widest + 2.0 * m.padding_x) <= room
 }
 
-/// The tabs: a segmented control.
-fn tabs(s: &State, k: &Kit) -> El {
-    let names = TABS.map(|(_, n)| n);
-    let chosen = TABS.iter().position(|&(t, _)| t == s.sidebar_tab());
-    let mut control = SegmentedControl::new(&names, chosen)
+/// The tabs: a segmented control, the tab at `chosen` chosen, those with a reason in `blocked`
+/// disabled with it as their tooltip.
+fn tabs(chosen: usize, blocked: [Option<&str>; 4], k: &Kit) -> El {
+    let mut control = SegmentedControl::new(&TABS.map(|(_, n)| n), Some(chosen))
         .label("Sidebar")
         .width(None)
         .on_pick(|s: &mut State, i, _| s.choose_sidebar_tab(TABS[i].0));
-    for (i, (tab, _)) in TABS.iter().enumerate() {
-        if let Some(why) = s.sidebar_tab_blocked(*tab) {
+    for (i, why) in blocked.into_iter().enumerate() {
+        if let Some(why) = why {
             control = control.segment_state(i, rune_kit::State::Disabled).help(i, why);
         }
     }
     control.build(k).key("sidebar-tabs")
 }
 
-/// The dropdown: rune-kit's select naming the chosen tab ("Comments ▾"), opening a menu of the
-/// four, the chosen one checked; one that can't show is disabled with its reason under it (a
-/// menu has no tooltips).
-fn dropdown(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
-    let chosen = s.sidebar_tab();
-    let names = TABS.map(|(_, n)| n);
-    let current = TABS.iter().find(|&&(t, _)| t == chosen).map(|&(_, n)| n);
+/// The dropdown: rune-kit's select naming the tab at `chosen` ("Comments ▾"), opening a menu of
+/// the four, the chosen one checked; those with a reason in `blocked` are disabled with it under
+/// them (a menu has no tooltips).
+fn dropdown(s: &State, chosen: usize, blocked: [Option<&str>; 4], k: &Kit, layer: &mut Vec<El>) -> El {
     let open = s.overlays.sidebar_menu;
-    let trigger = Select::new("sidebar-select", &names)
+    let trigger = Select::new("sidebar-select", &TABS.map(|(_, n)| n))
         .label("Sidebar")
-        .current(current)
+        .current(Some(TABS[chosen].1))
         .open(open)
         .on_toggle(|s: &mut State| s.overlays.sidebar_menu = !s.overlays.sidebar_menu)
         .trigger(k);
@@ -128,13 +122,12 @@ fn dropdown(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .open(open)
         .placement(Placement::BottomStart)
         .on_close(|s: &mut State| s.overlays.sidebar_menu = false);
-    let reasons = TABS.iter().filter_map(|&(tab, _)| s.sidebar_tab_blocked(tab));
-    if let Some(widest) = reasons.map(menu_width).reduce(f32::max) {
-        menu = menu.min_width(widest);
+    if blocked.iter().any(Option::is_some) {
+        menu = menu.min_width(BLOCKED_MENU_W);
     }
-    for (tab, name) in TABS {
-        let item = MenuItem::new(name).key(format!("sidebar-menu-{}", name.to_lowercase())).checked(tab == chosen);
-        menu = menu.item(match s.sidebar_tab_blocked(tab) {
+    for (i, ((tab, name), why)) in TABS.into_iter().zip(blocked).enumerate() {
+        let item = MenuItem::new(name).key(format!("sidebar-menu-{}", name.to_lowercase())).checked(i == chosen);
+        menu = menu.item(match why {
             Some(why) => item.disabled(true).description(why),
             None => item.on_select(move |s: &mut State| {
                 s.overlays.sidebar_menu = false;

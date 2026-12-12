@@ -1,4 +1,4 @@
-//! App tests for the sidebar's switcher (see the glossary): the tabs while their four labels fit
+//! App tests for the sidebar's switcher between its tabs: the tabs while their four labels fit
 //! the sidebar's width, a dropdown naming the chosen tab while they don't.
 
 use rune::accesskit::Role;
@@ -32,6 +32,9 @@ fn a_sidebar_too_narrow_for_the_four_labels_shows_a_dropdown_and_tabs_once_they_
     assert_eq!(sidebar_width(&rt), 400.0);
     assert!(tabs_shown(&rt), "wide enough for the tabs");
     assert_eq!(dropdown(&rt), None);
+    let tree = rt.accessibility_tree();
+    let (_, tabs) = tree.nodes.iter().find(|(_, n)| n.role() == Role::RadioGroup).expect("the tabs");
+    assert_eq!(tabs.label(), Some("Sidebar"), "named as the dropdown is");
     drag_grip(&mut rt, -60.0);
     assert_eq!(sidebar_width(&rt), 340.0);
     assert!(dropdown(&rt).is_some() && !tabs_shown(&rt), "the dropdown again");
@@ -147,9 +150,22 @@ fn in_the_form_view_pages_and_comments_are_grayed_out_in_the_dropdown_saying_why
     let grayed: Vec<_> = entries(&rt).into_iter().filter(|e| e.2).map(|e| (e.0, e.3)).collect();
     let no_outline = Some("This document has no outline".to_string());
     assert_eq!(grayed, [("Pages".into(), why.clone()), ("Outline".into(), no_outline), ("Comments".into(), why)]);
-    let (_, inside) = overlay(&rt, "sidebar-menu-menu").expect("the menu");
-    let cut: Vec<_> = inside.into_iter().filter(|e| e.text_cut).filter_map(|e| e.text).collect();
-    assert_eq!(cut, Vec::<String>::new(), "the reasons show whole");
+    assert_eq!(cut_texts(&rt), Vec::<String>::new(), "the reasons show whole");
+    // A dynamic form that can't be shown says so.
+    let unsupported = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-form-unsupported.pdf");
+    key(&mut rt, Key::Escape);
+    open_document(&mut rt, Path::new(unsupported));
+    open_dropdown(&mut rt);
+    let why = Some("Not available: this form can't be shown".to_string());
+    let grayed: Vec<_> = entries(&rt).into_iter().filter(|e| e.2 && e.0 != "Outline").map(|e| (e.0, e.3)).collect();
+    assert_eq!(grayed, [("Pages".into(), why.clone()), ("Comments".into(), why)]);
+    assert_eq!(cut_texts(&rt), Vec::<String>::new(), "the reasons show whole");
+}
+
+/// The open dropdown's texts that are cut short.
+fn cut_texts(rt: &Runtime<State>) -> Vec<String> {
+    let (_, inside) = overlay(rt, "sidebar-menu-menu").expect("the menu");
+    inside.into_iter().filter(|e| e.text_cut).filter_map(|e| e.text).collect()
 }
 
 #[test]
