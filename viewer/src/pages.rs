@@ -30,6 +30,7 @@ use rune::drag_out::DRAG_THRESHOLD;
 use rune::tok::space;
 use rune::{Drag, Key, KeyEvent, Mods, Phase, PointerButton, PointerPress, Tx};
 
+use crate::comments::MenuFrom;
 use crate::history::same_place;
 use crate::position::Position;
 use crate::sidebar::SidebarTab;
@@ -202,7 +203,7 @@ impl State {
     pub(crate) fn clear_sidebar_transient(&mut self) {
         self.overlays.thumb_menu = None;
         self.overlays.file_menu = None;
-        if self.overlays.comment_menu.is_some_and(|m| m.in_list) {
+        if self.overlays.comment_menu.is_some_and(|m| m.from == MenuFrom::List) {
             self.overlays.comment_menu = None;
         }
         self.overlays.sidebar_menu = false;

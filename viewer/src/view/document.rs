@@ -11,7 +11,7 @@ use rune_kit::{Kit, ScrollBar, ScrollBarStyle};
 use super::comment_menu::comment_context_menu;
 use super::marks::mark_context_menu;
 use crate::annotations::AnnotationId;
-use crate::comments::{self, CommentId};
+use crate::comments::{self, CommentId, MenuFrom};
 use crate::links::LinkId;
 use crate::schedule::AHEAD;
 use crate::selection::{DragMode, page_range};
@@ -142,7 +142,7 @@ pub(super) fn document(s: &State, doc: &Doc, k: &Kit, layer: &mut Vec<El>) -> El
         true
     });
     let area = mark_context_menu(s, area, k, layer);
-    comment_context_menu(s, area, false, k, layer)
+    comment_context_menu(s, area, MenuFrom::Page, k, layer)
 }
 
 /// Link `id`'s quad `quad` (`link`) over its page (see [`annotation_el`]), with the link's

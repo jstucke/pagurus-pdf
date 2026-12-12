@@ -79,12 +79,21 @@ impl CommentId {
 }
 
 /// Where a comment's menu is open: on comment `id`, where the right-click landed (window points),
-/// on the page or on its row in the comment list.
+/// and on what.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct CommentMenu {
     pub(crate) id: CommentId,
     pub(crate) at: PointerPress,
-    pub(crate) in_list: bool,
+    pub(crate) from: MenuFrom,
+}
+
+/// What a comment's menu was opened on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MenuFrom {
+    /// The comment on its page.
+    Page,
+    /// Its row in the comment list (see `comment_list`).
+    List,
 }
 
 /// How many lines of a comment's text its tooltip shows at most.
@@ -352,7 +361,7 @@ impl State {
         if let Some(AnnotationId::Comment(id)) = self.annotation_at(x, y) {
             self.commit_card_text(tx);
             if self.comment(id).is_some() {
-                self.overlays.comment_menu = Some(CommentMenu { id, at, in_list: false });
+                self.overlays.comment_menu = Some(CommentMenu { id, at, from: MenuFrom::Page });
             }
         }
     }
@@ -361,7 +370,7 @@ impl State {
     /// comment list, after a jump to the comment (see `comment_list`).
     pub(crate) fn open_menu_comment(&mut self, tx: &mut Tx) {
         match self.overlays.comment_menu.take() {
-            Some(menu) if menu.in_list => {
+            Some(menu) if menu.from == MenuFrom::List => {
                 self.open_listed_comment(menu.id, tx);
             }
             Some(menu) => self.open_card(menu.id, tx),
@@ -380,7 +389,7 @@ impl State {
     /// its Delete key does (see `comment_list`).
     pub(crate) fn delete_menu_comment(&mut self, tx: &mut Tx) {
         match self.overlays.comment_menu.take() {
-            Some(menu) if menu.in_list => self.delete_listed_comment(menu.id, tx),
+            Some(menu) if menu.from == MenuFrom::List => self.delete_listed_comment(menu.id, tx),
             Some(menu) => {
                 self.delete_comment(menu.id, tx);
             }

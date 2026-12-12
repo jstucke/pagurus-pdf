@@ -24,6 +24,7 @@ use pdfcore::{AttachedFile, Document, Edit};
 use rune::{FileDialogOptions, FileDialogResult, Key, KeyEvent, Mods, PointerPress, Tx};
 
 use crate::save::{file_name, write_atomic};
+use crate::sidebar::list_move;
 use crate::state::State;
 
 /// Why Save a copy… is disabled while no file is selected.
@@ -220,36 +221,22 @@ impl State {
         if e.mods != Mods::default() {
             return false;
         }
-        let files = &mut self.attached_files;
-        let last = files.files.len().checked_sub(1);
-        let to = match (&e.key, files.selected, last) {
+        match e.key {
             // Esc closes the comment card before it does anything else.
-            (Key::Escape, ..) if self.card.is_some() => {
-                self.close_card();
-                return true;
-            }
-            (Key::Escape, ..) => {
-                tx.blur();
-                return true;
-            }
-            (Key::Enter, ..) => {
-                self.save_file_copy(tx);
-                return true;
-            }
+            Key::Escape if self.card.is_some() => self.close_card(),
+            Key::Escape => tx.blur(),
+            Key::Enter => self.save_file_copy(tx),
             // Backspace too, as in the Pages list (it's Delete on a Mac keyboard).
-            (Key::Delete | Key::Backspace, ..) => {
-                self.remove_selected_file(tx);
-                return true;
+            Key::Delete | Key::Backspace => self.remove_selected_file(tx),
+            _ => {
+                let files = &mut self.attached_files;
+                let Some(to) = list_move(&e.key, files.selected, files.files.len()) else { return false };
+                if let Some(to) = to {
+                    files.selected = Some(to);
+                    tx.scroll_into_view_in(LIST, row_key(to));
+                }
             }
-            (Key::Up | Key::Down | Key::Home | Key::End, _, None) => return true,
-            (Key::Down, None, _) | (Key::Home, ..) => 0,
-            (Key::Down, Some(at), Some(last)) => (at + 1).min(last),
-            (Key::Up, at, _) => at.unwrap_or(0).saturating_sub(1),
-            (Key::End, _, Some(last)) => last,
-            _ => return false,
-        };
-        files.selected = Some(to);
-        tx.scroll_into_view_in(LIST, row_key(to));
+        }
         true
     }
 }
