@@ -1,0 +1,210 @@
+//! App tests for the sidebar's switcher (see the glossary): the tabs while their four labels fit
+//! the sidebar's width, a dropdown naming the chosen tab while they don't.
+
+use rune::accesskit::Role;
+
+use super::*;
+
+/// The dropdown as assistive technology reads it: its name, its value (the chosen tab) and
+/// whether it's open. None while the tabs show.
+fn dropdown(rt: &Runtime<State>) -> Option<(String, Option<String>, bool)> {
+    let tree = rt.accessibility_tree();
+    let (_, n) = tree.nodes.iter().find(|(_, n)| n.role() == Role::ComboBox)?;
+    Some((n.label().unwrap_or_default().to_string(), n.value().map(str::to_string), n.is_expanded() == Some(true)))
+}
+
+/// Do the tabs show: the switcher's segments, as assistive technology reads them?
+fn tabs_shown(rt: &Runtime<State>) -> bool {
+    let tree = rt.accessibility_tree();
+    tree.nodes
+        .iter()
+        .any(|(_, n)| n.role() == Role::RadioButton && n.author_id().is_some_and(|k| k.starts_with("segment")))
+}
+
+#[test]
+fn a_sidebar_too_narrow_for_the_four_labels_shows_a_dropdown_and_tabs_once_they_fit() {
+    let mut rt = app();
+    open_sidebar(&mut rt);
+    assert_eq!(sidebar_width(&rt), 240.0);
+    assert_eq!(dropdown(&rt), Some(("Sidebar".into(), Some("Pages".into()), false)), "the default width is too narrow");
+    assert!(!tabs_shown(&rt));
+    drag_grip(&mut rt, 160.0);
+    assert_eq!(sidebar_width(&rt), 400.0);
+    assert!(tabs_shown(&rt), "wide enough for the tabs");
+    assert_eq!(dropdown(&rt), None);
+    drag_grip(&mut rt, -60.0);
+    assert_eq!(sidebar_width(&rt), 340.0);
+    assert!(dropdown(&rt).is_some() && !tabs_shown(&rt), "the dropdown again");
+}
+
+#[test]
+fn a_narrower_window_turns_the_tabs_into_the_dropdown_and_a_wider_one_back() {
+    let mut rt = app();
+    open_sidebar(&mut rt);
+    drag_grip(&mut rt, 160.0);
+    assert!(tabs_shown(&rt));
+    // The sidebar shows at most half the window.
+    resize(&mut rt, 700.0, WINDOW.1);
+    assert_eq!(sidebar_width(&rt), 350.0);
+    assert!(dropdown(&rt).is_some() && !tabs_shown(&rt));
+    resize(&mut rt, WINDOW.0, WINDOW.1);
+    assert!(tabs_shown(&rt), "the reader's width again, the tabs with it");
+}
+
+#[test]
+fn where_the_tabs_show_no_label_is_cut_short() {
+    let mut rt = app();
+    open_sidebar(&mut rt);
+    drag_grip(&mut rt, 160.0);
+    // Narrow the sidebar a point at a time down to the narrowest that shows the tabs.
+    while tabs_shown(&rt) {
+        assert_eq!(cut_labels(&rt), Vec::<String>::new(), "at {} points", sidebar_width(&rt));
+        drag_grip(&mut rt, -1.0);
+    }
+    assert!(sidebar_width(&rt) > 300.0, "not hidden until far too narrow: {}", sidebar_width(&rt));
+}
+
+/// The switcher's labels that are cut short.
+fn cut_labels(rt: &Runtime<State>) -> Vec<String> {
+    let (_, inside) = overlay(rt, "sidebar-tabs").expect("the tabs");
+    let labels: Vec<_> = inside.into_iter().filter(|e| e.key.as_deref() == Some("label")).collect();
+    assert_eq!(labels.len(), 4);
+    labels.into_iter().filter(|e| e.text_cut).map(|e| e.text.unwrap_or_default()).collect()
+}
+
+/// The open dropdown's entries as assistive technology reads them: (name, checked, disabled,
+/// description).
+fn entries(rt: &Runtime<State>) -> Vec<(String, bool, bool, Option<String>)> {
+    let tree = rt.accessibility_tree();
+    tree.nodes
+        .iter()
+        .filter(|(_, n)| {
+            n.author_id().is_some_and(|k| k.starts_with("sidebar-menu-")) && n.role() == Role::MenuItemCheckBox
+        })
+        .map(|(_, n)| {
+            (
+                n.label().unwrap_or_default().to_string(),
+                n.toggled() == Some(rune::accesskit::Toggled::True),
+                n.is_disabled(),
+                n.description().map(str::to_string),
+            )
+        })
+        .collect()
+}
+
+/// Opens the dropdown with a click.
+fn open_dropdown(rt: &mut Runtime<State>) {
+    click_on(rt, "sidebar-select-trigger");
+    settle(rt);
+    assert_eq!(dropdown(rt).map(|d| d.2), Some(true), "open");
+}
+
+#[test]
+fn the_dropdown_offers_the_four_tabs_the_chosen_one_checked_and_chooses_one() {
+    let mut rt = app();
+    open_sidebar(&mut rt);
+    open_dropdown(&mut rt);
+    let entry = |name: &str, checked| (name.to_string(), checked, false, None);
+    assert_eq!(
+        entries(&rt),
+        [entry("Pages", true), entry("Outline", false), entry("Comments", false), entry("Files", false)]
+    );
+    click_on(&mut rt, "sidebar-menu-comments");
+    settle(&mut rt);
+    assert!(overlay(&rt, "comments-tab").is_some(), "the Comments tab shows");
+    assert_eq!(dropdown(&rt), Some(("Sidebar".into(), Some("Comments".into()), false)), "named, and closed");
+    assert!(entries(&rt).is_empty());
+}
+
+#[test]
+fn a_tab_that_cant_show_is_grayed_out_in_the_dropdown_with_its_reason_and_chooses_nothing() {
+    let mut rt = app();
+    let none = without_outline();
+    open_document(&mut rt, &none);
+    open_sidebar(&mut rt);
+    open_dropdown(&mut rt);
+    let why = "This document has no outline".to_string();
+    let outline = entries(&rt).into_iter().find(|e| e.0 == "Outline").expect("Outline");
+    assert_eq!(outline, ("Outline".into(), false, true, Some(why.clone())));
+    let (_, inside) = overlay(&rt, "sidebar-menu-outline").expect("its row");
+    let reason = inside.iter().find(|e| e.text.as_deref() == Some(why.as_str())).expect("the reason shows under it");
+    assert!(!reason.text_cut, "whole");
+    click_on(&mut rt, "sidebar-menu-outline");
+    settle(&mut rt);
+    assert_eq!(rt.state.sidebar_tab, crate::sidebar::SidebarTab::Pages, "the reader's choice stays");
+    assert_eq!(dropdown(&rt).map(|d| d.1), Some(Some("Pages".into())));
+    std::fs::remove_file(none).ok();
+}
+
+#[test]
+fn in_the_form_view_pages_and_comments_are_grayed_out_in_the_dropdown_saying_why_as_is_outline_without_one() {
+    let form = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-form.pdf");
+    let mut rt = app_on(form);
+    open_sidebar(&mut rt);
+    assert_eq!(dropdown(&rt).map(|d| d.1), Some(Some("Files".into())), "Files stands in for Pages");
+    open_dropdown(&mut rt);
+    let why = Some("Not available: this form is shown for filling in".to_string());
+    let grayed: Vec<_> = entries(&rt).into_iter().filter(|e| e.2).map(|e| (e.0, e.3)).collect();
+    let no_outline = Some("This document has no outline".to_string());
+    assert_eq!(grayed, [("Pages".into(), why.clone()), ("Outline".into(), no_outline), ("Comments".into(), why)]);
+    let (_, inside) = overlay(&rt, "sidebar-menu-menu").expect("the menu");
+    let cut: Vec<_> = inside.into_iter().filter(|e| e.text_cut).filter_map(|e| e.text).collect();
+    assert_eq!(cut, Vec::<String>::new(), "the reasons show whole");
+}
+
+#[test]
+fn escape_closes_the_dropdown() {
+    let mut rt = app();
+    open_sidebar(&mut rt);
+    open_dropdown(&mut rt);
+    key(&mut rt, Key::Escape);
+    settle(&mut rt);
+    assert!(!rt.state.overlays.sidebar_menu);
+    assert_eq!(dropdown(&rt).map(|d| d.2), Some(false));
+}
+
+#[test]
+fn the_open_dropdown_goes_once_the_tabs_fit_or_the_sidebar_hides() {
+    let mut rt = app();
+    open_sidebar(&mut rt);
+    open_dropdown(&mut rt);
+    resize(&mut rt, 900.0, WINDOW.1);
+    assert!(rt.state.overlays.sidebar_menu, "still too narrow: it stays open");
+    // A wider sidebar, without the pointer (a press on the grip would close the menu).
+    rt.update(|s, _| s.sidebar_width.step(20, 900.0));
+    settle(&mut rt);
+    assert!(tabs_shown(&rt));
+    assert!(!rt.state.overlays.sidebar_menu, "no dropdown, so no menu");
+    rt.update(|s, _| s.sidebar_width.step(-20, 900.0));
+    settle(&mut rt);
+    assert_eq!(dropdown(&rt).map(|d| d.2), Some(false), "it doesn't open again by itself");
+    open_dropdown(&mut rt);
+    // F9 doesn't reach the viewer while the menu holds the keys, as with every menu.
+    rt.update(|s, _| s.toggle_sidebar());
+    settle(&mut rt);
+    assert!(!sidebar_shown(&rt));
+    assert!(!rt.state.overlays.sidebar_menu, "hidden with the sidebar");
+    press_key(&mut rt, Key::Function(9));
+    assert_eq!(dropdown(&rt).map(|d| d.2), Some(false));
+}
+
+#[test]
+fn the_keyboard_opens_the_dropdown_and_chooses_a_tab_skipping_one_that_cant_show() {
+    let mut rt = app();
+    let none = without_outline();
+    open_document(&mut rt, &none);
+    open_sidebar(&mut rt);
+    rt.update(|_, tx| tx.focus("sidebar-select-trigger", true));
+    settle(&mut rt);
+    // Space opens it, as a popup button (Return goes to the default button).
+    press_key(&mut rt, Key::Text(" ".into()));
+    assert_eq!(dropdown(&rt).map(|d| d.2), Some(true), "Space opens it");
+    // From Pages (checked, so focused), Down skips the grayed-out Outline.
+    press_key(&mut rt, Key::Down);
+    press_key(&mut rt, Key::Enter);
+    assert!(overlay(&rt, "comments-tab").is_some(), "the Comments tab shows");
+    assert_eq!(dropdown(&rt), Some(("Sidebar".into(), Some("Comments".into()), false)));
+    let focused = rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
+    assert_eq!(focused.as_deref(), Some("sidebar-select-trigger"), "the keys go back to the dropdown");
+    std::fs::remove_file(none).ok();
+}

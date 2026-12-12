@@ -38,6 +38,7 @@ fn without_an_outline_the_sidebar_shows_pages_and_its_outline_tab_is_disabled_sa
     press_key(&mut rt, Key::Function(9));
     assert!(sidebar_shown(&rt), "F9 shows it");
     assert!(pages_shown(&rt));
+    widen_sidebar(&mut rt);
     assert_eq!(switcher(&rt), [("Pages".into(), true, false), ("Outline".into(), false, true)]);
     let why = "This document has no outline";
     assert_eq!(sidebar_segment(&rt, "Outline"), (true, Some(why.to_string())));
@@ -50,14 +51,13 @@ fn the_switcher_chooses_the_tab_and_a_document_asking_for_its_outline_opens_on_i
     let mut rt = app();
     open_sidebar(&mut rt);
     assert!(pages_shown(&rt), "Pages to start with");
+    widen_sidebar(&mut rt);
     assert_eq!(switcher(&rt), [("Pages".into(), true, false), ("Outline".into(), false, false)]);
     assert_eq!(sidebar_segment(&rt, "Outline"), (false, None), "nothing to say with an outline");
-    click_on(&mut rt, OUTLINE_TAB);
-    settle(&mut rt);
+    choose_tab(&mut rt, "Outline");
     assert!(overlay(&rt, "outline").is_some() && !pages_shown(&rt));
     assert_eq!(switcher(&rt), [("Pages".into(), false, false), ("Outline".into(), true, false)]);
-    click_on(&mut rt, PAGES_TAB);
-    settle(&mut rt);
+    choose_tab(&mut rt, "Pages");
     assert!(pages_shown(&rt));
     open_document(&mut rt, Path::new(OUTLINE_OPEN));
     assert!(overlay(&rt, "outline").is_some(), "/PageMode /UseOutlines opens on Outline");
@@ -274,9 +274,10 @@ fn assistive_tech_reads_the_thumbnails_as_a_list_of_pages_with_their_selected_st
         .collect();
     let expected: Vec<(String, bool)> = (0..6).map(|i| (format!("Page {} of 6", i + 1), i == 1 || i == 2)).collect();
     assert_eq!(options, expected);
-    let (_, tabs) =
-        tree.nodes.iter().find(|(_, n)| n.role() == rune::accesskit::Role::RadioGroup).expect("the switcher");
-    assert_eq!(tabs.label(), Some("Sidebar"));
+    // The default sidebar is too narrow for the tabs: the switcher is a dropdown.
+    let (_, switcher) =
+        tree.nodes.iter().find(|(_, n)| n.role() == rune::accesskit::Role::ComboBox).expect("the switcher");
+    assert_eq!(switcher.label(), Some("Sidebar"));
 }
 
 /// Presses `k` with `mods` held and lets the view settle.
@@ -356,8 +357,7 @@ fn a_click_on_a_page_takes_the_keys_back_and_the_windows_keys_work_in_the_list()
 fn the_readers_tab_comes_back_with_the_next_document_that_has_an_outline() {
     let mut rt = app();
     open_sidebar(&mut rt);
-    click_on(&mut rt, OUTLINE_TAB);
-    settle(&mut rt);
+    choose_tab(&mut rt, "Outline");
     let none = without_outline();
     open_document(&mut rt, &none);
     assert!(pages_shown(&rt), "Pages, without an outline");

@@ -17,8 +17,7 @@ const UNSUPPORTED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/view
 /// Opens the sidebar on its Comments tab.
 fn open_comments(rt: &mut Runtime<State>) {
     open_sidebar(rt);
-    click_on(rt, COMMENTS_TAB);
-    settle(rt);
+    choose_tab(rt, "Comments");
     assert!(comments_shown(rt), "the Comments tab shows");
 }
 
@@ -167,11 +166,9 @@ fn the_list_follows_edits() {
     undo_key(&mut rt);
     assert_eq!(names(&rt), before, "back");
     // Page 1 deleted: page 2's comment is page 1's now.
-    click_on(&mut rt, PAGES_TAB);
-    settle(&mut rt);
+    choose_tab(&mut rt, "Pages");
     press(&mut rt, "delete-pages");
-    click_on(&mut rt, COMMENTS_TAB);
-    settle(&mut rt);
+    choose_tab(&mut rt, "Comments");
     assert_eq!(names(&rt), ["# Page 1", "Highlight by Anna"]);
     assert_eq!(headings(&rt), ["Page 1"]);
 }
@@ -180,6 +177,7 @@ fn the_list_follows_edits() {
 fn without_pages_comments_is_grayed_out_saying_why_and_the_sidebar_shows_files() {
     let mut rt = app_on(COMMENTS);
     open_comments(&mut rt);
+    widen_sidebar(&mut rt);
     assert_eq!(sidebar_segment(&rt, "Comments"), (false, None));
     open_document(&mut rt, Path::new(FORM));
     let why = "Not available: this form is shown for filling in";
