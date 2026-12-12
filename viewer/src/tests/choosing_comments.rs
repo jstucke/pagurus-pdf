@@ -173,23 +173,71 @@ fn in_single_page_a_click_on_a_row_turns_to_its_comments_page() {
 }
 
 #[test]
+fn in_single_page_zoomed_in_a_jump_scrolls_within_the_page_and_turns_to_another() {
+    let mut rt = app_on(COMMENTS);
+    rt.update(|s, tx| s.set_view_mode(ViewMode::SinglePage, tx));
+    open_comments(&mut rt);
+    rt.update(|s, tx| s.set_zoom(3.0, Some([0.0, 0.0]), tx));
+    settle(&mut rt);
+    // Ben's oval, half-way down page 1, out of view.
+    let oval = named(&rt, 0, "Oval by Ben");
+    assert!(!entirely_in_view(&rt, oval));
+    choose(&mut rt, oval);
+    assert_eq!(rt.state.page, 0);
+    let ([_, top], _) = in_viewport(&rt, oval);
+    assert!((1.0..=40.0).contains(&top), "near the top: {top}");
+    // Then page 2's highlight: the page turns, and the highlight is near the top there.
+    let highlight = page_2_highlight(&rt);
+    choose(&mut rt, highlight);
+    assert_eq!(rt.state.page, 1);
+    assert!(entirely_in_view(&rt, highlight));
+    assert!(card(&rt).is_some(), "the card shows");
+}
+
+#[test]
+fn where_the_card_opens_beside_a_part_right_of_the_areas_left_out_of_view_that_part_comes_into_view() {
+    let mut rt = app_on(COMMENTS);
+    open_comments(&mut rt);
+    // Ben's highlight over two lines: its card opens beside the first, which starts mid-line,
+    // right of the second's start. Zoomed in, the two starts don't fit the view together.
+    let two_lines = named(&rt, 0, "Highlight by Ben");
+    rt.update(|s, tx| s.set_zoom(8.0, Some([0.0, 0.0]), tx));
+    settle(&mut rt);
+    choose(&mut rt, two_lines);
+    assert_eq!(rt.state.card, Some(two_lines));
+    assert!(rt.state.card_shows(), "its card shows");
+    assert!(rt.presented("card").is_some());
+}
+
+#[test]
+fn another_document_starts_with_no_comment_selected() {
+    let mut rt = app_on(COMMENTS);
+    open_comments(&mut rt);
+    let note = named(&rt, 0, "Note by Anna");
+    choose(&mut rt, note);
+    open_document(&mut rt, Path::new(COMMENTS));
+    assert_eq!(rt.state.comment_list.selected(), None);
+    assert_eq!(selected(&rt), None);
+}
+
+#[test]
 fn the_card_opens_on_a_page_whose_text_isnt_read_yet() {
     let mut rt = app_on(COMMENTS);
     open_comments(&mut rt);
     let highlight = page_2_highlight(&rt);
-    rt.update(|_, tx| tx.scroll_into_view_in(LIST, row_key(highlight)));
-    settle(&mut rt);
-    // Page 2's text (and with it its comments) not read yet; chosen before a frame can bring it.
+    // Page 2's text (and with it its comments) not read yet, nor read while the test looks:
+    // without workers. Chosen by hand, as a click's frames would read it.
     rt.update(|s, tx| {
+        s.workers = None;
         let page = &mut s.doc.as_mut().unwrap().pages[1];
         page.text = None;
         page.comments.clear();
         s.choose_comment(highlight, tx);
     });
     assert_eq!(rt.state.card, Some(highlight));
-    assert!(rt.state.comment(highlight).is_some(), "the card has its comment");
-    rt.frame(1.0 / 60.0);
-    assert!(rt.presented("card").is_some(), "the card shows");
+    settle(&mut rt);
+    assert!(rt.state.doc.as_ref().unwrap().pages[1].text.is_none(), "still not read");
+    assert_eq!(card(&rt), Some(("Anna · 2026-11-16 14:20".into(), "Sideways, and still here.".into())));
 }
 
 #[test]
@@ -219,20 +267,24 @@ fn on_another_tab_the_list_doesnt_follow_the_card_until_it_switches_to_comments(
     assert_eq!(selected(&rt), row_named("Highlight by Anna", 2), "switching to it selects the card's row");
     let highlight = page_2_highlight(&rt);
     assert!(row_in_view(&rt, highlight), "in view");
-    // Showing the sidebar on Comments is switching to it too.
+    // Showing the sidebar on Comments is switching to it too: the first row chosen, the list at
+    // its top, the sidebar hidden, then the last row's card opened.
     let note = named(&rt, 0, "Note by Anna");
+    choose(&mut rt, note);
+    assert!(!row_in_view(&rt, highlight));
     press_key(&mut rt, Key::Escape);
     press_key(&mut rt, Key::Function(9));
     assert!(!sidebar_shown(&rt));
     rt.update(|s, tx| {
-        s.go_to_page(0, tx);
-        s.open_card(note, tx);
+        s.go_to_page(1, tx);
+        s.open_card(highlight, tx);
     });
     settle(&mut rt);
-    assert_eq!(rt.state.comment_list.selected(), Some(highlight), "the hidden list doesn't follow");
+    assert_eq!(rt.state.comment_list.selected(), Some(note), "the hidden list doesn't follow");
     leave_card_text(&mut rt);
     press_key(&mut rt, Key::Function(9));
-    assert_eq!(selected(&rt), row_named("Note by Anna", 1));
+    assert_eq!(selected(&rt), row_named("Highlight by Anna", 2));
+    assert!(row_in_view(&rt, highlight), "scrolled into view");
 }
 
 #[test]
@@ -306,7 +358,7 @@ fn the_selected_comment_goes_with_a_new_mark_an_undo_takes_away() {
 fn where_the_card_opens_beside_a_part_below_the_areas_top_out_of_view_that_part_comes_near_the_top() {
     let mut rt = app_on(COMMENTS);
     open_comments(&mut rt);
-    // Anna's replaced text: its card opens beside the struck-out word, below the caret its area
+    // Anna's replaced text: its card opens beside the caret, below the struck-out word its area
     // starts with. In a short window, zoomed in, the two don't fit the view together.
     let replaced = named(&rt, 0, "Replaced text by Anna");
     resize(&mut rt, 1000.0, 130.0);

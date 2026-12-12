@@ -178,7 +178,9 @@ impl State {
     /// top near the viewport's top and, where it's out of view sideways, its left near the
     /// viewport's left. In Single page it turns to its page. The card shows only while the top
     /// of what it opens beside does (see [`State::card_shows`]): in an area taller than the
-    /// viewport, where that's further down, it's that top that comes near the viewport's top.
+    /// viewport, where that's further down, it's that top that comes near the viewport's top;
+    /// in one wider than the viewport, where that's further right, its left near the viewport's
+    /// left.
     fn show_comment(&mut self, id: CommentId, tx: &mut Tx) {
         let Some((area, anchor)) =
             self.comment_list.row(id).and_then(|r| Some((bounds(&r.comment)?, card_anchor(&r.comment)?)))
@@ -196,9 +198,10 @@ impl State {
         if self.view_mode == ViewMode::SinglePage {
             self.show_page(id.page, tx);
         }
-        let anchor_below = (anchor.y0 - area.y0) as f32 * self.zoom + MARGIN > h;
-        let top = if anchor_below { anchor.y0 } else { area.y0 };
-        let corner = Position { page: id.page, point: Point::new(area.x0, top) };
+        let beyond = |from: f64, to: f64, size: f32| (to - from) as f32 * self.zoom + MARGIN > size;
+        let left = if beyond(area.x0, anchor.x0, w) { anchor.x0 } else { area.x0 };
+        let top = if beyond(area.y0, anchor.y0, h) { anchor.y0 } else { area.y0 };
+        let corner = Position { page: id.page, point: Point::new(left, top) };
         let Some([to_left, y]) = self.scroll_for(corner, [MARGIN, MARGIN]) else { return };
         let x = if across { self.scroll.get()[0] } else { to_left };
         self.jump_to(x, y, tx);
