@@ -24,6 +24,7 @@ use super::icons::{
     SWAP, TEXT_STRIKETHROUGH, TEXT_UNDERLINE, TEXTBOX, WAVE_SINE,
 };
 use crate::comment_list::{LIST, Line, Row, SCROLL, page_key, row_key};
+use crate::comments::MenuFrom;
 use crate::state::State;
 
 /// How many lines of a comment's text its row shows at most, as its tooltip does.
@@ -70,8 +71,8 @@ pub(super) fn comments_tab(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<E
     if let Some(id) = s.comment_list.selected() {
         list = list.active_descendant(row_key(id));
     }
-    let list = list.on_key(|s: &mut State, e, tx| s.comments_key(e, tx)).child(viewport);
-    tab.child(comment_context_menu(s, list, true, k, layer))
+    let list = list.on_key(|s: &mut State, e, tx| s.comment_list_key(e, tx)).child(viewport);
+    tab.child(comment_context_menu(s, list, MenuFrom::List, k, layer))
 }
 
 /// The heading over page `page`'s comments. Assistive technology hears the page with each row

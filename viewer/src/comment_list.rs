@@ -8,13 +8,12 @@
 //! is read, so a frame only builds the rows in view (the list may be long).
 //!
 //! Choosing a row (a click on it, or a key) selects it, jumps to its comment and opens its card,
-//! the list keeping the keys. The view
-//! stays put where the comment's area is entirely in view already; otherwise it brings the
-//! area's top near the viewport's top, a small margin below it, and its left into view where
-//! that's out of it sideways; in Single page it turns to the comment's page. A run of such
-//! jumps is one place in the history, as the outline tree's are (see `history`). The card opens
-//! even where its page's comments, read with the page's text, aren't yet: they're taken from
-//! the list.
+//! the list keeping the keys. The view stays put where the comment's area is entirely in view
+//! already; otherwise it brings the area's top near the viewport's top, a small margin below
+//! it, and its left into view where that's out of it sideways; in Single page it turns to the
+//! comment's page. A run of such jumps is one place in the history, as the outline tree's are
+//! (see `history`). The card opens even where its page's comments, read with the page's text,
+//! aren't yet: they're taken from the list.
 //!
 //! While the sidebar shows the Comments tab, the list follows the card: a card opened on the
 //! page selects its row and scrolls it into view, as switching to the tab (or showing the
@@ -34,11 +33,11 @@ use pdfcore::{Comment, Document, Point, Rect};
 use rune::{Key, KeyEvent, Mods, PointerPress, Tx};
 
 use crate::comments::{
-    CommentId, CommentMenu, attachment_line, byline, card_anchor, kind_name, name, reply_count, review_line,
+    CommentId, CommentMenu, MenuFrom, attachment_line, byline, card_anchor, kind_name, name, reply_count, review_line,
     tooltip_text,
 };
 use crate::position::Position;
-use crate::sidebar::SidebarTab;
+use crate::sidebar::{SidebarTab, list_move};
 use crate::state::State;
 use crate::view_mode::ViewMode;
 
@@ -224,44 +223,35 @@ impl State {
         self.take_listed_comments(id.page);
         tx.focus(LIST, false);
         if self.comment(id).is_some() {
-            self.overlays.comment_menu = Some(CommentMenu { id, at, in_list: true });
+            self.overlays.comment_menu = Some(CommentMenu { id, at, from: MenuFrom::List });
         }
     }
 
     /// A key in the list, which has the focus. True if the list used it; the rest go on to the
     /// window's keys.
-    pub(crate) fn comments_key(&mut self, e: &KeyEvent, tx: &mut Tx) -> bool {
+    pub(crate) fn comment_list_key(&mut self, e: &KeyEvent, tx: &mut Tx) -> bool {
         if e.mods != Mods::default() {
             return false;
         }
-        let rows = &self.comment_list.rows;
-        let at = self.comment_list.selected.and_then(|id| rows.iter().position(|r| r.id == id));
-        let last = rows.len().checked_sub(1);
-        let to = match (&e.key, at, last) {
+        match e.key {
             // Esc closes the comment card before it does anything else.
-            (Key::Escape, ..) if self.card.is_some() => {
-                self.close_card();
-                return true;
-            }
-            (Key::Escape, ..) => {
-                tx.blur();
-                return true;
-            }
+            Key::Escape if self.card.is_some() => self.close_card(),
+            Key::Escape => tx.blur(),
             // Backspace too, as in the Files list.
-            (Key::Delete | Key::Backspace, ..) => {
+            Key::Delete | Key::Backspace => {
                 if let Some(id) = self.comment_list.selected {
                     self.delete_listed_comment(id, tx);
                 }
-                return true;
             }
-            (Key::Up | Key::Down | Key::Home | Key::End, _, None) => return true,
-            (Key::Down, None, _) | (Key::Home, ..) => 0,
-            (Key::Down, Some(at), Some(last)) => (at + 1).min(last),
-            (Key::Up, at, _) => at.unwrap_or(0).saturating_sub(1),
-            (Key::End, _, Some(last)) => last,
-            _ => return false,
-        };
-        self.choose_comment(rows[to].id, tx);
+            _ => {
+                let rows = &self.comment_list.rows;
+                let at = self.comment_list.selected.and_then(|id| rows.iter().position(|r| r.id == id));
+                let Some(to) = list_move(&e.key, at, rows.len()) else { return false };
+                if let Some(to) = to {
+                    self.choose_comment(rows[to].id, tx);
+                }
+            }
+        }
         true
     }
 

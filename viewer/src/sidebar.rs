@@ -17,7 +17,7 @@
 //! widens again with the window. The logic is after rune-kit's split view grip (`PaneState`),
 //! without its collapsing and peeking.
 
-use rune::Tx;
+use rune::{Key, Tx};
 
 use crate::state::State;
 
@@ -35,6 +35,21 @@ pub(crate) const MAX_W: f32 = 640.0;
 const START_W: f32 = 240.0;
 /// Points one increment from assistive technology widens it by.
 pub(crate) const STEP: f32 = 8.0;
+
+/// Where Up, Down, Home or End moves the selection of a sidebar list of `len` rows from row `at`:
+/// a row on, the first or the last, stopping at the ends; from nothing, Down and Up go to the
+/// first. `Some(None)` for one of them in an empty list; None for any other key.
+pub(crate) fn list_move(key: &Key, at: Option<usize>, len: usize) -> Option<Option<usize>> {
+    let last = len.checked_sub(1);
+    Some(match (key, at, last) {
+        (Key::Up | Key::Down | Key::Home | Key::End, _, None) => None,
+        (Key::Down, None, _) | (Key::Home, ..) => Some(0),
+        (Key::Down, Some(at), Some(last)) => Some((at + 1).min(last)),
+        (Key::Up, at, _) => Some(at.unwrap_or(0).saturating_sub(1)),
+        (Key::End, _, Some(last)) => Some(last),
+        _ => return None,
+    })
+}
 
 /// What the sidebar shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

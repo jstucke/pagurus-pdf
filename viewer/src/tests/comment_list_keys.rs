@@ -221,6 +221,7 @@ fn a_right_click_on_a_row_opens_its_comments_menu_at_the_pointer_without_a_jump(
     let [mx, my, _, mh] = rt.presented("commentrowmenu-menu").expect("the menu shows").0;
     assert!((mx - x).abs() < 16.0, "at the pointer: {mx} for {x}");
     assert!((my - y).abs() < 16.0 || (my + mh - y).abs() < 16.0, "at the pointer: {my}+{mh} for {y}");
+    // Read from the state: assistive technology hears only the menu while it's open.
     assert_eq!(rt.state.comment_list.selected(), Some(underline), "its row is selected");
     assert_eq!(rt.state.card, None, "no card yet");
     assert_eq!(rt.state.scroll.get(), at, "no jump");

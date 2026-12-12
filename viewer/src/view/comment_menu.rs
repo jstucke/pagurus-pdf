@@ -7,18 +7,21 @@ use rune_kit::{Kit, MenuItem, context_menu};
 
 use super::icons::TRASH;
 use super::marks::swatch_color;
-use crate::comments;
+use crate::comments::{self, MenuFrom};
 use crate::marks::Swatch;
 use crate::state::State;
 
-/// `area` (the document's viewport, with the Mark menu, or with `in_list` the comment list) with
-/// a comment's menu as its context menu, open where the right-click on the comment (or its row)
-/// landed: Edit comment, a text mark's colors (its own checked), and Delete as in the card; on a
-/// read-only document Open comment alone.
-pub(super) fn comment_context_menu(s: &State, area: El, in_list: bool, k: &Kit, layer: &mut Vec<El>) -> El {
-    let key = if in_list { "commentrowmenu" } else { "commentmenu" };
-    // Open only on a comment there is, from where it was opened.
-    let menu = s.overlays.comment_menu.filter(|m| m.in_list == in_list && s.comment(m.id).is_some());
+/// `area` with a comment's menu as its context menu, if it was opened `from` there (the document's
+/// viewport, with the Mark menu, for the page; the comment list for its rows), open where the
+/// right-click landed: Edit comment, a text mark's colors (its own checked), and Delete as in
+/// the card; on a read-only document Open comment alone.
+pub(super) fn comment_context_menu(s: &State, area: El, from: MenuFrom, k: &Kit, layer: &mut Vec<El>) -> El {
+    let key = match from {
+        MenuFrom::Page => "commentmenu",
+        MenuFrom::List => "commentrowmenu",
+    };
+    // Open only on a comment there is.
+    let menu = s.overlays.comment_menu.filter(|m| m.from == from && s.comment(m.id).is_some());
     let mut m = context_menu(key, area, menu.map(|m| m.at))
         .label("Comment")
         .on_close(|s: &mut State| s.overlays.comment_menu = None);
