@@ -23,8 +23,8 @@
 //! The list is one focus stop, as the Files list (see `attached_files`): a click on a row gives
 //! it the keys; Up and Down choose the previous or next comment (from nothing, the first), Home
 //! and End the first and last; Delete or Backspace deletes the selected comment, as the card's
-//! Delete does, where the document takes comment edits; Esc closes the card, else goes back to
-//! the document. After a delete from the list the next row (else the one before) is selected,
+//! Delete does, where the document takes comment edits; Esc closes the card (or drops its
+//! typing), else goes back to the document. After a delete from the list the next row (else the one before) is selected,
 //! without a jump or its card. A right-click on a row selects it and opens its comment's menu
 //! there (see `view::comment_menu`); its Edit comment chooses the comment, its field taking the
 //! keys, and its Delete deletes as the Delete key does.
@@ -195,7 +195,8 @@ impl State {
     }
 
     /// Deletes comment `id` (see [`State::delete_comment`]) and selects the row after its own,
-    /// else the one before, scrolled into view, without a jump or its card.
+    /// else the one before, scrolled into view, without a jump or its card. After the last one,
+    /// the keys go back to the document.
     pub(crate) fn delete_listed_comment(&mut self, id: CommentId, tx: &mut Tx) {
         let Some(at) = self.comment_list.rows.iter().position(|r| r.id == id) else { return };
         self.take_listed_comments(id.page);
@@ -206,8 +207,10 @@ impl State {
         let rows = &self.comment_list.rows;
         let next = rows.get(at).or_else(|| rows.get(at.checked_sub(1)?)).map(|r| r.id);
         self.comment_list.selected = next;
-        if let Some(next) = next {
-            tx.scroll_into_view_in(LIST, row_key(next));
+        match next {
+            Some(next) => tx.scroll_into_view_in(LIST, row_key(next)),
+            // The list goes, and the keys with it to the document (not to whatever's near it).
+            None => tx.blur(),
         }
     }
 
@@ -221,6 +224,9 @@ impl State {
         self.commit_card_text(tx);
         self.comment_list.selected = Some(id);
         self.take_listed_comments(id.page);
+        // The card's field gives up the keys too where its comment is out of view (and the field
+        // with it), so as not to take them back as it shows again.
+        self.card_text.focused = false;
         tx.focus(LIST, false);
         if self.comment(id).is_some() {
             self.overlays.comment_menu = Some(CommentMenu { id, at, from: MenuFrom::List });
@@ -234,8 +240,12 @@ impl State {
             return false;
         }
         match e.key {
-            // Esc closes the comment card before it does anything else.
-            Key::Escape if self.card.is_some() => self.close_card(),
+            // A held Esc's repeats do nothing, so that it doesn't leave the list after closing
+            // the card.
+            Key::Escape if tx.key_repeat() => {}
+            // Esc closes the comment card (its typing first, there while its comment is out of
+            // view) before it does anything else, as the window's Esc does.
+            Key::Escape if self.card.is_some() => self.escape_card(),
             Key::Escape => tx.blur(),
             // Backspace too, as in the Files list.
             Key::Delete | Key::Backspace => {
@@ -289,7 +299,7 @@ impl State {
     }
 
     /// Page `page`'s comments, taken from the list where they aren't read yet (they come with the
-    /// page's text), so a card can open there.
+    /// page's text), so a card, a comment's menu or a delete can act on them there.
     fn take_listed_comments(&mut self, page: usize) {
         let comments = self.comment_list.comments_on(page);
         if let Some(p) = self.doc.as_mut().and_then(|d| d.pages.get_mut(page))
