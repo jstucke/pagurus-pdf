@@ -26,12 +26,12 @@ impl LocalTime {
             Ok(d) => i64::try_from(d.as_secs()).unwrap_or(i64::MAX),
             Err(e) => i64::try_from(e.duration().as_secs()).map_or(i64::MIN, |s| -s),
         };
-        clock_at(secs.saturating_add(i64::from(zone(self.utc_offset_minutes)) * 60))
+        clock_at(secs.saturating_add(i64::from(real_offset(self.utc_offset_minutes)) * 60))
     }
 }
 
 /// `utc_offset_minutes`, or 0 if it's a day or more, which no time zone is.
-fn zone(utc_offset_minutes: i32) -> i32 {
+fn real_offset(utc_offset_minutes: i32) -> i32 {
     if utc_offset_minutes.unsigned_abs() < 24 * 60 { utc_offset_minutes } else { 0 }
 }
 
@@ -65,7 +65,7 @@ fn clock_at(secs: i64) -> ClockTime {
 /// or more, which no time zone has and a PDF date can't write, counts as UTC. None if the date
 /// there falls before 1970 or after 9999.
 pub(crate) fn pdf_date(time: SystemTime, utc_offset_minutes: i32) -> Option<String> {
-    let utc_offset_minutes = zone(utc_offset_minutes);
+    let utc_offset_minutes = real_offset(utc_offset_minutes);
     let secs = i64::try_from(time.duration_since(UNIX_EPOCH).ok()?.as_secs()).ok()?;
     let local = secs.checked_add(i64::from(utc_offset_minutes) * 60)?;
     if local < 0 {

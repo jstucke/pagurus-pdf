@@ -1,7 +1,8 @@
-//! The sidebar: the switcher between its tabs (a dropdown where they don't fit), then the pages'
-//! thumbnails (`pages.rs`), the outline's tree (`outline.rs`), the comment list (`comment_list.rs`),
-//! the attached files (`files.rs`) or the signatures (`signatures.rs`), and the grip at its right edge that drags it wider or
-//! narrower (its width is in `crate::sidebar`).
+//! The sidebar: the switcher between its tabs (a dropdown where they don't fit), then the
+//! pages' thumbnails (`pages.rs`), the outline's tree (`outline.rs`), the comment list
+//! (`comment_list.rs`), the attached files (`files.rs`) or the signatures (`signatures.rs`), and
+//! the grip at its right edge that drags it wider or narrower (its width is in
+//! `crate::sidebar`).
 
 use rune::tok::{self, space};
 use rune::{Cursor, Drag, El, Phase, col, el, row};
@@ -58,8 +59,8 @@ pub(super) fn sidebar(s: &State, window_w: f32, k: &Kit, t: &tok::Theme, layer: 
         .child(grip(shown, window_w))
 }
 
-/// The switcher between the tabs, Pages, Outline, Comments, Files and Signatures, always all five, `room`
-/// points wide: the tabs where their labels fit (see [`tabs_fit`]), else a dropdown naming the
+/// The switcher between the tabs, Pages, Outline, Comments, Files and Signatures, always all
+/// five, `room` points wide: the tabs where their labels fit (see [`tabs_fit`]), else a dropdown naming the
 /// chosen one, whose menu goes into `layer`. A tab that can't show is disabled, saying why (see
 /// [`State::sidebar_tab_blocked`]).
 fn switcher(s: &State, room: f32, k: &Kit, layer: &mut Vec<El>) -> El {

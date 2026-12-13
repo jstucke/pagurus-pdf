@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
 use pdfcore::{
-    BrokenReason, CantCheckReason, Document, LocalTime, Rect, Signature, SignatureKind, SignatureOutcome, SigningTime,
-    TimeSource,
+    BrokenReason, CantCheckReason, Document, Edit, LocalTime, Rect, Signature, SignatureKind, SignatureOutcome,
+    SigningTime, TimeSource,
 };
 
 fn signatures(name: &str) -> Vec<Signature> {
@@ -119,4 +119,23 @@ fn an_encrypted_signed_document_whose_byte_range_is_broken_still_tells_its_signe
     let [s] = &Document::open(Arc::new(bytes)).unwrap().signatures()[..] else { panic!("one signature") };
     assert_eq!(s.outcome, SignatureOutcome::Broken { reason: BrokenReason::ByteRange });
     assert_eq!(s.signer.as_deref(), Some("Test Signer RSA"), "its /Contents read as written, not decrypted");
+}
+
+#[test]
+fn a_signatures_spot_is_read_without_checking_it_where_its_field_is_now() {
+    let path = format!("{}/../fixtures/viewer-test-signed-twice.pdf", env!("CARGO_MANIFEST_DIR"));
+    let bytes = Arc::new(std::fs::read(path).unwrap());
+    let document = Document::open(bytes.clone()).unwrap();
+    let spots = document.signature_spots();
+    let checked = document.signatures();
+    for s in &checked {
+        let spot = spots.iter().find(|p| p.field == s.field).unwrap_or_else(|| panic!("{}", s.field));
+        assert_eq!((spot.page, spot.rect), (s.page, s.rect), "{}", s.field);
+    }
+    assert_eq!(spots.len(), checked.len());
+    // The pages turned around: page 2's spot is on page 1 now.
+    let swapped = pdfcore::apply_edits(&bytes, &[Edit::ReorderPages { new_order: vec![1, 0] }]).unwrap();
+    let spots = Document::open(swapped).unwrap().signature_spots();
+    let second = spots.iter().find(|p| p.field == "Second").unwrap();
+    assert_eq!(second.page, Some(0));
 }

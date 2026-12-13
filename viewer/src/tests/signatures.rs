@@ -15,6 +15,7 @@ const SIGNED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-te
 const CERTIFIED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-certified.pdf");
 const TWICE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed-twice.pdf");
 const BROKEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed-broken.pdf");
+const BYTE_RANGE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed-byterange.pdf");
 const UNSUPPORTED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed-unsupported.pdf");
 const ENCRYPTED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed-encrypted.pdf");
 const FORM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-form.pdf");
@@ -63,11 +64,12 @@ fn list_has_keys(rt: &Runtime<State>) -> bool {
     rt.elements().into_iter().any(|e| e.key.as_deref() == Some(LIST) && e.focused)
 }
 
-/// Is signature `i`'s spot entirely in view?
+/// Is signature `i`'s spot, where its field is now, entirely in view?
 fn spot_in_view(rt: &Runtime<State>, i: usize) -> bool {
     let s = &rt.state;
-    let signature = &s.signature_list.rows()[i].signature;
-    let (page, r) = (signature.page.unwrap(), signature.rect.unwrap());
+    let field = &s.signature_list.rows()[i].signature.field;
+    let spot = s.signature_list.spot(field).expect("a spot");
+    let (page, r) = (spot.page.unwrap(), spot.rect.unwrap());
     let at = |x, y| s.viewport_point(crate::position::Position { page, point: pdfcore::Point::new(x, y) }).unwrap();
     let ([x0, y0], [x1, y1]) = (at(r.x0, r.y0), at(r.x1, r.y1));
     let [w, h] = s.viewport;
@@ -193,11 +195,40 @@ fn enter_or_a_double_click_jumps_to_a_signatures_spot_and_back_returns() {
 }
 
 #[test]
+fn the_jump_finds_the_spot_where_unsaved_page_edits_put_it() {
+    let mut rt = on_signatures(TWICE);
+    // Page 2, with the second signature's spot, goes first, and the view to the end.
+    rt.update(|s, tx| {
+        s.reorder_pages(vec![1, 0], tx);
+    });
+    settle(&mut rt);
+    rt.update(|s, tx| s.jump_to(0.0, f32::MAX, tx));
+    settle(&mut rt);
+    assert!(!spot_in_view(&rt, 1));
+    click_row(&mut rt, 1, 1);
+    press_key(&mut rt, Key::Enter);
+    assert!(spot_in_view(&rt, 1), "on page 1 now");
+    assert_eq!(rt.state.signature_list.spot("Second").and_then(|s| s.page), Some(0));
+    // Deleted, it has no spot to jump to.
+    rt.update(|s, tx| s.delete_pages(vec![0], tx));
+    settle(&mut rt);
+    assert_eq!(rt.state.signature_list.spot("Second").and_then(|s| s.page), None);
+    let before = rt.state.scroll.get();
+    press_key(&mut rt, Key::Enter);
+    assert_eq!(rt.state.scroll.get(), before, "nothing to jump to");
+    assert_eq!(row_texts(&rt, 1)[0], "Test Signer RSA", "the row stays: the file on disk still has it");
+}
+
+#[test]
 fn a_broken_signature_shows_a_warning_and_one_that_cant_be_checked_a_question_mark_saying_why() {
     let mut rt = on_signatures(BROKEN);
     assert!(shown(&rt, "signature0-phosphor-warning"));
     click_row(&mut rt, 0, 1);
     assert_eq!(row_texts(&rt, 0)[2], "Changed or damaged since signing");
+    let mut rt = on_signatures(BYTE_RANGE);
+    assert!(shown(&rt, "signature0-phosphor-warning"));
+    click_row(&mut rt, 0, 1);
+    assert_eq!(row_texts(&rt, 0)[2], "The signature doesn't cover its whole revision");
     let mut rt = on_signatures(UNSUPPORTED);
     assert!(shown(&rt, "signature0-phosphor-question"));
     assert_eq!(row_texts(&rt, 0)[0], "Unknown signer");

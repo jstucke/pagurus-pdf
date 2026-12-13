@@ -409,7 +409,7 @@ impl State {
         tx: Option<&mut Tx>,
     ) -> Result<(), OpenError> {
         let opened = Document::open_with_password(bytes.clone(), password.as_str()).map(|d| {
-            let files = (d.attached_files(), d.opens_with_attached_files(), CommentList::read(&d));
+            let files = (d.attached_files(), d.opens_with_attached_files(), CommentList::read(&d), d.signature_spots());
             let (content, opening_messages) = match FormView::of(&d) {
                 Some(Ok((fv, messages))) => (DocContent::Form(Box::new(fv)), messages),
                 Some(Err(why)) => (DocContent::UnsupportedForm(why), Vec::new()),
@@ -427,7 +427,7 @@ impl State {
             sizes,
             entries,
             asks_for_outline,
-            (files, asks_for_files, comment_list),
+            (files, asks_for_files, comment_list, signature_spots),
             (restrictions, allows_printing, (content, opening_messages)),
         ) = opened?;
         let id = self.next_id;
@@ -474,6 +474,7 @@ impl State {
         self.attached_files = AttachedFiles::new(files);
         self.comment_list = comment_list;
         self.check_signatures(bytes_for_check, true);
+        self.signature_list.set_spots(signature_spots);
         if asks_for_files {
             self.sidebar_open = true;
             self.sidebar_tab = SidebarTab::Files;

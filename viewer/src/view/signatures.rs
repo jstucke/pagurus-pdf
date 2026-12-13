@@ -15,7 +15,7 @@ use rune_kit::Kit;
 
 use super::SELECTED;
 use super::icons::{QUESTION, SEAL, WARNING};
-use crate::signature_list::{Checked, LIST, Row, SCROLL, row_key};
+use crate::signature_list::{CheckState, LIST, Row, SCROLL, row_key};
 use crate::state::State;
 
 /// The result icon's size.
@@ -30,10 +30,10 @@ pub(super) fn signatures_tab(s: &State, k: &Kit, t: &tok::Theme) -> El {
         .child(text("Signatures").role("heading").level(2).font(k.ty.body_medium).color(k.c.text_strong));
     let tab = col().key("signatures-tab").w_full().grow(1.0).min_h(0.0).gap(space::S1).child(heading);
     let rows = match s.signature_list.checked() {
-        Checked::Checking => return tab.child(note("Checking signatures…", k)),
-        Checked::Failed => return tab.child(note("The signatures couldn't be checked", k)),
-        Checked::Done(rows) if rows.is_empty() => return tab.child(note("No signatures", k)),
-        Checked::Done(rows) => rows,
+        CheckState::Checking => return tab.child(note("Checking signatures…", k)),
+        CheckState::Failed => return tab.child(note("The signatures couldn't be checked", k)),
+        CheckState::Done(rows) if rows.is_empty() => return tab.child(note("No signatures", k)),
+        CheckState::Done(rows) => rows,
     };
     let selected = s.signature_list.selected();
     let rows = rows.iter().enumerate().map(|(i, r)| signature_row(r, i, selected == Some(i), k, t.text));
@@ -55,7 +55,7 @@ pub(super) fn signatures_tab(s: &State, k: &Kit, t: &tok::Theme) -> El {
 /// A line in place of the list, `said`.
 fn note(said: &str, k: &Kit) -> El {
     col()
-        .key("signatures-empty")
+        .key("signatures-note")
         .w_full()
         .padding(space::S2)
         .items_center()
