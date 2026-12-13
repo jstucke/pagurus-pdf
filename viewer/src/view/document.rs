@@ -1,6 +1,6 @@
-//! The document: pages with their images, selection highlights, links and comments, in the scrolling
-//! viewport that takes drags, the wheel (Ctrl+wheel zoom, page turns in Single page) and (on
-//! macOS) pinches.
+//! The document: pages with their images, selection highlights, links, comments and
+//! signatures' spots, in the scrolling viewport that takes drags, the wheel (Ctrl+wheel zoom,
+//! page turns in Single page) and (on macOS) pinches.
 
 use pdfcore::{Action, Comment, Link, Rect};
 #[cfg(target_os = "macos")]
@@ -15,6 +15,7 @@ use crate::comments::{self, CommentId, MenuFrom};
 use crate::links::LinkId;
 use crate::schedule::AHEAD;
 use crate::selection::{DragMode, page_range};
+use crate::signature_spots::{self, SignatureId};
 use crate::state::{Doc, State};
 use crate::tool::Tool;
 
@@ -103,6 +104,13 @@ pub(super) fn document(s: &State, doc: &Doc, k: &Kit, layer: &mut Vec<El>) -> El
             }
         }
         annots.sort_by_key(|(order, _)| *order);
+        // Signatures' spots under them all (see `annotations`).
+        for (row, spot) in s.signature_spots_on(i) {
+            let id = SignatureId { page: i, row };
+            if near || pressed == Some(AnnotationId::Signature(id)) {
+                page = page.child(signature_el(s, id, spot));
+            }
+        }
         for (_, els) in annots {
             for e in els {
                 page = page.child(e);
@@ -180,6 +188,21 @@ fn comment_el(s: &State, id: CommentId, comment: &Comment, k: usize, bounds: Rec
         return e;
     }
     let mut rows = comments::tooltip_rows(comment).into_iter();
+    match rows.next() {
+        Some(first) => rows.fold(e.help(first), El::help_row),
+        None => e,
+    }
+}
+
+/// Signature `id`'s spot over its page, `spot` in page points (see [`annotation_el`]), with its
+/// tooltip: who signed and the result. Assistive tech reads it as a button named by who signed,
+/// the result its description.
+fn signature_el(s: &State, id: SignatureId, spot: Rect) -> El {
+    let e = annotation_el(s, AnnotationId::Signature(id), spot).key(signature_spots::element_key(id));
+    let Some(row) = s.signature_list.rows().get(id.row) else { return e };
+    let e =
+        e.role("button").label(signature_spots::name(&row.signature)).description(signature_spots::description(row));
+    let mut rows = signature_spots::tooltip_rows(row).into_iter();
     match rows.next() {
         Some(first) => rows.fold(e.help(first), El::help_row),
         None => e,

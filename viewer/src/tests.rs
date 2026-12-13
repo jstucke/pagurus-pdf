@@ -42,6 +42,7 @@ mod save;
 mod scroll_bar;
 mod sidebar_switcher;
 mod signature_bar;
+mod signature_on_page;
 mod signatures;
 mod toolbar_overflow;
 
