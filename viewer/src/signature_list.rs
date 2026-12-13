@@ -36,6 +36,8 @@ pub(crate) const SCROLL: &str = "signatures-scroll";
 
 /// What an intact signature says: its signer isn't verified.
 pub(crate) const INTACT: &str = "Unchanged since signing · signer not verified";
+/// What an intact document timestamp says: its service isn't verified.
+pub(crate) const INTACT_TIMESTAMP: &str = "Unchanged since timestamping · service not verified";
 /// What a signature after which the document changed says, besides its result.
 pub(crate) const CHANGED_AFTER: &str = "The document was changed after this signature.";
 
@@ -257,7 +259,7 @@ pub(crate) fn row_texts(s: &Signature) -> RowTexts {
         SignatureKind::DocumentTimestamp => ("Document timestamp".into(), s.signer.clone()),
     };
     let time = s.time.map(|t| date_time(t.at));
-    let result = result(&s.outcome);
+    let result = result(s);
     let mut details = Vec::new();
     if s.changed_after {
         details.push(CHANGED_AFTER.to_string());
@@ -301,17 +303,35 @@ pub(crate) fn row_texts(s: &Signature) -> RowTexts {
     RowTexts { title, service, time, result, details, name, description }
 }
 
-/// A signature's result, in a sentence.
-fn result(outcome: &SignatureOutcome) -> String {
-    match outcome {
+/// The result of `s`, a signature or document timestamp, in a sentence.
+fn result(s: &Signature) -> String {
+    match &s.outcome {
+        SignatureOutcome::Intact if s.kind == SignatureKind::DocumentTimestamp => INTACT_TIMESTAMP.to_string(),
         SignatureOutcome::Intact => INTACT.to_string(),
         SignatureOutcome::Broken { reason } => reason.to_string(),
-        SignatureOutcome::CantCheck { reason } => {
-            let reason = reason.to_string();
-            let mut chars = reason.chars();
-            let first = chars.next().map(|c| c.to_lowercase().collect::<String>()).unwrap_or_default();
-            format!("Can't be checked: {first}{}", chars.as_str())
+        SignatureOutcome::CantCheck { reason } => format!("Can't be checked: {}", lowercase_first(&reason.to_string())),
+    }
+}
+
+/// `text` with its first letter in lowercase, to go on after something else.
+pub(crate) fn lowercase_first(text: &str) -> String {
+    let mut chars = text.chars();
+    let first = chars.next().map(|c| c.to_lowercase().collect::<String>()).unwrap_or_default();
+    format!("{first}{}", chars.as_str())
+}
+
+/// Who made `s`: "Signed by NAME" ("Certified by" for a certifying signature, "an unknown
+/// signer" without a name), or "Timestamped by SERVICE" ("Timestamped" without one).
+pub(crate) fn signed_by(s: &Signature) -> String {
+    match s.kind {
+        SignatureKind::Signature => {
+            let verb = if s.certifying { "Certified" } else { "Signed" };
+            format!("{verb} by {}", s.signer.as_deref().unwrap_or("an unknown signer"))
         }
+        SignatureKind::DocumentTimestamp => match &s.signer {
+            Some(service) => format!("Timestamped by {service}"),
+            None => "Timestamped".into(),
+        },
     }
 }
 
@@ -345,7 +365,7 @@ fn date(c: ClockTime) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::time::{Duration, UNIX_EPOCH};
 
     use pdfcore::{BrokenReason, CantCheckReason, SignatureFormat, SignerCertificate};
@@ -360,7 +380,7 @@ mod tests {
     }
 
     /// An intact signature by "Anna", with nothing but its field.
-    fn bare() -> Signature {
+    pub(crate) fn bare() -> Signature {
         Signature {
             kind: SignatureKind::Signature,
             certifying: false,
@@ -386,8 +406,13 @@ mod tests {
         let unnamed = |field_order| Signature { field: String::new(), field_order, ..bare() };
         // Oldest first isn't the field tree's order.
         assert!(list.accept(SignaturesDone { check: 0, signatures: Some(vec![unnamed(1), unnamed(0)]) }));
-        let spot =
-            |field_order, page| SignatureSpot { field: String::new(), field_order, page: Some(page), rect: None };
+        let spot = |field_order, page| SignatureSpot {
+            field: String::new(),
+            field_order,
+            page: Some(page),
+            rect: None,
+            order: None,
+        };
         list.set_spots(vec![spot(0, 3), spot(1, 5)]);
         assert_eq!(list.spot(0).and_then(|s| s.page), Some(5));
         assert_eq!(list.spot(1).and_then(|s| s.page), Some(3));
@@ -471,6 +496,7 @@ mod tests {
         let texts = row_texts(&s);
         assert_eq!((texts.title.as_str(), texts.service.as_deref()), ("Document timestamp", Some("Example TSA")));
         assert_eq!(texts.name, "Document timestamp, Example TSA");
+        assert_eq!(texts.result, "Unchanged since timestamping · service not verified", "no signer to verify");
         assert_eq!(texts.details[0], "Timestamped 16 Jul 2009 14:47 UTC, by the timestamp service's clock");
     }
 

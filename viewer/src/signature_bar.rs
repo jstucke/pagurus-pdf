@@ -11,7 +11,7 @@ use pdfcore::{Signature, SignatureKind, SignatureOutcome};
 use rune::Tx;
 
 use crate::sidebar::SidebarTab;
-use crate::signature_list::{CheckState, LIST};
+use crate::signature_list::{CheckState, INTACT, INTACT_TIMESTAMP, LIST, lowercase_first, signed_by};
 use crate::state::State;
 
 /// What the bar says while the check is under way.
@@ -76,8 +76,6 @@ pub(crate) fn summary(signatures: &[&Signature]) -> Bar {
     let signed: Vec<&Signature> = signatures.iter().copied().filter(|s| s.kind == SignatureKind::Signature).collect();
     let text = match signed.first() {
         Some(first) => {
-            let verb = if first.certifying { "Certified" } else { "Signed" };
-            let name = first.signer.as_deref().unwrap_or("an unknown signer");
             // Other signers, each once: a signer who signed twice is one. One without a name
             // may be anyone, so each counts.
             let mut named: Vec<&str> = first.signer.as_deref().into_iter().collect();
@@ -97,12 +95,12 @@ pub(crate) fn summary(signatures: &[&Signature]) -> Bar {
                 1 => " and 1 other".into(),
                 n => format!(" and {n} others"),
             };
-            format!("{verb} by {name}{others} · unchanged since signing · signer not verified")
+            format!("{}{others} · {}", signed_by(first), lowercase_first(INTACT))
         }
+        // Only document timestamps: the first's service.
         None => {
-            let service = signatures.first().and_then(|s| s.signer.as_deref());
-            let by = service.map(|s| format!(" by {s}")).unwrap_or_default();
-            format!("Timestamped{by} · unchanged since timestamping · service not verified")
+            let by = signatures.first().map_or_else(|| "Timestamped".into(), |first| signed_by(first));
+            format!("{by} · {}", lowercase_first(INTACT_TIMESTAMP))
         }
     };
     Bar { text, look: BarLook::Intact }
