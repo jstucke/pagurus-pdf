@@ -8,8 +8,13 @@
   <description>
     <p>
       Pagurus PDF is a fast PDF viewer written entirely in Rust. Select and copy text, follow
-      links and the outline, add and edit comments, reorder, rotate, insert and delete pages,
-      attach files, and print.
+      links and the outline, add, edit and list comments, reorder, rotate, insert and delete
+      pages, attach files, and print.
+    </p>
+    <p>
+      Signed documents show who signed them, whether each signature still matches the document,
+      and whether anything was changed after signing. Signers' certificates aren't checked for
+      trust yet.
     </p>
     <p>
       Dynamic forms, which most other viewers show only as a "Please wait…" page, open in a form
