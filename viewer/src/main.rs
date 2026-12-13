@@ -39,6 +39,7 @@ mod selection;
 mod sidebar;
 mod signature_bar;
 mod signature_list;
+mod signature_spots;
 mod state;
 #[cfg(test)]
 mod tests;

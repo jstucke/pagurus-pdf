@@ -67,7 +67,7 @@ pub(super) fn list_has_keys(rt: &Runtime<State>) -> bool {
 }
 
 /// Is signature `i`'s spot, where its field is now, entirely in view?
-fn spot_in_view(rt: &Runtime<State>, i: usize) -> bool {
+pub(super) fn spot_in_view(rt: &Runtime<State>, i: usize) -> bool {
     let s = &rt.state;
     let spot = s.signature_list.spot(i).expect("a spot");
     let (page, r) = (spot.page.unwrap(), spot.rect.unwrap());
