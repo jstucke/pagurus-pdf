@@ -99,9 +99,15 @@ impl SignatureList {
         self.spots = spots;
     }
 
-    /// Where the signature field named `field` is now, if the document still has it.
-    pub(crate) fn spot(&self, field: &str) -> Option<&SignatureSpot> {
-        self.spots.iter().find(|s| s.field == field)
+    /// Where the field of the signature at row `i` is now, if the document still has it: the
+    /// field of its name, or among several of that name (or none), the one at its place among
+    /// them. Edits take no signature fields away, but a field of another name could go.
+    pub(crate) fn spot(&self, i: usize) -> Option<&SignatureSpot> {
+        let s = &self.rows().get(i)?.signature;
+        let same_name = |field: &str| field == s.field;
+        let before =
+            self.rows().iter().filter(|r| same_name(&r.signature.field) && r.signature.field_order < s.field_order);
+        self.spots.iter().filter(|p| same_name(&p.field)).nth(before.count())
     }
 
     /// Accepts check `done` if it's the one it waits for. True if it was.
@@ -155,6 +161,9 @@ impl State {
             self.signature_list.selected = Some(i);
             tx.scroll_into_view_in(LIST, row_key(i));
         }
+        // The comment card's field gives up the keys too, so as not to take them back as it
+        // shows again after a jump (see `comment_list`).
+        self.card_text.focused = false;
         tx.focus(LIST, false);
     }
 
@@ -162,8 +171,7 @@ impl State {
     /// on its page, where its field is now, if it has a visible one and pages show.
     pub(crate) fn jump_to_signature(&mut self, i: usize, tx: &mut Tx) {
         self.choose_signature(i, tx);
-        let list = &self.signature_list;
-        let Some(spot) = list.rows().get(i).and_then(|r| list.spot(&r.signature.field)) else { return };
+        let Some(spot) = self.signature_list.spot(i) else { return };
         let (Some(page), Some(rect)) = (spot.page, spot.rect) else { return };
         if self.no_pages() || page >= self.page_count() {
             return;
@@ -296,10 +304,18 @@ fn clock_line(t: SigningTime) -> String {
     }
 }
 
-/// `at` as its time zone's clocks showed it: `16 Jul 2009 16:47`.
+/// `at` as its time zone's clocks showed it, naming the zone: `16 Jul 2009 16:47 UTC+02:00`, or
+/// `UTC` in UTC itself (as a CMS signing time or a timestamp's always is; `/M` is in the
+/// signer's). Shown as written, not in the reader's zone, as a signer's clock proves nothing
+/// anyway. An offset of a day or more, which no time zone has, is UTC, as [`LocalTime::clock`]
+/// reads it.
 fn date_time(at: LocalTime) -> String {
     let c = at.clock();
-    format!("{} {:02}:{:02}", date(c), c.hour, c.minute)
+    let zone = match at.utc_offset_minutes {
+        o if o == 0 || o.unsigned_abs() >= 24 * 60 => "UTC".to_string(),
+        o => format!("UTC{}{:02}:{:02}", if o < 0 { '-' } else { '+' }, o.unsigned_abs() / 60, o.unsigned_abs() % 60),
+    };
+    format!("{} {:02}:{:02} {zone}", date(c), c.hour, c.minute)
 }
 
 /// The date of `c`: `16 Jul 2009`.
@@ -339,9 +355,23 @@ mod tests {
             certificate: None,
             format: SignatureFormat { sub_filter: String::new(), digest: None, key: None },
             field: "Signature1".into(),
+            field_order: 0,
             page: None,
             rect: None,
         }
+    }
+
+    #[test]
+    fn fields_of_the_same_name_or_of_none_find_their_own_spots() {
+        let mut list = SignatureList::default();
+        let unnamed = |field_order| Signature { field: String::new(), field_order, ..bare() };
+        // Oldest first isn't the field tree's order.
+        assert!(list.accept(SignaturesDone { check: 0, signatures: Some(vec![unnamed(1), unnamed(0)]) }));
+        let spot =
+            |field_order, page| SignatureSpot { field: String::new(), field_order, page: Some(page), rect: None };
+        list.set_spots(vec![spot(0, 3), spot(1, 5)]);
+        assert_eq!(list.spot(0).and_then(|s| s.page), Some(5));
+        assert_eq!(list.spot(1).and_then(|s| s.page), Some(3));
     }
 
     #[test]
@@ -374,14 +404,14 @@ mod tests {
             RowTexts {
                 title: "Anna".into(),
                 service: None,
-                time: Some("16 Jul 2009 16:47".into()),
+                time: Some("16 Jul 2009 16:47 UTC+02:00".into()),
                 result: INTACT.into(),
                 details: vec![
                     CHANGED_AFTER.into(),
                     "Reason: I agree".into(),
                     "Location: Bonn".into(),
                     "Contact: anna@example.com".into(),
-                    "Signed 16 Jul 2009 16:47, by the signer's computer's clock".into(),
+                    "Signed 16 Jul 2009 16:47 UTC+02:00, by the signer's computer's clock".into(),
                     "Subject: CN=Anna,O=Example".into(),
                     "Issuer: CN=Example CA".into(),
                     "Valid from 1 Jan 2026 to 31 Dec 2035".into(),
@@ -392,13 +422,13 @@ mod tests {
                 name: "Anna".into(),
                 description: [
                     "Certifying",
-                    "16 Jul 2009 16:47",
+                    "16 Jul 2009 16:47 UTC+02:00",
                     INTACT,
                     CHANGED_AFTER,
                     "Reason: I agree",
                     "Location: Bonn",
                     "Contact: anna@example.com",
-                    "Signed 16 Jul 2009 16:47, by the signer's computer's clock",
+                    "Signed 16 Jul 2009 16:47 UTC+02:00, by the signer's computer's clock",
                     "Subject: CN=Anna,O=Example",
                     "Issuer: CN=Example CA",
                     "Valid from 1 Jan 2026 to 31 Dec 2035",
@@ -422,7 +452,14 @@ mod tests {
         let texts = row_texts(&s);
         assert_eq!((texts.title.as_str(), texts.service.as_deref()), ("Document timestamp", Some("Example TSA")));
         assert_eq!(texts.name, "Document timestamp, Example TSA");
-        assert_eq!(texts.details[0], "Timestamped 16 Jul 2009 14:47, by the timestamp service's clock");
+        assert_eq!(texts.details[0], "Timestamped 16 Jul 2009 14:47 UTC, by the timestamp service's clock");
+    }
+
+    #[test]
+    fn a_time_names_its_zone() {
+        assert_eq!(date_time(at(SIGNED, -330)), "16 Jul 2009 09:17 UTC-05:30");
+        assert_eq!(date_time(at(SIGNED, 0)), "16 Jul 2009 14:47 UTC");
+        assert_eq!(date_time(at(SIGNED, 24 * 60)), "16 Jul 2009 14:47 UTC", "no such zone");
     }
 
     #[test]

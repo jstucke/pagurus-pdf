@@ -24,7 +24,12 @@ impl LocalTime {
     pub fn clock(&self) -> ClockTime {
         let secs = match self.time.duration_since(UNIX_EPOCH) {
             Ok(d) => i64::try_from(d.as_secs()).unwrap_or(i64::MAX),
-            Err(e) => i64::try_from(e.duration().as_secs()).map_or(i64::MIN, |s| -s),
+            // A part of a second before a whole one is still in the second before it.
+            Err(e) => {
+                let d = e.duration();
+                let secs = d.as_secs().saturating_add(u64::from(d.subsec_nanos() != 0));
+                i64::try_from(secs).map_or(i64::MIN, |s| -s)
+            }
         };
         clock_at(secs.saturating_add(i64::from(real_offset(self.utc_offset_minutes)) * 60))
     }
@@ -182,6 +187,8 @@ mod tests {
         assert_eq!(clock(1_794_834_180, -330), (2026, 11, 16, 7, 33, 0));
         assert_eq!(clock(951_782_400, 0), (2000, 2, 29, 0, 0, 0), "a leap day");
         assert_eq!(clock(-1, 0), (1969, 12, 31, 23, 59, 59), "before 1970");
+        let just_before = LocalTime { time: UNIX_EPOCH - Duration::from_millis(500), utc_offset_minutes: 0 }.clock();
+        assert_eq!((just_before.year, just_before.second), (1969, 59), "half a second before 1970");
         assert_eq!(clock(0, -60), (1969, 12, 31, 23, 0, 0));
         assert_eq!(clock(1_794_834_180, 24 * 60), (2026, 11, 16, 13, 3, 0), "no such zone: UTC");
     }

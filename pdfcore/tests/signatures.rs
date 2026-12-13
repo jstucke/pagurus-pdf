@@ -139,3 +139,17 @@ fn a_signatures_spot_is_read_without_checking_it_where_its_field_is_now() {
     let second = spots.iter().find(|p| p.field == "Second").unwrap();
     assert_eq!(second.page, Some(0));
 }
+
+#[test]
+fn each_signature_and_spot_knows_its_fields_place_in_the_field_tree() {
+    let path = format!("{}/../fixtures/viewer-test-signed-twice.pdf", env!("CARGO_MANIFEST_DIR"));
+    let document = Document::open(Arc::new(std::fs::read(path).unwrap())).unwrap();
+    let mut checked: Vec<(String, usize)> =
+        document.signatures().into_iter().map(|s| (s.field, s.field_order)).collect();
+    let mut spots: Vec<(String, usize)> =
+        document.signature_spots().into_iter().map(|s| (s.field, s.field_order)).collect();
+    checked.sort_by_key(|(_, o)| *o);
+    spots.sort_by_key(|(_, o)| *o);
+    assert_eq!(checked, spots);
+    assert_eq!(checked.iter().map(|(_, o)| *o).collect::<Vec<_>>(), [0, 1, 2]);
+}
