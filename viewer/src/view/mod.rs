@@ -1,6 +1,6 @@
 //! The window's content: toolbar, then the sidebar (while it shows) beside the document (the
-//! form view, or the message of a dynamic form that isn't supported, in place of the pages), or
-//! the empty state; over them, the open comment card, the failure toast, and modal dialogs ("Open
+//! form view, or the message of a dynamic form that isn't supported, in place of the pages) and
+//! the signature bar over it, or the empty state; over them, the open comment card, the failure toast, and modal dialogs ("Open
 //! link?", save confirmation / unsaved changes, the password).
 
 mod comment_card;
@@ -18,6 +18,7 @@ mod marks;
 mod outline;
 mod pages;
 mod sidebar;
+mod signature_bar;
 mod signatures;
 mod toolbar;
 
@@ -42,6 +43,7 @@ use logo::logo;
 #[cfg(test)]
 pub(crate) use logo::pixels as logo_pixels;
 use sidebar::sidebar;
+use signature_bar::signature_bar;
 use toolbar::toolbar;
 
 pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -70,7 +72,9 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
                 DocContent::UnsupportedForm(why) => unsupported_form(why, &t),
                 DocContent::Pages => document(s, doc, &k, &mut mark_layer),
             };
-            main.child(col().key("docarea").grow(1.0).min_w(0.0).h_full().child(document))
+            // The signature bar, while it shows, over the document, below the toolbar.
+            let bar = s.signature_bar().map(|b| signature_bar(b, &k, &t));
+            main.child(col().key("docarea").grow(1.0).min_w(0.0).h_full().children(bar).child(document))
         }
         None => empty(s, k.dark, &t),
     };

@@ -41,6 +41,7 @@ mod reorder;
 mod save;
 mod scroll_bar;
 mod sidebar_switcher;
+mod signature_bar;
 mod signatures;
 mod toolbar_overflow;
 
