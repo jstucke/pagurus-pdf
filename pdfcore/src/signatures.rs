@@ -59,6 +59,9 @@ pub struct Signature {
     pub format: SignatureFormat,
     /// The signature field's full name (its own and its parents' `/T`, joined by dots).
     pub field: String,
+    /// Its field's place among the document's signed signature fields, in the field tree's
+    /// order: with the name, it tells fields of the same name (or none) apart.
+    pub field_order: usize,
     /// The page its widget is on, if it's on one.
     pub page: Option<usize>,
     /// Its widget's spot on that page, in page points (as for links); None if it has none to
@@ -67,11 +70,14 @@ pub struct Signature {
 }
 
 /// Where a signature field's widget is, read without checking its signature: for finding a
-/// signature's spot in a document edited since it was checked, by its field's name.
+/// signature's spot in a document edited since it was checked, by its field's name (and, among
+/// fields of the same name, their order).
 #[derive(Clone, Debug, PartialEq)]
 pub struct SignatureSpot {
-    /// The field's full name, as [`Signature::field`].
+    /// The field's full name and its place, as [`Signature::field`] and
+    /// [`Signature::field_order`].
     pub field: String,
+    pub field_order: usize,
     /// As [`Signature::page`] and [`Signature::rect`].
     pub page: Option<usize>,
     pub rect: Option<Rect>,
@@ -195,9 +201,10 @@ pub(crate) fn read(pdf: &Pdf, bytes: &[u8]) -> Vec<Signature> {
     let pages = Pages::of(pdf);
     let mut signatures: Vec<(Option<usize>, Signature)> = found
         .iter()
-        .map(|f| {
+        .enumerate()
+        .map(|(order, f)| {
             let range = ByteRange::read(&f.value, bytes);
-            (ByteRange::end_of(&range), signature(f, range, bytes, certifying, &pages))
+            (ByteRange::end_of(&range), signature(f, order, range, bytes, certifying, &pages))
         })
         .collect();
     signatures.sort_by_key(|(end, _)| end.unwrap_or(usize::MAX));
@@ -212,9 +219,10 @@ pub(crate) fn spots(pdf: &Pdf) -> Vec<SignatureSpot> {
     let pages = Pages::of(pdf);
     signed_fields(&catalog, xref)
         .iter()
-        .map(|f| {
+        .enumerate()
+        .map(|(field_order, f)| {
             let (page, rect) = pages.place(f);
-            SignatureSpot { field: f.name.clone(), page, rect }
+            SignatureSpot { field: f.name.clone(), field_order, page, rect }
         })
         .collect()
 }
@@ -603,9 +611,10 @@ fn is_white(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\r' | b'\n' | b'\x0c' | b'\0')
 }
 
-/// Field `f`'s signature, checked.
+/// Field `f`'s signature, checked; the field is at `field_order` in the field tree's order.
 fn signature(
     f: &SignedField<'_>,
+    field_order: usize,
     range: Result<ByteRange, Option<usize>>,
     bytes: &[u8],
     certifying: Option<ObjectIdentifier>,
@@ -674,6 +683,7 @@ fn signature(
             key: checked.as_ref().and_then(|c| c.key.clone()),
         },
         field: f.name.clone(),
+        field_order,
         page,
         rect,
     }

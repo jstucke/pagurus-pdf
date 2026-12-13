@@ -67,8 +67,7 @@ fn list_has_keys(rt: &Runtime<State>) -> bool {
 /// Is signature `i`'s spot, where its field is now, entirely in view?
 fn spot_in_view(rt: &Runtime<State>, i: usize) -> bool {
     let s = &rt.state;
-    let field = &s.signature_list.rows()[i].signature.field;
-    let spot = s.signature_list.spot(field).expect("a spot");
+    let spot = s.signature_list.spot(i).expect("a spot");
     let (page, r) = (spot.page.unwrap(), spot.rect.unwrap());
     let at = |x, y| s.viewport_point(crate::position::Position { page, point: pdfcore::Point::new(x, y) }).unwrap();
     let ([x0, y0], [x1, y1]) = (at(r.x0, r.y0), at(r.x1, r.y1));
@@ -84,12 +83,12 @@ fn the_rows_go_oldest_first_naming_the_signer_or_the_timestamp_service_and_the_t
         [
             "Signatures",
             "Test Signer EC",
-            "14 Dec 2026 09:30",
+            "14 Dec 2026 09:30 UTC",
             "Test Signer RSA",
-            "14 Dec 2026 10:30",
+            "14 Dec 2026 10:30 UTC",
             "Document timestamp",
             "Test Timestamp Service",
-            "14 Dec 2026 11:30",
+            "14 Dec 2026 11:30 UTC",
         ]
     );
     for i in 0..3 {
@@ -105,15 +104,15 @@ fn the_rows_go_oldest_first_naming_the_signer_or_the_timestamp_service_and_the_t
         .collect();
     assert_eq!(rows.len(), 3);
     assert_eq!(rows[2].0, "Document timestamp, Test Timestamp Service");
-    assert!(rows[0].1.starts_with(&format!("14 Dec 2026 09:30\n{INTACT}\n{CHANGED_AFTER}")), "{:?}", rows[0].1);
+    assert!(rows[0].1.starts_with(&format!("14 Dec 2026 09:30 UTC\n{INTACT}\n{CHANGED_AFTER}")), "{:?}", rows[0].1);
 }
 
 #[test]
 fn a_certifying_signature_carries_the_tag() {
     let rt = on_signatures(CERTIFIED);
-    assert_eq!(row_texts(&rt, 0), ["Test Signer RSA", "Certifying", "14 Dec 2026 09:30"]);
+    assert_eq!(row_texts(&rt, 0), ["Test Signer RSA", "Certifying", "14 Dec 2026 09:30 UTC"]);
     let rt = on_signatures(SIGNED);
-    assert_eq!(row_texts(&rt, 0), ["Test Signer RSA", "14 Dec 2026 09:30"], "no tag on an approval signature");
+    assert_eq!(row_texts(&rt, 0), ["Test Signer RSA", "14 Dec 2026 09:30 UTC"], "no tag on an approval signature");
 }
 
 #[test]
@@ -126,24 +125,23 @@ fn a_click_expands_a_row_to_its_details_one_at_a_time_and_gives_the_list_the_key
         row_texts(&rt, 0),
         [
             "Test Signer EC",
-            "14 Dec 2026 09:30",
+            "14 Dec 2026 09:30 UTC",
             INTACT,
             CHANGED_AFTER,
-            "Signed 14 Dec 2026 09:30, by the signer's computer's clock",
+            "Signed 14 Dec 2026 09:30 UTC, by the signer's computer's clock",
             "Subject: CN=Test Signer EC,O=Pagurus PDF tests",
             "Issuer: CN=Test Signer EC,O=Pagurus PDF tests",
-            &row_texts(&rt, 0)[7],
+            "Valid from 13 Dec 2026 to 10 Dec 2036",
             "Serial number: 5041475552555302",
             "Format: adbe.pkcs7.detached, SHA-256, ECDSA P-256",
             "Field: First, page 1",
         ]
     );
-    assert!(row_texts(&rt, 0)[7].starts_with("Valid from "), "dates only");
     click_row(&mut rt, 2, 1);
     assert!(!shown(&rt, "signature0-details"), "the first closed");
     let timestamp = row_texts(&rt, 2);
     assert!(
-        timestamp.contains(&"Timestamped 14 Dec 2026 11:30, by the timestamp service's clock".to_string()),
+        timestamp.contains(&"Timestamped 14 Dec 2026 11:30 UTC, by the timestamp service's clock".to_string()),
         "{timestamp:?}"
     );
     assert!(!timestamp.contains(&CHANGED_AFTER.to_string()), "nothing after the last revision");
@@ -159,6 +157,15 @@ fn up_down_home_and_end_choose_rows_and_esc_goes_back_to_the_document() {
     click_row(&mut rt, 0, 1);
     press_key(&mut rt, Key::Down);
     assert_eq!(rt.state.signature_list.selected(), Some(1));
+    let tree = rt.accessibility_tree();
+    let node = |id| tree.nodes.iter().find(|(i, _)| *i == id).map(|(_, n)| n);
+    let (_, list) = tree
+        .nodes
+        .iter()
+        .find(|(_, n)| n.role() == Role::ListBox && n.label() == Some("Signatures"))
+        .expect("the list");
+    let active = list.active_descendant().and_then(node).and_then(|n| n.label());
+    assert_eq!(active, Some("Test Signer RSA"), "the row assistive technology follows");
     assert!(shown(&rt, "signature1-details") && !shown(&rt, "signature0-details"));
     press_key(&mut rt, Key::End);
     assert_eq!(rt.state.signature_list.selected(), Some(2));
@@ -208,11 +215,11 @@ fn the_jump_finds_the_spot_where_unsaved_page_edits_put_it() {
     click_row(&mut rt, 1, 1);
     press_key(&mut rt, Key::Enter);
     assert!(spot_in_view(&rt, 1), "on page 1 now");
-    assert_eq!(rt.state.signature_list.spot("Second").and_then(|s| s.page), Some(0));
+    assert_eq!(rt.state.signature_list.spot(1).and_then(|s| s.page), Some(0));
     // Deleted, it has no spot to jump to.
     rt.update(|s, tx| s.delete_pages(vec![0], tx));
     settle(&mut rt);
-    assert_eq!(rt.state.signature_list.spot("Second").and_then(|s| s.page), None);
+    assert_eq!(rt.state.signature_list.spot(1).and_then(|s| s.page), None);
     let before = rt.state.scroll.get();
     press_key(&mut rt, Key::Enter);
     assert_eq!(rt.state.scroll.get(), before, "nothing to jump to");
@@ -239,7 +246,7 @@ fn a_broken_signature_shows_a_warning_and_one_that_cant_be_checked_a_question_ma
 #[test]
 fn an_encrypted_signed_document_is_checked_as_any_other() {
     let rt = on_signatures(ENCRYPTED);
-    assert_eq!(row_texts(&rt, 0), ["Test Signer RSA", "14 Dec 2026 09:30"]);
+    assert_eq!(row_texts(&rt, 0), ["Test Signer RSA", "14 Dec 2026 09:30 UTC"]);
     assert!(shown(&rt, "signature0-phosphor-seal"));
 }
 
@@ -262,10 +269,18 @@ fn the_tab_says_its_checking_until_the_check_is_done() {
     rt.update(|s, _| s.check_signatures(bytes, false));
     rt.frame(1.0 / 60.0);
     assert_eq!(tab_texts(&rt), ["Signatures", "Checking signatures…"]);
+    assert!(list_has_keys(&rt), "the list keeps the keys while it checks");
     rt.poll = Some(poll);
     settle(&mut rt);
     assert_eq!(rt.state.signature_list.selected(), Some(0), "the same signatures: the row stays chosen");
     assert!(shown(&rt, "signature0-details"));
+    assert!(list_has_keys(&rt));
+    // Another document without signatures: the keys stay in the list, not on the switcher.
+    open_document(&mut rt, Path::new(super::SAMPLE));
+    assert_eq!(tab_texts(&rt), ["Signatures", "No signatures"]);
+    assert!(list_has_keys(&rt));
+    press_key(&mut rt, Key::Escape);
+    assert!(!list_has_keys(&rt), "Esc goes back to the document");
 }
 
 #[test]
@@ -294,5 +309,5 @@ fn another_document_starts_with_no_row_chosen() {
     click_row(&mut rt, 2, 1);
     open_document(&mut rt, Path::new(SIGNED));
     assert_eq!(rt.state.signature_list.selected(), None);
-    assert_eq!(tab_texts(&rt), ["Signatures", "Test Signer RSA", "14 Dec 2026 09:30"]);
+    assert_eq!(tab_texts(&rt), ["Signatures", "Test Signer RSA", "14 Dec 2026 09:30 UTC"]);
 }

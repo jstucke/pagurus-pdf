@@ -191,6 +191,7 @@ impl Workers {
         });
         if spawned.is_err() {
             self.shared.lock().checked.push(SignaturesDone { check, signatures: None });
+            (self.shared.waker)();
         }
     }
 
@@ -308,11 +309,14 @@ fn run(doc: &Document, renderer: &Renderer<'_>, id: u64, job: Job) -> Option<Tex
     }
 }
 
-/// Check number `check`: the signatures of `bytes`, which open with `password`. hayro is young:
-/// a document that makes it panic fails the check instead of killing the thread.
+/// Check number `check`: the signatures of `bytes`, which open with `password` (dropped once
+/// they're open, before the check). hayro is young: a document that makes it panic fails the
+/// check instead of killing the thread.
 fn check_signatures(check: u64, bytes: Bytes, password: Password) -> SignaturesDone {
-    let signatures = catch_unwind(AssertUnwindSafe(|| {
-        Document::open_with_password(bytes, password.as_str()).ok().map(|d| d.signatures())
+    let signatures = catch_unwind(AssertUnwindSafe(move || {
+        let document = Document::open_with_password(bytes, password.as_str());
+        drop(password);
+        document.ok().map(|d| d.signatures())
     }))
     .ok()
     .flatten();

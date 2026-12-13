@@ -29,10 +29,22 @@ pub(super) fn signatures_tab(s: &State, k: &Kit, t: &tok::Theme) -> El {
         .px(space::S1)
         .child(text("Signatures").role("heading").level(2).font(k.ty.body_medium).color(k.c.text_strong));
     let tab = col().key("signatures-tab").w_full().grow(1.0).min_h(0.0).gap(space::S1).child(heading);
+    // Focus stays on the list; the selected row is what a screen reader follows. The list is
+    // there whatever it shows, so that it keeps the keys through a check after a save, or as a
+    // document without signatures opens (they'd go to the switcher with it).
+    let list = col()
+        .key(LIST)
+        .role("listbox")
+        .label("Signatures")
+        .focusable(true)
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .on_key(|s: &mut State, e, tx| s.signature_list_key(e, tx));
     let rows = match s.signature_list.checked() {
-        CheckState::Checking => return tab.child(note("Checking signatures…", k)),
-        CheckState::Failed => return tab.child(note("The signatures couldn't be checked", k)),
-        CheckState::Done(rows) if rows.is_empty() => return tab.child(note("No signatures", k)),
+        CheckState::Checking => return tab.child(list.child(note("Checking signatures…", k))),
+        CheckState::Failed => return tab.child(list.child(note("The signatures couldn't be checked", k))),
+        CheckState::Done(rows) if rows.is_empty() => return tab.child(list.child(note("No signatures", k))),
         CheckState::Done(rows) => rows,
     };
     let selected = s.signature_list.selected();
@@ -44,15 +56,14 @@ pub(super) fn signatures_tab(s: &State, k: &Kit, t: &tok::Theme) -> El {
         .min_h(0.0)
         .scroll(ScrollSpec { stick_bottom: false })
         .child(col().w_full().children(rows));
-    // Focus stays on the list; the selected row is what a screen reader follows.
-    let mut list = col().key(LIST).role("listbox").label("Signatures").focusable(true).w_full().grow(1.0).min_h(0.0);
-    if let Some(i) = selected {
-        list = list.active_descendant(row_key(i));
-    }
-    tab.child(list.on_key(|s: &mut State, e, tx| s.signature_list_key(e, tx)).child(viewport))
+    let list = match selected {
+        Some(i) => list.active_descendant(row_key(i)),
+        None => list,
+    };
+    tab.child(list.child(viewport))
 }
 
-/// A line in place of the list, `said`.
+/// A line in the list in place of its rows, `said`.
 fn note(said: &str, k: &Kit) -> El {
     col()
         .key("signatures-note")
