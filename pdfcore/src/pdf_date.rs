@@ -76,7 +76,7 @@ pub(crate) fn parse_moment(s: &str) -> Option<LocalTime> {
 /// nothing) says; None if it isn't one.
 fn zone_offset(zone: &str) -> Option<i32> {
     let Some(sign) = zone.chars().next() else { return Some(0) };
-    let rest = &zone[1..];
+    let rest = &zone[sign.len_utf8()..];
     match sign {
         'Z' if rest.trim_matches(|c: char| c.is_ascii_digit() || c == '\'').is_empty() => Some(0),
         '+' | '-' => {
@@ -131,7 +131,16 @@ mod tests {
         assert_eq!(at("20261116130300"), Some((1_794_834_180, 0)), "no zone, no D:");
         assert_eq!(at("D:20000229"), Some((951_782_400, 0)), "a leap day, no time");
         assert_eq!(at("D:2026"), Some((1_767_225_600, 0)), "the year alone");
-        for bad in ["D:20261316", "D:202611161303001", "D:20261116130300+25'00'", "D:19691231", "nonsense", "D:2026x"] {
+        for bad in [
+            "D:20261316",
+            "D:202611161303001",
+            "D:20261116130300+25'00'",
+            "D:19691231",
+            "nonsense",
+            "D:2026x",
+            "D:2026é",
+            "D:2026+é",
+        ] {
             assert_eq!(at(bad), None, "{bad}");
         }
     }

@@ -21,6 +21,7 @@ use hayro::hayro_syntax::xref::XRef;
 use hayro::kurbo::Rect;
 
 use crate::LocalTime;
+use crate::comments::HIDDEN;
 use crate::links::{Quad, annot_rect, page_transform};
 use crate::objects::dicts;
 use crate::pdf_date::parse_moment;
@@ -30,9 +31,6 @@ use check::Content;
 
 /// How deep a form's field tree may go: real ones have a few levels.
 const MAX_DEPTH: usize = 32;
-
-/// `/F` flags that keep an annotation off the screen: Hidden and NoView.
-const HIDDEN: i64 = 2 | 32;
 
 /// One signature or document timestamp, checked.
 #[derive(Clone, Debug, PartialEq)]
@@ -182,25 +180,31 @@ pub(crate) fn read(pdf: &Pdf, bytes: &[u8]) -> Vec<Signature> {
     let xref = pdf.xref();
     let Some(catalog) = xref.get::<Dict<'_>>(xref.root_id()) else { return Vec::new() };
     let certifying = catalog.get::<Dict<'_>>(b"Perms").and_then(|p| p.get_ref(b"DocMDP")).map(ObjectIdentifier::from);
-    let mut found = Vec::new();
-    if let Some(fields) = catalog.get::<Dict<'_>>(b"AcroForm").and_then(|f| f.get::<Array<'_>>(b"Fields")) {
-        collect(&fields, xref, &Parent::default(), 0, &mut HashSet::new(), &mut found);
-    }
+    let found = signed_fields(&catalog, xref);
     let pages = Pages::of(pdf);
     let mut signatures: Vec<(Option<usize>, Signature)> = found
         .iter()
         .map(|f| {
             let range = ByteRange::read(&f.value, bytes);
-            let end = range.as_ref().ok().map(|r| r.end);
-            (end, signature(f, range, bytes, certifying, &pages))
+            (ByteRange::end_of(&range), signature(f, range, bytes, certifying, &pages))
         })
         .collect();
     signatures.sort_by_key(|(end, _)| end.unwrap_or(usize::MAX));
     signatures.into_iter().map(|(_, s)| s).collect()
 }
 
-/// A signed signature field, as [`collect`] finds it.
-struct Found<'a> {
+/// The signed signature fields of the document with catalog `catalog`, in the field tree's
+/// order: fields of type `/Sig` (their own or inherited) whose value is a dictionary.
+pub(crate) fn signed_fields<'a>(catalog: &Dict<'a>, xref: &'a XRef) -> Vec<SignedField<'a>> {
+    let mut found = Vec::new();
+    if let Some(fields) = catalog.get::<Dict<'_>>(b"AcroForm").and_then(|f| f.get::<Array<'_>>(b"Fields")) {
+        collect(&fields, xref, &Parent::default(), 0, &mut HashSet::new(), &mut found);
+    }
+    found
+}
+
+/// A signed signature field, as [`signed_fields`] finds it.
+pub(crate) struct SignedField<'a> {
     /// Its full name.
     name: String,
     /// Its value, the signature dictionary, and that one's object id if it's an object.
@@ -228,7 +232,7 @@ fn collect<'a>(
     parent: &Parent,
     depth: usize,
     seen: &mut HashSet<ObjectIdentifier>,
-    found: &mut Vec<Found<'a>>,
+    found: &mut Vec<SignedField<'a>>,
 ) {
     if depth > MAX_DEPTH {
         return;
@@ -251,7 +255,7 @@ fn collect<'a>(
             } else {
                 kids.and_then(|k| dicts(k, xref).find(|(_, k)| is_widget(k)))
             };
-            found.push(Found { name, value, value_id, widget });
+            found.push(SignedField { name, value, value_id, widget });
             continue;
         }
         if let Some(kids) = kids {
@@ -335,6 +339,14 @@ struct ByteRange {
 }
 
 impl ByteRange {
+    /// Where the bytes a `/ByteRange` read by [`ByteRange::read`] signs end, if it says.
+    fn end_of(range: &Result<ByteRange, Option<usize>>) -> Option<usize> {
+        match range {
+            Ok(r) => Some(r.end),
+            Err(end) => *end,
+        }
+    }
+
     /// The byte range of signature dictionary `sig` in `bytes`, if it's exactly four integers,
     /// starting at 0, whose gap is exactly the dictionary's own `/Contents` hex string with its
     /// `<` and `>`, and which ends within the file. Else the end it gives, if it gives one
@@ -394,23 +406,27 @@ fn is_contents_of(sig: &Dict<'_>, bytes: &[u8], (from, to): (usize, usize)) -> b
         return false;
     }
     let hex = &bytes[from..to];
-    let is_white = |b: &u8| matches!(b, b' ' | b'\t' | b'\r' | b'\n' | b'\x0c' | b'\0');
     let well_formed = hex[0] == b'<'
         && hex[hex.len() - 1] == b'>'
-        && hex[1..hex.len() - 1].iter().all(|b| b.is_ascii_hexdigit() || is_white(b));
-    let before = bytes[dict_from..from].iter().rev().skip_while(|b| is_white(b)).collect::<Vec<_>>();
+        && hex[1..hex.len() - 1].iter().all(|&b| b.is_ascii_hexdigit() || is_white(b));
+    let before = bytes[dict_from..from].iter().rev().skip_while(|&&b| is_white(b)).collect::<Vec<_>>();
     let key = b"/Contents".iter().rev().collect::<Vec<_>>();
     well_formed && before.starts_with(&key) && hex.get(1) != Some(&b'<')
 }
 
 /// Do only white space and line ends follow `end` in `bytes`?
 fn nothing_after(bytes: &[u8], end: usize) -> bool {
-    bytes[end.min(bytes.len())..].iter().all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n' | b'\x0c' | b'\0'))
+    bytes[end.min(bytes.len())..].iter().all(|&b| is_white(b))
+}
+
+/// Is `b` white space in a PDF (line ends included)?
+fn is_white(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\r' | b'\n' | b'\x0c' | b'\0')
 }
 
 /// Field `f`'s signature, checked.
 fn signature(
-    f: &Found<'_>,
+    f: &SignedField<'_>,
     range: Result<ByteRange, Option<usize>>,
     bytes: &[u8],
     certifying: Option<ObjectIdentifier>,
@@ -427,10 +443,7 @@ fn signature(
         "ETSI.RFC3161" => Some(Content::Timestamp),
         _ => None,
     };
-    let end = match &range {
-        Ok(r) => Some(r.end),
-        Err(end) => *end,
-    };
+    let end = ByteRange::end_of(&range);
     let checked = match (&range, content) {
         (Ok(r), Some(content)) => Some(check::check(&r.contents(bytes), Some(r.signed(bytes)), content)),
         // Not checked, but what its CMS says is still worth showing.
@@ -494,11 +507,13 @@ mod tests {
     use crate::Document;
     use crate::links::tests::pdf_bytes_with;
 
+    /// Signature field `S1`, a widget on page 1 whose value is object 7.
+    const FIELD: &str = "/Subtype /Widget /FT /Sig /T (S1) /V 7 0 R /Rect [72 700 200 715]";
+
     /// A two-page document whose first page has signature field `S1` (a widget at
     /// [72 700 200 715]) signed with signature dictionary 7, `sig`; its bytes before signing.
     fn unsigned(sig: &str) -> Vec<u8> {
-        let field = "/Subtype /Widget /FT /Sig /T (S1) /V 7 0 R /Rect [72 700 200 715]";
-        pdf_bytes_with("/AcroForm << /Fields [8 0 R] /SigFlags 3 >>", &[sig], &[field], 0).to_vec()
+        pdf_bytes_with("/AcroForm << /Fields [8 0 R] /SigFlags 3 >>", &[sig], &[FIELD], 0).to_vec()
     }
 
     /// The signatures of `bytes`.
@@ -751,12 +766,17 @@ mod tests {
     /// A signed document's bytes with its byte range written as `range` (as wide as the one
     /// written, padded with spaces).
     fn with_range(range: &str) -> Vec<u8> {
-        let bytes = signed_bytes();
+        range_rewritten(&signed_bytes(), range)
+    }
+
+    /// `bytes` with their byte range written as `range` (as wide as the one written, padded
+    /// with spaces).
+    fn range_rewritten(bytes: &[u8], range: &str) -> Vec<u8> {
         let at = bytes.windows(12).position(|w| w == b"/ByteRange [").unwrap();
         let end = at + bytes[at..].iter().position(|&b| b == b']').unwrap() + 1;
         let written = format!("/ByteRange {range}");
         assert!(written.len() <= end - at);
-        replaced(&bytes, &bytes[at..end], format!("{written:<width$}", width = end - at).as_bytes())
+        replaced(bytes, &bytes[at..end], format!("{written:<width$}", width = end - at).as_bytes())
     }
 
     /// The byte range [`signed_bytes`] writes: (where its gap starts, ends, the file's length).
@@ -798,17 +818,13 @@ mod tests {
     #[test]
     fn a_byte_range_whose_gap_is_another_objects_contents_is_broken() {
         // Object 9 holds a /Contents hex string of its own: a gap there isn't the signature's.
-        let field = "/Subtype /Widget /FT /Sig /T (S1) /V 7 0 R /Rect [72 700 200 715]";
         let objects = [detached(), "<< /Contents <ABCD> >>".to_string()];
         let objects: Vec<&str> = objects.iter().map(String::as_str).collect();
-        let mut bytes = pdf_bytes_with("/AcroForm << /Fields [9 0 R] >>", &objects, &[field], 0).to_vec();
+        let mut bytes = pdf_bytes_with("/AcroForm << /Fields [9 0 R] >>", &objects, &[FIELD], 0).to_vec();
         sign_last(&mut bytes, &Cms::new(Signer::Rsa, Digest::Sha256));
         assert_eq!(only(bytes.clone()).outcome, SignatureOutcome::Intact);
         let other = bytes.windows(6).position(|w| w == b"<ABCD>").unwrap();
-        let at = bytes.windows(13).position(|w| w == b"/ByteRange [0").unwrap();
-        let end = at + bytes[at..].iter().position(|&b| b == b']').unwrap() + 1;
-        let range = format!("/ByteRange [0 {other} {} {}]", other + 6, bytes.len() - other - 6);
-        let bytes = replaced(&bytes, &bytes[at..end], format!("{range:<width$}", width = end - at).as_bytes());
+        let bytes = range_rewritten(&bytes, &format!("[0 {other} {} {}]", other + 6, bytes.len() - other - 6));
         assert_eq!(only(bytes).outcome, SignatureOutcome::Broken { reason: BrokenReason::ByteRange });
     }
 
@@ -856,9 +872,8 @@ mod tests {
 
     #[test]
     fn the_signature_perms_docmdp_names_certifies() {
-        let field = "/Subtype /Widget /FT /Sig /T (S1) /V 7 0 R /Rect [72 700 200 715]";
         let catalog = "/AcroForm << /Fields [8 0 R] >> /Perms << /DocMDP 7 0 R >>";
-        let mut bytes = pdf_bytes_with(catalog, &[&detached()], &[field], 0).to_vec();
+        let mut bytes = pdf_bytes_with(catalog, &[&detached()], &[FIELD], 0).to_vec();
         sign_last(&mut bytes, &Cms::new(Signer::Rsa, Digest::Sha256));
         let s = only(bytes);
         assert!(s.certifying && s.outcome == SignatureOutcome::Intact);

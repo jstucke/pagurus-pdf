@@ -49,6 +49,19 @@ must report no errors and no warnings (requires `qpdf` on `PATH`). With file pat
 `qpdf --check` on those files (for example, files saved by the viewer). The round-trip tests in
 `tests/` run the same check when qpdf is installed.
 
+## Checking signatures: `signatures`
+
+```sh
+cargo run -p pdfcore --example signatures -- fixtures/viewer-test-signed*.pdf sample-PDFs/crypto/*.pdf
+```
+
+Prints what `Document::signatures` finds in each file: outcome, changed after, signer, time,
+certificate, format, page and spot (`PDF_PASSWORD` opens encrypted ones). Compare with
+`pdfsig FILE` (poppler): "Signature is Valid" is intact, "Digest Mismatch" broken, and "Total
+document signed" no change after. pdfsig doesn't check `ETSI.RFC3161` document timestamps, and
+accepts a byte range whose gap is wider than `/Contents` (`viewer-test-signed-byterange.pdf`),
+which we call broken.
+
 ## Results (2026-11-14, local sample PDFs)
 
 | Document | Pages | Unmapped glyphs | Words vs pdftotext | Order vs pdftotext | Text ms/page (median) |

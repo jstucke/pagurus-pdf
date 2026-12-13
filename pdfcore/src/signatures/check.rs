@@ -43,6 +43,10 @@ const ECDSA_WITH: [ObjectIdentifier; 4] = [
     ObjectIdentifier::new_unwrap("1.2.840.10045.4.3.3"),
     ObjectIdentifier::new_unwrap("1.2.840.10045.4.3.4"),
 ];
+const SHA1: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.14.3.2.26");
+const SHA256: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.2.1");
+const SHA384: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.2.2");
+const SHA512: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.2.3");
 const P256: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.10045.3.1.7");
 const P384: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.132.0.34");
 
@@ -305,11 +309,11 @@ pub(super) enum DigestAlg {
 
 impl DigestAlg {
     fn from_oid(oid: ObjectIdentifier) -> Option<DigestAlg> {
-        Some(match oid.to_string().as_str() {
-            "1.3.14.3.2.26" => DigestAlg::Sha1,
-            "2.16.840.1.101.3.4.2.1" => DigestAlg::Sha256,
-            "2.16.840.1.101.3.4.2.2" => DigestAlg::Sha384,
-            "2.16.840.1.101.3.4.2.3" => DigestAlg::Sha512,
+        Some(match oid {
+            SHA1 => DigestAlg::Sha1,
+            SHA256 => DigestAlg::Sha256,
+            SHA384 => DigestAlg::Sha384,
+            SHA512 => DigestAlg::Sha512,
             _ => return None,
         })
     }
@@ -447,7 +451,6 @@ impl PssParams {
     /// DEFAULT mgf1SHA1, [2] saltLength DEFAULT 20, [3] trailerField DEFAULT 1 }`, each
     /// explicitly tagged.
     fn read(der: &[u8]) -> Option<PssParams> {
-        const SHA1: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.14.3.2.26");
         let mut params = PssParams { hash: SHA1, mgf: MGF1, mgf_hash: SHA1, salt_len: 20 };
         for item in items(AnyRef::from_der(der).ok()?.value())? {
             if !item.tag().is_context_specific() {
