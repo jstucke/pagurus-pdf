@@ -3,13 +3,18 @@
 //! only for a broken signature; its Signatures button; closing it until the document is opened
 //! again; and no bar without a signature or document timestamp, usage rights alone among them.
 
+use rune::accesskit::{Live, Role};
+
+use super::comments::click_comment;
 use super::edits::press;
+use super::marks::select_on;
 use super::save::{TempDir, ctrl_s};
 use super::signatures::{BROKEN, BYTE_RANGE, CERTIFIED, ENCRYPTED, FORM, SIGNED, TWICE, UNSUPPORTED, list_has_keys};
 use super::*;
 use crate::sidebar::SidebarTab;
-use crate::signature_bar::CHECKING;
+use crate::signature_bar::{CHECKING, FAILED};
 
+const CERTIFIED_COMMENTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-certified-comments.pdf");
 const USAGE_RIGHTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-usage-rights.pdf");
 
 /// The bar's key.
@@ -148,4 +153,80 @@ fn closing_the_bar_hides_it_through_a_save_until_the_document_is_opened_again() 
     open_document(&mut rt, Path::new(SAMPLE));
     open_document(&mut rt, &path);
     assert!(bar_text(&rt).unwrap().starts_with("Signed by Test Signer RSA"), "back as it's opened again");
+}
+
+/// The key of the element with the keys.
+fn focused(rt: &Runtime<State>) -> Option<String> {
+    rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key)
+}
+
+#[test]
+fn closing_the_bar_gives_the_keys_back_to_the_document_not_the_sidebar() {
+    let mut rt = app_on(TWICE);
+    open_sidebar(&mut rt);
+    choose_tab(&mut rt, "Pages");
+    press(&mut rt, "signature-bar-close");
+    assert!(!showing(&rt, BAR));
+    assert_eq!(focused(&rt), None, "the document has the keys");
+}
+
+#[test]
+fn the_signatures_button_takes_the_keys_from_a_comment_card_out_of_view() {
+    let mut rt = app_on(CERTIFIED_COMMENTS);
+    // A highlight on page 1, its card open.
+    select_on(&mut rt, 0, "Certified");
+    press(&mut rt, "mark");
+    click_comment(&mut rt, 0, 0);
+    assert!(rt.state.card_text.focused, "the card's field has the keys");
+    rt.update(|s, tx| s.go_to_page(1, tx));
+    settle(&mut rt);
+    assert!(!rt.state.card_shows(), "the card's comment is out of view");
+    press(&mut rt, "signature-bar-open");
+    assert!(list_has_keys(&rt));
+    rt.update(|s, tx| s.go_to_page(0, tx));
+    settle(&mut rt);
+    assert!(rt.state.card_shows());
+    assert!(list_has_keys(&rt), "the list keeps them as the card shows again: {:?}", focused(&rt));
+}
+
+#[test]
+fn assistive_technology_hears_the_summary_as_a_status_and_not_the_buttons() {
+    let mut rt = app_on(SIGNED);
+    rt.poll = None;
+    let bytes = rt.state.doc.as_ref().unwrap().bytes.clone();
+    rt.update(|s, _| s.check_signatures(bytes, false));
+    rt.frame(1.0 / 60.0);
+    let live = |rt: &Runtime<State>| -> Vec<(Role, String)> {
+        let tree = rt.accessibility_tree();
+        let mut live: Vec<(Role, String)> = Vec::new();
+        for (_, n) in &tree.nodes {
+            // Rune's own announcer, always there, has no key.
+            if n.author_id().is_some() && n.live().is_some_and(|l| l != Live::Off) {
+                let said = n.label().or(n.value()).unwrap_or_default().to_string();
+                assert!(n.children().is_empty(), "nothing inside the live region: {said}");
+                live.push((n.role(), said));
+            }
+        }
+        live
+    };
+    assert_eq!(live(&rt).into_iter().map(|(_, said)| said).collect::<Vec<_>>(), [CHECKING]);
+    rt.poll = Some(poll);
+    settle(&mut rt);
+    let said = live(&rt);
+    assert_eq!(said.len(), 1);
+    assert!(said[0].1.starts_with("Signed by Test Signer RSA"), "{said:?}");
+    assert_ne!(said[0].0, Role::Button);
+}
+
+#[test]
+fn a_check_that_fails_says_so_on_a_signed_document_and_nothing_on_another() {
+    let mut rt = app_on(SIGNED);
+    rt.update(|s, _| s.check_signatures(std::sync::Arc::new(b"not a PDF".to_vec()), false));
+    settle(&mut rt);
+    assert_eq!(bar_text(&rt).as_deref(), Some(FAILED));
+    assert!(showing(&rt, "signature-bar-phosphor-question"));
+    let mut rt = app_on(SAMPLE);
+    rt.update(|s, _| s.check_signatures(std::sync::Arc::new(b"not a PDF".to_vec()), false));
+    settle(&mut rt);
+    assert!(!showing(&rt, BAR));
 }

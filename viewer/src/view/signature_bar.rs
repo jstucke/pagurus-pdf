@@ -2,7 +2,7 @@
 //! check's summary beside a "Signatures" button and a close button. A seal before an intact
 //! summary, the warning icon and colors for a broken one, a question mark for one that can't be
 //! checked, nothing while it checks: never green, never a check mark. Assistive technology
-//! hears it as a status, so a summary replacing "Checking signatures…" is read out.
+//! hears its text as a status, so a summary replacing "Checking signatures…" is read out.
 
 use rune::tok::{self, space};
 use rune::{Color, El, Icon, icon, row, text};
@@ -26,8 +26,6 @@ pub(super) fn signature_bar(bar: Bar, k: &Kit, t: &tok::Theme) -> El {
     };
     let mut e = row()
         .key("signature-bar")
-        .role("status")
-        .label(bar.text.clone())
         .w_full()
         .px(space::S3)
         .py(space::S1)
@@ -46,11 +44,12 @@ pub(super) fn signature_bar(bar: Bar, k: &Kit, t: &tok::Theme) -> El {
     let close = IconButton::new(k.glyph.close)
         .variant(IconButtonVariant::Ghost)
         .label("Close")
-        .on_press(State::close_signature_bar)
+        .on_press_tx(State::close_signature_bar)
         .build(k)
         .key("signature-bar-close");
     e.child(
-        text(bar.text).key("signature-bar-text").font(k.ty.body).color(ink).wrap().grow(1.0).min_w(0.0).a11y_hidden(),
+        // The live region is the text alone, so the buttons aren't read out with it.
+        text(bar.text).key("signature-bar-text").role("status").font(k.ty.body).color(ink).wrap().grow(1.0).min_w(0.0),
     )
     .child(open)
     .child(close)
