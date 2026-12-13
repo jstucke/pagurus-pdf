@@ -20,7 +20,7 @@ sha2 = "0.11"
 # SHA-1 and SHA-2 digests. `cms` is pinned at the release candidate built on the `der` 0.8 /
 # `digest` 0.11 that hayro already brings; move to 0.3.0 once it's out.
 cms = { version = "=0.3.0-rc.2", default-features = false }
-der = { version = "0.8", features = ["alloc", "oid"] }
+der = { version = "0.8", features = ["alloc", "ber", "oid"] }
 x509-cert = { version = "0.3", default-features = false }
 rsa = { version = "0.10", default-features = false, features = ["std", "encoding", "pkcs1v15"] }
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }

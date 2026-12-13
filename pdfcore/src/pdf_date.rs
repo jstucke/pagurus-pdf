@@ -84,7 +84,8 @@ fn zone_offset(zone: &str) -> Option<i32> {
             if !digits.chars().all(|c| c.is_ascii_digit()) || !matches!(digits.len(), 2 | 4) {
                 return None;
             }
-            let (h, m): (i32, i32) = (digits[..2].parse().ok()?, digits.get(2..).map_or(Some(0), |m| m.parse().ok())?);
+            let h: i32 = digits[..2].parse().ok()?;
+            let m: i32 = if digits.len() == 4 { digits[2..].parse().ok()? } else { 0 };
             if h > 23 || m > 59 {
                 return None;
             }
@@ -129,6 +130,7 @@ mod tests {
         assert_eq!(at("D:20261116140300+01'00'"), Some((1_794_834_180, 60)));
         assert_eq!(at("D:20261116073300-05'30"), Some((1_794_834_180, -330)), "no closing apostrophe");
         assert_eq!(at("20261116130300"), Some((1_794_834_180, 0)), "no zone, no D:");
+        assert_eq!(at("D:20261116140300+01"), Some((1_794_834_180, 60)), "hours only");
         assert_eq!(at("D:20000229"), Some((951_782_400, 0)), "a leap day, no time");
         assert_eq!(at("D:2026"), Some((1_767_225_600, 0)), "the year alone");
         for bad in [

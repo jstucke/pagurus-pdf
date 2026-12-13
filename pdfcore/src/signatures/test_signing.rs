@@ -191,6 +191,14 @@ pub struct Cms {
     pub with_certificate: bool,
     /// Name a second signer: the same one again, by its subject key identifier.
     pub two_signers: bool,
+    /// Leave the content type out of the signed attributes.
+    pub without_content_type: bool,
+    /// Write the signed attributes unsorted (in reverse DER order), and sign them as written.
+    pub unsorted_attrs: bool,
+    /// Write a timestamp's `genTime` with a fraction of a second (`…SS.25Z`).
+    pub fractional_gen_time: bool,
+    /// Carry an OCSP response in `crls` (an `OtherRevocationInfoFormat`, RFC 5940).
+    pub ocsp_in_crls: bool,
 }
 
 /// 2026-12-14 09:30:00 UTC.
@@ -209,6 +217,10 @@ impl Cms {
             by_key_id: false,
             with_certificate: true,
             two_signers: false,
+            without_content_type: false,
+            unsorted_attrs: false,
+            fractional_gen_time: false,
+            ocsp_in_crls: false,
         }
     }
 
@@ -223,16 +235,28 @@ impl Cms {
         };
         let message = econtent.as_deref().unwrap_or(signed);
         let cert = self.signer.certificate();
-        let mut attrs = vec![
-            attribute("1.2.840.113549.1.9.3", Any::encode_from(&econtent_type).unwrap()),
-            attribute("1.2.840.113549.1.9.4", Any::encode_from(&octets(self.digest.hash(message))).unwrap()),
-        ];
+        let mut attrs =
+            vec![attribute("1.2.840.113549.1.9.4", Any::encode_from(&octets(self.digest.hash(message))).unwrap())];
+        if !self.without_content_type {
+            attrs.push(attribute("1.2.840.113549.1.9.3", Any::encode_from(&econtent_type).unwrap()));
+        }
         if self.content != Content::Timestamp {
             let time = UtcTime::from_unix_duration(Duration::from_secs(self.time)).unwrap();
             attrs.push(attribute("1.2.840.113549.1.9.5", Any::encode_from(&time).unwrap()));
         }
         let attrs: SetOfVec<Attribute> = SetOfVec::try_from(attrs).unwrap();
-        let to_sign = if self.signed_attrs { attrs.to_der().unwrap() } else { message.to_vec() };
+        // The attributes' content sorted (as the CMS gets encoded) and as written.
+        let sorted: Vec<u8> = attrs.iter().flat_map(|a| a.to_der().unwrap()).collect();
+        let written: Vec<u8> = if self.unsorted_attrs {
+            attrs.iter().collect::<Vec<_>>().iter().rev().flat_map(|a| a.to_der().unwrap()).collect()
+        } else {
+            sorted.clone()
+        };
+        let to_sign = if self.signed_attrs {
+            Any::new(Tag::Set, written.clone()).unwrap().to_der().unwrap()
+        } else {
+            message.to_vec()
+        };
         let (signature_algorithm, signature) = self.sign(&self.digest.hash(&to_sign));
         let sid = if self.by_key_id {
             let (_, ski) = cert.tbs_certificate().get_extension::<SubjectKeyIdentifier>().unwrap().expect("a key id");
@@ -279,25 +303,49 @@ impl Cms {
             crls: None,
             signer_infos: SignerInfos(SetOfVec::try_from(signer_infos).unwrap()),
         };
-        ContentInfo {
+        let mut signed_data = signed_data.to_der().unwrap();
+        if self.ocsp_in_crls {
+            // crls [1] { [1] IMPLICIT OtherRevocationInfoFormat { id-ri-ocsp-response, OCSPResponse } },
+            // before signerInfos; the response a stand-in (`successful`, no body).
+            let mut fields = tlvs(&signed_data[header_len(&signed_data)..]);
+            let response = sequence(&[Any::new(Tag::Enumerated, vec![0]).unwrap().to_der().unwrap()]);
+            let other = [ObjectIdentifier::new_unwrap("1.3.6.1.5.5.7.16.2").to_der().unwrap(), response].concat();
+            let other = Any::new(Tag::ContextSpecific { constructed: true, number: TagNumber(1) }, other).unwrap();
+            let crls = explicit(1, &other.to_der().unwrap());
+            let last = fields.pop().unwrap();
+            fields.extend([crls, last]);
+            signed_data = sequence(&fields);
+        }
+        let mut der = ContentInfo {
             content_type: ObjectIdentifier::new_unwrap("1.2.840.113549.1.7.2"),
-            content: Any::encode_from(&signed_data).unwrap(),
+            content: Any::from_der(&signed_data).unwrap(),
         }
         .to_der()
-        .unwrap()
+        .unwrap();
+        if self.signed_attrs && written != sorted {
+            let at = der.windows(sorted.len()).position(|w| w == sorted).expect("the sorted attributes");
+            der[at..at + written.len()].copy_from_slice(&written);
+        }
+        der
     }
 
     /// The DER of a `TSTInfo` stamping the digest of `signed` at `self.time`.
     fn tst_info(&self, signed: &[u8]) -> Vec<u8> {
         let imprint =
             sequence(&[self.digest.algorithm().to_der().unwrap(), octets(self.digest.hash(signed)).to_der().unwrap()]);
-        let gen_time = GeneralizedTime::from_unix_duration(Duration::from_secs(self.time)).unwrap();
+        let gen_time = GeneralizedTime::from_unix_duration(Duration::from_secs(self.time)).unwrap().to_der().unwrap();
+        let gen_time = if self.fractional_gen_time {
+            let whole = std::str::from_utf8(&gen_time[2..]).unwrap().strip_suffix('Z').unwrap();
+            Any::new(Tag::GeneralizedTime, format!("{whole}.25Z").into_bytes()).unwrap().to_der().unwrap()
+        } else {
+            gen_time
+        };
         sequence(&[
             1u8.to_der().unwrap(),
             ObjectIdentifier::new_unwrap("1.3.6.1.4.1.99999.1").to_der().unwrap(),
             imprint,
             42u8.to_der().unwrap(),
-            gen_time.to_der().unwrap(),
+            gen_time,
         ])
     }
 
@@ -365,6 +413,33 @@ fn octets(bytes: Vec<u8>) -> OctetString {
 /// The DER of a SEQUENCE of the DER items `items`.
 fn sequence(items: &[Vec<u8>]) -> Vec<u8> {
     Any::new(Tag::Sequence, items.concat()).unwrap().to_der().unwrap()
+}
+
+/// The TLVs one after another in `bytes`, each as its DER.
+fn tlvs(bytes: &[u8]) -> Vec<Vec<u8>> {
+    let mut reader = der::SliceReader::new(bytes).unwrap();
+    let mut out = Vec::new();
+    while !der::Reader::is_finished(&reader) {
+        out.push(Any::decode(&mut reader).unwrap().to_der().unwrap());
+    }
+    out
+}
+
+/// The length of the header of the TLV `der` starts with.
+fn header_len(der: &[u8]) -> usize {
+    if der[1] < 0x80 { 2 } else { 2 + usize::from(der[1] & 0x7f) }
+}
+
+/// `der`, a TLV, with indefinite lengths (BER) for it and its constructed values `levels - 1`
+/// levels down: as streaming encoders write CMS.
+pub fn indefinite(der: &[u8], levels: usize) -> Vec<u8> {
+    let constructed = der[0] & 0x20 != 0;
+    if levels == 0 || !constructed {
+        return der.to_vec();
+    }
+    let value = &der[header_len(der)..];
+    let inner: Vec<u8> = tlvs(value).iter().flat_map(|t| indefinite(t, levels - 1)).collect();
+    [&[der[0], 0x80][..], &inner, &[0, 0]].concat()
 }
 
 /// The DER `der` explicitly tagged `[number]`.
