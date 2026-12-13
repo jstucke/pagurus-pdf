@@ -349,8 +349,9 @@ impl ByteRange {
 
     /// The byte range of signature dictionary `sig` in `bytes`, if it's exactly four integers,
     /// starting at 0, whose gap is exactly the dictionary's own `/Contents` hex string with its
-    /// `<` and `>`, and which ends within the file. Else the end it gives, if it gives one
-    /// within the file.
+    /// `<` and `>`, and which covers the rest of the dictionary and goes on to an end-of-file
+    /// marker within the file: its whole revision. Else the end it gives, if it gives one within
+    /// the file.
     fn read(sig: &Dict<'_>, bytes: &[u8]) -> Result<ByteRange, Option<usize>> {
         let numbers: Vec<_> = sig.get::<Array<'_>>(b"ByteRange").map(|a| a.raw_iter().collect()).unwrap_or_default();
         let ints: Option<Vec<usize>> = numbers
@@ -368,7 +369,9 @@ impl ByteRange {
             return Err(Some(end));
         }
         let gap = (len1, start2);
-        if !is_contents_of(sig, bytes, gap) {
+        let Some(dict) = span_in(sig, bytes) else { return Err(Some(end)) };
+        let contents = contents_span(&bytes[dict.0..dict.1]).map(|(from, to)| (dict.0 + from, dict.0 + to));
+        if contents != Some(gap) || end < dict.1 || !ends_revision(&bytes[..end]) {
             return Err(Some(end));
         }
         Ok(ByteRange { gap, end })
@@ -381,37 +384,180 @@ impl ByteRange {
 
     /// The `/Contents` it leaves out, decoded.
     fn contents(&self, bytes: &[u8]) -> Vec<u8> {
-        let hex: Vec<u8> = bytes[self.gap.0 + 1..self.gap.1 - 1]
-            .iter()
-            .filter_map(|&b| char::from(b).to_digit(16).map(|d| d as u8))
-            .collect();
-        hex.chunks(2).map(|p| p[0] << 4 | p.get(1).copied().unwrap_or(0)).collect()
+        hex_decode(&bytes[self.gap.0..self.gap.1])
     }
 }
 
-/// Is `gap` in `bytes` exactly signature dictionary `sig`'s `/Contents` hex string, `<` to
-/// `>`: inside the dictionary's own bytes as the file has them, right after its `/Contents`
-/// key, with only hex digits and white space between?
-fn is_contents_of(sig: &Dict<'_>, bytes: &[u8], (from, to): (usize, usize)) -> bool {
-    let dict = sig.data();
-    let file = bytes.as_ptr_range();
-    let dict_start = dict.as_ptr() as usize;
-    // A dictionary read from a compressed object stream isn't in the file's bytes.
-    if !(file.start as usize..=file.end as usize).contains(&dict_start) {
-        return false;
+/// The hex string `<…>` `hex`, decoded (white space skipped, a missing last digit 0).
+fn hex_decode(hex: &[u8]) -> Vec<u8> {
+    let digits: Vec<u8> = hex.iter().filter_map(|&b| char::from(b).to_digit(16).map(|d| d as u8)).collect();
+    digits.chunks(2).map(|p| p[0] << 4 | p.get(1).copied().unwrap_or(0)).collect()
+}
+
+/// Signature dictionary `sig`'s `/Contents` as the file has it: unlike hayro's, never decrypted
+/// (signatures' never are encrypted). Hayro's if the dictionary isn't in the file's bytes.
+fn raw_contents(sig: &Dict<'_>, bytes: &[u8]) -> Option<Vec<u8>> {
+    match span_in(sig, bytes) {
+        Some((from, to)) => {
+            let (c_from, c_to) = contents_span(&bytes[from..to])?;
+            Some(hex_decode(&bytes[from + c_from..from + c_to]))
+        }
+        None => sig.get::<PdfString<'_>>(b"Contents").map(|c| c.as_bytes().to_vec()),
     }
-    let dict_from = dict_start - file.start as usize;
-    let dict_to = dict_from + dict.len();
-    if from < dict_from || to > dict_to || to < from + 2 {
-        return false;
+}
+
+/// Where dictionary `dict`'s bytes are in `bytes`, from its `<<` to after its `>>`; None if they
+/// aren't the file's (a dictionary from a compressed object stream).
+fn span_in(dict: &Dict<'_>, bytes: &[u8]) -> Option<(usize, usize)> {
+    let data = dict.data();
+    let from = (data.as_ptr() as usize).checked_sub(bytes.as_ptr() as usize)?;
+    let to = from.checked_add(data.len()).filter(|&to| to <= bytes.len())?;
+    Some((from, to))
+}
+
+/// Do `bytes` end with an end-of-file marker (`%%EOF`, maybe followed by white space)?
+fn ends_revision(bytes: &[u8]) -> bool {
+    let end = bytes.iter().rposition(|&b| !is_white(b)).map_or(0, |i| i + 1);
+    bytes[..end].ends_with(b"%%EOF")
+}
+
+/// Where the value of dictionary `dict`'s `/Contents` entry is in its bytes, `<` to after `>`:
+/// the dictionary's own entry (not one inside a string, a comment or a dictionary within it),
+/// if it has exactly one and it's a hex string of hex digits and white space.
+fn contents_span(dict: &[u8]) -> Option<(usize, usize)> {
+    let delimiter = |b: u8| is_white(b) || b"()<>[]{}/%".contains(&b);
+    if !dict.starts_with(b"<<") {
+        return None;
     }
-    let hex = &bytes[from..to];
-    let well_formed = hex[0] == b'<'
-        && hex[hex.len() - 1] == b'>'
-        && hex[1..hex.len() - 1].iter().all(|&b| b.is_ascii_hexdigit() || is_white(b));
-    let before = bytes[dict_from..from].iter().rev().skip_while(|&&b| is_white(b)).collect::<Vec<_>>();
-    let key = b"/Contents".iter().rev().collect::<Vec<_>>();
-    well_formed && before.starts_with(&key) && hex.get(1) != Some(&b'<')
+    let (mut i, mut depth) = (2, 1);
+    // At the top level: is the next token a key? The key of the value being read, if `/Contents`.
+    let (mut expect_key, mut in_contents) = (true, false);
+    let mut found: Vec<Option<(usize, usize)>> = Vec::new();
+    // A value at the top level was read: recorded if it's `/Contents`'s.
+    let mut value = |span: Option<(usize, usize)>, expect_key: &mut bool, in_contents: &mut bool| {
+        if *in_contents {
+            found.push(span);
+        }
+        (*expect_key, *in_contents) = (true, false);
+    };
+    while i < dict.len() {
+        let b = dict[i];
+        let top = depth == 1;
+        match b {
+            _ if is_white(b) => i += 1,
+            b'%' => i += dict[i..].iter().position(|&b| b == b'\r' || b == b'\n').unwrap_or(dict.len() - i),
+            b'(' => {
+                // A literal string: balanced parentheses, backslash escapes.
+                let (mut nesting, mut j) = (0usize, i);
+                while j < dict.len() {
+                    match dict[j] {
+                        b'\\' => j += 1,
+                        b'(' => nesting += 1,
+                        b')' => {
+                            nesting -= 1;
+                            if nesting == 0 {
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                if top {
+                    if expect_key {
+                        return None;
+                    }
+                    value(None, &mut expect_key, &mut in_contents);
+                }
+                i = j + 1;
+            }
+            b'<' if dict.get(i + 1) == Some(&b'<') => {
+                if top {
+                    if expect_key {
+                        return None;
+                    }
+                    value(None, &mut expect_key, &mut in_contents);
+                }
+                depth += 1;
+                i += 2;
+            }
+            b'<' => {
+                let to = i + dict[i..].iter().position(|&b| b == b'>')? + 1;
+                let hex = dict[i + 1..to - 1].iter().all(|&b| b.is_ascii_hexdigit() || is_white(b));
+                if top {
+                    if expect_key {
+                        return None;
+                    }
+                    value(hex.then_some((i, to)), &mut expect_key, &mut in_contents);
+                }
+                i = to;
+            }
+            b'>' if dict.get(i + 1) == Some(&b'>') => {
+                depth -= 1;
+                i += 2;
+                if depth == 0 {
+                    break;
+                }
+            }
+            b'[' => {
+                if top {
+                    if expect_key {
+                        return None;
+                    }
+                    value(None, &mut expect_key, &mut in_contents);
+                }
+                depth += 1;
+                i += 1;
+            }
+            b']' => {
+                depth -= 1;
+                i += 1;
+            }
+            b'/' => {
+                let len = dict[i + 1..].iter().position(|&b| delimiter(b)).unwrap_or(dict.len() - i - 1);
+                if top {
+                    if expect_key {
+                        (expect_key, in_contents) = (false, name(&dict[i + 1..i + 1 + len]) == b"Contents");
+                    } else {
+                        value(None, &mut expect_key, &mut in_contents);
+                    }
+                }
+                i += 1 + len;
+            }
+            _ => {
+                // A number or keyword; one where a key should be is the rest of a reference.
+                let len = dict[i..].iter().position(|&b| delimiter(b)).unwrap_or(dict.len() - i).max(1);
+                if top && !expect_key {
+                    value(None, &mut expect_key, &mut in_contents);
+                }
+                i += len;
+            }
+        }
+    }
+    match found[..] {
+        [Some(span)] if depth == 0 => Some(span),
+        _ => None,
+    }
+}
+
+/// Name `raw` (without its `/`) with its `#xx` escapes decoded.
+fn name(raw: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(raw.len());
+    let mut i = 0;
+    while i < raw.len() {
+        let hex = raw.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok());
+        match (raw[i], hex) {
+            (b'#', Some(b)) => {
+                out.push(b);
+                i += 3;
+            }
+            (b, _) => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    out
 }
 
 /// Do only white space and line ends follow `end` in `bytes`?
@@ -438,18 +584,18 @@ fn signature(
     let is_timestamp =
         sub_filter == "ETSI.RFC3161" || sig.get::<Name<'_>>(b"Type").is_some_and(|t| t.as_ref() == b"DocTimeStamp");
     let content = match sub_filter.as_str() {
+        "ETSI.RFC3161" => Some(Content::Timestamp),
+        // A document timestamp is a timestamp token, nothing else.
+        _ if is_timestamp => None,
         "adbe.pkcs7.detached" | "ETSI.CAdES.detached" => Some(Content::Detached),
         "adbe.pkcs7.sha1" => Some(Content::Sha1Digest),
-        "ETSI.RFC3161" => Some(Content::Timestamp),
         _ => None,
     };
     let end = ByteRange::end_of(&range);
     let checked = match (&range, content) {
         (Ok(r), Some(content)) => Some(check::check(&r.contents(bytes), Some(r.signed(bytes)), content)),
         // Not checked, but what its CMS says is still worth showing.
-        (Err(_), Some(content)) => {
-            sig.get::<PdfString<'_>>(b"Contents").map(|c| check::check(c.as_bytes(), None, content))
-        }
+        (Err(_), Some(content)) => raw_contents(sig, bytes).map(|c| check::check(&c, None, content)),
         (_, None) => None,
     };
     let outcome = match (&range, content, &checked) {
@@ -465,7 +611,11 @@ fn signature(
     let time = match checked.as_ref().and_then(|c| c.time) {
         Some(t) => Some(SigningTime {
             at: LocalTime { time: t, utc_offset_minutes: 0 },
-            source: if is_timestamp { TimeSource::TimestampService } else { TimeSource::SignerComputer },
+            source: if content == Some(Content::Timestamp) {
+                TimeSource::TimestampService
+            } else {
+                TimeSource::SignerComputer
+            },
         }),
         None if !is_timestamp => {
             text(b"M").and_then(|m| parse_moment(&m)).map(|at| SigningTime { at, source: TimeSource::SignerComputer })
@@ -877,5 +1027,107 @@ mod tests {
         sign_last(&mut bytes, &Cms::new(Signer::Rsa, Digest::Sha256));
         let s = only(bytes);
         assert!(s.certifying && s.outcome == SignatureOutcome::Intact);
+    }
+
+    #[test]
+    fn a_gap_at_a_contents_in_a_string_a_comment_or_a_dictionary_inside_isnt_the_signatures() {
+        let extra = " /Reason (see /Contents <ABCD>) /Prop_Build << /Contents <ABCD> >> % /Contents <ABCD>\n";
+        let mut bytes = unsigned(&signature_dict("adbe.pkcs7.detached", extra));
+        sign_last(&mut bytes, &Cms::new(Signer::Rsa, Digest::Sha256));
+        assert_eq!(only(bytes.clone()).outcome, SignatureOutcome::Intact, "its own /Contents");
+        let fakes: Vec<usize> = (0..bytes.len() - 6).filter(|&i| &bytes[i..i + 6] == b"<ABCD>").collect();
+        assert_eq!(fakes.len(), 3);
+        for at in fakes {
+            let range = format!("[0 {at} {} {}]", at + 6, bytes.len() - at - 6);
+            let s = only(range_rewritten(&bytes, &range));
+            assert_eq!(s.outcome, SignatureOutcome::Broken { reason: BrokenReason::ByteRange }, "{range}");
+        }
+        let twice = signature_dict("adbe.pkcs7.detached", " /Contents <00>");
+        let s = signed_with(&twice, &Cms::new(Signer::Rsa, Digest::Sha256));
+        assert_eq!(s.outcome, SignatureOutcome::Broken { reason: BrokenReason::ByteRange }, "two /Contents");
+    }
+
+    #[test]
+    fn a_byte_range_that_stops_short_of_its_revisions_end_is_broken() {
+        let (gap, after, _) = written_range();
+        let bytes = signed_bytes();
+        let endobj = after + bytes[after..].windows(6).position(|w| w == b"endobj").unwrap();
+        let eof = bytes.windows(5).rposition(|w| w == b"%%EOF").unwrap();
+        for range in [
+            format!("[0 {gap} {after} 0]"),
+            format!("[0 {gap} {after} {}]", endobj - after),
+            format!("[0 {gap} {after} {}]", eof - after),
+        ] {
+            let s = only(with_range(&range));
+            assert_eq!(s.outcome, SignatureOutcome::Broken { reason: BrokenReason::ByteRange }, "{range}");
+        }
+    }
+
+    /// A document timestamp by the test service, signed with `cms` (a timestamp token unless
+    /// it says otherwise) in sub-filter `sub_filter`.
+    fn timestamped(sub_filter: &str, cms: Cms) -> Vec<u8> {
+        let dict = signature_dict(sub_filter, "").replace("/Type /Sig", "/Type /DocTimeStamp");
+        let mut bytes = unsigned(&dict);
+        sign_last(&mut bytes, &cms);
+        bytes
+    }
+
+    fn token() -> Cms {
+        Cms { content: super::test_signing::Content::Timestamp, ..Cms::new(Signer::Tsa, Digest::Sha384) }
+    }
+
+    #[test]
+    fn a_document_timestamp_is_a_timestamp_token_or_cant_be_checked() {
+        let s = only(timestamped("adbe.pkcs7.detached", Cms::new(Signer::Tsa, Digest::Sha384)));
+        assert_eq!(s.kind, SignatureKind::DocumentTimestamp);
+        let reason = CantCheckReason::UnsupportedFormat("adbe.pkcs7.detached".into());
+        assert_eq!(s.outcome, SignatureOutcome::CantCheck { reason });
+        assert_eq!(s.time, None, "no service's time: its signer's clock isn't one");
+    }
+
+    #[test]
+    fn a_timestamp_with_a_broken_byte_range_still_tells_its_services_time() {
+        let s = only(range_rewritten(&timestamped("ETSI.RFC3161", token()), "null"));
+        assert_eq!(s.outcome, SignatureOutcome::Broken { reason: BrokenReason::ByteRange });
+        let at = LocalTime { time: UNIX_EPOCH + Duration::from_secs(SIGNING_TIME), utc_offset_minutes: 0 };
+        assert_eq!(s.time, Some(SigningTime { at, source: TimeSource::TimestampService }));
+    }
+
+    #[test]
+    fn a_timestamp_with_a_fraction_of_a_second_is_read() {
+        let s = only(timestamped("ETSI.RFC3161", Cms { fractional_gen_time: true, ..token() }));
+        assert_eq!(s.outcome, SignatureOutcome::Intact);
+        let at = LocalTime { time: UNIX_EPOCH + Duration::from_secs(SIGNING_TIME), utc_offset_minutes: 0 };
+        assert_eq!(s.time, Some(SigningTime { at, source: TimeSource::TimestampService }));
+    }
+
+    #[test]
+    fn a_cms_in_ber_or_with_an_ocsp_response_or_unsorted_attributes_checks_intact() {
+        let mut ber = unsigned(&detached());
+        let cms = Cms::new(Signer::Rsa, Digest::Sha256);
+        super::test_signing::sign_last_with(&mut ber, |signed| super::test_signing::indefinite(&cms.build(signed), 3));
+        assert_eq!(only(ber).outcome, SignatureOutcome::Intact, "indefinite lengths");
+        let s = signed_with(&detached(), &Cms { ocsp_in_crls: true, ..Cms::new(Signer::Rsa, Digest::Sha256) });
+        assert_eq!(s.outcome, SignatureOutcome::Intact, "an OCSP response in crls");
+        // Signed as written: re-sorting them, as DER would, gives other bytes than were signed.
+        let s = signed_with(&detached(), &Cms { unsorted_attrs: true, ..Cms::new(Signer::Ec, Digest::Sha256) });
+        assert_eq!(s.outcome, SignatureOutcome::Intact, "unsorted signed attributes");
+    }
+
+    #[test]
+    fn signed_attributes_without_a_content_type_or_an_algorithm_naming_another_digest_cant_be_checked() {
+        let malformed = SignatureOutcome::CantCheck { reason: CantCheckReason::Malformed };
+        let s = signed_with(&detached(), &Cms { without_content_type: true, ..Cms::new(Signer::Rsa, Digest::Sha256) });
+        assert_eq!(s.outcome, malformed);
+        // ecdsa-with-SHA384 for a SHA-256 signature.
+        let mut bytes = unsigned(&detached());
+        super::test_signing::sign_last_with(&mut bytes, |signed| {
+            let mut der = Cms::new(Signer::Ec, Digest::Sha256).build(signed);
+            let with_sha256 = [0x2A, 0x86, 0x48, 0xCE, 0x3D, 4, 3, 2];
+            let at = der.windows(8).rposition(|w| w == with_sha256).unwrap();
+            der[at + 7] = 3;
+            der
+        });
+        assert_eq!(only(bytes).outcome, malformed);
     }
 }

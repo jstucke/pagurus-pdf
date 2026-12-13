@@ -109,3 +109,14 @@ fn documents_without_signatures_have_none_and_usage_rights_arent_one() {
         assert_eq!(signatures(name), [], "{name}");
     }
 }
+
+#[test]
+fn an_encrypted_signed_document_whose_byte_range_is_broken_still_tells_its_signer() {
+    let path = format!("{}/../fixtures/viewer-test-signed-encrypted.pdf", env!("CARGO_MANIFEST_DIR"));
+    let mut bytes = std::fs::read(path).unwrap();
+    let at = bytes.windows(13).position(|w| w == b"/ByteRange [0").unwrap();
+    bytes[at + 12] = b'1';
+    let [s] = &Document::open(Arc::new(bytes)).unwrap().signatures()[..] else { panic!("one signature") };
+    assert_eq!(s.outcome, SignatureOutcome::Broken { reason: BrokenReason::ByteRange });
+    assert_eq!(s.signer.as_deref(), Some("Test Signer RSA"), "its /Contents read as written, not decrypted");
+}

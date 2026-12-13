@@ -5,10 +5,9 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use cms::cert::CertificateChoices;
-use cms::content_info::ContentInfo;
 use cms::signed_data::{SignedData, SignerIdentifier, SignerInfo};
-use der::asn1::{AnyRef, GeneralizedTime, ObjectIdentifier, OctetString};
-use der::{Decode, DecodeValue, Encode, FixedTag, Header, Reader, SliceReader, Tag, Tagged};
+use der::asn1::{Any, AnyRef, GeneralizedTime, ObjectIdentifier, OctetString, SetOfVec};
+use der::{Decode, DecodeValue, Encode, EncodingRules, FixedTag, Header, Reader, SliceReader, Tag, Tagged};
 use p256::ecdsa::signature::hazmat::PrehashVerifier;
 use rsa::pkcs1::DecodeRsaPublicKey;
 use rsa::{Pkcs1v15Sign, Pss};
@@ -21,6 +20,8 @@ use x509_cert::time::Time;
 
 use super::{BrokenReason, CantCheckReason, SignatureOutcome, SignerCertificate};
 
+const DATA: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.7.1");
+const CONTENT_TYPE: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.3");
 const SIGNED_DATA: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.7.2");
 const TST_INFO: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.16.1.4");
 const MESSAGE_DIGEST: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.4");
@@ -35,6 +36,8 @@ const RSA_WITH: [ObjectIdentifier; 4] = [
     ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.12"),
     ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.13"),
 ];
+/// The digests [`RSA_WITH`] and [`ECDSA_WITH`] name, in their order.
+const WITH_DIGESTS: [DigestAlg; 4] = [DigestAlg::Sha1, DigestAlg::Sha256, DigestAlg::Sha384, DigestAlg::Sha512];
 const EC_PUBLIC_KEY: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.10045.2.1");
 /// `ecdsa-with-SHA1` and the SHA-2 ones.
 const ECDSA_WITH: [ObjectIdentifier; 4] = [
@@ -93,42 +96,39 @@ impl Checked {
 /// `signed`, holding `content`. Without `signed` it only reads what the CMS says (its outcome is
 /// then meaningless).
 pub(super) fn check(contents: &[u8], signed: Option<[&[u8]; 2]>, content: Content) -> Checked {
-    let Some((signed_data, raw_attrs)) = parse(contents) else { return Checked::cant(CantCheckReason::Malformed) };
+    let Some(Parsed { signed_data, raw_attrs }) = parse(contents) else {
+        return Checked::cant(CantCheckReason::Malformed);
+    };
     let [signer_info] = signed_data.signer_infos.0.as_slice() else {
         return Checked::cant(CantCheckReason::NotOneSigner);
     };
     let Some(cert) = signer_certificate(&signed_data, &signer_info.sid) else {
         return Checked::cant(CantCheckReason::NoSignerCertificate);
     };
+    let digest = DigestAlg::from_oid(signer_info.digest_alg.oid);
+    let key = Key::read(cert, signer_info, digest);
     let mut checked = Checked {
         certificate: Some(certificate_details(cert)),
         signer: signer_name(cert),
+        // A timestamp's time is its service's; a signature's, its signer's clock.
+        time: match content {
+            Content::Timestamp => tst_info(&signed_data).ok().map(|i| i.gen_time),
+            Content::Detached | Content::Sha1Digest => signing_time(signer_info),
+        },
+        digest: digest.map(DigestAlg::name),
+        key: key.as_ref().ok().map(Key::name),
         ..Checked::cant(CantCheckReason::Malformed)
     };
-    let digest = DigestAlg::from_oid(signer_info.digest_alg.oid);
-    checked.digest = digest.map(DigestAlg::name);
-    checked.time = signing_time(signer_info);
-    let key = Key::read(cert, signer_info);
-    checked.key = key.as_ref().ok().map(Key::name);
     let Some(digest) = digest else {
         checked.outcome = cant(CantCheckReason::UnsupportedAlgorithm(signer_info.digest_alg.oid.to_string()));
         return checked;
     };
     let Some(signed) = signed else { return checked };
-    let key = match key {
-        Ok(key) => key,
-        Err(reason) => {
-            checked.outcome = cant(reason);
-            return checked;
-        }
-    };
-    checked.outcome = match verify(&signed_data, signer_info, raw_attrs, signed, content, digest, &key) {
-        Ok((outcome, time)) => {
-            checked.time = time.or(checked.time);
-            outcome
-        }
-        Err(reason) => cant(reason),
-    };
+    checked.outcome =
+        match key.and_then(|key| verify(&signed_data, signer_info, raw_attrs, signed, content, digest, &key)) {
+            Ok(outcome) => outcome,
+            Err(reason) => cant(reason),
+        };
     checked
 }
 
@@ -140,8 +140,7 @@ fn broken(reason: BrokenReason) -> SignatureOutcome {
     SignatureOutcome::Broken { reason }
 }
 
-/// The outcome of checking `signer_info` with `key`, with a timestamp's `genTime`; an
-/// error if the CMS can't be checked.
+/// The outcome of checking `signer_info` with `key`; an error if the CMS can't be checked.
 fn verify(
     signed_data: &SignedData,
     signer_info: &SignerInfo,
@@ -150,74 +149,115 @@ fn verify(
     content: Content,
     digest: DigestAlg,
     key: &Key,
-) -> Result<(SignatureOutcome, Option<SystemTime>), CantCheckReason> {
-    let econtent = signed_data
-        .encap_content_info
-        .econtent
-        .as_ref()
-        .map(|e| e.decode_as::<OctetString>().map(|o| o.as_bytes().to_vec()))
-        .transpose()
-        .map_err(|_| CantCheckReason::Malformed)?;
+) -> Result<SignatureOutcome, CantCheckReason> {
+    let encap = &signed_data.encap_content_info;
     // The digest the signer computed: of the byte ranges, or of the content that stands for them.
-    let (message_digest, time) = match content {
-        Content::Detached => (digest.hash(&signed), None),
+    let message_digest = match content {
+        Content::Detached => digest.hash(&signed),
         Content::Sha1Digest => {
-            let econtent = econtent.ok_or(CantCheckReason::Malformed)?;
-            if econtent != DigestAlg::Sha1.hash(&signed) {
-                return Ok((broken(BrokenReason::Changed), None));
-            }
-            (digest.hash(&[&econtent]), None)
-        }
-        Content::Timestamp => {
-            let econtent = econtent.ok_or(CantCheckReason::Malformed)?;
-            if signed_data.encap_content_info.econtent_type != TST_INFO {
+            let econtent = econtent(signed_data).ok_or(CantCheckReason::Malformed)?;
+            if encap.econtent_type != DATA {
                 return Err(CantCheckReason::Malformed);
             }
-            let info = TstInfo::from_der(&econtent).map_err(|_| CantCheckReason::Malformed)?;
+            if econtent != DigestAlg::Sha1.hash(&signed) {
+                return Ok(broken(BrokenReason::Changed));
+            }
+            digest.hash(&[&econtent])
+        }
+        Content::Timestamp => {
+            let info = tst_info(signed_data)?;
             let imprint_alg = DigestAlg::from_oid(info.imprint_alg)
                 .ok_or_else(|| CantCheckReason::UnsupportedAlgorithm(info.imprint_alg.to_string()))?;
-            let time = Some(UNIX_EPOCH + info.gen_time.to_unix_duration());
             if imprint_alg.hash(&signed) != info.imprinted {
-                return Ok((broken(BrokenReason::Changed), time));
+                return Ok(broken(BrokenReason::Changed));
             }
-            (digest.hash(&[&econtent]), time)
+            digest.hash(&[&econtent(signed_data).ok_or(CantCheckReason::Malformed)?])
         }
     };
+    let signature = signer_info.signature.as_bytes();
     let Some(attrs) = &signer_info.signed_attrs else {
-        let outcome = if key.verifies(digest, &message_digest, signer_info.signature.as_bytes()) {
+        return Ok(if key.verifies(digest, &message_digest, signature) {
             SignatureOutcome::Intact
         } else {
             broken(BrokenReason::SignatureMismatch)
-        };
-        return Ok((outcome, time));
+        });
     };
-    let value = |oid| attrs.iter().find(|a| a.oid == oid).and_then(|a| a.values.get(0));
-    let claimed = value(MESSAGE_DIGEST)
+    // Exactly one content type, naming the content, and one message digest (RFC 5652, 5.3).
+    let only = |oid| match attrs.iter().filter(|a| a.oid == oid).collect::<Vec<_>>()[..] {
+        [a] if a.values.len() == 1 => a.values.get(0),
+        _ => None,
+    };
+    let content_type = only(CONTENT_TYPE).and_then(|t| t.decode_as::<ObjectIdentifier>().ok());
+    if content_type != Some(encap.econtent_type) {
+        return Err(CantCheckReason::Malformed);
+    }
+    let claimed = only(MESSAGE_DIGEST)
         .and_then(|d| d.decode_as::<OctetString>().ok().map(|d| d.as_bytes().to_vec()))
         .ok_or(CantCheckReason::Malformed)?;
     if claimed != message_digest {
-        return Ok((broken(BrokenReason::Changed), time));
+        return Ok(broken(BrokenReason::Changed));
     }
-    let raw_attrs = raw_attrs.ok_or(CantCheckReason::Malformed)?;
-    let outcome = if key.verifies(digest, &digest.hash(&[&raw_attrs]), signer_info.signature.as_bytes()) {
+    // Signers sign the attributes' DER, sorted; some sign them as they wrote them, unsorted.
+    let sorted = SetOfVec::try_from(attrs.iter().cloned().collect::<Vec<_>>()).ok().and_then(|a| a.to_der().ok());
+    let signs = |attrs: &Vec<u8>| key.verifies(digest, &digest.hash(&[attrs]), signature);
+    Ok(if raw_attrs.iter().chain(sorted.iter()).any(signs) {
         SignatureOutcome::Intact
     } else {
         broken(BrokenReason::SignatureMismatch)
-    };
-    Ok((outcome, time))
+    })
 }
 
-/// The `SignedData` in `contents` (whatever follows its encoding), and the DER its one signer's
-/// signed attributes were signed as: their bytes as written, tagged as a SET.
-fn parse(contents: &[u8]) -> Option<(SignedData, Option<Vec<u8>>)> {
-    let mut reader = SliceReader::new(contents).ok()?;
-    let info = ContentInfo::decode(&mut reader).ok()?;
-    if info.content_type != SIGNED_DATA {
+/// The content `signed_data` carries (its `eContent` octets), if any.
+fn econtent(signed_data: &SignedData) -> Option<Vec<u8>> {
+    let econtent = signed_data.encap_content_info.econtent.as_ref()?;
+    econtent.decode_as::<OctetString>().ok().map(|o| o.as_bytes().to_vec())
+}
+
+/// The `TSTInfo` of the timestamp token `signed_data`.
+fn tst_info(signed_data: &SignedData) -> Result<TstInfo, CantCheckReason> {
+    if signed_data.encap_content_info.econtent_type != TST_INFO {
+        return Err(CantCheckReason::Malformed);
+    }
+    let econtent = econtent(signed_data).ok_or(CantCheckReason::Malformed)?;
+    TstInfo::from_der(&econtent).map_err(|_| CantCheckReason::Malformed)
+}
+
+/// A CMS `SignedData`, read.
+struct Parsed {
+    signed_data: SignedData,
+    /// Its one signer's signed attributes as written (a SET OF need not be sorted), tagged as a
+    /// SET; None if it has none, or more than one signer.
+    raw_attrs: Option<Vec<u8>>,
+}
+
+/// The `SignedData` in `contents` (whatever follows its encoding), DER or BER. Its revocation
+/// data (`crls`) is left out: it's not needed, and `cms` 0.3.0-rc.2 misreads OCSP responses
+/// there.
+fn parse(contents: &[u8]) -> Option<Parsed> {
+    let mut reader = SliceReader::new_with_encoding_rules(contents, EncodingRules::Ber).ok()?;
+    // ContentInfo ::= SEQUENCE { contentType, [0] EXPLICIT SignedData }
+    let info = items(Any::decode(&mut reader).ok()?.value())?;
+    let [content_type, explicit] = &info[..] else { return None };
+    if content_type.decode_as::<ObjectIdentifier>().ok()? != SIGNED_DATA {
         return None;
     }
-    let signed_data = info.content.decode_as::<SignedData>().ok()?;
-    let mut reader = SliceReader::new(contents).ok()?;
-    Some((signed_data, raw_signed_attrs(&mut reader)))
+    let [signed_data] = &items(explicit.value())?[..] else { return None };
+    let fields: Vec<Any> = items(signed_data.value())?;
+    let crls = |f: &&Any| f.tag().is_context_specific() && f.tag().number().0 == 1;
+    let kept: Vec<u8> =
+        fields.iter().filter(|f| !crls(f)).map(|f| f.to_der().ok()).collect::<Option<Vec<_>>>()?.concat();
+    let rebuilt = Any::new(Tag::Sequence, kept).ok()?.to_der().ok()?;
+    let mut reader = SliceReader::new_with_encoding_rules(&rebuilt, EncodingRules::Ber).ok()?;
+    let signed_data = SignedData::decode(&mut reader).ok()?;
+    // SignedData's last item is signerInfos, a SET of SignerInfo ::= SEQUENCE { version, sid,
+    // digestAlgorithm, [0] IMPLICIT signedAttrs OPTIONAL, ... }.
+    let raw_attrs = || {
+        let [signer_info] = &items(fields.last()?.value())?[..] else { return None };
+        let attrs = items(signer_info.value())?.into_iter().nth(3)?;
+        let is_attrs = attrs.tag().is_context_specific() && attrs.tag().number().0 == 0;
+        is_attrs.then(|| Any::new(Tag::Set, attrs.value().to_vec()).ok()?.to_der().ok())?
+    };
+    Some(Parsed { raw_attrs: raw_attrs(), signed_data })
 }
 
 /// The time `signer_info`'s `signingTime` attribute gives, if it has one.
@@ -227,29 +267,12 @@ fn signing_time(signer_info: &SignerInfo) -> Option<SystemTime> {
     time.decode_as::<Time>().ok().map(system_time)
 }
 
-/// The DER the first signer's signed attributes in the `ContentInfo` `reader` is at were signed
-/// as: the bytes as written (a SET OF need not be sorted to verify), tagged as a SET. None if it
-/// has none.
-fn raw_signed_attrs(reader: &mut SliceReader<'_>) -> Option<Vec<u8>> {
-    // ContentInfo ::= SEQUENCE { contentType, [0] EXPLICIT SignedData }
-    let info = items(AnyRef::decode(reader).ok()?.value())?;
-    let explicit = info.get(1)?;
-    let signed_data = items(items(explicit.value())?.first()?.value())?;
-    // SignedData's last item is signerInfos, a SET of SignerInfo ::= SEQUENCE { version, sid,
-    // digestAlgorithm, [0] IMPLICIT signedAttrs OPTIONAL, ... }.
-    let signer_infos = items(signed_data.last()?.value())?;
-    let signer_info = items(signer_infos.first()?.value())?;
-    let attrs = signer_info.get(3)?;
-    let is_attrs = attrs.tag().is_context_specific() && attrs.tag().number().0 == 0;
-    is_attrs.then(|| AnyRef::new(Tag::Set, attrs.value()).ok()?.to_der().ok())?
-}
-
-/// The items of a constructed value's `contents`.
-fn items(contents: &[u8]) -> Option<Vec<AnyRef<'_>>> {
-    let mut reader = SliceReader::new(contents).ok()?;
+/// The items of a constructed value's `contents`, DER or BER.
+fn items(contents: &[u8]) -> Option<Vec<Any>> {
+    let mut reader = SliceReader::new_with_encoding_rules(contents, EncodingRules::Ber).ok()?;
     let mut items = Vec::new();
     while !reader.is_finished() {
-        items.push(AnyRef::decode(&mut reader).ok()?);
+        items.push(Any::decode(&mut reader).ok()?);
     }
     Some(items)
 }
@@ -356,8 +379,9 @@ enum Key {
 }
 
 impl Key {
-    /// The key of `cert` as `signer_info` signs with it; why it can't be checked if it can't.
-    fn read(cert: &Certificate, signer_info: &SignerInfo) -> Result<Key, CantCheckReason> {
+    /// The key of `cert` as `signer_info` signs with it, with digest `digest`; why it can't be
+    /// checked if it can't. A signature algorithm that names a digest must name that one.
+    fn read(cert: &Certificate, signer_info: &SignerInfo, digest: Option<DigestAlg>) -> Result<Key, CantCheckReason> {
         let spki = cert.tbs_certificate().subject_public_key_info();
         let key_bytes = spki.subject_public_key.raw_bytes();
         let algorithm = &signer_info.signature_algorithm;
@@ -367,21 +391,27 @@ impl Key {
             if algorithm.oid == RSA_PSS {
                 let params = algorithm.parameters.as_ref().and_then(|p| p.to_der().ok());
                 let params = params.as_deref().and_then(PssParams::read).ok_or(CantCheckReason::Malformed)?;
-                let digest = DigestAlg::from_oid(signer_info.digest_alg.oid);
                 let same_hash = DigestAlg::from_oid(params.hash) == digest
                     && params.mgf == MGF1
                     && DigestAlg::from_oid(params.mgf_hash) == digest;
                 return if same_hash { Ok(Key::RsaPss(key, params.salt_len)) } else { Err(unsupported()) };
             }
-            return if algorithm.oid == RSA || RSA_WITH.contains(&algorithm.oid) {
-                Ok(Key::Rsa(key))
-            } else {
-                Err(unsupported())
+            if spki.algorithm.oid == RSA_PSS {
+                return Err(unsupported());
+            }
+            return match RSA_WITH.iter().position(|o| *o == algorithm.oid) {
+                _ if algorithm.oid == RSA => Ok(Key::Rsa(key)),
+                Some(i) if Some(WITH_DIGESTS[i]) == digest => Ok(Key::Rsa(key)),
+                Some(_) => Err(CantCheckReason::Malformed),
+                None => Err(unsupported()),
             };
         }
         if spki.algorithm.oid == EC_PUBLIC_KEY {
-            if algorithm.oid != EC_PUBLIC_KEY && !ECDSA_WITH.contains(&algorithm.oid) {
-                return Err(unsupported());
+            match ECDSA_WITH.iter().position(|o| *o == algorithm.oid) {
+                _ if algorithm.oid == EC_PUBLIC_KEY => {}
+                Some(i) if Some(WITH_DIGESTS[i]) == digest => {}
+                Some(_) => return Err(CantCheckReason::Malformed),
+                None => return Err(unsupported()),
             }
             let curve = spki.algorithm.parameters.as_ref().and_then(|p| p.decode_as::<ObjectIdentifier>().ok());
             return match curve {
@@ -452,7 +482,11 @@ impl PssParams {
     /// explicitly tagged.
     fn read(der: &[u8]) -> Option<PssParams> {
         let mut params = PssParams { hash: SHA1, mgf: MGF1, mgf_hash: SHA1, salt_len: 20 };
-        for item in items(AnyRef::from_der(der).ok()?.value())? {
+        let sequence = AnyRef::from_der(der).ok()?;
+        if sequence.tag() != Tag::Sequence {
+            return None;
+        }
+        for item in items(sequence.value())? {
             if !item.tag().is_context_specific() {
                 return None;
             }
@@ -464,18 +498,36 @@ impl PssParams {
                     params.mgf_hash = mgf.parameters?.decode_as::<AlgorithmIdentifierOwned>().ok()?.oid;
                 }
                 2 => params.salt_len = usize::try_from(u32::from_der(item.value()).ok()?).ok()?,
-                _ => {}
+                // trailerField: only 1 (0xBC) is defined.
+                3 if u8::from_der(item.value()).ok()? == 1 => {}
+                _ => return None,
             }
         }
         Some(params)
     }
 }
 
+/// The moment GeneralizedTime `value` names: `YYYYMMDDHHMMSS`, maybe a fraction of a second
+/// (RFC 3161 allows one), then `Z`.
+fn generalized_time(value: &[u8]) -> Option<SystemTime> {
+    let s = std::str::from_utf8(value).ok()?.strip_suffix('Z')?;
+    let (whole, fraction) = s.split_once('.').unwrap_or((s, ""));
+    if whole.len() != 14 || !whole.bytes().all(|b| b.is_ascii_digit()) || !fraction.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let time = GeneralizedTime::from_der(
+        &AnyRef::new(Tag::GeneralizedTime, format!("{whole}Z").as_bytes()).ok()?.to_der().ok()?,
+    )
+    .ok()?;
+    Some(UNIX_EPOCH + time.to_unix_duration())
+}
+
 /// What we read of a timestamp token's `TSTInfo` (RFC 3161): the digest it stamps and when.
 struct TstInfo {
     imprint_alg: ObjectIdentifier,
     imprinted: Vec<u8>,
-    gen_time: GeneralizedTime,
+    gen_time: SystemTime,
 }
 
 impl FixedTag for TstInfo {
@@ -497,7 +549,11 @@ impl<'a> DecodeValue<'a> for TstInfo {
             Ok::<_, der::Error>((alg.oid, hashed.as_bytes().to_vec()))
         })?;
         let _serial: der::asn1::Int = reader.decode()?;
-        let gen_time = reader.decode()?;
+        let gen_time: AnyRef<'a> = reader.decode()?;
+        if gen_time.tag() != Tag::GeneralizedTime {
+            return Err(der::Tag::GeneralizedTime.value_error().into());
+        }
+        let gen_time = generalized_time(gen_time.value()).ok_or_else(|| Tag::GeneralizedTime.value_error())?;
         while !reader.is_finished() {
             let _: AnyRef<'a> = reader.decode()?;
         }
