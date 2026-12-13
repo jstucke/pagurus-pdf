@@ -74,9 +74,12 @@ impl SignatureList {
 }
 
 impl State {
-    /// A click on signature `id`'s spot: opens the sidebar on the Signatures tab with its row
-    /// selected, its details showing, and the list taking the keys; the page doesn't move.
+    /// A click on signature `id`'s spot: closes the comment card, committing its typing (a
+    /// press from assistive technology doesn't take the field's focus first), and opens the
+    /// sidebar on the Signatures tab with its row selected, its details showing, and the list
+    /// taking the keys; the page doesn't move.
     pub(crate) fn open_signature(&mut self, id: SignatureId, tx: &mut Tx) {
+        self.commit_and_close_card(tx);
         self.open_signatures(tx);
         self.choose_signature(id.row, tx);
     }
