@@ -1,9 +1,9 @@
 //! Zoom (Fit width, Fit height, Fit page, steps, Ctrl+wheel, about a point), moving through the
-//! pages, and page turns in Single page.
+//! pages, bringing an area of a page into view, and page turns in Single page.
 
 use std::time::Duration;
 
-use pdfcore::{Destination, Point};
+use pdfcore::{Destination, Point, Rect};
 use rune::{Tx, WheelEvent};
 
 use crate::layout::{GAP, PAD};
@@ -18,6 +18,10 @@ pub(crate) const MIN_ZOOM: f32 = 0.1;
 pub(crate) const MAX_ZOOM: f32 = 8.0;
 /// Zoom per point of Ctrl+wheel: exp(120 * this) = 1.2 per Linux mouse notch.
 pub(crate) const WHEEL_ZOOM: f32 = 0.00152;
+
+/// How far below the viewport's top [`State::show_area`] brings an area, and how far from its
+/// left where it moves sideways, in screen points.
+const MARGIN: f32 = 16.0;
 
 /// An automatic zoom: one that follows the window as it's resized (see the glossary).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -162,6 +166,34 @@ impl State {
             self.show_page(pos.page, tx);
         }
         self.jump_to(x.min(self.max_scroll()[0]), y, tx);
+    }
+
+    /// Brings `area` of page `page` (in its points) into view: nothing where it's entirely in
+    /// view already; otherwise its top near the viewport's top, a small margin below it, and
+    /// its left into view where that's out of it sideways; in Single page it turns to its page.
+    /// What matters most in it is `anchor`'s top left (a comment card opens beside it): in an
+    /// area taller than the viewport, where that's further down, it's that top that comes near
+    /// the viewport's top; in one wider than the viewport, where that's further right, its left
+    /// near the viewport's left. Not remembered for Back.
+    pub(crate) fn show_area(&mut self, page: usize, area: Rect, anchor: Rect, tx: &mut Tx) {
+        let at = |x: f64, y: f64| self.viewport_point(Position { page, point: Point::new(x, y) });
+        let (Some([x0, y0]), Some([x1, y1])) = (at(area.x0, area.y0), at(area.x1, area.y1)) else { return };
+        let [w, h] = self.viewport;
+        let shown = self.view_mode == ViewMode::Continuous || page == self.page;
+        let across = x0 >= 0.0 && x1 <= w;
+        if shown && across && y0 >= 0.0 && y1 <= h {
+            return;
+        }
+        if self.view_mode == ViewMode::SinglePage {
+            self.show_page(page, tx);
+        }
+        let beyond = |from: f64, to: f64, size: f32| (to - from) as f32 * self.zoom + MARGIN > size;
+        let left = if beyond(area.x0, anchor.x0, w) { anchor.x0 } else { area.x0 };
+        let top = if beyond(area.y0, anchor.y0, h) { anchor.y0 } else { area.y0 };
+        let corner = Position { page, point: Point::new(left, top) };
+        let Some([to_left, y]) = self.scroll_for(corner, [MARGIN, MARGIN]) else { return };
+        let x = if across { self.scroll.get()[0] } else { to_left };
+        self.jump_to(x, y, tx);
     }
 
     /// Jump to `page` (in Single page, turn to it, landing at its top). Instant, so the next

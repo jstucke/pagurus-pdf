@@ -18,6 +18,11 @@ A fast, native PDF viewer for Linux, written purely in Rust: view, comment on an
 - **Organize pages**: thumbnails; rotate, delete and reorder pages (drag or keys); insert pages
   from other PDFs.
 - **Attached files**: list, save a copy, add and remove.
+- **Signatures**: each signature and document timestamp is checked in the background as a document
+  opens and after each save: whether it's unchanged since signing (intact), broken, or why it can't
+  be checked, and whether the document was changed after it. The sidebar lists them, oldest first,
+  with the signer or timestamp service and the time; one opens to its details (what the signer
+  entered, whose clock the time is, the certificate, the format) and jumps to its spot on the page.
 - **Navigation**: the document's outline, links (web links ask before opening), Back and Forward
   after a jump.
 - **Views**: continuous or single page, fit width, height or page, zoom with Ctrl+wheel or
@@ -113,7 +118,8 @@ has the details, the tests, and how the code is laid out.
   their format are flagged). A dynamic form stored inline in the document's catalog without data or
   form state is read-only, as saving it would change the catalog. Forms drawn on the pages can't be
   filled.
-- Signatures aren't checked yet.
+- Signatures are checked for changes, but their signers aren't verified yet (no trust check):
+  a signature can be intact whoever made it.
 - Scanned pages without OCR text have nothing to select.
 
 ## License

@@ -1,0 +1,418 @@
+//! The signature list (see the glossary: Signature, Document timestamp) on the sidebar's
+//! Signatures tab: the open document's signatures and document timestamps, oldest first, each
+//! checked (see `pdfcore::Signature`).
+//!
+//! The check runs in the background (see `worker`) as a document opens, against its bytes as
+//! opened, and again after each save, against the bytes saved: the file on disk is what the
+//! reader now has. Edits not saved yet change nothing. Until the check is done the tab says so;
+//! an older check's result, of another document or from before the last save, is dropped.
+//!
+//! Choosing a row (a click on it, or a key) selects it, and the selected row shows its details:
+//! one at a time, so the narrow sidebar has room for them. Enter or a double-click jumps to the
+//! signature's spot on its page, where it has a visible one (none in the form view), as the
+//! comment list does, a run of such jumps being one place in the history.
+//!
+//! The list is one focus stop, as the comment list: a click on a row gives it the keys; Up and
+//! Down choose the previous or next row (from nothing, the first), Home and End the first and
+//! last; Esc closes a comment card, else goes back to the document.
+//!
+//! Nothing here shows green or a check mark: an intact signature's signer isn't verified.
+
+use pdfcore::{Bytes, ClockTime, LocalTime, Signature, SignatureKind, SignatureOutcome, SigningTime, TimeSource};
+use rune::{Key, KeyEvent, Mods, Tx};
+
+use crate::sidebar::list_move;
+use crate::state::State;
+use crate::worker::SignaturesDone;
+
+/// The list's key.
+pub(crate) const LIST: &str = "signatures";
+/// The key of the list's scroll viewport.
+pub(crate) const SCROLL: &str = "signatures-scroll";
+
+/// What an intact signature says: its signer isn't verified.
+pub(crate) const INTACT: &str = "Unchanged since signing · signer not verified";
+/// What a signature after which the document changed says, besides its result.
+pub(crate) const CHANGED_AFTER: &str = "The document was changed after this signature.";
+
+/// The key of the row at `i` in the list.
+pub(crate) fn row_key(i: usize) -> String {
+    format!("signature{i}")
+}
+
+/// One signature or document timestamp of the list.
+pub(crate) struct Row {
+    pub(crate) signature: Signature,
+    /// What its row says.
+    pub(crate) texts: RowTexts,
+}
+
+/// What the signature list knows of the open document's signatures.
+#[derive(Default)]
+pub(crate) enum Checked {
+    /// The check isn't done yet.
+    #[default]
+    Checking,
+    /// It's done: the rows, oldest first.
+    Done(Vec<Row>),
+    /// It failed: the document didn't open for it, or reading its signatures failed.
+    Failed,
+}
+
+/// The open document's signatures, as the Signatures tab lists them.
+#[derive(Default)]
+pub(crate) struct SignatureList {
+    /// The number of the check it waits for or shows; every check asked for gets a new one.
+    check: u64,
+    checked: Checked,
+    /// The selected row, whose details show; None while none is.
+    selected: Option<usize>,
+}
+
+impl SignatureList {
+    /// What it knows.
+    pub(crate) fn checked(&self) -> &Checked {
+        &self.checked
+    }
+
+    /// The rows, oldest first; none until the check is done.
+    pub(crate) fn rows(&self) -> &[Row] {
+        match &self.checked {
+            Checked::Done(rows) => rows,
+            _ => &[],
+        }
+    }
+
+    /// The selected row's place in the list, if one is selected.
+    pub(crate) fn selected(&self) -> Option<usize> {
+        self.selected
+    }
+
+    /// Takes check `done` if it's the one it waits for. True if it was.
+    fn take(&mut self, done: SignaturesDone) -> bool {
+        if done.check != self.check {
+            return false;
+        }
+        self.checked = match done.signatures {
+            Some(signatures) => Checked::Done(
+                signatures.into_iter().map(|signature| Row { texts: row_texts(&signature), signature }).collect(),
+            ),
+            None => Checked::Failed,
+        };
+        // The same signatures, after a save: the row stays selected.
+        self.selected = self.selected.filter(|&i| i < self.rows().len());
+        true
+    }
+}
+
+impl State {
+    /// Checks the signatures of `bytes`, the open document's as opened or as saved, in the
+    /// background: the tab says it's checking until the result comes ([`State::apply_signatures`]).
+    /// Without workers yet (the document opened before the window did), `setup` asks again.
+    /// `fresh`: another document's, so nothing of the last list stays.
+    pub(crate) fn check_signatures(&mut self, bytes: Bytes, fresh: bool) {
+        let list = &mut self.signature_list;
+        list.check += 1;
+        list.checked = Checked::Checking;
+        if fresh {
+            list.selected = None;
+        }
+        if let (Some(w), Some(doc)) = (&self.workers, &self.doc) {
+            w.check_signatures(list.check, bytes, doc.password.clone());
+        }
+    }
+
+    /// Takes the signature check the workers finished, if it's the one the list waits for. True
+    /// when the view must re-run.
+    pub(crate) fn apply_signatures(&mut self) -> bool {
+        let Some(w) = &self.workers else { return false };
+        let mut changed = false;
+        for done in w.take_signatures() {
+            changed |= self.signature_list.take(done);
+        }
+        changed
+    }
+
+    /// A press on the row at `i`: selects it, showing its details, and gives the list the keys.
+    pub(crate) fn choose_signature(&mut self, i: usize, tx: &mut Tx) {
+        if i < self.signature_list.rows().len() {
+            self.signature_list.selected = Some(i);
+            tx.scroll_into_view_in(LIST, row_key(i));
+        }
+        tx.focus(LIST, false);
+    }
+
+    /// Enter or a double-click on the row at `i`: selects it and jumps to its signature's spot
+    /// on its page, if it has a visible one and pages show.
+    pub(crate) fn jump_to_signature(&mut self, i: usize, tx: &mut Tx) {
+        self.choose_signature(i, tx);
+        let Some(row) = self.signature_list.rows().get(i) else { return };
+        let (Some(page), Some(rect)) = (row.signature.page, row.signature.rect) else { return };
+        if self.no_pages() || page >= self.page_count() {
+            return;
+        }
+        self.remember_tree_jump(tx, |s, tx| s.show_area(page, rect, rect, tx));
+    }
+
+    /// A key in the list, which has the focus. True if the list used it; the rest go on to the
+    /// window's keys.
+    pub(crate) fn signature_list_key(&mut self, e: &KeyEvent, tx: &mut Tx) -> bool {
+        if e.mods != Mods::default() {
+            return false;
+        }
+        match e.key {
+            // A held Esc's repeats do nothing, so that it doesn't leave the list after closing
+            // a comment card.
+            Key::Escape if tx.key_repeat() => {}
+            Key::Escape if self.card.is_some() => self.escape_card(),
+            Key::Escape => tx.blur(),
+            Key::Enter => {
+                if let Some(i) = self.signature_list.selected {
+                    self.jump_to_signature(i, tx);
+                }
+            }
+            _ => {
+                let list = &self.signature_list;
+                let Some(to) = list_move(&e.key, list.selected, list.rows().len()) else { return false };
+                if let Some(to) = to {
+                    self.choose_signature(to, tx);
+                }
+            }
+        }
+        true
+    }
+}
+
+/// What a signature's row says, besides its result's icon.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct RowTexts {
+    /// Its signer ("Unknown signer" without one), or for a document timestamp "Document
+    /// timestamp".
+    pub(crate) title: String,
+    /// A document timestamp's service, if it names one.
+    pub(crate) service: Option<String>,
+    /// When it was signed, as its clock says ("16 Jul 2009 16:47").
+    pub(crate) time: Option<String>,
+    /// Its result, in a sentence.
+    pub(crate) result: String,
+    /// Its details, each a line, as the selected row shows them under its result: whether the
+    /// document changed after it, what the signer entered, its time and whose clock it is, its
+    /// certificate, its format, its field and page.
+    pub(crate) details: Vec<String>,
+    /// What assistive technology reads as its name: its title, and a document timestamp's
+    /// service.
+    pub(crate) name: String,
+    /// And then: whether it certifies, its time, its result and its details, each on a line.
+    pub(crate) description: String,
+}
+
+/// What the row of `s` says.
+pub(crate) fn row_texts(s: &Signature) -> RowTexts {
+    let (title, service) = match s.kind {
+        SignatureKind::Signature => (s.signer.clone().unwrap_or_else(|| "Unknown signer".into()), None),
+        SignatureKind::DocumentTimestamp => ("Document timestamp".into(), s.signer.clone()),
+    };
+    let time = s.time.map(|t| date_time(t.at));
+    let result = result(&s.outcome);
+    let mut details = Vec::new();
+    if s.changed_after {
+        details.push(CHANGED_AFTER.to_string());
+    }
+    for (label, entered) in [("Reason", &s.reason), ("Location", &s.location), ("Contact", &s.contact)] {
+        if let Some(entered) = entered {
+            details.push(format!("{label}: {entered}"));
+        }
+    }
+    details.push(s.time.map_or_else(|| "No signing time".into(), clock_line));
+    if let Some(c) = &s.certificate {
+        details.push(format!("Subject: {}", c.subject));
+        details.push(format!("Issuer: {}", c.issuer));
+        let date = |at| date(LocalTime { time: at, utc_offset_minutes: 0 }.clock());
+        details.push(format!("Valid from {} to {}", date(c.valid_from), date(c.valid_to)));
+        details.push(format!("Serial number: {}", c.serial_number));
+    }
+    let format: Vec<&str> =
+        [Some(s.format.sub_filter.as_str()).filter(|f| !f.is_empty()), s.format.digest, s.format.key.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect();
+    if !format.is_empty() {
+        details.push(format!("Format: {}", format.join(", ")));
+    }
+    let field = if s.field.is_empty() { "Field without a name".to_string() } else { format!("Field: {}", s.field) };
+    details.push(match s.page {
+        Some(page) => format!("{field}, page {}", page + 1),
+        None => field,
+    });
+    let name = match &service {
+        Some(service) => format!("{title}, {service}"),
+        None => title.clone(),
+    };
+    let description: Vec<&str> = [s.certifying.then_some("Certifying"), time.as_deref(), Some(result.as_str())]
+        .into_iter()
+        .flatten()
+        .chain(details.iter().map(String::as_str))
+        .collect();
+    let description = description.join("\n");
+    RowTexts { title, service, time, result, details, name, description }
+}
+
+/// A signature's result, in a sentence.
+fn result(outcome: &SignatureOutcome) -> String {
+    match outcome {
+        SignatureOutcome::Intact => INTACT.to_string(),
+        SignatureOutcome::Broken { reason } => reason.to_string(),
+        SignatureOutcome::CantCheck { reason } => {
+            let reason = reason.to_string();
+            let mut chars = reason.chars();
+            let first = chars.next().map(|c| c.to_lowercase().collect::<String>()).unwrap_or_default();
+            format!("Can't be checked: {first}{}", chars.as_str())
+        }
+    }
+}
+
+/// When `t` was signed and whose clock says so.
+fn clock_line(t: SigningTime) -> String {
+    match t.source {
+        TimeSource::SignerComputer => format!("Signed {}, by the signer's computer's clock", date_time(t.at)),
+        TimeSource::TimestampService => format!("Timestamped {}, by the timestamp service's clock", date_time(t.at)),
+    }
+}
+
+/// `at` as its time zone's clocks showed it: `16 Jul 2009 16:47`.
+fn date_time(at: LocalTime) -> String {
+    let c = at.clock();
+    format!("{} {:02}:{:02}", date(c), c.hour, c.minute)
+}
+
+/// The date of `c`: `16 Jul 2009`.
+fn date(c: ClockTime) -> String {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let month = MONTHS.get(usize::from(c.month).wrapping_sub(1)).copied().unwrap_or("?");
+    format!("{} {month} {}", c.day, c.year)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    use pdfcore::{BrokenReason, CantCheckReason, SignatureFormat, SignerCertificate};
+
+    use super::*;
+
+    /// 16 Jul 2009 14:47:00 UTC.
+    const SIGNED: u64 = 1_247_755_620;
+
+    fn at(secs: u64, utc_offset_minutes: i32) -> LocalTime {
+        LocalTime { time: UNIX_EPOCH + Duration::from_secs(secs), utc_offset_minutes }
+    }
+
+    /// An intact signature by "Anna", with nothing but its field.
+    fn bare() -> Signature {
+        Signature {
+            kind: SignatureKind::Signature,
+            certifying: false,
+            outcome: SignatureOutcome::Intact,
+            changed_after: false,
+            signer: Some("Anna".into()),
+            time: None,
+            reason: None,
+            location: None,
+            contact: None,
+            certificate: None,
+            format: SignatureFormat { sub_filter: String::new(), digest: None, key: None },
+            field: "Signature1".into(),
+            page: None,
+            rect: None,
+        }
+    }
+
+    #[test]
+    fn a_signatures_row_names_its_signer_its_time_by_its_clock_and_its_details() {
+        let s = Signature {
+            certifying: true,
+            changed_after: true,
+            time: Some(SigningTime { at: at(SIGNED, 120), source: TimeSource::SignerComputer }),
+            reason: Some("I agree".into()),
+            location: Some("Bonn".into()),
+            contact: Some("anna@example.com".into()),
+            certificate: Some(SignerCertificate {
+                subject: "CN=Anna,O=Example".into(),
+                issuer: "CN=Example CA".into(),
+                valid_from: UNIX_EPOCH + Duration::from_secs(1_767_225_600),
+                valid_to: UNIX_EPOCH + Duration::from_secs(2_082_758_399),
+                serial_number: "0A1B".into(),
+            }),
+            format: SignatureFormat {
+                sub_filter: "adbe.pkcs7.detached".into(),
+                digest: Some("SHA-256"),
+                key: Some("RSA 2048".into()),
+            },
+            page: Some(1),
+            ..bare()
+        };
+        let texts = row_texts(&s);
+        assert_eq!(
+            texts,
+            RowTexts {
+                title: "Anna".into(),
+                service: None,
+                time: Some("16 Jul 2009 16:47".into()),
+                result: INTACT.into(),
+                details: vec![
+                    CHANGED_AFTER.into(),
+                    "Reason: I agree".into(),
+                    "Location: Bonn".into(),
+                    "Contact: anna@example.com".into(),
+                    "Signed 16 Jul 2009 16:47, by the signer's computer's clock".into(),
+                    "Subject: CN=Anna,O=Example".into(),
+                    "Issuer: CN=Example CA".into(),
+                    "Valid from 1 Jan 2026 to 31 Dec 2035".into(),
+                    "Serial number: 0A1B".into(),
+                    "Format: adbe.pkcs7.detached, SHA-256, RSA 2048".into(),
+                    "Field: Signature1, page 2".into(),
+                ],
+                name: "Anna".into(),
+                description: texts.description.clone(),
+            }
+        );
+        assert!(texts.description.starts_with(&format!("Certifying\n16 Jul 2009 16:47\n{INTACT}\n{CHANGED_AFTER}\n")));
+        assert!(texts.description.ends_with("Field: Signature1, page 2"));
+    }
+
+    #[test]
+    fn a_document_timestamps_row_names_its_service_and_its_clock() {
+        let s = Signature {
+            kind: SignatureKind::DocumentTimestamp,
+            signer: Some("Example TSA".into()),
+            time: Some(SigningTime { at: at(SIGNED, 0), source: TimeSource::TimestampService }),
+            ..bare()
+        };
+        let texts = row_texts(&s);
+        assert_eq!((texts.title.as_str(), texts.service.as_deref()), ("Document timestamp", Some("Example TSA")));
+        assert_eq!(texts.name, "Document timestamp, Example TSA");
+        assert_eq!(texts.details[0], "Timestamped 16 Jul 2009 14:47, by the timestamp service's clock");
+    }
+
+    #[test]
+    fn a_broken_signature_or_one_that_cant_be_checked_says_why() {
+        let broken = |reason| row_texts(&Signature { outcome: SignatureOutcome::Broken { reason }, ..bare() }).result;
+        assert_eq!(broken(BrokenReason::Changed), "Changed or damaged since signing");
+        assert_eq!(broken(BrokenReason::ByteRange), "The signature doesn't cover its whole revision");
+        let cant = |reason| row_texts(&Signature { outcome: SignatureOutcome::CantCheck { reason }, ..bare() }).result;
+        assert_eq!(
+            cant(CantCheckReason::UnsupportedFormat("adbe.x509.rsa_sha1".into())),
+            "Can't be checked: its format (adbe.x509.rsa_sha1) isn't supported"
+        );
+        assert_eq!(cant(CantCheckReason::Malformed), "Can't be checked: its signature data is damaged");
+    }
+
+    #[test]
+    fn a_signature_without_a_signer_time_format_or_field_name_says_so() {
+        let s = Signature { signer: None, field: String::new(), ..bare() };
+        let texts = row_texts(&s);
+        assert_eq!(texts.title, "Unknown signer");
+        assert_eq!(texts.time, None);
+        assert_eq!(texts.details, ["No signing time", "Field without a name"]);
+    }
+}

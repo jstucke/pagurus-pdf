@@ -29,26 +29,20 @@
 //! there (see `view::comment_menu`); its Edit comment chooses the comment, its field taking the
 //! keys, and its Delete deletes as the Delete key does.
 
-use pdfcore::{Comment, Document, Point, Rect};
+use pdfcore::{Comment, Document, Rect};
 use rune::{Key, KeyEvent, Mods, PointerPress, Tx};
 
 use crate::comments::{
     CommentId, CommentMenu, MenuFrom, attachment_line, byline, card_anchor, kind_name, name, reply_count, review_line,
     tooltip_text,
 };
-use crate::position::Position;
 use crate::sidebar::{SidebarTab, list_move};
 use crate::state::State;
-use crate::view_mode::ViewMode;
 
 /// The list's key.
 pub(crate) const LIST: &str = "comments";
 /// The key of the list's scroll viewport.
 pub(crate) const SCROLL: &str = "comments-scroll";
-
-/// How far below the viewport's top a jump brings a comment's area, and how far from its left
-/// where it moves sideways, in screen points.
-const MARGIN: f32 = 16.0;
 
 /// The key of the row of comment `id`.
 pub(crate) fn row_key(id: CommentId) -> String {
@@ -265,37 +259,14 @@ impl State {
         true
     }
 
-    /// Brings comment `id` into view: nothing where its area is entirely in view; otherwise its
-    /// top near the viewport's top and, where it's out of view sideways, its left near the
-    /// viewport's left. In Single page it turns to its page. The card shows only while the top
-    /// of what it opens beside does (see [`State::card_shows`]): in an area taller than the
-    /// viewport, where that's further down, it's that top that comes near the viewport's top;
-    /// in one wider than the viewport, where that's further right, its left near the viewport's
-    /// left.
+    /// Brings comment `id` into view (see [`State::show_area`]), the top of what its card opens
+    /// beside as the anchor: the card shows only while that does (see [`State::card_shows`]). A
+    /// comment without an area: its page.
     fn show_comment(&mut self, id: CommentId, tx: &mut Tx) {
-        let Some((area, anchor)) =
-            self.comment_list.row(id).and_then(|r| Some((bounds(&r.comment)?, card_anchor(&r.comment)?)))
-        else {
-            return self.go_to_page(id.page, tx);
-        };
-        let at = |x: f64, y: f64| self.viewport_point(Position { page: id.page, point: Point::new(x, y) });
-        let (Some([x0, y0]), Some([x1, y1])) = (at(area.x0, area.y0), at(area.x1, area.y1)) else { return };
-        let [w, h] = self.viewport;
-        let shown = self.view_mode == ViewMode::Continuous || id.page == self.page;
-        let across = x0 >= 0.0 && x1 <= w;
-        if shown && across && y0 >= 0.0 && y1 <= h {
-            return;
+        match self.comment_list.row(id).and_then(|r| Some((bounds(&r.comment)?, card_anchor(&r.comment)?))) {
+            Some((area, anchor)) => self.show_area(id.page, area, anchor, tx),
+            None => self.go_to_page(id.page, tx),
         }
-        if self.view_mode == ViewMode::SinglePage {
-            self.show_page(id.page, tx);
-        }
-        let beyond = |from: f64, to: f64, size: f32| (to - from) as f32 * self.zoom + MARGIN > size;
-        let left = if beyond(area.x0, anchor.x0, w) { anchor.x0 } else { area.x0 };
-        let top = if beyond(area.y0, anchor.y0, h) { anchor.y0 } else { area.y0 };
-        let corner = Position { page: id.page, point: Point::new(left, top) };
-        let Some([to_left, y]) = self.scroll_for(corner, [MARGIN, MARGIN]) else { return };
-        let x = if across { self.scroll.get()[0] } else { to_left };
-        self.jump_to(x, y, tx);
     }
 
     /// Page `page`'s comments, taken from the list where they aren't read yet (they come with the

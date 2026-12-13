@@ -31,6 +31,7 @@ use crate::print::PrintMemory;
 use crate::save::file_name;
 use crate::selection::{DragMode, Selection};
 use crate::sidebar::{SidebarTab, SidebarWidth};
+use crate::signature_list::SignatureList;
 use crate::tool::Tool;
 use crate::view_mode::ViewMode;
 use crate::wheel::WheelBuild;
@@ -242,6 +243,8 @@ pub(crate) struct State {
     pub(crate) attached_files: AttachedFiles,
     /// The open document's comments, as the sidebar's Comments tab lists them.
     pub(crate) comment_list: CommentList,
+    /// The open document's signatures, as the sidebar's Signatures tab lists them.
+    pub(crate) signature_list: SignatureList,
     /// The comment whose card is open (see `comments`); None while none is.
     pub(crate) card: Option<CommentId>,
     /// Whether the open card showed as of the last frame (see [`State::card_shows`]).
@@ -350,6 +353,7 @@ pub(crate) fn new_state(headless: bool) -> State {
         outline_released: None,
         attached_files: AttachedFiles::default(),
         comment_list: CommentList::default(),
+        signature_list: SignatureList::default(),
         overlays: Overlays::default(),
         form_effects: FormEffects::default(),
         warned_overwrite_session: false,
@@ -433,6 +437,7 @@ impl State {
         if let Some(w) = &self.workers {
             w.set_document(id, bytes.clone(), password.clone());
         }
+        let bytes_for_check = bytes.clone();
         let [max_w, max_h] = largest(sizes.iter().copied());
         let first_id = self.next_page_id;
         self.next_page_id += sizes.len() as u64;
@@ -468,6 +473,7 @@ impl State {
         }
         self.attached_files = AttachedFiles::new(files);
         self.comment_list = comment_list;
+        self.check_signatures(bytes_for_check, true);
         if asks_for_files {
             self.sidebar_open = true;
             self.sidebar_tab = SidebarTab::Files;
@@ -495,6 +501,7 @@ impl State {
             tx.scroll_to_instant(crate::pages::SCROLL, 0.0, 0.0);
             tx.scroll_to_instant(crate::attached_files::SCROLL, 0.0, 0.0);
             tx.scroll_to_instant(crate::comment_list::SCROLL, 0.0, 0.0);
+            tx.scroll_to_instant(crate::signature_list::SCROLL, 0.0, 0.0);
         }
         Ok(())
     }

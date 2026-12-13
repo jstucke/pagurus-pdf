@@ -18,6 +18,7 @@ mod marks;
 mod outline;
 mod pages;
 mod sidebar;
+mod signatures;
 mod toolbar;
 
 use rune::tok::{self, space, type_};

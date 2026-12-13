@@ -87,6 +87,7 @@ pub use hayro::kurbo::{Point, Rect};
 pub use links::{Action, Destination, Link, Quad, WebAddress};
 pub use mark::{Color, LocalTime, TextMark, TextMarkKind};
 pub use outline::OutlineEntry;
+pub use pdf_date::ClockTime;
 pub use print::{PrintError, pages_to_print};
 pub use restrictions::EditRestrictions;
 pub use signatures::{
