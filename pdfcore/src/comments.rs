@@ -231,7 +231,7 @@ impl fmt::Display for Date {
 }
 
 /// `/F` flags that keep an annotation off the screen: Hidden and NoView.
-const HIDDEN: i64 = 2 | 32;
+pub(crate) const HIDDEN: i64 = 2 | 32;
 
 /// How many comments a group can chain through to its head; real ones have one.
 const MAX_GROUP_DEPTH: usize = 32;

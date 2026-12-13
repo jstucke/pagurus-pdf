@@ -4,15 +4,11 @@
 //! with approval signatures anything, though readers will see the change came after signing,
 //! and one with usage rights anything too.
 
-use std::collections::HashSet;
-
-use hayro::hayro_syntax::object::{Array, Dict, Name, ObjectIdentifier};
+use hayro::hayro_syntax::object::{Array, Dict, Name};
 use hayro::hayro_syntax::xref::XRef;
 
 use crate::objects::dicts;
-
-/// How deep a form's field tree may go: real ones have a few levels.
-const MAX_DEPTH: usize = 32;
+use crate::signatures;
 
 /// What a document allows to change, from the most restrictive reason that applies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,8 +112,7 @@ fn unencrypted(xref: &XRef) -> EditRestrictions {
     if let Some(sig) = perms.as_ref().and_then(|p| p.get::<Dict<'_>>(b"DocMDP")) {
         return EditRestrictions::CertifiedDocMdp { p: docmdp_level(&sig, xref) };
     }
-    let fields = catalog.get::<Dict<'_>>(b"AcroForm").and_then(|f| f.get::<Array<'_>>(b"Fields"));
-    if fields.is_some_and(|f| any_signed(&f, xref, false, 0, &mut HashSet::new())) {
+    if !signatures::signed_fields(&catalog, xref).is_empty() {
         return EditRestrictions::HasApprovalSignature;
     }
     if perms.is_some_and(|p| p.get::<Dict<'_>>(b"UR3").is_some()) {
@@ -140,24 +135,6 @@ fn docmdp_level(sig: &Dict<'_>, xref: &XRef) -> u8 {
         .and_then(|p| u8::try_from(p).ok())
         .filter(|p| (1..=3).contains(p))
         .unwrap_or(2)
-}
-
-/// Is any field in `fields` (and under them, `depth` levels down) a signed signature field: of
-/// type `/Sig` (its own or inherited, `sig` for the parent's) whose value is a signature? `seen`
-/// holds the fields already looked at by reference, so a tree that loops ends (one written
-/// inline can't loop).
-fn any_signed(fields: &Array<'_>, xref: &XRef, sig: bool, depth: usize, seen: &mut HashSet<ObjectIdentifier>) -> bool {
-    if depth > MAX_DEPTH {
-        return false;
-    }
-    dicts(fields.clone(), xref).any(|(id, f)| {
-        if id.is_some_and(|id| !seen.insert(id)) {
-            return false;
-        }
-        let sig = f.get::<Name<'_>>(b"FT").map_or(sig, |t| t.as_ref() == b"Sig");
-        (sig && f.get::<Dict<'_>>(b"V").is_some())
-            || f.get::<Array<'_>>(b"Kids").is_some_and(|k| any_signed(&k, xref, sig, depth + 1, seen))
-    })
 }
 
 #[cfg(test)]
