@@ -37,6 +37,7 @@ mod save;
 mod schedule;
 mod selection;
 mod sidebar;
+mod signature_list;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -91,6 +92,10 @@ fn setup(s: &mut State, waker: Waker) {
         workers.set_document(doc.id, doc.bytes.clone(), doc.password.clone());
     }
     s.workers = Some(workers);
+    // The document opened before the workers were there to check its signatures.
+    if let Some(bytes) = s.doc.as_ref().map(|d| d.base_bytes.clone()) {
+        s.check_signatures(bytes, true);
+    }
 }
 
 fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
@@ -100,6 +105,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         w.run_pending();
     }
     changed |= s.apply_texts();
+    changed |= s.apply_signatures();
     // Before scheduling: a mark changes pages, which then render again.
     changed |= s.poll_mark(tx);
     // After it, as a mark clears the selection the Mark menu was for.
@@ -122,6 +128,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             w.run_pending();
         }
         changed |= s.apply_texts();
+        changed |= s.apply_signatures();
     }
     changed |= s.poll_form_effects(tx);
     s.overlays.forget_late_typing();

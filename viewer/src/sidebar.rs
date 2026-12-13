@@ -1,5 +1,5 @@
-//! The sidebar (see the glossary): whether it shows, which of its tabs, Pages, Outline, Comments
-//! or Files, and its width.
+//! The sidebar (see the glossary): whether it shows, which of its tabs, Pages, Outline, Comments,
+//! Files or Signatures, and its width.
 //!
 //! It shows while it's open and a document is; its open state and the tab the reader chose stay
 //! as another document opens. Every tab is always in the switcher; one that can't show is grayed
@@ -10,7 +10,7 @@
 //! pages do: without them (the form view, a dynamic form that isn't supported) the sidebar shows
 //! Outline for Pages if there is one, else Files. Files always shows with a document; one that
 //! asks to open with its attached files shown (`/PageMode /UseAttachments`) opens the sidebar on
-//! Files.
+//! Files. Signatures always shows with a document, too.
 //!
 //! Its width is the reader's, set by dragging the sidebar's edge, kept across documents. In a
 //! narrow window it shows at most half the window, without changing the reader's width, so it
@@ -63,6 +63,8 @@ pub(crate) enum SidebarTab {
     Comments,
     /// The attached files (see `crate::attached_files`).
     Files,
+    /// The signatures and document timestamps (see `crate::signature_list`).
+    Signatures,
 }
 
 impl State {

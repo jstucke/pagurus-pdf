@@ -1,6 +1,6 @@
 //! The sidebar: the switcher between its tabs (a dropdown where they don't fit), then the pages'
-//! thumbnails (`pages.rs`), the outline's tree (`outline.rs`), the comment list (`comment_list.rs`)
-//! or the attached files (`files.rs`), and the grip at its right edge that drags it wider or
+//! thumbnails (`pages.rs`), the outline's tree (`outline.rs`), the comment list (`comment_list.rs`),
+//! the attached files (`files.rs`) or the signatures (`signatures.rs`), and the grip at its right edge that drags it wider or
 //! narrower (its width is in `crate::sidebar`).
 
 use rune::tok::{self, space};
@@ -11,6 +11,7 @@ use super::comment_list::comments_tab;
 use super::files::files_tab;
 use super::outline::tree;
 use super::pages::pages_tab;
+use super::signatures::signatures_tab;
 use crate::sidebar::{MAX_W, MIN_W, STEP, SidebarTab};
 use crate::state::State;
 
@@ -21,11 +22,12 @@ const GRIP: f32 = 6.0;
 const BLOCKED_MENU_W: f32 = 330.0;
 
 /// The tabs, in the switcher's order, with their labels.
-const TABS: [(SidebarTab, &str); 4] = [
+const TABS: [(SidebarTab, &str); 5] = [
     (SidebarTab::Pages, "Pages"),
     (SidebarTab::Outline, "Outline"),
     (SidebarTab::Comments, "Comments"),
     (SidebarTab::Files, "Files"),
+    (SidebarTab::Signatures, "Signatures"),
 ];
 
 /// The sidebar, in a window `window_w` points wide; its overlays (a thumbnail's context menu)
@@ -51,11 +53,12 @@ pub(super) fn sidebar(s: &State, window_w: f32, k: &Kit, t: &tok::Theme, layer: 
             SidebarTab::Outline => tree(s, k),
             SidebarTab::Comments => comments_tab(s, k, t, layer),
             SidebarTab::Files => files_tab(s, k, t, layer),
+            SidebarTab::Signatures => signatures_tab(s, k, t),
         })
         .child(grip(shown, window_w))
 }
 
-/// The switcher between the tabs, Pages, Outline, Comments and Files, always all four, `room`
+/// The switcher between the tabs, Pages, Outline, Comments, Files and Signatures, always all five, `room`
 /// points wide: the tabs where their labels fit (see [`tabs_fit`]), else a dropdown naming the
 /// chosen one, whose menu goes into `layer`. A tab that can't show is disabled, saying why (see
 /// [`State::sidebar_tab_blocked`]).
@@ -74,15 +77,25 @@ fn switcher_metrics(k: &Kit) -> SegmentedMetrics {
     k.metrics.segmented.unwrap_or_else(|| SegmentedMetrics::kit(k))
 }
 
-/// About how wide a tab's label draws in text `size` points tall, erring wide. Not the toolbar's
-/// estimate (7 points a character), which is for its digits. The font is the desktop's: at 13
-/// points "Comments" draws 66.3 points wide in Inter and about 74 in DejaVu Sans, one of the
-/// widest; this allows 78.
+/// About how wide a tab's label draws in text `size` points tall, erring wide: narrow letters
+/// (i, j, l, t, f, r, I) 0.4 of the size, m and w 1, the rest 0.7. Not the toolbar's estimate
+/// (7 points a character), which is for its digits. The font is the desktop's: at 13 points
+/// "Comments" draws 66.3 points wide in Inter and about 74 in DejaVu Sans, one of the widest,
+/// "Signatures" about 70 there; this allows 76.7 and 79.3. A count of characters alone would
+/// allow "Signatures" 97.5, and the five tabs would need a sidebar 90 points wider.
 fn label_width(label: &str, size: f32) -> f32 {
-    0.75 * size * label.chars().count() as f32
+    let em: f32 = label
+        .chars()
+        .map(|c| match c {
+            'i' | 'j' | 'l' | 't' | 'f' | 'r' | 'I' => 0.4,
+            'm' | 'w' | 'M' | 'W' => 1.0,
+            _ => 0.7,
+        })
+        .sum();
+    em * size
 }
 
-/// Do the four tabs' labels fit a switcher `room` points wide? Its segments are equally wide,
+/// Do the five tabs' labels fit a switcher `room` points wide? Its segments are equally wide,
 /// so each must take the widest label and its padding.
 fn tabs_fit(room: f32, k: &Kit) -> bool {
     let m = switcher_metrics(k);
@@ -93,7 +106,7 @@ fn tabs_fit(room: f32, k: &Kit) -> bool {
 
 /// The tabs: a segmented control, the tab at `chosen` chosen, those with a reason in `blocked`
 /// disabled with it as their tooltip.
-fn tabs(chosen: usize, blocked: [Option<&str>; 4], k: &Kit) -> El {
+fn tabs(chosen: usize, blocked: [Option<&str>; 5], k: &Kit) -> El {
     let mut control = SegmentedControl::new(&TABS.map(|(_, n)| n), Some(chosen))
         .label("Sidebar")
         .width(None)
@@ -107,9 +120,9 @@ fn tabs(chosen: usize, blocked: [Option<&str>; 4], k: &Kit) -> El {
 }
 
 /// The dropdown: rune-kit's select naming the tab at `chosen` ("Comments ▾"), opening a menu of
-/// the four, the chosen one checked; those with a reason in `blocked` are disabled with it under
+/// the five, the chosen one checked; those with a reason in `blocked` are disabled with it under
 /// them (a menu has no tooltips).
-fn dropdown(s: &State, chosen: usize, blocked: [Option<&str>; 4], k: &Kit, layer: &mut Vec<El>) -> El {
+fn dropdown(s: &State, chosen: usize, blocked: [Option<&str>; 5], k: &Kit, layer: &mut Vec<El>) -> El {
     let open = s.overlays.sidebar_menu;
     // Only the trigger: the menu below lists the tabs.
     let trigger = Select::new::<&str>("sidebar-select", &[])

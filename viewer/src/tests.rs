@@ -41,6 +41,7 @@ mod reorder;
 mod save;
 mod scroll_bar;
 mod sidebar_switcher;
+mod signatures;
 mod toolbar_overflow;
 
 /// The viewer on the test document, headless at 2x, settled.
@@ -519,7 +520,8 @@ fn the_empty_window_logo_follows_the_theme() {
 
 /// Drops the test document onto the window, as from a file manager.
 fn drop_sample(rt: &mut Runtime<State>) {
-    rt.drop_files(vec![SAMPLE.into()], Some((WINDOW.0 / 2.0, WINDOW.1 / 2.0)));
+    // Right of the middle: a sidebar wide enough for its tabs reaches past it.
+    rt.drop_files(vec![SAMPLE.into()], Some((WINDOW.0 * 0.75, WINDOW.1 / 2.0)));
     settle(rt);
     assert!(rt.state.doc.is_some(), "opened: {:?}", rt.state.error);
 }
@@ -3371,7 +3373,7 @@ const COMMENTS_TAB: &str = "segment2";
 /// in the dropdown that stands in for them in a narrow sidebar (the default width is one).
 fn choose_tab(rt: &mut Runtime<State>, name: &str) {
     if rt.presented("sidebar-tabs").is_some() {
-        let i = ["Pages", "Outline", "Comments", "Files"].iter().position(|&n| n == name).expect("a tab");
+        let i = ["Pages", "Outline", "Comments", "Files", "Signatures"].iter().position(|&n| n == name).expect("a tab");
         click_on(rt, &format!("segment{i}"));
     } else {
         click_on(rt, "sidebar-select-trigger");
@@ -3381,9 +3383,11 @@ fn choose_tab(rt: &mut Runtime<State>, name: &str) {
     settle(rt);
 }
 
-/// Drags the shown sidebar 440 points wide, wide enough for its tabs.
+/// Widens the window to 1200 points and drags the shown sidebar 540 points wide, wide enough
+/// for its five tabs (the sidebar shows at most half the window).
 fn widen_sidebar(rt: &mut Runtime<State>) {
-    let by = 440.0 - sidebar_width(rt);
+    resize(rt, 1200.0, WINDOW.1);
+    let by = 540.0 - sidebar_width(rt);
     drag_grip(rt, by);
     assert!(rt.presented("sidebar-tabs").is_some(), "the tabs show");
 }

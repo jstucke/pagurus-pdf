@@ -1,10 +1,15 @@
-//! Background page work: rendering, thumbnails and text extraction off the UI thread.
+//! Background work: rendering, thumbnails and text extraction off the UI thread, and checking
+//! the document's signatures.
 //!
 //! The UI posts the jobs it wants, most urgent first, with [`Workers::submit`], which replaces
 //! whatever hadn't started yet, so scrolling through a long document never builds a backlog.
 //! A finished render goes straight into the page's `rune::Pixels` (which wakes the window
 //! itself); finished text layers, with the page's links and comments, wait in [`Workers::take_texts`] and
 //! the waker runs `poll`.
+//!
+//! A signature check ([`Workers::check_signatures`]) runs on a thread of its own, as it's asked
+//! for only as a document opens and after a save, and mustn't wait behind pages (nor be dropped
+//! as the next scroll replaces them). Its result waits in [`Workers::take_signatures`].
 //!
 //! Headless runs (`--snap`, `--script`, ...) use [`Workers::sync`]: no threads, and `poll` does the
 //! work in [`Workers::run_pending`], so snapshots are deterministic.
@@ -13,7 +18,7 @@ use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
-use pdfcore::{Bytes, Comment, Document, Link, Renderer, TextPage};
+use pdfcore::{Bytes, Comment, Document, Link, Renderer, Signature, TextPage};
 use rune::{Pixels, Waker};
 
 use crate::password::Password;
@@ -66,6 +71,15 @@ pub struct TextDone {
     pub comments: Vec<Comment>,
 }
 
+/// A finished signature check.
+pub struct SignaturesDone {
+    /// The check's number, as [`Workers::check_signatures`] was given it.
+    pub check: u64,
+    /// The document's signatures, checked; None if the check failed (the document didn't open,
+    /// or reading its signatures panicked).
+    pub signatures: Option<Vec<Signature>>,
+}
+
 #[derive(Default)]
 struct Queue {
     doc: Option<(u64, Bytes, Password)>,
@@ -73,6 +87,10 @@ struct Queue {
     /// Jobs a thread is working on now, with their document; a resubmission skips them.
     running: Vec<(u64, (usize, Kind))>,
     texts: Vec<TextDone>,
+    /// Headless: the signature check asked for, which [`Workers::run_pending`] runs.
+    check: Option<(u64, Bytes, Password)>,
+    /// Finished signature checks.
+    checked: Vec<SignaturesDone>,
 }
 
 struct Shared {
@@ -157,15 +175,42 @@ impl Workers {
         std::mem::take(&mut self.shared.lock().texts)
     }
 
+    /// Checks the signatures of `bytes`, which open with `password`, as check number `check`:
+    /// on a thread of its own, or headless in [`Workers::run_pending`]. The result lands in
+    /// [`Workers::take_signatures`], and wakes the window.
+    pub fn check_signatures(&self, check: u64, bytes: Bytes, password: Password) {
+        if !self.threaded {
+            self.shared.lock().check = Some((check, bytes, password));
+            return;
+        }
+        let shared = self.shared.clone();
+        let spawned = std::thread::Builder::new().name("pdf-signatures".into()).spawn(move || {
+            let done = check_signatures(check, bytes, password);
+            shared.lock().checked.push(done);
+            (shared.waker)();
+        });
+        if spawned.is_err() {
+            self.shared.lock().checked.push(SignaturesDone { check, signatures: None });
+        }
+    }
+
+    pub fn take_signatures(&self) -> Vec<SignaturesDone> {
+        std::mem::take(&mut self.shared.lock().checked)
+    }
+
     /// Run every queued job on this thread (sync mode only).
     pub fn run_pending(&self) {
         if self.threaded {
             return;
         }
-        let (doc, jobs) = {
+        let (doc, jobs, check) = {
             let mut q = self.shared.lock();
-            (q.doc.clone(), std::mem::take(&mut q.jobs))
+            (q.doc.clone(), std::mem::take(&mut q.jobs), q.check.take())
         };
+        if let Some((check, bytes, password)) = check {
+            let done = check_signatures(check, bytes, password);
+            self.shared.lock().checked.push(done);
+        }
         let Some((id, bytes, password)) = doc else { return };
         // Opening takes a while with AES-256, and this runs every frame.
         if jobs.is_empty() {
@@ -187,6 +232,7 @@ impl Drop for Workers {
         let mut q = self.shared.lock();
         q.doc = None;
         q.jobs.clear();
+        q.check = None;
     }
 }
 
@@ -262,6 +308,17 @@ fn run(doc: &Document, renderer: &Renderer<'_>, id: u64, job: Job) -> Option<Tex
     }
 }
 
+/// Check number `check`: the signatures of `bytes`, which open with `password`. hayro is young:
+/// a document that makes it panic fails the check instead of killing the thread.
+fn check_signatures(check: u64, bytes: Bytes, password: Password) -> SignaturesDone {
+    let signatures = catch_unwind(AssertUnwindSafe(|| {
+        Document::open_with_password(bytes, password.as_str()).ok().map(|d| d.signatures())
+    }))
+    .ok()
+    .flatten();
+    SignaturesDone { check, signatures }
+}
+
 /// Keys of the current document's jobs that are running.
 fn running_keys(q: &Queue) -> Vec<(usize, Kind)> {
     let doc = q.doc.as_ref().map(|d| d.0);
@@ -312,6 +369,36 @@ mod tests {
         q.running.push((2, (0, Kind::Render))); // document 2's page 0
         finish(&mut q, (1, (0, Kind::Render)));
         assert_eq!(running_keys(&q), vec![(0, Kind::Render)], "document 2's page 0 still counts as running");
+    }
+
+    #[test]
+    fn a_signature_check_runs_on_a_thread_of_its_own_without_a_page_job_and_wakes_the_window() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed.pdf");
+        let (done, finished) = std::sync::mpsc::channel();
+        let w = Workers::spawn(
+            Arc::new(move || {
+                let _ = done.send(());
+            }),
+            1,
+        );
+        w.check_signatures(7, Arc::new(std::fs::read(path).unwrap()), Password::default());
+        finished.recv_timeout(std::time::Duration::from_secs(30)).expect("the check finishes");
+        let checked = w.take_signatures();
+        assert_eq!(checked.len(), 1);
+        assert_eq!(checked[0].check, 7);
+        let signatures = checked[0].signatures.as_ref().expect("checked");
+        assert_eq!(signatures.len(), 1);
+        assert_eq!(signatures[0].outcome, pdfcore::SignatureOutcome::Intact);
+    }
+
+    #[test]
+    fn a_signature_check_of_bytes_that_dont_open_fails() {
+        let w = Workers::sync(Arc::new(|| {}));
+        w.check_signatures(1, Arc::new(b"not a PDF".to_vec()), Password::default());
+        assert!(w.take_signatures().is_empty(), "headless, it waits for run_pending");
+        w.run_pending();
+        let checked = w.take_signatures();
+        assert_eq!((checked.len(), checked[0].check, checked[0].signatures.is_none()), (1, 1, true));
     }
 
     #[test]

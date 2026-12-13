@@ -1,5 +1,8 @@
-//! App tests for the sidebar's switcher between its tabs: the tabs while their four labels fit
+//! App tests for the sidebar's switcher between its tabs: the tabs while their five labels fit
 //! the sidebar's width, a dropdown naming the chosen tab while they don't.
+//!
+//! The five tabs fit a sidebar about 527 points wide, so only in a window over 1054 points wide
+//! (the sidebar shows at most half of it).
 
 use rune::accesskit::Role;
 
@@ -22,35 +25,37 @@ fn tabs_shown(rt: &Runtime<State>) -> bool {
 }
 
 #[test]
-fn a_sidebar_too_narrow_for_the_four_labels_shows_a_dropdown_and_tabs_once_they_fit() {
+fn a_sidebar_too_narrow_for_the_five_labels_shows_a_dropdown_and_tabs_once_they_fit() {
     let mut rt = app();
+    resize(&mut rt, 1200.0, WINDOW.1);
     open_sidebar(&mut rt);
     assert_eq!(sidebar_width(&rt), 240.0);
     assert_eq!(dropdown(&rt), Some(("Sidebar".into(), Some("Pages".into()), false)), "the default width is too narrow");
     assert!(!tabs_shown(&rt));
-    drag_grip(&mut rt, 200.0);
-    assert_eq!(sidebar_width(&rt), 440.0);
+    drag_grip(&mut rt, 300.0);
+    assert_eq!(sidebar_width(&rt), 540.0);
     assert!(tabs_shown(&rt), "wide enough for the tabs");
     assert_eq!(dropdown(&rt), None);
     let tree = rt.accessibility_tree();
     let (_, tabs) = tree.nodes.iter().find(|(_, n)| n.role() == Role::RadioGroup).expect("the tabs");
     assert_eq!(tabs.label(), Some("Sidebar"), "named as the dropdown is");
     drag_grip(&mut rt, -60.0);
-    assert_eq!(sidebar_width(&rt), 380.0);
+    assert_eq!(sidebar_width(&rt), 480.0);
     assert!(dropdown(&rt).is_some() && !tabs_shown(&rt), "the dropdown again");
 }
 
 #[test]
 fn a_narrower_window_turns_the_tabs_into_the_dropdown_and_a_wider_one_back() {
     let mut rt = app();
+    resize(&mut rt, 1200.0, WINDOW.1);
     open_sidebar(&mut rt);
-    drag_grip(&mut rt, 200.0);
+    drag_grip(&mut rt, 300.0);
     assert!(tabs_shown(&rt));
     // The sidebar shows at most half the window.
     resize(&mut rt, 700.0, WINDOW.1);
     assert_eq!(sidebar_width(&rt), 350.0);
     assert!(dropdown(&rt).is_some() && !tabs_shown(&rt));
-    resize(&mut rt, WINDOW.0, WINDOW.1);
+    resize(&mut rt, 1200.0, WINDOW.1);
     assert!(tabs_shown(&rt), "the reader's width again, the tabs with it");
 }
 
@@ -59,8 +64,8 @@ fn where_the_tabs_show_no_label_is_cut_short() {
     let mut rt = app();
     open_sidebar(&mut rt);
     resize(&mut rt, 1400.0, WINDOW.1);
-    drag_grip(&mut rt, 260.0);
-    assert_eq!(sidebar_width(&rt), 500.0);
+    drag_grip(&mut rt, 360.0);
+    assert_eq!(sidebar_width(&rt), 600.0);
     assert!(tabs_shown(&rt));
     // Narrow the sidebar a point at a time down to the narrowest that shows the tabs.
     while tabs_shown(&rt) {
@@ -68,14 +73,14 @@ fn where_the_tabs_show_no_label_is_cut_short() {
         drag_grip(&mut rt, -1.0);
     }
     let w = sidebar_width(&rt);
-    assert!(w > 300.0 && w < 500.0, "the tabs went, but not until far too narrow: {w}");
+    assert!(w > 450.0 && w < 600.0, "the tabs went, but not until far too narrow: {w}");
 }
 
 /// The switcher's labels that are cut short.
 fn cut_labels(rt: &Runtime<State>) -> Vec<String> {
     let (_, inside) = overlay(rt, "sidebar-tabs").expect("the tabs");
     let labels: Vec<_> = inside.into_iter().filter(|e| e.key.as_deref() == Some("label")).collect();
-    assert_eq!(labels.len(), 4);
+    assert_eq!(labels.len(), 5);
     labels.into_iter().filter(|e| e.text_cut).map(|e| e.text.unwrap_or_default()).collect()
 }
 
@@ -107,14 +112,20 @@ fn open_dropdown(rt: &mut Runtime<State>) {
 }
 
 #[test]
-fn the_dropdown_offers_the_four_tabs_the_chosen_one_checked_and_chooses_one() {
+fn the_dropdown_offers_the_five_tabs_the_chosen_one_checked_and_chooses_one() {
     let mut rt = app();
     open_sidebar(&mut rt);
     open_dropdown(&mut rt);
     let entry = |name: &str, checked| (name.to_string(), checked, false, None);
     assert_eq!(
         entries(&rt),
-        [entry("Pages", true), entry("Outline", false), entry("Comments", false), entry("Files", false)]
+        [
+            entry("Pages", true),
+            entry("Outline", false),
+            entry("Comments", false),
+            entry("Files", false),
+            entry("Signatures", false)
+        ]
     );
     click_on(&mut rt, "sidebar-menu-comments");
     settle(&mut rt);
@@ -197,14 +208,14 @@ fn the_open_dropdown_goes_once_the_tabs_fit_or_the_sidebar_hides() {
     let mut rt = app();
     open_sidebar(&mut rt);
     open_dropdown(&mut rt);
-    resize(&mut rt, 900.0, WINDOW.1);
+    resize(&mut rt, 1200.0, WINDOW.1);
     assert!(rt.state.overlays.sidebar_menu, "still too narrow: it stays open");
     // A wider sidebar, without the pointer (a press on the grip would close the menu).
-    rt.update(|s, _| s.sidebar_width.step(30, 900.0));
+    rt.update(|s, _| s.sidebar_width.step(40, 1200.0));
     settle(&mut rt);
     assert!(tabs_shown(&rt));
     assert!(!rt.state.overlays.sidebar_menu, "no dropdown, so no menu");
-    rt.update(|s, _| s.sidebar_width.step(-30, 900.0));
+    rt.update(|s, _| s.sidebar_width.step(-40, 1200.0));
     settle(&mut rt);
     assert_eq!(dropdown(&rt).map(|d| d.2), Some(false), "it doesn't open again by itself");
     open_dropdown(&mut rt);

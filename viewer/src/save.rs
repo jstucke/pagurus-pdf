@@ -224,6 +224,8 @@ impl State {
             self.show_save_error(file_name(path), e.to_string());
             return Saved::Failed;
         }
+        // What's on disk now is what the signatures say.
+        self.check_signatures(bytes, false);
         if let Some(doc) = self.doc.as_mut() {
             doc.edits.mark_saved();
             if as_new {

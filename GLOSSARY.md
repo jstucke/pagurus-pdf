@@ -218,7 +218,7 @@ The places a reader left by jumping in the open document; Back returns to the on
 _Avoid_: Navigation stack, back stack
 
 **Sidebar**:
-The panel beside the pages, to their left; it switches between page thumbnails, the outline, the comment list and the attached files.
+The panel beside the pages, to their left; it switches between page thumbnails, the outline, the comment list, the attached files and the signatures.
 The reader drags its edge to make it wider or narrower.
 _Avoid_: Panel, drawer, outline view
 

@@ -126,7 +126,8 @@ fn the_sidebar_has_all_its_tabs_pages_and_comments_grayed_out_saying_why() {
     let mut rt = app_on(FORM);
     open_sidebar(&mut rt);
     widen_sidebar(&mut rt);
-    assert_eq!(tab_labels(&rt), ["Pages", "Outline", "Comments", "Files"]);
+    assert_eq!(tab_labels(&rt), ["Pages", "Outline", "Comments", "Files", "Signatures"]);
+    assert_eq!(sidebar_segment(&rt, "Signatures"), (false, None), "Signatures shows in the form view too");
     let why = "Not available: this form is shown for filling in";
     assert_eq!(sidebar_segment(&rt, "Pages"), (true, Some(why.to_string())));
     assert_eq!(sidebar_segment(&rt, "Comments"), (true, Some(why.to_string())));
@@ -185,7 +186,8 @@ fn a_dynamic_form_outside_the_subset_says_what_it_uses_instead_of_showing_its_pa
     // The document stays open: its attached files as usual.
     open_sidebar(&mut rt);
     widen_sidebar(&mut rt);
-    assert_eq!(tab_labels(&rt), ["Pages", "Outline", "Comments", "Files"]);
+    assert_eq!(tab_labels(&rt), ["Pages", "Outline", "Comments", "Files", "Signatures"]);
+    assert_eq!(sidebar_segment(&rt, "Signatures"), (false, None));
     let why = "Not available: this form can't be shown";
     assert_eq!(sidebar_segment(&rt, "Pages"), (true, Some(why.to_string())));
     assert_eq!(tooltip_over(&mut rt, PAGES_TAB).as_deref(), Some(why));

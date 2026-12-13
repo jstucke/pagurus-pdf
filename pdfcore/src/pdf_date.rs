@@ -1,22 +1,43 @@
 //! Writing dates as PDF dates (ISO 32000-1 §7.9.4), as attached files and comments carry them,
-//! and reading them as moments, as signatures need them.
+//! reading them as moments, as signatures need them, and showing a moment as a clock does.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::LocalTime;
 
-/// `time` as a PDF date in the time zone `utc_offset_minutes` ahead of UTC:
-/// `D:YYYYMMDDHHmmSSZ` in UTC itself, else `D:YYYYMMDDHHmmSS+HH'mm'` (or `-`). An offset of a day
-/// or more, which no time zone has and a PDF date can't write, counts as UTC. None if the date
-/// there falls before 1970 or after 9999.
-pub(crate) fn pdf_date(time: SystemTime, utc_offset_minutes: i32) -> Option<String> {
-    let utc_offset_minutes = if utc_offset_minutes.unsigned_abs() < 24 * 60 { utc_offset_minutes } else { 0 };
-    let secs = i64::try_from(time.duration_since(UNIX_EPOCH).ok()?.as_secs()).ok()?;
-    let local = secs.checked_add(i64::from(utc_offset_minutes) * 60)?;
-    if local < 0 {
-        return None;
+/// A date and time of day, as the clocks of a time zone show it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClockTime {
+    pub year: i64,
+    /// 1 to 12.
+    pub month: u8,
+    /// 1 to 31.
+    pub day: u8,
+    pub hour: u8,
+    pub minute: u8,
+    pub second: u8,
+}
+
+impl LocalTime {
+    /// What its time zone's clocks showed at its moment. An offset of a day or more, which no
+    /// time zone has, counts as UTC.
+    pub fn clock(&self) -> ClockTime {
+        let secs = match self.time.duration_since(UNIX_EPOCH) {
+            Ok(d) => i64::try_from(d.as_secs()).unwrap_or(i64::MAX),
+            Err(e) => i64::try_from(e.duration().as_secs()).map_or(i64::MIN, |s| -s),
+        };
+        clock_at(secs.saturating_add(i64::from(zone(self.utc_offset_minutes)) * 60))
     }
-    let (days, rest) = (local / 86_400, local % 86_400);
+}
+
+/// `utc_offset_minutes`, or 0 if it's a day or more, which no time zone is.
+fn zone(utc_offset_minutes: i32) -> i32 {
+    if utc_offset_minutes.unsigned_abs() < 24 * 60 { utc_offset_minutes } else { 0 }
+}
+
+/// The date and time of day `secs` seconds after 1970-01-01 00:00 (before it if negative).
+fn clock_at(secs: i64) -> ClockTime {
+    let (days, rest) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
     // Days since 1970-01-01 to a civil date (Howard Hinnant's `civil_from_days`).
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -27,10 +48,33 @@ pub(crate) fn pdf_date(time: SystemTime, utc_offset_minutes: i32) -> Option<Stri
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
+    // Each fits: a day is 1 to 31, a month 1 to 12, the rest of the day under 86 400 seconds.
+    let small = |n: i64| n as u8;
+    ClockTime {
+        year,
+        month: small(month),
+        day: small(day),
+        hour: small(rest / 3600),
+        minute: small(rest % 3600 / 60),
+        second: small(rest % 60),
+    }
+}
+
+/// `time` as a PDF date in the time zone `utc_offset_minutes` ahead of UTC:
+/// `D:YYYYMMDDHHmmSSZ` in UTC itself, else `D:YYYYMMDDHHmmSS+HH'mm'` (or `-`). An offset of a day
+/// or more, which no time zone has and a PDF date can't write, counts as UTC. None if the date
+/// there falls before 1970 or after 9999.
+pub(crate) fn pdf_date(time: SystemTime, utc_offset_minutes: i32) -> Option<String> {
+    let utc_offset_minutes = zone(utc_offset_minutes);
+    let secs = i64::try_from(time.duration_since(UNIX_EPOCH).ok()?.as_secs()).ok()?;
+    let local = secs.checked_add(i64::from(utc_offset_minutes) * 60)?;
+    if local < 0 {
+        return None;
+    }
+    let ClockTime { year, month, day, hour, minute, second } = clock_at(local);
     if year > 9999 {
         return None;
     }
-    let (h, m, s) = (rest / 3600, rest % 3600 / 60, rest % 60);
     let zone = match utc_offset_minutes {
         0 => "Z".to_string(),
         o => {
@@ -38,7 +82,7 @@ pub(crate) fn pdf_date(time: SystemTime, utc_offset_minutes: i32) -> Option<Stri
             format!("{sign}{:02}'{:02}'", o / 60, o % 60)
         }
     };
-    Some(format!("D:{year:04}{month:02}{day:02}{h:02}{m:02}{s:02}{zone}"))
+    Some(format!("D:{year:04}{month:02}{day:02}{hour:02}{minute:02}{second:02}{zone}"))
 }
 
 /// The moment the PDF date `s` (`D:YYYYMMDDHHmmSSOHH'mm'`, every part after the year optional,
@@ -120,6 +164,26 @@ mod tests {
         assert_eq!(at(0, -60), None, "1969 there");
         assert_eq!(at(1_794_834_180, 24 * 60).as_deref(), Some("D:20261116130300Z"), "no such zone: UTC");
         assert_eq!(at(1_794_834_180, i32::MIN).as_deref(), Some("D:20261116130300Z"));
+    }
+
+    #[test]
+    fn a_local_time_reads_as_its_zones_clocks_showed_it() {
+        let clock = |secs: i64, utc_offset_minutes| {
+            let time = if secs < 0 {
+                UNIX_EPOCH - Duration::from_secs(secs.unsigned_abs())
+            } else {
+                UNIX_EPOCH + Duration::from_secs(secs as u64)
+            };
+            let c = LocalTime { time, utc_offset_minutes }.clock();
+            (c.year, c.month, c.day, c.hour, c.minute, c.second)
+        };
+        assert_eq!(clock(1_794_834_185, 0), (2026, 11, 16, 13, 3, 5));
+        assert_eq!(clock(1_794_834_180, 11 * 60), (2026, 11, 17, 0, 3, 0), "the next day there");
+        assert_eq!(clock(1_794_834_180, -330), (2026, 11, 16, 7, 33, 0));
+        assert_eq!(clock(951_782_400, 0), (2000, 2, 29, 0, 0, 0), "a leap day");
+        assert_eq!(clock(-1, 0), (1969, 12, 31, 23, 59, 59), "before 1970");
+        assert_eq!(clock(0, -60), (1969, 12, 31, 23, 0, 0));
+        assert_eq!(clock(1_794_834_180, 24 * 60), (2026, 11, 16, 13, 3, 0), "no such zone: UTC");
     }
 
     #[test]
