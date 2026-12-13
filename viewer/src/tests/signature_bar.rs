@@ -5,20 +5,12 @@
 
 use super::edits::press;
 use super::save::{TempDir, ctrl_s};
+use super::signatures::{BROKEN, BYTE_RANGE, CERTIFIED, ENCRYPTED, FORM, SIGNED, TWICE, UNSUPPORTED, list_has_keys};
 use super::*;
 use crate::sidebar::SidebarTab;
-use crate::signature_bar::{BROKEN, CHECKING};
-use crate::signature_list::LIST;
+use crate::signature_bar::CHECKING;
 
-const SIGNED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed.pdf");
-const CERTIFIED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-certified.pdf");
-const TWICE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed-twice.pdf");
-const BROKEN_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed-broken.pdf");
-const BYTE_RANGE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed-byterange.pdf");
-const UNSUPPORTED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed-unsupported.pdf");
-const ENCRYPTED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed-encrypted.pdf");
 const USAGE_RIGHTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-usage-rights.pdf");
-const FORM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-form.pdf");
 
 /// The bar's key.
 const BAR: &str = "signature-bar";
@@ -30,14 +22,9 @@ fn bar_text(rt: &Runtime<State>) -> Option<String> {
     text.text
 }
 
-/// Is the element keyed `key` drawn, and not on its way out?
-fn shown(rt: &Runtime<State>, key: &str) -> bool {
+/// Is the element keyed `key` drawn, and not on its way out (as the bar is once closed)?
+fn showing(rt: &Runtime<State>, key: &str) -> bool {
     rt.presented(key).is_some() && overlay(rt, key).is_some()
-}
-
-/// Does the list have the keys?
-fn list_has_keys(rt: &Runtime<State>) -> bool {
-    rt.elements().into_iter().any(|e| e.key.as_deref() == Some(LIST) && e.focused)
 }
 
 #[test]
@@ -47,7 +34,7 @@ fn all_intact_names_who_signed_or_certified_and_that_the_signer_isnt_verified() 
         bar_text(&rt).as_deref(),
         Some("Signed by Test Signer RSA · unchanged since signing · signer not verified")
     );
-    assert!(shown(&rt, "signature-bar-phosphor-seal"));
+    assert!(showing(&rt, "signature-bar-phosphor-seal"));
     let rt = app_on(CERTIFIED);
     assert_eq!(
         bar_text(&rt).as_deref(),
@@ -68,11 +55,11 @@ fn all_intact_names_who_signed_or_certified_and_that_the_signer_isnt_verified() 
 
 #[test]
 fn a_broken_signature_turns_the_bar_into_a_warning() {
-    for path in [BROKEN_FILE, BYTE_RANGE] {
+    for path in [BROKEN, BYTE_RANGE] {
         let rt = app_on(path);
-        assert_eq!(bar_text(&rt).as_deref(), Some(BROKEN), "{path}");
-        assert!(shown(&rt, "signature-bar-phosphor-warning"), "{path}");
-        assert!(!shown(&rt, "signature-bar-phosphor-seal"));
+        assert_eq!(bar_text(&rt).as_deref(), Some(crate::signature_bar::BROKEN), "{path}");
+        assert!(showing(&rt, "signature-bar-phosphor-warning"), "{path}");
+        assert!(!showing(&rt, "signature-bar-phosphor-seal"));
     }
 }
 
@@ -80,15 +67,15 @@ fn a_broken_signature_turns_the_bar_into_a_warning() {
 fn a_signature_that_cant_be_checked_is_counted() {
     let rt = app_on(UNSUPPORTED);
     assert_eq!(bar_text(&rt).as_deref(), Some("Signed · 1 signature can't be checked"));
-    assert!(shown(&rt, "signature-bar-phosphor-question"));
-    assert!(!shown(&rt, "signature-bar-phosphor-warning"), "the warning look is for broken ones only");
+    assert!(showing(&rt, "signature-bar-phosphor-question"));
+    assert!(!showing(&rt, "signature-bar-phosphor-warning"), "the warning look is for broken ones only");
 }
 
 #[test]
 fn no_bar_without_a_signature_usage_rights_alone_among_them() {
     for path in [SAMPLE, USAGE_RIGHTS, FORM] {
         let rt = app_on(path);
-        assert!(!shown(&rt, BAR), "{path}");
+        assert!(!showing(&rt, BAR), "{path}");
     }
 }
 
@@ -119,7 +106,7 @@ fn the_bar_says_its_checking_until_the_check_is_done() {
     rt.update(|s, tx| s.open(Path::new(SAMPLE), Some(tx)));
     rt.frame(1.0 / 60.0);
     assert!(matches!(rt.state.signature_list.checked(), crate::signature_list::CheckState::Checking));
-    assert!(!shown(&rt, BAR));
+    assert!(!showing(&rt, BAR));
     // One with them shows "Checking signatures…" as it opens.
     rt.update(|s, tx| s.open(Path::new(TWICE), Some(tx)));
     rt.frame(1.0 / 60.0);
@@ -133,7 +120,7 @@ fn the_signatures_button_opens_the_sidebar_on_the_signatures_tab() {
     press(&mut rt, "signature-bar-open");
     assert!(rt.state.sidebar_shown());
     assert_eq!(rt.state.sidebar_tab(), SidebarTab::Signatures);
-    assert!(shown(&rt, "signatures-tab"));
+    assert!(showing(&rt, "signatures-tab"));
     assert!(list_has_keys(&rt), "the list takes the keys");
     // Shown on another tab, the sidebar turns to Signatures.
     choose_tab(&mut rt, "Pages");
@@ -149,7 +136,7 @@ fn closing_the_bar_hides_it_through_a_save_until_the_document_is_opened_again() 
     let mut rt = app_on(path.to_str().unwrap());
     let before = rt.state.viewport[1];
     press(&mut rt, "signature-bar-close");
-    assert!(!shown(&rt, BAR));
+    assert!(!showing(&rt, BAR));
     assert!(rt.state.viewport[1] > before, "the pages take its room");
     rt.update(|s, tx| s.rotate_pages(vec![0], crate::edit::Rotation::Right, tx));
     settle(&mut rt);
@@ -157,7 +144,7 @@ fn closing_the_bar_hides_it_through_a_save_until_the_document_is_opened_again() 
     press(&mut rt, "saveprompt-save");
     settle(&mut rt);
     assert!(!rt.state.dirty());
-    assert!(!shown(&rt, BAR), "the save's check doesn't bring it back");
+    assert!(!showing(&rt, BAR), "the save's check doesn't bring it back");
     open_document(&mut rt, Path::new(SAMPLE));
     open_document(&mut rt, &path);
     assert!(bar_text(&rt).unwrap().starts_with("Signed by Test Signer RSA"), "back as it's opened again");
