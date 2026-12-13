@@ -81,6 +81,9 @@ pub struct SignatureSpot {
     /// As [`Signature::page`] and [`Signature::rect`].
     pub page: Option<usize>,
     pub rect: Option<Rect>,
+    /// Its widget's place in that page's annotation order, as [`crate::Link::order`]: its index
+    /// in the page's `/Annots`. None if the page doesn't list it.
+    pub order: Option<usize>,
 }
 
 /// What signed.
@@ -221,8 +224,8 @@ pub(crate) fn spots(pdf: &Pdf) -> Vec<SignatureSpot> {
         .iter()
         .enumerate()
         .map(|(field_order, f)| {
-            let (page, rect) = pages.place(f);
-            SignatureSpot { field: f.name.clone(), field_order, page, rect }
+            let Place { page, rect, order } = pages.place(f);
+            SignatureSpot { field: f.name.clone(), field_order, page, rect, order }
         })
         .collect()
 }
@@ -320,8 +323,18 @@ struct Pages<'a> {
     pdf: &'a Pdf,
     /// Each page's index by its object id.
     by_id: HashMap<ObjectIdentifier, usize>,
-    /// The page of each annotation listed in a page's `/Annots` by reference.
-    by_annot: HashMap<ObjectIdentifier, usize>,
+    /// The page of each annotation listed in a page's `/Annots` by reference, and its index there.
+    by_annot: HashMap<ObjectIdentifier, (usize, usize)>,
+}
+
+/// Where a signature field's widget is.
+struct Place {
+    /// The page it's on, if any.
+    page: Option<usize>,
+    /// Its spot there (see [`Pages::spot`]).
+    rect: Option<Rect>,
+    /// Its index in the page's `/Annots`, if the page lists it.
+    order: Option<usize>,
 }
 
 impl<'a> Pages<'a> {
@@ -332,28 +345,28 @@ impl<'a> Pages<'a> {
             if let Some(id) = page.raw().obj_id() {
                 by_id.insert(id, i);
             }
-            for a in page.raw().get::<Array<'_>>(b"Annots").into_iter().flat_map(|a| a.raw_iter()) {
+            let annots = page.raw().get::<Array<'_>>(b"Annots");
+            for (order, a) in annots.into_iter().flat_map(|a| a.raw_iter()).enumerate() {
                 if let MaybeRef::Ref(r) = a {
-                    by_annot.entry(ObjectIdentifier::from(r)).or_insert(i);
+                    by_annot.entry(ObjectIdentifier::from(r)).or_insert((i, order));
                 }
             }
         }
         Pages { pdf, by_id, by_annot }
     }
 
-    /// The page widget `w` (with object id `id`) is on: the one whose `/Annots` lists it, else
-    /// the one its `/P` names.
-    fn of_widget(&self, id: Option<ObjectIdentifier>, w: &Dict<'_>) -> Option<usize> {
-        id.and_then(|id| self.by_annot.get(&id))
-            .or_else(|| w.get_ref(b"P").and_then(|p| self.by_id.get(&ObjectIdentifier::from(p))))
-            .copied()
+    /// The page widget `w` (with object id `id`) is on: the one whose `/Annots` lists it, with
+    /// its index there, else the one its `/P` names.
+    fn of_widget(&self, id: Option<ObjectIdentifier>, w: &Dict<'_>) -> Option<(usize, Option<usize>)> {
+        let listed = id.and_then(|id| self.by_annot.get(&id)).map(|&(page, order)| (page, Some(order)));
+        listed.or_else(|| w.get_ref(b"P").and_then(|p| self.by_id.get(&ObjectIdentifier::from(p))).map(|&p| (p, None)))
     }
 
-    /// Field `f`'s widget's page and its spot there (see [`Pages::spot`]).
-    fn place(&self, f: &SignedField<'_>) -> (Option<usize>, Option<Rect>) {
-        let page = f.widget.as_ref().and_then(|(id, w)| self.of_widget(*id, w));
-        let rect = f.widget.as_ref().zip(page).and_then(|((_, w), page)| self.spot(page, w));
-        (page, rect)
+    /// Where field `f`'s widget is.
+    fn place(&self, f: &SignedField<'_>) -> Place {
+        let found = f.widget.as_ref().and_then(|(id, w)| Some((w, self.of_widget(*id, w)?)));
+        let Some((w, (page, order))) = found else { return Place { page: None, rect: None, order: None } };
+        Place { page: Some(page), rect: self.spot(page, w), order }
     }
 
     /// Widget `w`'s spot on page `index` in page points; None if it has no area or is hidden.
@@ -664,7 +677,7 @@ fn signature(
         }
         None => None,
     };
-    let (page, rect) = pages.place(f);
+    let Place { page, rect, .. } = pages.place(f);
     let checked_signer = checked.as_ref().and_then(|c| c.signer.clone());
     Signature {
         kind: if is_timestamp { SignatureKind::DocumentTimestamp } else { SignatureKind::Signature },
@@ -720,6 +733,21 @@ mod tests {
         let mut all = signatures(bytes);
         assert_eq!(all.len(), 1);
         all.remove(0)
+    }
+
+    #[test]
+    fn a_spot_has_its_widgets_place_in_its_pages_annotation_order() {
+        // A link first, then the field's widget (object 9): its place is 1.
+        let bytes = pdf_bytes_with(
+            "/AcroForm << /Fields [9 0 R] /SigFlags 3 >>",
+            &[signature_dict("adbe.pkcs7.detached", "").as_str()],
+            &["/Dest [{p2} /Fit]", FIELD],
+            0,
+        );
+        let spots = Document::open(bytes).expect("a valid PDF").signature_spots();
+        assert_eq!(spots.len(), 1);
+        assert_eq!((spots[0].page, spots[0].order), (Some(0), Some(1)));
+        assert_eq!(spots[0].rect, Some(Rect::new(72.0, 77.0, 200.0, 92.0)));
     }
 
     #[test]

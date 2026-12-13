@@ -1,5 +1,5 @@
 //! App tests for a signature's spot on its page (see the glossary: Signature), on the document
-//! signed twice: its first signature's widget is on page 1, its second's on page 2, its
+//! signed twice: its first signature's field is drawn on page 1, its second's on page 2, its
 //! document timestamp has none. A spot reacts as a comment's area does: the pointing hand, a
 //! tooltip with its signer and result, and a click opening the sidebar on the Signatures tab
 //! with its row expanded, without a jump.

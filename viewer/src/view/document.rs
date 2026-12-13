@@ -15,7 +15,8 @@ use crate::comments::{self, CommentId, MenuFrom};
 use crate::links::LinkId;
 use crate::schedule::AHEAD;
 use crate::selection::{DragMode, page_range};
-use crate::signature_spots::{self, SignatureId};
+use crate::signature_list::signed_by;
+use crate::signature_spots::{self, PageSpot};
 use crate::state::{Doc, State};
 use crate::tool::Tool;
 
@@ -77,15 +78,16 @@ pub(super) fn document(s: &State, doc: &Doc, k: &Kit, layer: &mut Vec<El>) -> El
                 page = page.child(canvas(shape.view_box(slot.size[0], slot.size[1])).absolute(0.0, 0.0).size(w, h));
             }
         }
-        // Links and comments near the viewport (the open card's comment among them, as the card
-        // shows only while it's in view), and the one a gesture under way started on wherever it
-        // is, so that the gesture's events keep coming. In the page's annotation order: the
-        // element on top, whose tooltip shows, is the annotation drawn on top.
-        let mut annots: Vec<(usize, Vec<El>)> = Vec::new();
+        // Links, comments and signatures' spots near the viewport (the open card's comment among
+        // them, as the card shows only while it's in view), and the one a gesture under way
+        // started on wherever it is, so that the gesture's events keep coming. In the page's
+        // annotation order: the element on top, whose tooltip shows, is the annotation drawn on
+        // top; a spot the page doesn't list goes under them all.
+        let mut annots: Vec<(Option<usize>, Vec<El>)> = Vec::new();
         for (index, link) in slot.links.iter().enumerate() {
             let id = LinkId { page: i, index };
             if near || pressed == Some(AnnotationId::Link(id)) {
-                annots.push((link.order, (0..link.quads.len()).map(|q| link_el(s, id, link, q)).collect()));
+                annots.push((Some(link.order), (0..link.quads.len()).map(|q| link_el(s, id, link, q)).collect()));
             }
         }
         for comment in &slot.comments {
@@ -100,17 +102,16 @@ pub(super) fn document(s: &State, doc: &Doc, k: &Kit, layer: &mut Vec<El>) -> El
                 if let (true, Some(anchor)) = (s.card == Some(id), comments::card_anchor(comment)) {
                     els.insert(0, card_anchor_el(s, id, anchor));
                 }
-                annots.push((comment.order, els));
+                annots.push((Some(comment.order), els));
             }
         }
+        for spot in s.signature_list.spots_on(i) {
+            if near || pressed == Some(AnnotationId::Signature(spot.id)) {
+                annots.push((spot.order, vec![signature_el(s, spot)]));
+            }
+        }
+        // Stable: spots the page doesn't list stay in the list's order.
         annots.sort_by_key(|(order, _)| *order);
-        // Signatures' spots under them all (see `annotations`).
-        for (row, spot) in s.signature_spots_on(i) {
-            let id = SignatureId { page: i, row };
-            if near || pressed == Some(AnnotationId::Signature(id)) {
-                page = page.child(signature_el(s, id, spot));
-            }
-        }
         for (_, els) in annots {
             for e in els {
                 page = page.child(e);
@@ -187,22 +188,22 @@ fn comment_el(s: &State, id: CommentId, comment: &Comment, k: usize, bounds: Rec
     if s.card == Some(id) {
         return e;
     }
-    let mut rows = comments::tooltip_rows(comment).into_iter();
-    match rows.next() {
-        Some(first) => rows.fold(e.help(first), El::help_row),
-        None => e,
-    }
+    with_tooltip(e, comments::tooltip_rows(comment))
 }
 
-/// Signature `id`'s spot over its page, `spot` in page points (see [`annotation_el`]), with its
-/// tooltip: who signed and the result. Assistive tech reads it as a button named by who signed,
-/// the result its description.
-fn signature_el(s: &State, id: SignatureId, spot: Rect) -> El {
-    let e = annotation_el(s, AnnotationId::Signature(id), spot).key(signature_spots::element_key(id));
-    let Some(row) = s.signature_list.rows().get(id.row) else { return e };
-    let e =
-        e.role("button").label(signature_spots::name(&row.signature)).description(signature_spots::description(row));
-    let mut rows = signature_spots::tooltip_rows(row).into_iter();
+/// A signature's spot `spot` over its page (see [`annotation_el`]), with its tooltip: who signed
+/// and the result. Assistive tech reads it as a button named by who signed, the result its
+/// description.
+fn signature_el(s: &State, spot: PageSpot) -> El {
+    let e = annotation_el(s, AnnotationId::Signature(spot.id), spot.rect).key(signature_spots::element_key(spot.id));
+    let Some(row) = s.signature_list.rows().get(spot.id.row) else { return e };
+    let e = e.role("button").label(signed_by(&row.signature)).description(signature_spots::description(row));
+    with_tooltip(e, signature_spots::tooltip_rows(row))
+}
+
+/// `e` with a tooltip of `rows`, if there are any: the first, then the others under it.
+fn with_tooltip(e: El, rows: Vec<String>) -> El {
+    let mut rows = rows.into_iter();
     match rows.next() {
         Some(first) => rows.fold(e.help(first), El::help_row),
         None => e,
