@@ -37,24 +37,41 @@ pub(crate) enum BarLook {
 /// What the bar shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Bar {
+    /// What it says.
     pub(crate) text: String,
+    /// How it looks: its icon and colors.
     pub(crate) look: BarLook,
 }
 
 /// The bar summing up `signatures`, the open document's, oldest first: one broken makes the
-/// whole broken; else one that can't be checked is counted; else all are intact, and it names
+/// whole broken; else the signatures and document timestamps that can't be checked are
+/// counted, each kind on its own; else all are intact, and it names
 /// the first signer ("Certified by" when the first signature certifies), with how many other
 /// signers there are. A document with only document timestamps names the first timestamp's
 /// service.
 pub(crate) fn summary(signatures: &[&Signature]) -> Bar {
-    let count = |f: fn(&SignatureOutcome) -> bool| signatures.iter().filter(|s| f(&s.outcome)).count();
-    if count(|o| matches!(o, SignatureOutcome::Broken { .. })) > 0 {
+    if signatures.iter().any(|s| matches!(s.outcome, SignatureOutcome::Broken { .. })) {
         return Bar { text: BROKEN.into(), look: BarLook::Broken };
     }
-    let unchecked = count(|o| matches!(o, SignatureOutcome::CantCheck { .. }));
-    if unchecked > 0 {
-        let what = if unchecked == 1 { "signature" } else { "signatures" };
-        return Bar { text: format!("Signed · {unchecked} {what} can't be checked"), look: BarLook::CantCheck };
+    let unchecked = |kind| {
+        let n = signatures.iter().filter(|s| s.kind == kind && matches!(s.outcome, SignatureOutcome::CantCheck { .. }));
+        n.count()
+    };
+    let (signatures_unchecked, timestamps_unchecked) =
+        (unchecked(SignatureKind::Signature), unchecked(SignatureKind::DocumentTimestamp));
+    if signatures_unchecked + timestamps_unchecked > 0 {
+        let of = |n: usize, one: &str, many: &str| (n > 0).then(|| format!("{n} {}", if n == 1 { one } else { many }));
+        let which: Vec<String> = [
+            of(signatures_unchecked, "signature", "signatures"),
+            of(timestamps_unchecked, "document timestamp", "document timestamps"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let signed = signatures.iter().any(|s| s.kind == SignatureKind::Signature);
+        let verb = if signed { "Signed" } else { "Timestamped" };
+        let text = format!("{verb} · {} can't be checked", which.join(" and "));
+        return Bar { text, look: BarLook::CantCheck };
     }
     let signed: Vec<&Signature> = signatures.iter().copied().filter(|s| s.kind == SignatureKind::Signature).collect();
     let text = match signed.first() {
@@ -130,6 +147,7 @@ mod tests {
 
     use super::*;
 
+    /// An intact signature by `signer`, with nothing else.
     fn by(signer: &str) -> Signature {
         Signature {
             kind: SignatureKind::Signature,
@@ -150,8 +168,14 @@ mod tests {
         }
     }
 
+    /// An intact document timestamp from `service`.
     fn timestamp(service: &str) -> Signature {
         Signature { kind: SignatureKind::DocumentTimestamp, ..by(service) }
+    }
+
+    /// `s`, but it can't be checked.
+    fn cant_check(s: Signature) -> Signature {
+        Signature { outcome: SignatureOutcome::CantCheck { reason: CantCheckReason::Malformed }, ..s }
     }
 
     /// The bar summing up `signatures`.
@@ -159,6 +183,7 @@ mod tests {
         super::summary(&signatures.iter().collect::<Vec<_>>())
     }
 
+    /// The bar of intact signatures, saying `text`.
     fn intact(text: &str) -> Bar {
         Bar { text: text.into(), look: BarLook::Intact }
     }
@@ -203,20 +228,33 @@ mod tests {
     #[test]
     fn one_broken_signature_makes_the_bar_a_warning_whatever_the_others_are() {
         let broken = Signature { outcome: SignatureOutcome::Broken { reason: BrokenReason::Changed }, ..by("Ben") };
-        let unchecked =
-            Signature { outcome: SignatureOutcome::CantCheck { reason: CantCheckReason::Malformed }, ..by("Cleo") };
-        assert_eq!(summary(vec![by("Anna"), unchecked, broken]), Bar { text: BROKEN.into(), look: BarLook::Broken });
+        assert_eq!(
+            summary(vec![by("Anna"), cant_check(by("Cleo")), broken]),
+            Bar { text: BROKEN.into(), look: BarLook::Broken }
+        );
     }
 
     #[test]
-    fn else_signatures_that_cant_be_checked_are_counted() {
-        let unchecked =
-            || Signature { outcome: SignatureOutcome::CantCheck { reason: CantCheckReason::Malformed }, ..by("Cleo") };
+    fn else_signatures_and_document_timestamps_that_cant_be_checked_are_counted_each_as_what_it_is() {
         let bar = |text: &str| Bar { text: text.into(), look: BarLook::CantCheck };
-        assert_eq!(summary(vec![by("Anna"), unchecked()]), bar("Signed · 1 signature can't be checked"));
+        assert_eq!(summary(vec![by("Anna"), cant_check(by("Cleo"))]), bar("Signed · 1 signature can't be checked"));
         assert_eq!(
-            summary(vec![unchecked(), timestamp("TSA"), unchecked()]),
+            summary(vec![cant_check(by("Anna")), timestamp("TSA"), cant_check(by("Cleo"))]),
             bar("Signed · 2 signatures can't be checked")
+        );
+        assert_eq!(
+            summary(vec![by("Anna"), cant_check(timestamp("TSA"))]),
+            bar("Signed · 1 document timestamp can't be checked"),
+            "a document timestamp isn't a signature"
+        );
+        assert_eq!(
+            summary(vec![cant_check(by("Anna")), cant_check(timestamp("TSA")), cant_check(timestamp("TSA"))]),
+            bar("Signed · 1 signature and 2 document timestamps can't be checked")
+        );
+        assert_eq!(
+            summary(vec![cant_check(timestamp("TSA"))]),
+            bar("Timestamped · 1 document timestamp can't be checked"),
+            "nothing signed"
         );
     }
 }

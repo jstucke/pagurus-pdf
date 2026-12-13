@@ -17,11 +17,12 @@ const ICON: f32 = 16.0;
 
 /// The bar showing `bar`.
 pub(super) fn signature_bar(bar: Bar, k: &Kit, t: &tok::Theme) -> El {
-    let (fill, border, ink, glyph): (Color, Color, Color, Option<&'static Icon>) = match bar.look {
+    // The bar's fill and bottom border, its text's color, and its icon in its color.
+    let (fill, border, ink, glyph): (Color, Color, Color, Option<(&'static Icon, Color)>) = match bar.look {
         BarLook::Checking => (t.card, t.separator, k.c.text_muted, None),
-        BarLook::Intact => (t.card, t.separator, t.text, Some(&SEAL)),
-        BarLook::Broken => (k.c.warning.bg, k.c.warning.border, k.c.warning.fg, Some(&WARNING)),
-        BarLook::CantCheck => (t.card, t.separator, t.text, Some(&QUESTION)),
+        BarLook::Intact => (t.card, t.separator, t.text, Some((&SEAL, t.text))),
+        BarLook::Broken => (k.c.warning.bg, k.c.warning.border, k.c.warning.fg, Some((&WARNING, k.c.warning.icon))),
+        BarLook::CantCheck => (t.card, t.separator, t.text, Some((&QUESTION, t.text))),
     };
     let mut e = row()
         .key("signature-bar")
@@ -34,8 +35,7 @@ pub(super) fn signature_bar(bar: Bar, k: &Kit, t: &tok::Theme) -> El {
         .center_y()
         .fill(fill)
         .border_sides([0.0, 0.0, 1.0, 0.0], border);
-    if let Some(glyph) = glyph {
-        let color = if bar.look == BarLook::Broken { k.c.warning.icon } else { ink };
+    if let Some((glyph, color)) = glyph {
         e = e.child(icon(glyph, ICON).key(format!("signature-bar-{}", glyph.name)).color(color).a11y_hidden());
     }
     let open = Button::new("Signatures")

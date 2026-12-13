@@ -11,14 +11,16 @@ use super::save::{TempDir, ctrl_s};
 use super::*;
 use crate::signature_list::{CHANGED_AFTER, INTACT, LIST, row_key};
 
-const SIGNED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed.pdf");
-const CERTIFIED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-certified.pdf");
-const TWICE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed-twice.pdf");
-const BROKEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed-broken.pdf");
-const BYTE_RANGE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed-byterange.pdf");
-const UNSUPPORTED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed-unsupported.pdf");
-const ENCRYPTED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed-encrypted.pdf");
-const FORM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-form.pdf");
+pub(super) const SIGNED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed.pdf");
+pub(super) const CERTIFIED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-certified.pdf");
+pub(super) const TWICE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed-twice.pdf");
+pub(super) const BROKEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed-broken.pdf");
+pub(super) const BYTE_RANGE: &str =
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed-byterange.pdf");
+pub(super) const UNSUPPORTED: &str =
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed-unsupported.pdf");
+pub(super) const ENCRYPTED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed-encrypted.pdf");
+pub(super) const FORM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-form.pdf");
 
 /// The viewer on `path` with the sidebar open on the Signatures tab.
 fn on_signatures(path: &str) -> Runtime<State> {
@@ -60,7 +62,7 @@ fn click_row(rt: &mut Runtime<State>, i: usize, times: usize) {
 }
 
 /// Does the list have the keys?
-fn list_has_keys(rt: &Runtime<State>) -> bool {
+pub(super) fn list_has_keys(rt: &Runtime<State>) -> bool {
     rt.elements().into_iter().any(|e| e.key.as_deref() == Some(LIST) && e.focused)
 }
 
