@@ -54,8 +54,21 @@
 //!   first page's text is also in a form, a structure tree and more (see [`encrypted_form`]);
 //! - `fixtures/viewer-test-certified.pdf` and `fixtures/viewer-test-certified-comments.pdf`,
 //!   with a certifying (DocMDP) signature allowing no changes (`/P 1`) or comments (`/P 3`), and
-//!   `fixtures/viewer-test-signed.pdf`, with an approval signature only (see [`signed`]). The
-//!   signatures' contents are zeros: what's checked is what they allow, not that they're valid.
+//!   `fixtures/viewer-test-signed.pdf`, with an approval signature only (see [`signed`]). Each is
+//!   signed for real (RSA, SHA-256) and intact.
+//!
+//! The signed documents, signed with the test-only keys in `fixtures/test-signer-*.pem` (see
+//! `pdfcore/src/signatures/test_signing.rs`, which signs deterministically):
+//! - `fixtures/viewer-test-signed-twice.pdf`, signed with ECDSA P-256, then in an incremental
+//!   update with RSA-PSS / SHA-512, then given a document timestamp (see [`signed_twice`]);
+//! - `fixtures/viewer-test-signed-broken.pdf`, the approval-signed document with a byte of its
+//!   page changed after signing;
+//! - `fixtures/viewer-test-signed-byterange.pdf`, one whose byte range leaves out more than its
+//!   `/Contents` (signed over the bytes it names, so only the range itself is wrong);
+//! - `fixtures/viewer-test-signed-unsupported.pdf`, signed as `adbe.x509.rsa_sha1`, which isn't
+//!   checked;
+//! - `fixtures/viewer-test-signed-encrypted.pdf`, the approval-signed document encrypted (AES-128,
+//!   empty user password), signed after encryption as signers do.
 //!
 //! `fixtures/viewer-test-usage-rights.pdf`, two pages like the read-only ones, carries usage
 //! rights (`/Perms /UR3`, see [`usage_rights`]), so a save appends an incremental update. Its
@@ -76,9 +89,13 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
+#[path = "../src/signatures/test_signing.rs"]
+mod test_signing;
+
 use aes::cipher::{Block, BlockCipherEncrypt, KeyInit};
 use aes::{Aes128, Aes256};
 use sha2::{Digest, Sha256, Sha384, Sha512};
+use test_signing::{Cms, Content, SIGNING_TIME, Signer, sign_last, sign_last_with_gap, signature_dict};
 
 /// One line of text: font resource, size, x, y (PDF points, origin bottom-left), text.
 type Line = (&'static str, f32, f32, f32, &'static str);
@@ -464,9 +481,32 @@ fn main() {
         "viewer-test-password-aes256.pdf",
     );
     write_file(&encrypted_form(&aes_256("user", "owner", -44, id)), "viewer-test-password-form.pdf");
-    write_pdf(&signed(Some(1)), "viewer-test-certified.pdf");
-    write_pdf(&signed(Some(3)), "viewer-test-certified-comments.pdf");
-    write_pdf(&signed(None), "viewer-test-signed.pdf");
+    let rsa = Cms::new(Signer::Rsa, test_signing::Digest::Sha256);
+    let signed_with = |objects: &[String], cms: &Cms| {
+        let mut bytes = pdf_bytes(&as_bytes(objects), "");
+        sign_last(&mut bytes, cms);
+        bytes
+    };
+    write_file(&signed_with(&signed(Some(1)), &rsa), "viewer-test-certified.pdf");
+    write_file(&signed_with(&signed(Some(3)), &rsa), "viewer-test-certified-comments.pdf");
+    let approval = signed_with(&signed(None), &rsa);
+    write_file(&approval, "viewer-test-signed.pdf");
+    write_file(&signed_twice(), "viewer-test-signed-twice.pdf");
+    // One byte of the first page's text, inside the signed range.
+    let at = approval.windows(9).position(|w| w == b"The first").expect("the page's text");
+    let mut broken = approval.clone();
+    broken[at + 4] = b'F';
+    write_file(&broken, "viewer-test-signed-broken.pdf");
+    let mut byte_range = pdf_bytes(&as_bytes(&signed(None)), "");
+    sign_last_with_gap(&mut byte_range, 1, |signed| rsa.build(signed));
+    write_file(&byte_range, "viewer-test-signed-byterange.pdf");
+    let mut unsupported = signed(None);
+    let cert = hex(&der::Encode::to_der(&Signer::Rsa.certificate()).unwrap());
+    unsupported[8] = signature_dict("adbe.x509.rsa_sha1", &format!(" /M (D:20261214103000+01'00') /Cert <{cert}>"));
+    let mut unsupported = pdf_bytes(&as_bytes(&unsupported), "");
+    sign_last_with_gap(&mut unsupported, 0, test_signing::x509_rsa_sha1);
+    write_file(&unsupported, "viewer-test-signed-unsupported.pdf");
+    write_file(&signed_encrypted(&aes_128("", "owner", -44, id), &rsa), "viewer-test-signed-encrypted.pdf");
     write_pdf(&usage_rights(), "viewer-test-usage-rights.pdf");
     let state = FORM_STATE.replace("{checksum}", &xfa::checksum(FORM_TEMPLATE.as_bytes(), FORM_DATASETS.as_bytes()));
     let packets = [
@@ -1458,7 +1498,10 @@ fn signed(docmdp: Option<u8>) -> Vec<String> {
         "<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>".to_string(),
     ];
     objects.extend(two_pages(title, " /Annots [10 0 R]"));
-    objects.push(signature(&reference));
+    objects.push(signature_dict(
+        "adbe.pkcs7.detached",
+        &format!(" /M (D:20261214103000+01'00') /Reason (Agreed) /Location (Bonn){reference}"),
+    ));
     objects.push(
         "<< /FT /Sig /T (Signature1) /V 9 0 R /Type /Annot /Subtype /Widget /Rect [0 0 0 0] /F 132 /P 4 0 R >>"
             .to_string(),
@@ -1467,6 +1510,97 @@ fn signed(docmdp: Option<u8>) -> Vec<String> {
     objects.push("<< /Type /Filespec /F (terms.txt) /EF << /F 12 0 R >> >>".to_string());
     objects.push(embedded_file("Signed as agreed.", "/Size 17", ""));
     objects
+}
+
+/// A document signed three times, each in a revision of its own: field `First` (10, on page 1)
+/// signed with ECDSA P-256 / SHA-256 (9); then field `Second` (12, on page 2) with RSA-PSS /
+/// SHA-512 (11, `ETSI.CAdES.detached`), listed first in `/Fields`, so the order the signatures
+/// are found in isn't their revisions'; then field `Timestamp` (14, no spot on page 1) with a
+/// document timestamp (13). Each an hour after the one before.
+fn signed_twice() -> Vec<u8> {
+    let catalog =
+        |fields: &str| format!("<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [{fields}] /SigFlags 3 >> >>");
+    let mut objects = vec![catalog("10 0 R"), "<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>".to_string()];
+    objects.extend(two_pages("Signed twice, and timestamped", " /Annots [10 0 R]"));
+    let page2 = objects[5].clone();
+    objects.push(signature_dict("adbe.pkcs7.detached", ""));
+    objects.push(
+        "<< /FT /Sig /T (First) /V 9 0 R /Type /Annot /Subtype /Widget /Rect [72 560 272 610] /F 4 /P 4 0 R >>"
+            .to_string(),
+    );
+    let mut pdf = pdf_bytes(&as_bytes(&objects), "");
+    sign_last(&mut pdf, &Cms::new(Signer::Ec, test_signing::Digest::Sha256));
+
+    let pss = Cms { pss: true, time: SIGNING_TIME + 3600, ..Cms::new(Signer::Rsa, test_signing::Digest::Sha512) };
+    let page2 = page2.strip_suffix(" >>").unwrap().to_string() + " /Annots [12 0 R] >>";
+    append_update(
+        &mut pdf,
+        &[
+            (1, catalog("12 0 R 10 0 R")),
+            (6, page2),
+            (11, signature_dict("ETSI.CAdES.detached", " /Reason (Seen)")),
+            (12, "<< /FT /Sig /T (Second) /V 11 0 R /Type /Annot /Subtype /Widget /Rect [100 72 300 122] /F 4 /P 6 0 R >>".to_string()),
+        ],
+        13,
+    );
+    sign_last(&mut pdf, &pss);
+
+    let page1 = objects[3].replace(" /Annots [10 0 R]", " /Annots [10 0 R 14 0 R]");
+    let stamp = Cms {
+        content: Content::Timestamp,
+        time: SIGNING_TIME + 7200,
+        ..Cms::new(Signer::Tsa, test_signing::Digest::Sha384)
+    };
+    append_update(
+        &mut pdf,
+        &[
+            (1, catalog("12 0 R 10 0 R 14 0 R")),
+            (4, page1),
+            (13, signature_dict("ETSI.RFC3161", "").replace("/Type /Sig", "/Type /DocTimeStamp")),
+            (
+                14,
+                "<< /FT /Sig /T (Timestamp) /V 13 0 R /Type /Annot /Subtype /Widget /Rect [0 0 0 0] /F 132 /P 4 0 R >>"
+                    .to_string(),
+            ),
+        ],
+        15,
+    );
+    sign_last(&mut pdf, &stamp);
+    pdf
+}
+
+/// Appends to `pdf` an incremental update writing `objects` (each with its number), with an
+/// xref section and a trailer pointing back to the one before; `size` is one more than the
+/// highest object number in the file.
+fn append_update(pdf: &mut Vec<u8>, objects: &[(usize, String)], size: usize) {
+    let tail = String::from_utf8_lossy(&pdf[pdf.len().saturating_sub(64)..]).into_owned();
+    let prev: usize = tail.rsplit("startxref").next().unwrap().split_whitespace().next().unwrap().parse().unwrap();
+    let mut xref = String::from("xref\n");
+    for (n, body) in objects {
+        write!(xref, "{n} 1\n{:010} 00000 n \n", pdf.len()).unwrap();
+        pdf.extend_from_slice(format!("{n} 0 obj\n{body}\nendobj\n").as_bytes());
+    }
+    let at = pdf.len();
+    write!(xref, "trailer\n<< /Size {size} /Root 1 0 R /Prev {prev} >>\nstartxref\n{at}\n%%EOF\n").unwrap();
+    pdf.extend_from_slice(xref.as_bytes());
+}
+
+/// The approval-signed document encrypted with `security` (its literal strings sealed, its
+/// `/Contents` hex string not, as signatures' never are), then signed with `cms`.
+fn signed_encrypted(security: &Security, cms: &Cms) -> Vec<u8> {
+    let mut objects: Vec<Vec<u8>> =
+        signed(None).iter().enumerate().map(|(i, o)| seal_object(security, i + 1, o)).collect();
+    objects.push(security.dict.clone().into_bytes());
+    let encrypt = objects.len();
+    let trailer = format!(" /Encrypt {encrypt} 0 R /ID [<{0}> <{0}>]", hex(&security.id));
+    let mut pdf = pdf_bytes(&objects, &trailer);
+    sign_last(&mut pdf, cms);
+    pdf
+}
+
+/// `objects` as bytes.
+fn as_bytes(objects: &[String]) -> Vec<Vec<u8>> {
+    objects.iter().map(|o| o.clone().into_bytes()).collect()
 }
 
 /// A document with usage rights: the catalog's `/Perms /UR3` names signature 9, which lets

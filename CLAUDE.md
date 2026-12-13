@@ -24,6 +24,10 @@
   `viewer-test-encrypted.pdf`, `-encrypted-no-print.pdf`, `-encrypted-no-id.pdf`,
   `-encrypted-empty-owner.pdf`, `-password.pdf`, `-password-aes256.pdf`, `-password-form.pdf`
   (passwords `user` and `owner`), `-certified.pdf`, `-certified-comments.pdf`, `-signed.pdf`.
+  Signatures (`make_fixture` signs with the test-only keys `fixtures/test-signer-*.pem`; the
+  `signatures` example prints what's found): those three intact, `-signed-twice.pdf` (ECDSA,
+  RSA-PSS and a document timestamp in three revisions), `-signed-broken.pdf`,
+  `-signed-byterange.pdf`, `-signed-unsupported.pdf` (`adbe.x509.rsa_sha1`), `-signed-encrypted.pdf`.
   Editable but saved incrementally: `viewer-test-usage-rights.pdf` (usage rights, `/Perms /UR3`).
   Dynamic forms: `viewer-test-form.pdf` (the form view's subset, data, a form state with a matching
   checksum, usage rights), `viewer-test-form-unsupported.pdf` (a barcode) and

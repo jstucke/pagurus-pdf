@@ -26,6 +26,9 @@
 //!   update, written by our own writer (`writer.rs`, ADR 0003); [`source_page_count`] checks a
 //!   PDF to insert; [`TextMark`] is a text mark to make from a selection (its quads from
 //!   [`TextPage::mark_quads`]).
+//! - [`Document::signatures`] finds the document's signatures and document timestamps and
+//!   checks each ([`Signature`]): intact, broken or can't be checked, and whether the document
+//!   was changed after it (ADR 0009).
 //! - [`prepare_save`] says what a save writes ([`SaveBytes`]): a document written anew with only
 //!   what it still uses, as one revision (ADR 0007), once it reads back as the document did, or
 //!   the bytes as given ([`SaveOutcome`] says why).
@@ -57,6 +60,7 @@ mod page_tree;
 mod pdf_date;
 mod print;
 mod restrictions;
+pub mod signatures;
 pub mod text;
 mod text_string;
 mod writer;
@@ -85,6 +89,10 @@ pub use mark::{Color, LocalTime, TextMark, TextMarkKind};
 pub use outline::OutlineEntry;
 pub use print::{PrintError, pages_to_print};
 pub use restrictions::EditRestrictions;
+pub use signatures::{
+    BrokenReason, CantCheckReason, Signature, SignatureFormat, SignatureKind, SignatureOutcome, SignerCertificate,
+    SigningTime, TimeSource,
+};
 pub use text::TextPage;
 
 use encrypt::Security;
@@ -272,6 +280,12 @@ impl Document {
     /// (`/NeedsRendering true`) instead of showing its pages, an error if it has none to read.
     pub fn form_packets(&self) -> Option<Result<FormPackets, FormPacketsError>> {
         form_packets::read(self.pdf.xref())
+    }
+
+    /// The document's signatures and document timestamps, each checked against the bytes it
+    /// was opened from, oldest first. Empty if it has none.
+    pub fn signatures(&self) -> Vec<Signature> {
+        signatures::read(&self.pdf, self.pdf.data().as_ref())
     }
 
     /// Did the document need a password (a non-empty one) to open? An encrypted one may not.
