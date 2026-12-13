@@ -78,15 +78,21 @@ pub(crate) fn summary(signatures: &[&Signature]) -> Bar {
         Some(first) => {
             let verb = if first.certifying { "Certified" } else { "Signed" };
             let name = first.signer.as_deref().unwrap_or("an unknown signer");
-            // Other signers, each once: a signer who signed twice is one.
-            let mut others: Vec<Option<&str>> = Vec::new();
+            // Other signers, each once: a signer who signed twice is one. One without a name
+            // may be anyone, so each counts.
+            let mut named: Vec<&str> = first.signer.as_deref().into_iter().collect();
+            let mut others = 0;
             for s in &signed[1..] {
-                let signer = s.signer.as_deref();
-                if signer != first.signer.as_deref() && !others.contains(&signer) {
-                    others.push(signer);
+                match s.signer.as_deref() {
+                    Some(signer) if named.contains(&signer) => {}
+                    Some(signer) => {
+                        named.push(signer);
+                        others += 1;
+                    }
+                    None => others += 1,
                 }
             }
-            let others = match others.len() {
+            let others = match others {
                 0 => String::new(),
                 1 => " and 1 other".into(),
                 n => format!(" and {n} others"),
@@ -123,7 +129,8 @@ impl State {
     }
 
     /// The bar's Signatures button: opens the sidebar on the Signatures tab, the list taking
-    /// the keys.
+    /// the keys (the comment card's field gives them up too, so as not to take them back as it
+    /// shows again, see `comment_list`).
     pub(crate) fn open_signatures(&mut self, tx: &mut Tx) {
         if self.doc.is_none() {
             return;
@@ -132,12 +139,15 @@ impl State {
             self.toggle_sidebar(tx);
         }
         self.choose_sidebar_tab(SidebarTab::Signatures, tx);
+        self.card_text.focused = false;
         tx.focus(LIST, false);
     }
 
-    /// The bar's close button: hides it until the document is opened again.
-    pub(crate) fn close_signature_bar(&mut self) {
+    /// The bar's close button: hides it until the document is opened again. The keys go back
+    /// to the document, not to whatever is next to the button that goes.
+    pub(crate) fn close_signature_bar(&mut self, tx: &mut Tx) {
         self.signature_list.close_bar();
+        tx.blur();
     }
 }
 
@@ -201,9 +211,18 @@ mod tests {
             intact("Signed by Anna and 2 others · unchanged since signing · signer not verified"),
             "each signer once"
         );
-        let unknown = Signature { signer: None, ..by("") };
+        let unknown = || Signature { signer: None, ..by("") };
         assert_eq!(
-            summary(vec![unknown]),
+            summary(vec![by("Anna"), unknown(), unknown()]),
+            intact("Signed by Anna and 2 others · unchanged since signing · signer not verified"),
+            "signers without a name may be anyone: each counts"
+        );
+        assert_eq!(
+            summary(vec![unknown(), unknown()]),
+            intact("Signed by an unknown signer and 1 other · unchanged since signing · signer not verified")
+        );
+        assert_eq!(
+            summary(vec![unknown()]),
             intact("Signed by an unknown signer · unchanged since signing · signer not verified")
         );
     }
