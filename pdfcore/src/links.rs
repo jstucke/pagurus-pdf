@@ -97,12 +97,13 @@ impl Quad {
         Quad { corners }
     }
 
-    fn from_rect(r: Rect) -> Quad {
+    /// The quad of rectangle `r`.
+    pub(crate) fn from_rect(r: Rect) -> Quad {
         Quad::new([Point::new(r.x0, r.y0), Point::new(r.x1, r.y0), Point::new(r.x1, r.y1), Point::new(r.x0, r.y1)])
     }
 
     /// The quad taken through `t`.
-    fn transformed(self, t: Affine) -> Quad {
+    pub(crate) fn transformed(self, t: Affine) -> Quad {
         Quad::new(self.corners.map(|p| t * p))
     }
 

@@ -16,9 +16,25 @@ aes = "0.9"
 md-5 = "0.11"
 rc4 = "0.2"
 sha2 = "0.11"
+# Check signatures (ADR 0009, pure Rust, RustCrypto): CMS and certificates, RSA and ECDSA keys,
+# SHA-1 and SHA-2 digests. `cms` is pinned at the release candidate built on the `der` 0.8 /
+# `digest` 0.11 that hayro already brings; move to 0.3.0 once it's out.
+cms = { version = "=0.3.0-rc.2", default-features = false }
+der = { version = "0.8", features = ["alloc", "oid"] }
+x509-cert = { version = "0.3", default-features = false }
+rsa = { version = "0.10", default-features = false, features = ["std", "encoding", "pkcs1v15"] }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+p384 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+sha1 = "0.11"
 
 [dev-dependencies]
 # For the inspect example's overlay PNGs.
 image = { version = "0.25", default-features = false, features = ["png"] }
 # For the make_fixture example's dynamic forms: their form state's checksum.
 xfa = { path = "../xfa" }
+# For signing the test fixtures (and the signatures module's tests) with the test-only keys in
+# `fixtures/test-signer-*.pem`: reading the PEM keys, and a fixed "random" salt for RSA-PSS.
+der = { version = "0.8", features = ["pem"] }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8"] }
+p384 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8"] }
+rand_core = "0.10"

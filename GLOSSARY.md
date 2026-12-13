@@ -112,6 +112,33 @@ A signature from Adobe in a form that lets Adobe Reader save the form once it's 
 signs the form, not its content, and stays valid only while the form itself is unchanged.
 _Avoid_: UR3, Reader extensions, rights signature
 
+### Signatures
+
+**Signature**:
+A person's digital signature over the document as it was when they signed, made with the key of
+their certificate. Usage rights are not signatures in this sense.
+_Avoid_: Digital ID, e-signature, sig
+
+**Signer**:
+The person or organization a signature's certificate names. Until signers are verified, that
+name is only what the certificate claims.
+_Avoid_: Author, certificate owner
+
+**Document timestamp**:
+A signature from a timestamp service rather than a person, proving the document existed as it
+was at that time.
+_Avoid_: Timestamp signature, RFC 3161 signature
+
+**Intact**:
+A signature whose signed bytes are unchanged and whose signature matches its certificate's key;
+it says nothing about who the signer really is.
+_Avoid_: Valid, verified, good
+
+**Broken**:
+A signature whose signed bytes were changed or whose signature doesn't match its certificate's
+key.
+_Avoid_: Invalid, failed
+
 ### Comments
 
 **Comment**:
