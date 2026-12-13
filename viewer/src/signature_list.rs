@@ -10,7 +10,9 @@
 //! Choosing a row (a click on it, or a key) selects it, and the selected row shows its details:
 //! one at a time, so the narrow sidebar has room for them. Enter or a double-click jumps to the
 //! signature's spot on its page, where it has a visible one (none in the form view), as the
-//! comment list does, a run of such jumps being one place in the history.
+//! comment list does, a run of such jumps being one place in the history. The spot is where its
+//! field is in the document as it is now: read, without a check, as it opens and after every
+//! edit (see `edit`), so a page moved, turned or deleted since the check is followed.
 //!
 //! The list is one focus stop, as the comment list: a click on a row gives it the keys; Up and
 //! Down choose the previous or next row (from nothing, the first), Home and End the first and
@@ -18,7 +20,9 @@
 //!
 //! Nothing here shows green or a check mark: an intact signature's signer isn't verified.
 
-use pdfcore::{Bytes, ClockTime, LocalTime, Signature, SignatureKind, SignatureOutcome, SigningTime, TimeSource};
+use pdfcore::{
+    Bytes, ClockTime, LocalTime, Signature, SignatureKind, SignatureOutcome, SignatureSpot, SigningTime, TimeSource,
+};
 use rune::{Key, KeyEvent, Mods, Tx};
 
 use crate::sidebar::list_move;
@@ -49,7 +53,7 @@ pub(crate) struct Row {
 
 /// What the signature list knows of the open document's signatures.
 #[derive(Default)]
-pub(crate) enum Checked {
+pub(crate) enum CheckState {
     /// The check isn't done yet.
     #[default]
     Checking,
@@ -64,21 +68,23 @@ pub(crate) enum Checked {
 pub(crate) struct SignatureList {
     /// The number of the check it waits for or shows; every check asked for gets a new one.
     check: u64,
-    checked: Checked,
+    checked: CheckState,
     /// The selected row, whose details show; None while none is.
     selected: Option<usize>,
+    /// Where the signature fields are in the document as it is now, edits and all.
+    spots: Vec<SignatureSpot>,
 }
 
 impl SignatureList {
     /// What it knows.
-    pub(crate) fn checked(&self) -> &Checked {
+    pub(crate) fn checked(&self) -> &CheckState {
         &self.checked
     }
 
     /// The rows, oldest first; none until the check is done.
     pub(crate) fn rows(&self) -> &[Row] {
         match &self.checked {
-            Checked::Done(rows) => rows,
+            CheckState::Done(rows) => rows,
             _ => &[],
         }
     }
@@ -88,16 +94,26 @@ impl SignatureList {
         self.selected
     }
 
-    /// Takes check `done` if it's the one it waits for. True if it was.
-    fn take(&mut self, done: SignaturesDone) -> bool {
+    /// The signature fields are now where `spots` says: the document opened, or an edit.
+    pub(crate) fn set_spots(&mut self, spots: Vec<SignatureSpot>) {
+        self.spots = spots;
+    }
+
+    /// Where the signature field named `field` is now, if the document still has it.
+    pub(crate) fn spot(&self, field: &str) -> Option<&SignatureSpot> {
+        self.spots.iter().find(|s| s.field == field)
+    }
+
+    /// Accepts check `done` if it's the one it waits for. True if it was.
+    fn accept(&mut self, done: SignaturesDone) -> bool {
         if done.check != self.check {
             return false;
         }
         self.checked = match done.signatures {
-            Some(signatures) => Checked::Done(
+            Some(signatures) => CheckState::Done(
                 signatures.into_iter().map(|signature| Row { texts: row_texts(&signature), signature }).collect(),
             ),
-            None => Checked::Failed,
+            None => CheckState::Failed,
         };
         // The same signatures, after a save: the row stays selected.
         self.selected = self.selected.filter(|&i| i < self.rows().len());
@@ -113,7 +129,7 @@ impl State {
     pub(crate) fn check_signatures(&mut self, bytes: Bytes, fresh: bool) {
         let list = &mut self.signature_list;
         list.check += 1;
-        list.checked = Checked::Checking;
+        list.checked = CheckState::Checking;
         if fresh {
             list.selected = None;
         }
@@ -128,7 +144,7 @@ impl State {
         let Some(w) = &self.workers else { return false };
         let mut changed = false;
         for done in w.take_signatures() {
-            changed |= self.signature_list.take(done);
+            changed |= self.signature_list.accept(done);
         }
         changed
     }
@@ -143,11 +159,12 @@ impl State {
     }
 
     /// Enter or a double-click on the row at `i`: selects it and jumps to its signature's spot
-    /// on its page, if it has a visible one and pages show.
+    /// on its page, where its field is now, if it has a visible one and pages show.
     pub(crate) fn jump_to_signature(&mut self, i: usize, tx: &mut Tx) {
         self.choose_signature(i, tx);
-        let Some(row) = self.signature_list.rows().get(i) else { return };
-        let (Some(page), Some(rect)) = (row.signature.page, row.signature.rect) else { return };
+        let list = &self.signature_list;
+        let Some(spot) = list.rows().get(i).and_then(|r| list.spot(&r.signature.field)) else { return };
+        let (Some(page), Some(rect)) = (spot.page, spot.rect) else { return };
         if self.no_pages() || page >= self.page_count() {
             return;
         }
@@ -373,11 +390,25 @@ mod tests {
                     "Field: Signature1, page 2".into(),
                 ],
                 name: "Anna".into(),
-                description: texts.description.clone(),
+                description: [
+                    "Certifying",
+                    "16 Jul 2009 16:47",
+                    INTACT,
+                    CHANGED_AFTER,
+                    "Reason: I agree",
+                    "Location: Bonn",
+                    "Contact: anna@example.com",
+                    "Signed 16 Jul 2009 16:47, by the signer's computer's clock",
+                    "Subject: CN=Anna,O=Example",
+                    "Issuer: CN=Example CA",
+                    "Valid from 1 Jan 2026 to 31 Dec 2035",
+                    "Serial number: 0A1B",
+                    "Format: adbe.pkcs7.detached, SHA-256, RSA 2048",
+                    "Field: Signature1, page 2",
+                ]
+                .join("\n"),
             }
         );
-        assert!(texts.description.starts_with(&format!("Certifying\n16 Jul 2009 16:47\n{INTACT}\n{CHANGED_AFTER}\n")));
-        assert!(texts.description.ends_with("Field: Signature1, page 2"));
     }
 
     #[test]

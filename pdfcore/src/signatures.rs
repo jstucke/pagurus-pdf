@@ -66,6 +66,17 @@ pub struct Signature {
     pub rect: Option<Rect>,
 }
 
+/// Where a signature field's widget is, read without checking its signature: for finding a
+/// signature's spot in a document edited since it was checked, by its field's name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SignatureSpot {
+    /// The field's full name, as [`Signature::field`].
+    pub field: String,
+    /// As [`Signature::page`] and [`Signature::rect`].
+    pub page: Option<usize>,
+    pub rect: Option<Rect>,
+}
+
 /// What signed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SignatureKind {
@@ -193,6 +204,21 @@ pub(crate) fn read(pdf: &Pdf, bytes: &[u8]) -> Vec<Signature> {
     signatures.into_iter().map(|(_, s)| s).collect()
 }
 
+/// Where the signed signature fields of `pdf` are, in the field tree's order, without checking
+/// their signatures.
+pub(crate) fn spots(pdf: &Pdf) -> Vec<SignatureSpot> {
+    let xref = pdf.xref();
+    let Some(catalog) = xref.get::<Dict<'_>>(xref.root_id()) else { return Vec::new() };
+    let pages = Pages::of(pdf);
+    signed_fields(&catalog, xref)
+        .iter()
+        .map(|f| {
+            let (page, rect) = pages.place(f);
+            SignatureSpot { field: f.name.clone(), page, rect }
+        })
+        .collect()
+}
+
 /// The signed signature fields of the document with catalog `catalog`, in the field tree's
 /// order: fields of type `/Sig` (their own or inherited) whose value is a dictionary.
 pub(crate) fn signed_fields<'a>(catalog: &Dict<'a>, xref: &'a XRef) -> Vec<SignedField<'a>> {
@@ -313,6 +339,13 @@ impl<'a> Pages<'a> {
         id.and_then(|id| self.by_annot.get(&id))
             .or_else(|| w.get_ref(b"P").and_then(|p| self.by_id.get(&ObjectIdentifier::from(p))))
             .copied()
+    }
+
+    /// Field `f`'s widget's page and its spot there (see [`Pages::spot`]).
+    fn place(&self, f: &SignedField<'_>) -> (Option<usize>, Option<Rect>) {
+        let page = f.widget.as_ref().and_then(|(id, w)| self.of_widget(*id, w));
+        let rect = f.widget.as_ref().zip(page).and_then(|((_, w), page)| self.spot(page, w));
+        (page, rect)
     }
 
     /// Widget `w`'s spot on page `index` in page points; None if it has no area or is hidden.
@@ -622,8 +655,7 @@ fn signature(
         }
         None => None,
     };
-    let page = f.widget.as_ref().and_then(|(id, w)| pages.of_widget(*id, w));
-    let rect = f.widget.as_ref().zip(page).and_then(|((_, w), page)| pages.spot(page, w));
+    let (page, rect) = pages.place(f);
     let checked_signer = checked.as_ref().and_then(|c| c.signer.clone());
     Signature {
         kind: if is_timestamp { SignatureKind::DocumentTimestamp } else { SignatureKind::Signature },

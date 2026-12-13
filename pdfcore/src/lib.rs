@@ -91,8 +91,8 @@ pub use pdf_date::ClockTime;
 pub use print::{PrintError, pages_to_print};
 pub use restrictions::EditRestrictions;
 pub use signatures::{
-    BrokenReason, CantCheckReason, Signature, SignatureFormat, SignatureKind, SignatureOutcome, SignerCertificate,
-    SigningTime, TimeSource,
+    BrokenReason, CantCheckReason, Signature, SignatureFormat, SignatureKind, SignatureOutcome, SignatureSpot,
+    SignerCertificate, SigningTime, TimeSource,
 };
 pub use text::TextPage;
 
@@ -287,6 +287,12 @@ impl Document {
     /// was opened from, oldest first. Empty if it has none.
     pub fn signatures(&self) -> Vec<Signature> {
         signatures::read(&self.pdf, self.pdf.data().as_ref())
+    }
+
+    /// Where its signature fields' widgets are, by field name, without checking anything:
+    /// cheap enough to read after every edit.
+    pub fn signature_spots(&self) -> Vec<SignatureSpot> {
+        signatures::spots(&self.pdf)
     }
 
     /// Did the document need a password (a non-empty one) to open? An encrypted one may not.
