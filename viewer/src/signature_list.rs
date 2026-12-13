@@ -73,6 +73,8 @@ pub(crate) struct SignatureList {
     selected: Option<usize>,
     /// Where the signature fields are in the document as it is now, edits and all.
     spots: Vec<SignatureSpot>,
+    /// The reader closed the signature bar (see `signature_bar`) since opening the document.
+    bar_closed: bool,
 }
 
 impl SignatureList {
@@ -92,6 +94,21 @@ impl SignatureList {
     /// The selected row's place in the list, if one is selected.
     pub(crate) fn selected(&self) -> Option<usize> {
         self.selected
+    }
+
+    /// Does the document have a signature or document timestamp, as found without a check?
+    pub(crate) fn has_spots(&self) -> bool {
+        !self.spots.is_empty()
+    }
+
+    /// Did the reader close the signature bar since opening the document?
+    pub(crate) fn bar_closed(&self) -> bool {
+        self.bar_closed
+    }
+
+    /// The reader closed the signature bar: it stays closed until the document is opened again.
+    pub(crate) fn close_bar(&mut self) {
+        self.bar_closed = true;
     }
 
     /// The signature fields are now where `spots` says: the document opened, or an edit.
@@ -131,13 +148,15 @@ impl State {
     /// Checks the signatures of `bytes`, the open document's as opened or as saved, in the
     /// background: the tab says it's checking until the result comes ([`State::apply_signatures`]).
     /// Without workers yet (the document opened before the window did), `setup` asks again.
-    /// `fresh`: another document's, so nothing of the last list stays.
+    /// `fresh`: another document's (or the same opened again), so nothing of the last list
+    /// stays, and the signature bar shows again.
     pub(crate) fn check_signatures(&mut self, bytes: Bytes, fresh: bool) {
         let list = &mut self.signature_list;
         list.check += 1;
         list.checked = CheckState::Checking;
         if fresh {
             list.selected = None;
+            list.bar_closed = false;
         }
         if let (Some(w), Some(doc)) = (&self.workers, &self.doc) {
             w.check_signatures(list.check, bytes, doc.password.clone());

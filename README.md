@@ -20,9 +20,11 @@ A fast, native PDF viewer for Linux, written purely in Rust: view, comment on an
 - **Attached files**: list, save a copy, add and remove.
 - **Signatures**: each signature and document timestamp is checked in the background as a document
   opens and after each save: whether it's unchanged since signing (intact), broken, or why it can't
-  be checked, and whether the document was changed after it. The sidebar lists them, oldest first,
-  with the signer or timestamp service and the time; one opens to its details (what the signer
-  entered, whose clock the time is, the certificate, the format) and jumps to its spot on the page.
+  be checked, and whether the document was changed after it. A bar above a signed document sums
+  it up (who signed, or that a signature is broken) and opens the sidebar's list of them, oldest
+  first, with the signer or timestamp service and the time; one opens to its details (what the
+  signer entered, whose clock the time is, the certificate, the format) and jumps to its spot on
+  the page.
 - **Navigation**: the document's outline, links (web links ask before opening), Back and Forward
   after a jump.
 - **Views**: continuous or single page, fit width, height or page, zoom with Ctrl+wheel or

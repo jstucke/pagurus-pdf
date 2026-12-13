@@ -37,6 +37,7 @@ mod save;
 mod schedule;
 mod selection;
 mod sidebar;
+mod signature_bar;
 mod signature_list;
 mod state;
 #[cfg(test)]
