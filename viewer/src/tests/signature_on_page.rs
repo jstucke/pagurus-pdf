@@ -6,11 +6,15 @@
 
 use rune::accesskit::Role;
 
-use super::comments::tooltip_at;
+use super::comments::{click_comment, tooltip_at};
+use super::edits::press;
+use super::marks::{reopened, select_on};
 use super::signatures::{TWICE, list_has_keys, spot_in_view};
 use super::*;
+use crate::annotations::AnnotationId;
 use crate::sidebar::SidebarTab;
 use crate::signature_list::{CHANGED_AFTER, INTACT};
+use crate::signature_spots::SignatureId;
 
 /// Window point in the middle of signature `i`'s spot, where its field is now.
 fn over_signature(rt: &Runtime<State>, i: usize) -> (f32, f32) {
@@ -113,4 +117,50 @@ fn assistive_technology_reads_a_visible_signature_as_a_button_named_by_who_signe
         .filter(|l| l.contains(" by Test "))
         .collect();
     assert_eq!(spots, ["Signed by Test Signer EC", "Signed by Test Signer RSA"]);
+}
+
+#[test]
+fn a_click_on_a_signature_commits_the_typing_and_closes_a_comment_card() {
+    let mut rt = app_on(TWICE);
+    // A highlight on page 1, its card open, its text typed but not committed.
+    select_on(&mut rt, 0, "Signed twice");
+    press(&mut rt, "mark");
+    click_comment(&mut rt, 0, 0);
+    assert!(rt.state.card_text.focused, "the card's field has the keys");
+    type_key(&mut rt, "Typed before the click.", Mods::default());
+    // As assistive technology presses it, without a pointer press to take the field's focus.
+    let id = AnnotationId::Signature(SignatureId { page: 0, row: 0 });
+    rt.update(|s, tx| s.press_annotation(id, tx));
+    settle(&mut rt);
+    assert_eq!(rt.state.card, None, "the card closed");
+    let texts: Vec<Option<String>> = reopened(&rt).comments(0).into_iter().map(|c| c.text).collect();
+    assert_eq!(texts, [Some("Typed before the click.".to_string())], "the typing kept");
+    assert_eq!(rt.state.signature_list.selected(), Some(0));
+    assert!(list_has_keys(&rt));
+    press_key(&mut rt, Key::Escape);
+    assert!(!list_has_keys(&rt), "Esc goes back to the document, no card to close first");
+}
+
+#[test]
+fn a_drag_from_a_signature_is_the_tools_drag_and_opens_nothing() {
+    let mut rt = app_on(TWICE);
+    type_key(&mut rt, "h", Mods::default());
+    let (x, y) = over_signature(&rt, 0);
+    let before = rt.state.scroll.get();
+    drag(&mut rt, (x, y), &[(x, y - 40.0), (x, y - 80.0)]);
+    settle(&mut rt);
+    assert_ne!(rt.state.scroll.get(), before, "it panned");
+    assert!(!rt.state.sidebar_shown(), "no tab opened");
+    assert_eq!(rt.state.signature_list.selected(), None);
+}
+
+#[test]
+fn a_signature_on_a_deleted_page_has_no_spot_and_the_others_move_with_their_pages() {
+    let mut rt = app_on(TWICE);
+    rt.update(|s, tx| s.delete_pages(vec![0], tx));
+    settle(&mut rt);
+    let spots = |page| rt.state.signature_list.spots_on(page).into_iter().map(|s| s.id.row).collect::<Vec<_>>();
+    assert_eq!(spots(0), [1], "the second signature's page is page 1 now");
+    assert!(rt.presented(&crate::signature_spots::element_key(SignatureId { page: 0, row: 1 })).is_some());
+    assert!(rt.state.signature_list.spot(0).is_some_and(|s| s.page.is_none()), "the first's page is gone");
 }

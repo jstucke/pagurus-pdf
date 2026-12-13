@@ -21,7 +21,8 @@
 //! Nothing here shows green or a check mark: an intact signature's signer isn't verified.
 
 use pdfcore::{
-    Bytes, ClockTime, LocalTime, Signature, SignatureKind, SignatureOutcome, SignatureSpot, SigningTime, TimeSource,
+    BrokenReason, Bytes, ClockTime, LocalTime, Signature, SignatureKind, SignatureOutcome, SignatureSpot, SigningTime,
+    TimeSource,
 };
 use rune::{Key, KeyEvent, Mods, Tx};
 
@@ -303,11 +304,17 @@ pub(crate) fn row_texts(s: &Signature) -> RowTexts {
     RowTexts { title, service, time, result, details, name, description }
 }
 
-/// The result of `s`, a signature or document timestamp, in a sentence.
+/// The result of `s`, a signature or document timestamp, in a sentence; a document timestamp's
+/// speaks of timestamping, not of signing.
 fn result(s: &Signature) -> String {
+    let timestamp = s.kind == SignatureKind::DocumentTimestamp;
     match &s.outcome {
-        SignatureOutcome::Intact if s.kind == SignatureKind::DocumentTimestamp => INTACT_TIMESTAMP.to_string(),
+        SignatureOutcome::Intact if timestamp => INTACT_TIMESTAMP.to_string(),
         SignatureOutcome::Intact => INTACT.to_string(),
+        SignatureOutcome::Broken { reason: BrokenReason::ByteRange } if timestamp => {
+            "The timestamp doesn't cover its whole revision".to_string()
+        }
+        SignatureOutcome::Broken { .. } if timestamp => "Changed or damaged since timestamping".to_string(),
         SignatureOutcome::Broken { reason } => reason.to_string(),
         SignatureOutcome::CantCheck { reason } => format!("Can't be checked: {}", lowercase_first(&reason.to_string())),
     }
@@ -497,6 +504,17 @@ pub(crate) mod tests {
         assert_eq!((texts.title.as_str(), texts.service.as_deref()), ("Document timestamp", Some("Example TSA")));
         assert_eq!(texts.name, "Document timestamp, Example TSA");
         assert_eq!(texts.result, "Unchanged since timestamping · service not verified", "no signer to verify");
+        let broken = |reason| {
+            let s = Signature {
+                outcome: SignatureOutcome::Broken { reason },
+                kind: SignatureKind::DocumentTimestamp,
+                ..bare()
+            };
+            row_texts(&s).result
+        };
+        assert_eq!(broken(BrokenReason::Changed), "Changed or damaged since timestamping");
+        assert_eq!(broken(BrokenReason::SignatureMismatch), "Changed or damaged since timestamping");
+        assert_eq!(broken(BrokenReason::ByteRange), "The timestamp doesn't cover its whole revision");
         assert_eq!(texts.details[0], "Timestamped 16 Jul 2009 14:47 UTC, by the timestamp service's clock");
     }
 
