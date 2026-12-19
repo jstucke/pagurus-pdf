@@ -293,10 +293,8 @@ impl Document {
     /// Worked out from every rule that applies, where [`Document::restrictions`] names only the
     /// most restrictive one. Goes through all of the document's cross-reference data each time.
     pub fn may_sign(&self) -> MaySign {
-        let readable = self
-            .last_xref
-            .as_ref()
-            .is_ok_and(|xref| xref_check::leads_to_objects(self.pdf.data().as_ref(), xref.offset()));
+        let readable =
+            self.last_xref.as_ref().is_ok_and(|xref| xref_check::leads_to_objects(self.pdf.data().as_ref(), xref));
         let damaged = !readable || !self.security.trailer_matches_encryption();
         signing::may_sign(damaged, self.security.may_sign(), self.pdf.xref())
     }

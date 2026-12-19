@@ -297,7 +297,9 @@ impl BaseXref {
             .get_raw::<Object<'_>>(b"Encrypt")
             .filter(|e| !matches!(e, MaybeRef::NotRef(Object::Null(_))))
             .map(|e| Value::from_hayro(&e));
-        let size = dict.get::<i64>(b"Size").and_then(|s| u32::try_from(s).ok()).ok_or(WriteError::NoXref)?;
+        // Room for new objects' numbers, whatever it says.
+        let size = dict.get::<i64>(b"Size").and_then(|s| i32::try_from(s).ok()?.try_into().ok());
+        let size = size.ok_or(WriteError::NoXref)?;
         let id_of = |r: object::ObjRef| ObjectIdentifier::new(r.obj_number, r.gen_number);
         let root = dict.get_ref(b"Root").map(id_of).ok_or(WriteError::NoXref)?;
         let info = dict.get_ref(b"Info").map(id_of);

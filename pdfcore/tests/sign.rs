@@ -258,6 +258,19 @@ fn a_document_whose_xref_leads_astray_isnt_signed() {
 }
 
 #[test]
+fn a_document_that_leaves_no_numbers_for_new_objects_isnt_signed() {
+    let base = file("viewer-test.pdf");
+    let at = base.windows(6).rposition(|w| w == b"/Size ").unwrap() + 6;
+    let digits = base[at..].iter().take_while(|b| b.is_ascii_digit()).count();
+    // Fewer than it has, so that a new one would take the place of one of them; then the most.
+    for size in ["4", "4294967295"] {
+        let base = Arc::new([&base[..at], size.as_bytes(), &base[at + digits..]].concat());
+        assert!(Document::open(base.clone()).is_ok(), "{size}");
+        assert_eq!(signed(&base, ""), Err(SignError::CantSign(CantSign::Damaged)), "{size}");
+    }
+}
+
+#[test]
 fn a_wrong_offset_that_nothing_goes_by_doesnt_keep_a_document_from_being_signed() {
     // The catalog's, whose newer versions in later revisions have their own.
     let replaced = with_wrong_offset(&file("viewer-test-signed-twice.pdf"), 1);

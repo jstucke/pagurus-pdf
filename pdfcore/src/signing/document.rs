@@ -406,9 +406,16 @@ mod tests {
         assert_eq!(numbers, [3, 7, 8, 9, 10]);
         assert!(text.contains("8 0 obj\n[null 10 0 R]") && text.contains("/Fields 8 0 R/SigFlags 3"), "{text}");
 
-        let flagged = pdf_bytes_with("/AcroForm 7 0 R", &["<< /Fields 8 0 R /SigFlags 3 >>", "[]"], &[] as &[&str], 0);
-        let (_, numbers) = appended(&flagged, &signed(&flagged).0);
-        assert_eq!(numbers, [3, 8, 9, 10], "nor the form, where it says the document is signed");
+        let form = "<< /Fields 8 0 R /SigFlags 9 0 R >>";
+        let flagged = |flags| {
+            let base = pdf_bytes_with("/AcroForm 7 0 R", &[form, "[]", flags], &[] as &[&str], 0);
+            appended(&base, &signed(&base).0)
+        };
+        let (_, numbers) = flagged("3");
+        assert_eq!(numbers, [3, 8, 10, 11], "nor the form, where it says the document is signed");
+        let (text, numbers) = flagged("4");
+        assert_eq!(numbers, [3, 7, 8, 10, 11]);
+        assert!(text.contains("/SigFlags 7"), "{text}");
     }
 
     #[test]
