@@ -119,8 +119,8 @@ impl TextMark {
     }
 }
 
-/// `v` to three places, as marks write their numbers.
-fn round(v: f64) -> f64 {
+/// `v` to three places, as marks and signatures write their numbers.
+pub(crate) fn round(v: f64) -> f64 {
     (v * 1000.0).round() / 1000.0
 }
 
@@ -324,12 +324,12 @@ fn marked_quads(quads: &[[Point; 4]]) -> Vec<[Point; 4]> {
 }
 
 /// `rect` as an array of numbers.
-fn rect_value(rect: Rect) -> Value {
+pub(crate) fn rect_value(rect: Rect) -> Value {
     Value::Array([rect.x0, rect.y0, rect.x1, rect.y1].map(Value::Real).to_vec())
 }
 
 /// An annotation's `/AP` whose normal appearance is form `appearance`.
-fn appearance_dict(appearance: ObjectIdentifier) -> Value {
+pub(crate) fn appearance_dict(appearance: ObjectIdentifier) -> Value {
     let mut ap = Dict::default();
     ap.set(b"N", Value::Ref(appearance));
     Value::Dict(ap)
@@ -479,7 +479,7 @@ fn bounds(quads: &[[Point; 4]]) -> Option<Rect> {
 }
 
 /// `v` as a content stream number: up to three places, no trailing zeros.
-fn fmt(v: f64) -> String {
+pub(crate) fn fmt(v: f64) -> String {
     let s = format!("{v:.3}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
     if s == "-0" { "0".into() } else { s.into() }

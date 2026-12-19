@@ -36,7 +36,7 @@ impl LocalTime {
 }
 
 /// `utc_offset_minutes`, or 0 if it's a day or more, which no time zone is.
-fn real_offset(utc_offset_minutes: i32) -> i32 {
+pub(crate) fn real_offset(utc_offset_minutes: i32) -> i32 {
     if utc_offset_minutes.unsigned_abs() < 24 * 60 { utc_offset_minutes } else { 0 }
 }
 

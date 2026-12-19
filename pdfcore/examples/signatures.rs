@@ -1,4 +1,5 @@
-//! Prints what `Document::signatures` finds in each PDF given, to compare with another
+//! Prints what `Document::signatures` and then `Document::empty_signature_fields` find in each PDF
+//! given, to compare with another
 //! checker (the spec's pdfsig cross-check): `cargo run -p pdfcore --example signatures -- FILE...`.
 //! An encrypted file opens with the password in `PDF_PASSWORD`, if set.
 
@@ -53,6 +54,10 @@ fn main() {
             let f = &s.format;
             println!("    format: {} {} {}", f.sub_filter, f.digest.unwrap_or("-"), f.key.as_deref().unwrap_or("-"));
             println!("    page: {:?}, rect: {:?}", s.page, s.rect);
+        }
+        for f in doc.empty_signature_fields() {
+            let lock = if f.has_lock { ", locks fields" } else { "" };
+            println!("  {} (empty field{lock}) page: {:?}, rect: {:?}", f.spot.field, f.spot.page, f.spot.rect);
         }
     }
 }

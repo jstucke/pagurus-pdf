@@ -1,0 +1,135 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [9 0 R 10 0 R 11 0 R 13 0 R 14 0 R] /SigFlags 0 /DA (/F3 11 Tf 0 g) /DR << /Font << /F3 8 0 R >> >> >> >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F2 3 0 R /F3 8 0 R >> >> /Contents 5 0 R /Annots [9 0 R 10 0 R 11 0 R 13 0 R] >>
+endobj
+5 0 obj
+<< /Length 119 >>
+stream
+BT /F2 20 Tf 1 0 0 1 72 712 Tm (Signature fields) Tj ET
+BT /F3 11 Tf 1 0 0 1 72 680 Tm (The first of two pages.) Tj ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Rotate 90 /Annots [15 0 R] /Resources << /Font << /F2 3 0 R /F3 8 0 R >> >> /Contents 7 0 R >>
+endobj
+7 0 obj
+<< /Length 73 >>
+stream
+BT /F3 11 Tf 0 1 -1 0 72 72 Tm (The second page, turned sideways.) Tj ET
+endstream
+endobj
+8 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>
+endobj
+9 0 obj
+<< /Type /Annot /Subtype /Widget /P 4 0 R /Rect [72 620 272 640] /FT /Tx /T (Amount) /V (100 euros) /F 4 /AP << /N 18 0 R >> >>
+endobj
+10 0 obj
+<< /Type /Annot /Subtype /Widget /P 4 0 R /Rect [72 540 272 590] /FT /Sig /T (Seller) /F 4 /AP << /N 12 0 R >> >>
+endobj
+11 0 obj
+<< /Type /Annot /Subtype /Widget /P 4 0 R /Rect [312 540 512 590] /FT /Sig /T (Buyer) /F 4 /AP << /N 12 0 R >> >>
+endobj
+12 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 200 50] /Resources << /Font << /F3 8 0 R >> >> /Length 65 >>
+stream
+0.9 g 0 0 200 50 re f 0 g BT /F3 11 Tf 5 21 Td (Sign here) Tj ET
+endstream
+endobj
+13 0 obj
+<< /Type /Annot /Subtype /Widget /P 4 0 R /Rect [0 0 0 0] /FT /Sig /T (Witness) /F 132 >>
+endobj
+14 0 obj
+<< /FT /Sig /T (Approver) /Kids [15 0 R] /Lock << /Type /SigFieldLock /Action /Include /Fields [(Amount)] >> >>
+endobj
+15 0 obj
+<< /Type /Annot /Subtype /Widget /P 6 0 R /Rect [100 72 150 272] /Parent 14 0 R /F 4 >>
+endobj
+16 0 obj
+null
+endobj
+17 0 obj
+null
+endobj
+18 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 200 20] /Resources << /Font << /F3 8 0 R >> >> /Length 64 >>
+stream
+0.9 g 0 0 200 20 re f 0 g BT /F3 11 Tf 5 6 Td (100 euros) Tj ET
+endstream
+endobj
+xref
+0 19
+0000000000 65535 f 
+0000000009 00000 n 
+0000000182 00000 n 
+0000000245 00000 n 
+0000000347 00000 n 
+0000000520 00000 n 
+0000000689 00000 n 
+0000000853 00000 n 
+0000000975 00000 n 
+0000001074 00000 n 
+0000001217 00000 n 
+0000001347 00000 n 
+0000001477 00000 n 
+0000001680 00000 n 
+0000001786 00000 n 
+0000001914 00000 n 
+0000002018 00000 n 
+0000002039 00000 n 
+0000002060 00000 n 
+trailer
+<< /Size 19 /Root 1 0 R >>
+startxref
+2262
+%%EOF
+1 0 obj
+<</AcroForm <</DA (/F3 11 Tf 0 g)/DR <</Font <</F3 8 0 R>>>>/Fields [9 0 R 10 0 R 11 0 R 13 0 R 14 0 R]/SigFlags 3>>/Pages 2 0 R/Type /Catalog>>
+endobj
+10 0 obj
+<</AP <</N 20 0 R>>/F 4/FT /Sig/P 4 0 R/Rect [72 540 272 590]/Subtype /Widget/T (Seller)/Type /Annot/V 19 0 R>>
+endobj
+19 0 obj
+<</Type /Sig/Filter /Adobe.PPKLite/SubFilter /ETSI.CAdES.detached/ByteRange [0 3133 5961 709                         ]/Contents <3082058106092a864886f70d010702a08205723082056e020101310d300b0609608648016503040201300b06092a864886f70d010701a08203553082035130820239a00302010202085041475552555301300d06092a864886f70d01010b05003036311a3018060355040a0c1150616775727573205044462074657374733118301606035504030c0f54657374205369676e657220525341301e170d3236313231333131323933395a170d3336313231303131323933395a3036311a3018060355040a0c1150616775727573205044462074657374733118301606035504030c0f54657374205369676e65722052534130820122300d06092a864886f70d01010105000382010f003082010a0282010100a8174a3ac2e3779baf1c2053e09b69993740291e138f9f13e91c1adbac3c9e7efc933368472b0baffc4742fd04bdd74a59fd7038a251dd311812caa51f44746499cb1ffec5c5189b5064494df988cd5b91df3336c49a87313cacf92d26bfef81e48498a8abada6141acbb9281f694923482b15b2a661ff0d60fc16557518eee27e581898fca4c13e2141a49ab27548c6da0155032b50622d6875f3397536b47748c1429333fcbd4f3de0d0ef9a43ee229dd7375c883976500d63f8bd5e0dac18828be2df4bb2deafa09e18f87a27c7008e57adce909192fcdbc5efd7d0c538abee552a87b28b4ca5e9e75df9833598f135b96efef230ad4b1214c81c80e4007d0203010001a3633061301d0603551d0e041604149b325cbbe2b180d005a42f88cf755eb2e3d4c245301f0603551d230418301680149b325cbbe2b180d005a42f88cf755eb2e3d4c245300f0603551d130101ff040530030101ff300e0603551d0f0101ff0404030206c0300d06092a864886f70d01010b050003820101003ccac71763f70a83ce03f6aacb7e4bd3524d49ca1d3a249a5fe6593f837bea771d4d498f6b4147f69153c8c4915b9314ba52e108abc8ba4ed5700e77583351dbe845cdc194a433fae98299730da2b2e061773b3d631db3bdf4fbebed5f6304be439f2c4530ec277d273918c0ea350f8dd0fe5d43731dff5bbe4567d270c5c59368ebc0137863727ddae014607738f4780a14408356435430b93c6c2406427241765ba005561bccda24601f6332ff5dc0ec2b7b8614d8d070154315e01a4906bcaa5d6a24f812c8ccf7a8fda0634a6bb637179d7d2e92f88b5ab4bc8bbac9b8e40ca71045030337af61621a19a276a0abdea337986c67af6a15afd4a6b01263bf318201f2308201ee02010130423036311a3018060355040a0c1150616775727573205044462074657374733118301606035504030c0f54657374205369676e65722052534102085041475552555301300b0609608648016503040201a08184301806092a864886f70d010903310b06092a864886f70d010701302f06092a864886f70d0109043122042044d3081b03bb25fe7facef940077a3cc090d5c8418e2763bc5e2a67a5c839c0b3037060b2a864886f70d010910022f312830263024302204207e9ae2ded2acd6a1a91af546b0fa2f4dc63fdce54421d2609c68b3ed985910aa300d06092a864886f70d01010105000482010068fd7a7b6d0bffebe427e65dd416546d803a08153156603e5b328600361689f78c3f85352bf59ad51caa11a0dfb536b95880fe577d9f447c68f193baf1d9402f69a272a80c7fef3837c4fc27c41972f39a3f96dc5837316fb5cedf843df128e8b41ed69cd97ee420872ab3fa7f3f6edb1ed54144cfc7dea8d3e0a3f6a474f076a7b19d7a8626ee9a237eb424606a0fd78b2b968d8fccc0942782f1bc5fae84642bb10d9bb3544c4d48fb2caec8de84671fdf11f029b27b6f73309b979d53e2934329cd4d84989b1b49664b5433544145cd98f02929fcc0d80c3571bb2a781c186022420de6ffdd2d9a17506c0cd1881058e53d73b3fc83a425833ce430c51596>/M (D:20261214113000+01'00')/Reason (Sold as agreed)>>
+endobj
+20 0 obj
+<</Type /XObject/Subtype /Form/BBox [0 0 200 50]/Matrix [1 0 0 1 0 0]/Resources <</Font <</Helv 21 0 R>>>>/Length 143>>
+stream
+BT
+/Helv 10 Tf
+0 g
+11.5 TL
+3 33.25 Td
+(Digitally signed by Test Signer RSA) Tj
+(Date: 2026-12-14 11:30 +01:00) '
+(Reason: Sold as agreed) '
+ET
+
+endstream
+endobj
+21 0 obj
+<</Type /Font/Subtype /Type1/BaseFont /Helvetica/Encoding /WinAnsiEncoding>>
+endobj
+xref
+1 1
+0000002708 00000 n
+10 1
+0000002868 00000 n
+19 3
+0000002996 00000 n
+0000006023 00000 n
+0000006320 00000 n
+trailer
+<</Size 22/Root 1 0 R/ID [<fe9ee306eb4c85fb5a0d941915036436> <dc157bda82bbbc8a0849efa17a7e66d7>]/Prev 2262>>
+startxref
+6413
+%%EOF

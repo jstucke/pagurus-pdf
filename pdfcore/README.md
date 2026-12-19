@@ -13,8 +13,8 @@ tree, `page_tree.rs`; inserted pages' object graphs are copied by `insert.rs`), 
 (what a save writes: the document written anew with only what it still uses, as one revision,
 once it reads back the same, ADR 0007, or as given if signed, certified, encrypted, carrying
 usage rights or damaged; `compact.rs`),
-`sign` and `save_and_sign` (sign a document in a new invisible signature field with a
-`SigningIdentity`, such as `signing::p12::open` reads from a .p12 file, ADR 0010, as one
+`sign` and `save_and_sign` (sign a document in a new signature field, visible or not, or in an
+empty one it has, `Document::empty_signature_fields`, with a `SigningIdentity`, such as `signing::p12::open` reads from a .p12 file, ADR 0010, as one
 incremental update; `Document::may_sign` says which signatures the document allows;
 `signing.rs`),
 `Document::form_packets` (a dynamic form's XML packets, which the `xfa` crate reads;
@@ -60,7 +60,8 @@ cargo run -p pdfcore --example signatures -- fixtures/viewer-test-signed*.pdf sa
 ```
 
 Prints what `Document::signatures` finds in each file: outcome, changed after, signer, time,
-certificate, format, page and spot (`PDF_PASSWORD` opens encrypted ones). Compare with
+certificate, format, page and spot, then its empty signature fields (`PDF_PASSWORD` opens
+encrypted ones). Compare with
 `pdfsig FILE` (poppler): "Signature is Valid" is intact, "Digest Mismatch" broken, and "Total
 document signed" no change after. pdfsig doesn't check `ETSI.RFC3161` document timestamps, and
 accepts a byte range whose gap is wider than `/Contents` (`viewer-test-signed-byterange.pdf`),
