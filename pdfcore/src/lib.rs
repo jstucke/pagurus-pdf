@@ -29,8 +29,10 @@
 //! - [`Document::signatures`] finds the document's signatures and document timestamps and
 //!   checks each ([`Signature`]): intact, broken or can't be checked, and whether the document
 //!   was changed after it (ADR 0009),
-//! - [`signing`] has what a signature is made with: a [`SigningIdentity`], which
-//!   [`signing::p12::open`] reads from a .p12 file (ADR 0010).
+//! - [`sign`] signs a document in a new signature field with a [`SigningIdentity`], which
+//!   [`signing::p12::open`] reads from a .p12 file (ADR 0010), as an incremental update;
+//!   [`save_and_sign`] signs what a save writes, and [`Document::may_sign`] says which signatures
+//!   the document allows ([`signing`]),
 //! - [`prepare_save`] says what a save writes ([`SaveBytes`]): a document written anew with only
 //!   what it still uses, as one revision (ADR 0007), once it reads back as the document did, or
 //!   the bytes as given ([`SaveOutcome`] says why).
@@ -99,7 +101,10 @@ pub use signatures::{
     SignerCertificate, SigningTime, TimeSource,
 };
 pub use signing::p12::{P12Error, P12Identity};
-pub use signing::{SigningAlgorithm, SigningError, SigningIdentity};
+pub use signing::{
+    CantSign, MaySign, SignError, SignaturePlace, SigningAlgorithm, SigningDetails, SigningError, SigningIdentity,
+    save_and_sign, sign,
+};
 pub use text::TextPage;
 
 use encrypt::Security;
@@ -281,6 +286,14 @@ impl Document {
     /// allows, anything if it has approval signatures only (flagged).
     pub fn restrictions(&self) -> EditRestrictions {
         restrictions::read(self.security.permissions(), self.pdf.xref())
+    }
+
+    /// Which signatures the document allows: in an empty signature field it has, and in a new one.
+    /// Worked out from every rule that applies, where [`Document::restrictions`] names only the
+    /// most restrictive one.
+    pub fn may_sign(&self) -> MaySign {
+        let damaged = self.last_xref.is_err() || !self.security.trailer_matches_encryption();
+        signing::may_sign(damaged, self.security.may_sign(), self.pdf.xref())
     }
 
     /// The packets of a dynamic form: None unless the document asks to be laid out from them

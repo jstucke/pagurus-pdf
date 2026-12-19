@@ -342,10 +342,7 @@ impl BaseXref {
 /// `base`, whose last xref section is `xref`, with `update` appended as one incremental update.
 /// An error if `base` is encrypted.
 pub(crate) fn append(base: &[u8], xref: &BaseXref, update: &Update) -> Result<Vec<u8>, WriteError> {
-    if xref.encrypt.is_some() {
-        return Err(WriteError::Encrypted);
-    }
-    write_update(base, xref, update)
+    Ok(append_located(base, xref, update, None)?.bytes)
 }
 
 /// `base`, whose last xref section is `xref` and which is encrypted as `encryption` says, with
@@ -357,9 +354,34 @@ pub(crate) fn append_encrypted(
     update: &Update,
     encryption: &Encryption,
 ) -> Result<Vec<u8>, WriteError> {
-    if xref.encrypt.is_none() {
+    Ok(append_located(base, xref, update, Some(encryption))?.bytes)
+}
+
+/// A file with an update appended, and where the update's objects are.
+pub(crate) struct Appended {
+    pub(crate) bytes: Vec<u8>,
+    /// Where each object of the update starts, by number.
+    offsets: Vec<(ObjectIdentifier, usize)>,
+}
+
+impl Appended {
+    /// Where object `id` of the update starts; None if it isn't in the update.
+    pub(crate) fn offset(&self, id: ObjectIdentifier) -> Option<usize> {
+        self.offsets.iter().find(|(i, _)| *i == id).map(|&(_, offset)| offset)
+    }
+}
+
+/// [`append`], or [`append_encrypted`] with `encryption`, telling where the objects are.
+pub(crate) fn append_located(
+    base: &[u8],
+    xref: &BaseXref,
+    update: &Update,
+    encryption: Option<&Encryption>,
+) -> Result<Appended, WriteError> {
+    if xref.encrypt.is_some() != encryption.is_some() {
         return Err(WriteError::Encrypted);
     }
+    let Some(encryption) = encryption else { return write_update(base, xref, update) };
     let objects = update
         .objects
         .iter()
@@ -380,7 +402,7 @@ pub(crate) fn append_plain(base: &[u8], xref: &BaseXref, update: &Update) -> Res
     if xref.encrypt.is_some() && needs_encrypting {
         return Err(WriteError::Encrypted);
     }
-    write_update(base, xref, update)
+    Ok(write_update(base, xref, update)?.bytes)
 }
 
 /// Does `v` hold a string, at any depth?
@@ -394,10 +416,10 @@ fn holds_string(v: &Value) -> bool {
 }
 
 /// `base`, whose last xref section is `xref`, with `update` appended.
-fn write_update(base: &[u8], xref: &BaseXref, update: &Update) -> Result<Vec<u8>, WriteError> {
+fn write_update(base: &[u8], xref: &BaseXref, update: &Update) -> Result<Appended, WriteError> {
     // An xref table needs a subsection; with nothing to write there's no update.
     if update.objects.is_empty() {
-        return Ok(base.to_vec());
+        return Ok(Appended { bytes: base.to_vec(), offsets: Vec::new() });
     }
     let mut out = base.to_vec();
     if !matches!(out.last(), Some(b'\n' | b'\r')) {
@@ -456,7 +478,7 @@ fn write_update(base: &[u8], xref: &BaseXref, update: &Update) -> Result<Vec<u8>
         }
     }
     out.extend_from_slice(format!("startxref\n{xref_at}\n%%EOF\n").as_bytes());
-    Ok(out)
+    Ok(Appended { bytes: out, offsets: entries })
 }
 
 /// A whole file holding `objects`, numbered from 1 in order, after `base`'s header line, with

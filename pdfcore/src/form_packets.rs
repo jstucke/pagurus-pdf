@@ -58,11 +58,16 @@ impl fmt::Display for FormPacketsError {
     }
 }
 
+/// Does the document with catalog `catalog` ask to be laid out from its packets?
+pub(crate) fn is_dynamic(catalog: &Dict<'_>) -> bool {
+    catalog.get::<bool>(b"NeedsRendering") == Some(true)
+}
+
 /// The packets of the document whose cross-reference data is `xref`: None unless its catalog
 /// has `/NeedsRendering true`.
 pub(crate) fn read(xref: &XRef) -> Option<Result<FormPackets, FormPacketsError>> {
     let catalog = xref.get::<Dict<'_>>(xref.root_id())?;
-    if catalog.get::<bool>(b"NeedsRendering") != Some(true) {
+    if !is_dynamic(&catalog) {
         return None;
     }
     let acroform = catalog.get::<Dict<'_>>(b"AcroForm");

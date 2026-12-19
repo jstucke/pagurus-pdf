@@ -108,17 +108,28 @@ pub(crate) fn read(permissions: Option<Permissions>, xref: &XRef) -> EditRestric
 /// The restrictions of a document with cross-reference data `xref` were it not encrypted.
 fn unencrypted(xref: &XRef) -> EditRestrictions {
     let Some(catalog) = xref.get::<Dict<'_>>(xref.root_id()) else { return EditRestrictions::None };
-    let perms = catalog.get::<Dict<'_>>(b"Perms");
-    if let Some(sig) = perms.as_ref().and_then(|p| p.get::<Dict<'_>>(b"DocMDP")) {
-        return EditRestrictions::CertifiedDocMdp { p: docmdp_level(&sig, xref) };
+    if let Some(p) = certification_level(&catalog, xref) {
+        return EditRestrictions::CertifiedDocMdp { p };
     }
     if !signatures::signed_fields(&catalog, xref).is_empty() {
         return EditRestrictions::HasApprovalSignature;
     }
-    if perms.is_some_and(|p| p.get::<Dict<'_>>(b"UR3").is_some()) {
+    if usage_rights(&catalog).is_some() {
         return EditRestrictions::UsageRights;
     }
     EditRestrictions::None
+}
+
+/// The level of changes allowed by the signature that certifies the document with catalog
+/// `catalog`; None if it isn't certified.
+pub(crate) fn certification_level(catalog: &Dict<'_>, xref: &XRef) -> Option<u8> {
+    let sig = catalog.get::<Dict<'_>>(b"Perms")?.get::<Dict<'_>>(b"DocMDP")?;
+    Some(docmdp_level(&sig, xref))
+}
+
+/// The signature that grants the document with catalog `catalog` usage rights, if it has any.
+pub(crate) fn usage_rights<'a>(catalog: &Dict<'a>) -> Option<Dict<'a>> {
+    catalog.get::<Dict<'_>>(b"Perms")?.get::<Dict<'_>>(b"UR3")
 }
 
 /// The level of changes certifying signature `sig` allows: its DocMDP reference's transform

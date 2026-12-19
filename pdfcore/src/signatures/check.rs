@@ -19,12 +19,12 @@ use x509_cert::spki::AlgorithmIdentifierOwned;
 use x509_cert::time::Time;
 
 use super::{BrokenReason, CantCheckReason, SignatureOutcome, SignerCertificate};
-use crate::oids::{DATA, EC_PUBLIC_KEY, P256, P384, RSA, SHA1, SHA256, SHA384, SHA512};
+use crate::oids::{
+    CONTENT_TYPE, DATA, EC_PUBLIC_KEY, ECDSA_WITH_SHA256, ECDSA_WITH_SHA384, MESSAGE_DIGEST, P256, P384, RSA, SHA1,
+    SHA256, SHA384, SHA512, SIGNED_DATA,
+};
 
-const CONTENT_TYPE: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.3");
-const SIGNED_DATA: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.7.2");
 const TST_INFO: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.16.1.4");
-const MESSAGE_DIGEST: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.4");
 const SIGNING_TIME: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.5");
 const RSA_PSS: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.10");
 const MGF1: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.8");
@@ -40,8 +40,8 @@ const WITH_DIGESTS: [DigestAlg; 4] = [DigestAlg::Sha1, DigestAlg::Sha256, Digest
 /// `ecdsa-with-SHA1` and the SHA-2 ones.
 const ECDSA_WITH: [ObjectIdentifier; 4] = [
     ObjectIdentifier::new_unwrap("1.2.840.10045.4.1"),
-    ObjectIdentifier::new_unwrap("1.2.840.10045.4.3.2"),
-    ObjectIdentifier::new_unwrap("1.2.840.10045.4.3.3"),
+    ECDSA_WITH_SHA256,
+    ECDSA_WITH_SHA384,
     ObjectIdentifier::new_unwrap("1.2.840.10045.4.3.4"),
 ];
 
@@ -313,9 +313,9 @@ fn signer_name(cert: &Certificate) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
-/// A digest algorithm we check with.
+/// A digest algorithm we check with (and sign with some of).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum DigestAlg {
+pub(crate) enum DigestAlg {
     Sha1,
     Sha256,
     Sha384,
@@ -333,6 +333,15 @@ impl DigestAlg {
         })
     }
 
+    pub(crate) fn oid(self) -> ObjectIdentifier {
+        match self {
+            DigestAlg::Sha1 => SHA1,
+            DigestAlg::Sha256 => SHA256,
+            DigestAlg::Sha384 => SHA384,
+            DigestAlg::Sha512 => SHA512,
+        }
+    }
+
     fn name(self) -> &'static str {
         match self {
             DigestAlg::Sha1 => "SHA-1",
@@ -343,7 +352,7 @@ impl DigestAlg {
     }
 
     /// The digest of `parts`, one after another.
-    fn hash(self, parts: &[&[u8]]) -> Vec<u8> {
+    pub(crate) fn hash(self, parts: &[&[u8]]) -> Vec<u8> {
         fn of<D: sha2::Digest>(parts: &[&[u8]]) -> Vec<u8> {
             let mut d = D::new();
             for p in parts {

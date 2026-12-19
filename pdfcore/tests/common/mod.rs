@@ -23,6 +23,12 @@ pub fn qpdf_check_with_password(pdf: &[u8], name: &str, password: &str) {
     check(pdf, name, None, password);
 }
 
+/// [`qpdf_check_but`] of a document that opens with `password`.
+#[allow(dead_code)]
+pub fn qpdf_check_but_with_password(pdf: &[u8], name: &str, expected: &str, password: &str) {
+    check(pdf, name, Some(expected), password);
+}
+
 /// `pdf`, which opens with `password`, decrypted and its streams uncompressed by qpdf: an
 /// independent reading of what was encrypted. None where qpdf isn't installed.
 #[allow(dead_code)]
