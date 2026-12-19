@@ -139,6 +139,16 @@ A signature whose signed bytes were changed or whose signature doesn't match its
 key.
 _Avoid_: Invalid, failed
 
+**Signing identity**:
+A certificate together with the private key that signs with it, such as one kept in a .p12 file
+or on a smart card. Its certificate's subject becomes the signer of what it signs.
+_Avoid_: Digital ID, keystore, PFX, key file
+
+**Signature field**:
+A place in a document reserved for a signature, visible on a page or not; it is empty until
+someone signs in it, and holds one signature at most.
+_Avoid_: Signature box, signature slot, unsigned signature
+
 ### Comments
 
 **Comment**:

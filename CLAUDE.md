@@ -28,6 +28,8 @@
   `signatures` example prints what's found): those three intact, `-signed-twice.pdf` (ECDSA,
   RSA-PSS and a document timestamp in three revisions), `-signed-broken.pdf`,
   `-signed-byterange.pdf`, `-signed-unsupported.pdf` (`adbe.x509.rsa_sha1`), `-signed-encrypted.pdf`.
+  Signing identities: `test-signer-rsa.p12`, `-rsa-legacy.p12` (RC2-40, Triple DES) and `-ec.p12`,
+  password `test` (made from the `.pem` files as `fixtures/test-signer.md` says).
   Editable but saved incrementally: `viewer-test-usage-rights.pdf` (usage rights, `/Perms /UR3`).
   Dynamic forms: `viewer-test-form.pdf` (the form view's subset, data, a form state with a matching
   checksum, usage rights), `viewer-test-form-unsupported.pdf` (a barcode) and
