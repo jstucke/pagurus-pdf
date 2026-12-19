@@ -1,15 +1,15 @@
 //! A document's security (ISO 32000-2, 7.6), read once when it opens ([`Security`]): whether
 //! it's encrypted and needed a password, whether its owner password opened it, what its
-//! permissions (`/P`) allow (printing, filling in forms, changing it), and how an update to it
-//! is encrypted.
+//! permissions (`/P`) allow (printing, filling in forms, changing it, signing it), and how an
+//! update to it is encrypted.
 //!
 //! Encrypting what an update writes into an encrypted document lets a filled-in dynamic form, or
 //! files attached or removed, be saved into one whose permissions allow it (ADR 0008): the
 //! standard security handler's file key from the password that opened it, and with it each
 //! string and stream of a written object encrypted for that object, by RC4, AES-128 (AESV2) or
-//! AES-256 (AESV3) as the crypt filters say (`/EFF` for embedded files). hayro decrypts what it
-//! reads but doesn't encrypt, so this mirrors its key derivation, which also tells which
-//! documents it opens.
+//! AES-256 (AESV3) as the crypt filters say (`/EFF` for embedded files), but for a signature's
+//! `/Contents`, which is never encrypted. hayro decrypts what it reads but doesn't encrypt, so
+//! this mirrors its key derivation, which also tells which documents it opens.
 //!
 //! The `/Encrypt` dictionary is read as written: hayro would decrypt its `/O` and `/U` strings,
 //! which the encryption leaves out, when read through a document it decrypts. Its `/P` may be
@@ -26,6 +26,7 @@ use sha2::{Sha256, Sha384, Sha512};
 
 use crate::Bytes;
 use crate::restrictions::Permissions;
+use crate::signing::{CantSign, MaySign};
 use crate::text_string::pdf_doc_byte;
 use crate::writer::{BaseXref, Dict, Obj, Value};
 
@@ -133,6 +134,18 @@ impl Handler {
     /// Do the permissions allow changing the document (bit 4)?
     fn allows_changes(&self) -> bool {
         self.permission_bits & MODIFY_BIT != 0
+    }
+
+    /// Which signatures the permissions allow (ISO 32000-1, Table 22): in an empty signature
+    /// field as filling in forms, in a new field as bits 6 and 4 together allow making one.
+    fn may_sign(&self) -> MaySign {
+        if !self.allows_filling() {
+            MaySign::nowhere(CantSign::Permissions)
+        } else if self.permission_bits & ANNOTATIONS_BIT == 0 || !self.allows_changes() {
+            MaySign::in_empty_fields_only(CantSign::Permissions)
+        } else {
+            MaySign::ANYWHERE
+        }
     }
 
     /// What the document allows to change, `owner` if its owner password opened it. No attached
@@ -358,6 +371,17 @@ impl Security {
         self.encrypted.then(|| self.writable.as_ref().map_or_else(Permissions::default, |(h, _)| h.permissions(owner)))
     }
 
+    /// Which signatures the document's encryption allows: all if it isn't encrypted or its owner
+    /// password opened it, none if an update can't be encrypted as it is.
+    pub(crate) fn may_sign(&self) -> MaySign {
+        match &self.writable {
+            _ if !self.encrypted => MaySign::ANYWHERE,
+            None => MaySign::nowhere(CantSign::Encryption),
+            Some(_) if self.owner_password_given => MaySign::ANYWHERE,
+            Some((handler, _)) => handler.may_sign(),
+        }
+    }
+
     /// Do the document's permissions allow printing (`/P` bit 3)? Not if they can't be read;
     /// an unencrypted document's always do.
     pub(crate) fn permissions_allow_printing(&self) -> bool {
@@ -438,15 +462,22 @@ impl Encryption {
         })
     }
 
-    /// `v` with its strings, at any depth, encrypted for object `id`.
+    /// `v` with its strings, at any depth, encrypted for object `id`, but for the `/Contents` of
+    /// a signature or document timestamp, which never are (ISO 32000-2, 7.6.2).
     fn seal_strings(&self, id: ObjectIdentifier, v: &Value) -> Value {
         match v {
             Value::String(s) | Value::HexString(s) => Value::HexString(self.encrypt(self.strings, id, s)),
             Value::Array(items) => Value::Array(items.iter().map(|v| self.seal_strings(id, v)).collect()),
             Value::Dict(d) => {
-                let mut d = d.clone();
-                d.values_mut().for_each(|v| *v = self.seal_strings(id, v));
-                Value::Dict(d)
+                let mut sealed = d.clone();
+                sealed.values_mut().for_each(|v| *v = self.seal_strings(id, v));
+                if let Some(Value::Name(t)) = d.get(b"Type")
+                    && (t == b"Sig" || t == b"DocTimeStamp")
+                    && let Some(Value::String(contents) | Value::HexString(contents)) = d.get(b"Contents")
+                {
+                    sealed.set(b"Contents", Value::HexString(contents.clone()));
+                }
+                Value::Dict(sealed)
             }
             v => v.clone(),
         }
@@ -634,6 +665,9 @@ mod tests {
         assert!(modify(&[], false) && modify(&[(b"EFF", Value::Name(b"StdCF".to_vec()))], false));
         let plain = [(&b"EFF"[..], Value::Name(b"Plain".to_vec()))];
         assert!(!modify(&plain, false) && !modify(&plain, true), "hayro would read them by /StmF");
+        let sign = [filters.as_slice(), &plain, &[(b"P", Value::Int(-3904 + 32 + 8))]].concat();
+        let handler = Handler::read(&dict(4, 4, &sign)).unwrap();
+        assert_eq!(handler.may_sign(), MaySign::ANYWHERE, "a signature writes no embedded file");
 
         let encryption = Encryption {
             key: vec![7; 16],
@@ -654,6 +688,47 @@ mod tests {
         };
         assert_eq!(data(encryption.seal(id, &stream(b"EmbeddedFile"))), b"data", "by /EFF");
         assert_ne!(data(encryption.seal(id, &stream(b"XObject"))), b"data", "by /StmF");
+    }
+
+    #[test]
+    fn a_signatures_contents_stay_plain_but_no_other_string_does() {
+        let text = |s: &[u8]| Value::String(s.to_vec());
+        let sealed = |cipher, kind: &[u8]| {
+            let key = vec![7; if cipher == Cipher::Aes256 { 32 } else { 16 }];
+            let encryption =
+                Encryption { key, strings: cipher, streams: cipher, files: cipher, encrypt_metadata: true };
+            let mut dict = Dict::default();
+            dict.set(b"Type", Value::Name(kind.to_vec()));
+            dict.set(b"Contents", text(b"contents"));
+            dict.set(b"Reason", text(b"reason"));
+            match encryption.seal(ObjectIdentifier::new(9, 0), &Obj::Value(Value::Dict(dict))) {
+                Some(Obj::Value(Value::Dict(d))) => (d.get(b"Contents").cloned(), d.get(b"Reason").cloned()),
+                _ => panic!("a dictionary"),
+            }
+        };
+        for cipher in [Cipher::Rc4, Cipher::Aes128, Cipher::Aes256] {
+            for kind in [&b"Sig"[..], b"DocTimeStamp"] {
+                let (contents, reason) = sealed(cipher, kind);
+                assert_eq!(contents, Some(Value::HexString(b"contents".to_vec())), "{cipher:?}");
+                assert!(!matches!(reason, Some(Value::HexString(r)) if r == b"reason"), "{cipher:?}");
+            }
+            let (comment, _) = sealed(cipher, b"Annot");
+            assert!(!matches!(comment, Some(Value::HexString(c)) if c == b"contents"), "{cipher:?}: a comment's text");
+        }
+    }
+
+    #[test]
+    fn signing_in_an_empty_field_is_filling_in_and_in_a_new_one_takes_bits_6_and_4() {
+        let with = |r: i64, p: i64| Handler::read(&dict(2, r, &[(b"P", Value::Int(p))])).unwrap().may_sign();
+        let (bit_4, bit_6, bit_9) = (8, 32, 256);
+        let only_empty = MaySign::in_empty_fields_only(CantSign::Permissions);
+        let nowhere = MaySign::nowhere(CantSign::Permissions);
+        assert_eq!(with(3, -3904 + bit_6 + bit_4), MaySign::ANYWHERE);
+        assert_eq!(with(3, -3904 + bit_9 + bit_4), only_empty, "bit 6 is missing");
+        assert_eq!(with(3, -3904 + bit_6), only_empty, "bit 4 is missing");
+        assert_eq!(with(3, -3904 + bit_9), only_empty);
+        assert_eq!(with(2, -3904 + bit_9 + bit_4), nowhere, "bit 9 means nothing at revision 2");
+        assert_eq!(with(3, -3904 + bit_4), nowhere);
     }
 
     #[test]

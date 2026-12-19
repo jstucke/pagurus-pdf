@@ -28,6 +28,7 @@ use crate::pdf_date::parse_moment;
 use crate::text_string::{one_line, text_string};
 
 use check::Content;
+pub(crate) use check::DigestAlg;
 
 /// How deep a form's field tree may go: real ones have a few levels.
 const MAX_DEPTH: usize = 32;
@@ -278,12 +279,7 @@ fn collect<'a>(
         if id.is_some_and(|id| !seen.insert(id)) {
             continue;
         }
-        let partial = f.get::<PdfString<'_>>(b"T").map(|t| text_string(t.as_bytes()));
-        let name = match (&partial, parent.name.is_empty()) {
-            (None, _) => parent.name.clone(),
-            (Some(t), true) => t.clone(),
-            (Some(t), false) => format!("{}.{t}", parent.name),
-        };
+        let name = full_name(&f, &parent.name);
         let sig = f.get::<Name<'_>>(b"FT").map_or(parent.sig, |t| t.as_ref() == b"Sig");
         let kids = f.get::<Array<'_>>(b"Kids");
         if sig && let Some((value_id, value)) = value(&f, xref) {
@@ -299,6 +295,39 @@ fn collect<'a>(
             collect(&kids, xref, &Parent { name, sig }, depth + 1, seen, found);
         }
     }
+}
+
+/// The full name of field `f`, whose parent's is `parent`.
+fn full_name(f: &Dict<'_>, parent: &str) -> String {
+    match f.get::<PdfString<'_>>(b"T").map(|t| text_string(t.as_bytes())) {
+        None => parent.to_string(),
+        Some(t) if parent.is_empty() => t,
+        Some(t) => format!("{parent}.{t}"),
+    }
+}
+
+/// The full names of every field of the document with catalog `catalog`, of any type, and of
+/// those that only group others.
+pub(crate) fn field_names(catalog: &Dict<'_>, xref: &XRef) -> HashSet<String> {
+    let mut names = HashSet::new();
+    let mut seen = HashSet::new();
+    let fields = catalog.get::<Dict<'_>>(b"AcroForm").and_then(|f| f.get::<Array<'_>>(b"Fields"));
+    let mut todo: Vec<(Array<'_>, String, usize)> = fields.into_iter().map(|f| (f, String::new(), 0)).collect();
+    while let Some((fields, parent, depth)) = todo.pop() {
+        for (id, f) in dicts(fields, xref) {
+            if id.is_some_and(|id| !seen.insert(id)) {
+                continue;
+            }
+            let name = full_name(&f, &parent);
+            if depth < MAX_DEPTH
+                && let Some(kids) = f.get::<Array<'_>>(b"Kids")
+            {
+                todo.push((kids, name.clone(), depth + 1));
+            }
+            names.insert(name);
+        }
+    }
+    names
 }
 
 /// Field `f`'s value, if it's a dictionary, with its object id if it's an object.
