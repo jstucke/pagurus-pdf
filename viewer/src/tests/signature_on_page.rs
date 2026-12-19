@@ -16,9 +16,9 @@ use crate::sidebar::SidebarTab;
 use crate::signature_list::{CHANGED_AFTER, INTACT, RowId};
 use crate::signature_spots::SpotId;
 
-/// Window point in the middle of signature `i`'s spot, where its field is now.
-fn over_signature(rt: &Runtime<State>, i: usize) -> (f32, f32) {
-    let spot = rt.state.signature_list.spot(RowId::Signature(i)).expect("a spot");
+/// Window point in the middle of row `id`'s spot, where its field is now.
+pub(super) fn over_spot(rt: &Runtime<State>, id: RowId) -> (f32, f32) {
+    let spot = rt.state.signature_list.spot(id).expect("a spot");
     let (page, r) = (spot.page.expect("on a page"), spot.rect.expect("visible"));
     over_page(rt, page, ((r.x0 + r.x1) / 2.0) as f32, ((r.y0 + r.y1) / 2.0) as f32)
 }
@@ -26,7 +26,7 @@ fn over_signature(rt: &Runtime<State>, i: usize) -> (f32, f32) {
 #[test]
 fn resting_on_a_signature_shows_its_signer_and_result() {
     let mut rt = app_on(TWICE);
-    let at = over_signature(&rt, 0);
+    let at = over_spot(&rt, RowId::Signature(0));
     let intact = INTACT.to_lowercase();
     assert_eq!(
         tooltip_at(&mut rt, at).as_deref(),
@@ -41,7 +41,7 @@ fn a_click_opens_the_signatures_tab_with_its_row_expanded_without_a_jump() {
     rt.update(|s, tx| s.go_to_page(1, tx));
     settle(&mut rt);
     assert!(spot_in_view(&rt, RowId::Signature(1)), "page 2's signature in view");
-    let at = over_signature(&rt, 1);
+    let at = over_spot(&rt, RowId::Signature(1));
     click(&mut rt, at, 1);
     settle(&mut rt);
     assert!(rt.state.sidebar_shown());
@@ -59,7 +59,7 @@ fn the_pointing_hand_shows_over_a_signature_with_either_tool() {
     let mut rt = app_on(TWICE);
     for tool in ["v", "h"] {
         type_key(&mut rt, tool, Mods::default());
-        let at = over_signature(&rt, 0);
+        let at = over_spot(&rt, RowId::Signature(0));
         assert_eq!(cursor_at(&mut rt, at), Cursor::Pointer, "tool {tool}");
     }
 }
@@ -67,7 +67,7 @@ fn the_pointing_hand_shows_over_a_signature_with_either_tool() {
 #[test]
 fn a_signature_reacts_only_once_its_check_is_done() {
     let mut rt = app_on(TWICE);
-    let at = over_signature(&rt, 0);
+    let at = over_spot(&rt, RowId::Signature(0));
     // The document opened again, its check's result not taken yet: no polling for a while.
     rt.poll = None;
     let bytes = rt.state.doc.as_ref().unwrap().bytes.clone();
@@ -89,7 +89,7 @@ fn a_signature_reacts_where_unsaved_page_edits_put_it() {
     settle(&mut rt);
     rt.update(|s, tx| s.go_to_page(0, tx));
     settle(&mut rt);
-    let at = over_signature(&rt, 1);
+    let at = over_spot(&rt, RowId::Signature(1));
     let intact = INTACT.to_lowercase();
     assert_eq!(
         tooltip_at(&mut rt, at).as_deref(),
@@ -145,7 +145,7 @@ fn a_click_on_a_signature_commits_the_typing_and_closes_a_comment_card() {
 fn a_drag_from_a_signature_is_the_tools_drag_and_opens_nothing() {
     let mut rt = app_on(TWICE);
     type_key(&mut rt, "h", Mods::default());
-    let (x, y) = over_signature(&rt, 0);
+    let (x, y) = over_spot(&rt, RowId::Signature(0));
     let before = rt.state.scroll.get();
     drag(&mut rt, (x, y), &[(x, y - 40.0), (x, y - 80.0)]);
     settle(&mut rt);

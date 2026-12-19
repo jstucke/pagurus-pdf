@@ -45,6 +45,7 @@ use crate::comments::CommentId;
 use crate::pages::{SCROLL, SelectedPages, row_key};
 use crate::position::Position;
 use crate::read_only::Action;
+use crate::signature_list::SignatureFields;
 use crate::state::{Page, State, largest};
 
 /// A page of the open document, for as long as it's open: unlike its number, this stays the
@@ -543,7 +544,7 @@ impl State {
         self.submitted.clear();
         self.attached_files.refresh(document.attached_files());
         self.comment_list.refresh(&document);
-        self.signature_list.set_fields(document.signature_spots(), document.empty_signature_fields());
+        self.signature_list.set_fields(SignatureFields::read(&document));
         // The file it was open on may be gone.
         self.overlays.file_menu = None;
         self.title = self.window_title();

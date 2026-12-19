@@ -1,0 +1,94 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [9 0 R 10 0 R 11 0 R 13 0 R 14 0 R] /SigFlags 0 /DA (/F3 11 Tf 0 g) /DR << /Font << /F3 8 0 R >> >> >> >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F2 3 0 R /F3 8 0 R >> >> /Contents 5 0 R /Annots [9 0 R 10 0 R 11 0 R 13 0 R] >>
+endobj
+5 0 obj
+<< /Length 119 >>
+stream
+BT /F2 20 Tf 1 0 0 1 72 712 Tm (Signature fields) Tj ET
+BT /F3 11 Tf 1 0 0 1 72 680 Tm (The first of two pages.) Tj ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Rotate 90 /Annots [15 0 R] /Resources << /Font << /F2 3 0 R /F3 8 0 R >> >> /Contents 7 0 R >>
+endobj
+7 0 obj
+<< /Length 73 >>
+stream
+BT /F3 11 Tf 0 1 -1 0 72 72 Tm (The second page, turned sideways.) Tj ET
+endstream
+endobj
+8 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>
+endobj
+9 0 obj
+<< /Type /Annot /Subtype /Widget /P 4 0 R /Rect [72 620 272 640] /FT /Tx /T (Amount) /V (100 euros) /F 4 /AP << /N 18 0 R >> >>
+endobj
+10 0 obj
+<< /Type /Annot /Subtype /Widget /P 4 0 R /Rect [72 540 272 590] /FT /Sig /T (Seller) /F 4 /AP << /N 12 0 R >> >>
+endobj
+11 0 obj
+<< /Type /Annot /Subtype /Widget /P 4 0 R /Rect [312 540 512 590] /FT /Sig /T (Buyer) /F 4 /AP << /N 12 0 R >> >>
+endobj
+12 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 200 50] /Resources << /Font << /F3 8 0 R >> >> /Length 65 >>
+stream
+0.9 g 0 0 200 50 re f 0 g BT /F3 11 Tf 5 21 Td (Sign here) Tj ET
+endstream
+endobj
+13 0 obj
+<< /Type /Annot /Subtype /Widget /P 4 0 R /Rect [0 0 0 0] /FT /Sig /T (Witness) /F 132 >>
+endobj
+14 0 obj
+<< /FT /Sig /T (Approver) /Kids [15 0 R] /Lock << /Type /SigFieldLock /Action /Include /Fields [(Amount)] >> >>
+endobj
+15 0 obj
+<< /Type /Annot /Subtype /Widget /P 6 0 R /Rect [100 72 150 272] /Parent 14 0 R /F 4 >>
+endobj
+16 0 obj
+null
+endobj
+17 0 obj
+null
+endobj
+18 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 200 20] /Resources << /Font << /F3 8 0 R >> >> /Length 64 >>
+stream
+0.9 g 0 0 200 20 re f 0 g BT /F3 11 Tf 5 6 Td (100 euros) Tj ET
+endstream
+endobj
+xref
+0 19
+0000000000 65535 f 
+0000000009 00000 n 
+0000000182 00000 n 
+0000000245 00000 n 
+0000000347 00000 n 
+0000000520 00000 n 
+0000000689 00000 n 
+0000000853 00000 n 
+0000000975 00000 n 
+0000001074 00000 n 
+0000001217 00000 n 
+0000001347 00000 n 
+0000001477 00000 n 
+0000001680 00000 n 
+0000001786 00000 n 
+0000001914 00000 n 
+0000002018 00000 n 
+0000002039 00000 n 
+0000002060 00000 n 
+trailer
+<< /Size 19 /Root 1 0 R >>
+startxref
+2262
+%%EOF

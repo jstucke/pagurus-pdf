@@ -70,11 +70,13 @@
 //! - `fixtures/viewer-test-signed-encrypted.pdf`, the approval-signed document encrypted (AES-128,
 //!   empty user password), signed after encryption as signers do.
 //!
-//! The documents with empty signature fields (see [`signature_fields`]), each with one more that
-//! `pdfcore::sign` signed:
+//! The documents with empty signature fields (see [`signature_fields`]), `Seller` signed by
+//! `pdfcore::sign` in the first two and the last:
 //! - `fixtures/viewer-test-signature-field.pdf`;
 //! - `fixtures/viewer-test-signature-field-certified.pdf`, certified first, allowing to fill in
 //!   forms and to sign (`/P 2`), so its empty fields can be signed but it takes no new ones;
+//! - `fixtures/viewer-test-signature-field-unsigned.pdf`, the first before it's signed, with empty
+//!   fields only;
 //! - `fixtures/viewer-test-signature-field-certified-final.pdf`, certified allowing no changes
 //!   (`/P 1`), so none of its fields can be signed, `Seller` empty too;
 //! - `fixtures/viewer-test-signature-field-encrypted.pdf`, encrypted (AES-128, empty user
@@ -522,6 +524,7 @@ fn main() {
     write_file(&unsupported, "viewer-test-signed-unsupported.pdf");
     write_file(&signed_encrypted(&aes_128("", "owner", -44, id), &rsa), "viewer-test-signed-encrypted.pdf");
     let fields = pdf_bytes(&as_bytes(&signature_fields(None)), "");
+    write_file(&fields, "viewer-test-signature-field-unsigned.pdf");
     write_file(&sign_seller(fields), "viewer-test-signature-field.pdf");
     let certified = signed_with(&signature_fields(Some(2)), &rsa);
     write_file(&sign_seller(certified), "viewer-test-signature-field-certified.pdf");

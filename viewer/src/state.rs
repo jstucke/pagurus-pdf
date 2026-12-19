@@ -34,7 +34,7 @@ use crate::print::PrintMemory;
 use crate::save::file_name;
 use crate::selection::{DragMode, Selection};
 use crate::sidebar::{SidebarTab, SidebarWidth};
-use crate::signature_list::SignatureList;
+use crate::signature_list::{SignatureFields, SignatureList};
 use crate::tool::Tool;
 use crate::view_mode::ViewMode;
 use crate::wheel::WheelBuild;
@@ -418,8 +418,8 @@ impl State {
         tx: Option<&mut Tx>,
     ) -> Result<(), OpenError> {
         let opened = Document::open_with_password(bytes.clone(), password.as_str()).map(|d| {
-            let files = (d.attached_files(), d.opens_with_attached_files(), CommentList::read(&d));
-            let signature_fields = (d.signature_spots(), d.empty_signature_fields());
+            let files = (d.attached_files(), d.opens_with_attached_files());
+            let lists = (files, CommentList::read(&d), SignatureFields::read(&d));
             let (content, opening_messages) = match FormView::of(&d) {
                 Some(Ok((fv, messages))) => (DocContent::Form(Box::new(fv)), messages),
                 Some(Err(why)) => (DocContent::UnsupportedForm(why), Vec::new()),
@@ -429,7 +429,7 @@ impl State {
                 d.page_sizes(),
                 d.outline(),
                 d.opens_with_outline(),
-                (files, signature_fields),
+                lists,
                 (d.restrictions(), d.allows_printing(), d.may_sign(), (content, opening_messages)),
             )
         });
@@ -437,7 +437,7 @@ impl State {
             sizes,
             entries,
             asks_for_outline,
-            ((files, asks_for_files, comment_list), (signature_spots, empty_fields)),
+            ((files, asks_for_files), comment_list, signature_fields),
             (restrictions, allows_printing, may_sign, (content, opening_messages)),
         ) = opened?;
         let id = self.next_id;
@@ -485,7 +485,7 @@ impl State {
         self.attached_files = AttachedFiles::new(files);
         self.comment_list = comment_list;
         self.check_signatures(bytes_for_check, true);
-        self.signature_list.set_fields(signature_spots, empty_fields);
+        self.signature_list.set_fields(signature_fields);
         self.signing = None;
         if asks_for_files {
             self.sidebar_open = true;

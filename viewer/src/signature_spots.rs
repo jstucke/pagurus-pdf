@@ -15,7 +15,7 @@
 use pdfcore::Rect;
 use rune::Tx;
 
-use crate::signature_list::{CHANGED_AFTER, Row, RowId, SignatureList, lowercase_first, signed_by};
+use crate::signature_list::{CHANGED_AFTER, Row, RowId, SignatureList, lowercase_first, row_key, signed_by};
 use crate::state::State;
 
 /// A signature field's spot on its page, as an annotation that reacts to the pointer.
@@ -40,10 +40,7 @@ pub(crate) struct PageSpot {
 
 /// The key of spot `id`'s element over its page.
 pub(crate) fn element_key(id: SpotId) -> String {
-    match id.row {
-        RowId::Signature(i) => format!("signature-spot{}-{i}", id.page),
-        RowId::EmptyField(i) => format!("empty-field-spot{}-{i}", id.page),
-    }
+    format!("spot{}-{}", id.page, row_key(id.row))
 }
 
 /// The rows of `row`'s tooltip: who made it and its result, as its row in the tab says it;

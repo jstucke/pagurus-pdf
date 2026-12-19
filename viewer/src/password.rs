@@ -155,7 +155,8 @@ impl State {
     }
 
     /// If the field's password is the open document's owner password, keeps it with the document,
-    /// which stays as it shows, and prints; otherwise says it's wrong.
+    /// which stays as it shows but can be signed as its owner may, and prints; otherwise says
+    /// it's wrong.
     fn unlock_printing(&mut self, tx: &mut Tx) {
         let password = self.typed_password();
         let Some(doc) = &mut self.doc else { return };
