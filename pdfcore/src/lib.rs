@@ -57,6 +57,7 @@ mod insert;
 pub mod links;
 mod mark;
 mod objects;
+mod oids;
 pub mod outline;
 mod page_tree;
 mod pdf_date;

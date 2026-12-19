@@ -22,25 +22,18 @@ use rsa::pkcs1::DecodeRsaPublicKey;
 use rsa::pkcs8::{DecodePrivateKey, PrivateKeyInfoRef};
 use rsa::signature::Signer;
 use sha1::Sha1;
-use sha2::{Digest, Sha256, Sha384, Sha512};
+use sha2::{Digest, Sha224, Sha256, Sha384, Sha512};
 use x509_cert::Certificate;
 use x509_cert::spki::AlgorithmIdentifierOwned;
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 use super::ber::to_der;
 use super::{SigningAlgorithm, SigningError, SigningIdentity};
+use crate::oids::{DATA, EC_PUBLIC_KEY, P256, P384, RSA, SHA1, SHA256, SHA384, SHA512};
 
-const DATA: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.7.1");
 const ENCRYPTED_DATA: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.7.6");
-const SHA1: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.14.3.2.26");
-const SHA256: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.2.1");
-const SHA384: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.2.2");
-const SHA512: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.2.3");
+const SHA224: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.2.4");
 const PBMAC1: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.5.14");
-const RSA: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.1");
-const EC_PUBLIC_KEY: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.10045.2.1");
-const P256: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.10045.3.1.7");
-const P384: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.132.0.34");
 
 /// The most rounds of key derivation a file may ask for, so a damaged one doesn't keep us busy
 /// for minutes: many times what programs write (2,048 to 600,000).
@@ -109,7 +102,9 @@ impl fmt::Display for P12Error {
             P12Error::WrongPassword => f.write_str("Wrong password, or the file is damaged"),
             P12Error::Malformed => f.write_str("This isn't a .p12 file, or it's damaged"),
             P12Error::UnsupportedEncryption(s) => write!(f, "This file's encryption ({s}) isn't supported"),
-            P12Error::NoMac => f.write_str("This file isn't protected by a password"),
+            P12Error::NoMac => {
+                f.write_str("This file's password can't be checked, as it has no checksum (MAC) made with one")
+            }
             P12Error::KeyNotEncrypted => f.write_str("This file's private key isn't encrypted"),
             P12Error::NotOneKey => f.write_str("This file doesn't have exactly one private key"),
             P12Error::NoCertificate => f.write_str("This file has no certificate for its private key"),
@@ -179,7 +174,7 @@ impl<'a> Password<'a> {
     /// with parameters `params`.
     fn key_and_iv(&self, params: &Any, key_len: usize) -> Result<(Zeroizing<Vec<u8>>, Vec<u8>), P12Error> {
         let params = params.decode_as::<Pkcs12PbeParams>()?;
-        let (salt, rounds) = (params.salt.as_bytes(), rounds(params.iterations)?);
+        let (salt, rounds) = (params.salt.as_bytes(), checked_rounds(params.iterations)?);
         let key = derive_key::<Sha1>(&self.utf16, salt, Pkcs12KeyType::EncryptionKey, rounds, key_len)?;
         let iv = derive_key::<Sha1>(&self.utf16, salt, Pkcs12KeyType::Iv, rounds, 8)?;
         Ok((Zeroizing::new(key), iv))
@@ -190,6 +185,7 @@ impl<'a> Password<'a> {
 fn mac_matches(utf16: &[u8], mac: &MacData, safes: &[u8]) -> Result<bool, P12Error> {
     match mac.mac.algorithm.oid {
         SHA1 => mac_matches_with::<Sha1>(utf16, mac, safes),
+        SHA224 => mac_matches_with::<Sha224>(utf16, mac, safes),
         SHA256 => mac_matches_with::<Sha256>(utf16, mac, safes),
         SHA384 => mac_matches_with::<Sha384>(utf16, mac, safes),
         SHA512 => mac_matches_with::<Sha512>(utf16, mac, safes),
@@ -202,7 +198,7 @@ fn mac_matches_with<D>(utf16: &[u8], mac: &MacData, safes: &[u8]) -> Result<bool
 where
     D: Digest + hmac::digest::FixedOutputReset + hmac::digest::block_api::BlockSizeUser + hmac::EagerHash,
 {
-    let rounds = rounds(mac.iterations)?;
+    let rounds = checked_rounds(mac.iterations)?;
     let key = derive_key::<D>(utf16, mac.mac_salt.as_bytes(), Pkcs12KeyType::Mac, rounds, <D as Digest>::output_size());
     let key = Zeroizing::new(key?);
     let mut computed = Hmac::<D>::new_from_slice(&key).map_err(|_| P12Error::Malformed)?;
@@ -211,8 +207,9 @@ where
 }
 
 /// `rounds` of key derivation, if it's a number we go along with.
-fn rounds(rounds: i32) -> Result<i32, P12Error> {
-    (1..=MAX_ROUNDS as i32).contains(&rounds).then_some(rounds).ok_or(P12Error::Malformed)
+fn checked_rounds<N: Copy + TryInto<u32>>(rounds: N) -> Result<N, P12Error> {
+    let known = rounds.try_into().is_ok_and(|n| (1..=MAX_ROUNDS).contains(&n));
+    known.then_some(rounds).ok_or(P12Error::Malformed)
 }
 
 /// What the file's safes hold that we look for.
@@ -227,10 +224,13 @@ struct Bags {
 impl Bags {
     /// Adds what the safe with contents `safe` holds, which were `encrypted` in the file.
     fn read(&mut self, safe: &[u8], encrypted: bool, password: &Password) -> Result<(), P12Error> {
-        for mut bag in SafeContents::from_der(&to_der(safe).ok_or(P12Error::Malformed)?)? {
+        let bags = SafeContents::from_der(&to_der(safe).ok_or(P12Error::Malformed)?)?;
+        // Any may be a key: wiped when dropped, also those after one that isn't read.
+        let bags: Vec<_> = bags.into_iter().map(|bag| (bag.bag_id, Zeroizing::new(bag.bag_value))).collect();
+        for (id, value) in bags {
             // `[0] EXPLICIT`, its tag included.
-            let value = AnyRef::from_der(&bag.bag_value)?.value();
-            match bag.bag_id {
+            let value = AnyRef::from_der(&value)?.value();
+            match id {
                 pkcs12::PKCS_12_KEY_BAG_OID if !encrypted => return Err(P12Error::KeyNotEncrypted),
                 pkcs12::PKCS_12_KEY_BAG_OID => self.keys.push(Zeroizing::new(value.to_vec())),
                 pkcs12::PKCS_12_PKCS8_KEY_BAG_OID => {
@@ -249,7 +249,6 @@ impl Bags {
                 }
                 _ => {}
             }
-            bag.bag_value.zeroize();
         }
         Ok(())
     }
@@ -293,9 +292,7 @@ fn decrypt(
                 _ => P12Error::Malformed,
             })?;
             let Kdf::Pbkdf2(kdf) = &params.kdf else { return Err(unsupported(params.kdf.oid())) };
-            if kdf.iteration_count > MAX_ROUNDS {
-                return Err(P12Error::Malformed);
-            }
+            checked_rounds(kdf.iteration_count)?;
             params.decrypt_in_place(password.text, &mut data).map_err(|_| P12Error::Malformed)?.len()
         }
         pkcs12::PKCS_12_PBE_WITH_SHAAND3_KEY_TRIPLE_DES_CBC => {
@@ -440,14 +437,6 @@ mod tests {
         assert_eq!(open(b"%PDF-1.7", "test").unwrap_err(), P12Error::Malformed);
     }
 
-    /// The private key of test signer `name`, as PKCS #8.
-    fn key(name: &str) -> Vec<u8> {
-        let pem = String::from_utf8(fixture(&format!("test-signer-{name}.pem"))).unwrap();
-        let end = "-----END PRIVATE KEY-----";
-        let block = &pem[pem.find("-----BEGIN PRIVATE KEY-----").unwrap()..pem.find(end).unwrap() + end.len()];
-        der::pem::decode_vec(block.as_bytes()).unwrap().1
-    }
-
     // Writing .p12 files as no program at hand does, DER by hand; what real ones look like is
     // the fixtures' part.
 
@@ -519,8 +508,12 @@ mod tests {
         let key = derive_key::<Sha1>(utf16, b"salt", Pkcs12KeyType::Mac, 1, 20).unwrap();
         let mut mac = Hmac::<Sha1>::new_from_slice(&key).unwrap();
         mac.update(safes);
-        let digest = tlv(0x04, &[&mac.finalize().into_bytes()]);
-        let digest = tlv(0x30, &[&tlv(0x30, &[&oid("1.3.14.3.2.26"), &[5, 0]]), &digest]);
+        mac_data("1.3.14.3.2.26", &mac.finalize().into_bytes())
+    }
+
+    /// The `MacData` with `digest`, made with the algorithm `digest_oid`.
+    fn mac_data(digest_oid: &str, digest: &[u8]) -> Vec<u8> {
+        let digest = tlv(0x30, &[&tlv(0x30, &[&oid(digest_oid), &[5, 0]]), &tlv(0x04, &[digest])]);
         tlv(0x30, &[&digest, &tlv(0x04, &[b"salt"])])
     }
 
@@ -545,7 +538,7 @@ mod tests {
         use Signer::{Ec, Rsa, Tsa};
         // Not encrypted, as some files have them.
         let certs = plain_safe(&[cert_bag(Ec), cert_bag(Rsa), cert_bag(Tsa), cert_bag(Rsa), cert_bag(Ec)]);
-        let id = open(&file(&[certs, plain_safe(&[key_bag(&key("rsa"))])]), "test").unwrap();
+        let id = open(&file(&[certs, plain_safe(&[key_bag(&Signer::Rsa.key_der())])]), "test").unwrap();
         assert!(names(&id)[0].starts_with("Test Signer RSA"), "{:?}", names(&id));
         let rest: Vec<_> = [Ec, Tsa].map(|s| s.certificate().to_der().unwrap()).into();
         assert_eq!(id.certificates().len(), 3);
@@ -555,7 +548,7 @@ mod tests {
     #[test]
     fn a_p384_identity_opens_and_signs() {
         use p384::ecdsa::signature::Verifier;
-        let safe = encrypted_safe(&[cert_bag(Signer::Tsa), key_bag(&key("tsa"))]);
+        let safe = encrypted_safe(&[cert_bag(Signer::Tsa), key_bag(&Signer::Tsa.key_der())]);
         let id = open(&file(&[safe]), "test").unwrap();
         assert_eq!(id.algorithm(), SigningAlgorithm::EcdsaP384Sha384);
         let cert = Signer::Tsa.certificate();
@@ -574,7 +567,7 @@ mod tests {
             [tlv(0x04, &[a]), tlv(0x04, &[b])].concat()
         };
         let data = oid("1.2.840.113549.1.7.1");
-        let keys = open_ended(0x30, &[&key_bag(&key("ec"))]);
+        let keys = open_ended(0x30, &[&key_bag(&Signer::Ec.key_der())]);
         let keys = open_ended(0x30, &[&data, &open_ended(0xa0, &[&open_ended(0x24, &[&halves(&keys)])])]);
         let (algorithm, certs) = encrypted(&open_ended(0x30, &[&cert_bag(Signer::Ec)]), 1000);
         // The encrypted data's own tag takes the string's place: its parts follow at once.
@@ -601,14 +594,20 @@ mod tests {
     #[test]
     fn what_cant_be_used_is_refused_with_its_reason() {
         let certs = || plain_safe(&[cert_bag(Signer::Ec)]);
-        let ec_key = key_bag(&key("ec"));
+        let ec_key = key_bag(&Signer::Ec.key_der());
         let refused = |safes: &[Vec<u8>]| open(&file(safes), "test").unwrap_err();
 
         assert_eq!(refused(&[certs()]), P12Error::NotOneKey);
-        assert_eq!(refused(&[certs(), plain_safe(&[ec_key.clone(), key_bag(&key("rsa"))])]), P12Error::NotOneKey);
+        assert_eq!(
+            refused(&[certs(), plain_safe(&[ec_key.clone(), key_bag(&Signer::Rsa.key_der())])]),
+            P12Error::NotOneKey
+        );
         assert_eq!(refused(&[plain_safe(std::slice::from_ref(&ec_key))]), P12Error::NoCertificate);
-        assert_eq!(refused(&[certs(), plain_safe(&[key_bag(&key("rsa"))])]), P12Error::NoCertificate);
-        assert_eq!(refused(&[certs(), plain_safe(&[bag(PLAIN_KEY, &key("ec"))])]), P12Error::KeyNotEncrypted);
+        assert_eq!(refused(&[certs(), plain_safe(&[key_bag(&Signer::Rsa.key_der())])]), P12Error::NoCertificate);
+        assert_eq!(
+            refused(&[certs(), plain_safe(&[bag(PLAIN_KEY, &Signer::Ec.key_der())])]),
+            P12Error::KeyNotEncrypted
+        );
 
         // A P-521 key, an Ed25519 one and an RSA one for PSS only, by their algorithms.
         let ec = oid("1.2.840.10045.2.1");
@@ -628,7 +627,7 @@ mod tests {
 
     #[test]
     fn a_key_encrypted_with_its_safe_opens() {
-        let safe = encrypted_safe(&[cert_bag(Signer::Ec), bag(PLAIN_KEY, &key("ec"))]);
+        let safe = encrypted_safe(&[cert_bag(Signer::Ec), bag(PLAIN_KEY, &Signer::Ec.key_der())]);
         assert_eq!(names(&open(&file(&[safe]), "test").unwrap()).len(), 1);
     }
 
@@ -644,6 +643,28 @@ mod tests {
     }
 
     #[test]
+    fn a_mac_with_sha224_is_checked() {
+        let safes = tlv(0x30, &[&plain_safe(&[cert_bag(Signer::Ec), key_bag(&Signer::Ec.key_der())])]);
+        let key = derive_key::<Sha224>(TEST, b"salt", Pkcs12KeyType::Mac, 1, 28).unwrap();
+        let mut mac = Hmac::<Sha224>::new_from_slice(&key).unwrap();
+        mac.update(&safes);
+        let mac = mac_data("2.16.840.1.101.3.4.2.4", &mac.finalize().into_bytes());
+        let file = tlv(0x30, &[&[2, 1, 3], &content(&safes), &mac]);
+        assert_eq!(names(&open(&file, "test").unwrap()).len(), 1);
+        assert_eq!(open(&file, "Test").unwrap_err(), P12Error::WrongPassword);
+    }
+
+    #[test]
+    fn a_crafted_file_is_refused_at_once() {
+        // Many values with their lengths left open, which took a minute when each got room for
+        // all that follows.
+        let file = [&[0x30, 0x80][..], &[0x30, 0x80, 0, 0].repeat(500_000), &[0, 0]].concat();
+        let start = std::time::Instant::now();
+        assert_eq!(open(&file, "test").unwrap_err(), P12Error::Malformed);
+        assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+    }
+
+    #[test]
     fn a_changed_file_doesnt_match_its_mac() {
         let mut file = fixture("test-signer-rsa.p12");
         // In the encrypted certificates, past the headers.
@@ -653,7 +674,7 @@ mod tests {
 
     #[test]
     fn endless_key_derivation_is_refused() {
-        let (algorithm, data) = encrypted(&key("ec"), 90_000_000);
+        let (algorithm, data) = encrypted(&Signer::Ec.key_der(), 90_000_000);
         let key = bag(ENCRYPTED_KEY, &tlv(0x30, &[&algorithm, &tlv(0x04, &[&data])]));
         assert_eq!(open(&file(&[plain_safe(&[key])]), "test").unwrap_err(), P12Error::Malformed);
 

@@ -103,8 +103,13 @@ impl Signer {
         Certificate::from_der(&pem_block(self.pem(), "CERTIFICATE")).expect("a test certificate")
     }
 
+    /// Its private key, as PKCS #8.
+    pub fn key_der(self) -> Vec<u8> {
+        pem_block(self.pem(), "PRIVATE KEY")
+    }
+
     fn key(self) -> Key {
-        let der = pem_block(self.pem(), "PRIVATE KEY");
+        let der = self.key_der();
         match self {
             Signer::Rsa => Key::Rsa(rsa::PrivateKey::from_pkcs8_der(&der).expect("an RSA key")),
             Signer::Ec => Key::P256(p256::ecdsa::SigningKey::from_pkcs8_der(&der).expect("a P-256 key")),
