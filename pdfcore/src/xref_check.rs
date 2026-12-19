@@ -1,29 +1,74 @@
 //! Whether a file's cross-reference data leads to its objects. hayro opens a file whose data
-//! doesn't by looking for the objects itself, and doesn't tell; but an update appended to such a
-//! file points back to the wrong data, so whoever reads the result has to rebuild it as well.
+//! doesn't, or that it can't read, by looking for the objects itself, and doesn't tell; but an
+//! update appended to such a file points back to the wrong data, so whoever reads the result has
+//! to rebuild it as well.
 
 use std::collections::{HashMap, HashSet};
 
 use hayro::hayro_syntax::object::{Array, Dict, FromBytes, ObjectIdentifier, Stream};
 
-use crate::writer::skip_ws;
+use crate::writer::{BaseXref, skip_ws};
 
-/// Where the cross-reference data says that objects are: the plain ones' offsets. Those in object
-/// streams are left out (the streams themselves are plain objects), as are free ones.
-type Offsets = HashMap<ObjectIdentifier, usize>;
+/// The most sections hayro follows back.
+const MAX_SECTIONS: usize = 256;
 
-/// Does the cross-reference data of `file`, whose last section starts at `last`, lead to its
-/// objects? A wrong entry for an object that isn't in the file at all does no harm: it's missing
-/// either way.
-pub(crate) fn leads_to_objects(file: &[u8], last: usize) -> bool {
-    let Some(offsets) = offsets(file, last) else { return false };
-    let mut astray: HashSet<ObjectIdentifier> =
-        offsets.into_iter().filter(|&(id, at)| object_at(file, at) != Some(id)).map(|(id, _)| id).collect();
-    if !astray.is_empty() {
-        let there: HashSet<ObjectIdentifier> = objects(file).collect();
-        astray.retain(|id| there.contains(id));
+/// Where the cross-reference data says that an object is.
+#[derive(Clone, Copy)]
+enum Entry {
+    Free,
+    /// At `offset`, with this generation.
+    Plain {
+        generation: i32,
+        offset: usize,
+    },
+    /// In this object stream.
+    Packed {
+        stream: u32,
+    },
+}
+
+/// The cross-reference data of a file.
+#[derive(Default)]
+struct Xref {
+    /// Each object's newest entry, by its number.
+    entries: HashMap<u32, Entry>,
+    /// Where the sections start.
+    sections: HashSet<usize>,
+    /// Where the xref streams that supplement a table start.
+    supplements: HashSet<usize>,
+}
+
+/// Does the cross-reference data of `file`, whose last section is `last`, lead to its objects,
+/// and leave the numbers from its `/Size` on to new ones? A wrong entry for an object that isn't
+/// in the file at all does no harm: it's missing either way. Whether an object stream holds the
+/// objects said to be in it isn't looked at.
+pub(crate) fn leads_to_objects(file: &[u8], last: &BaseXref) -> bool {
+    let Some(xref) = Xref::read(file, last.offset()) else { return false };
+    let mut astray = HashSet::new();
+    for (&number, entry) in &xref.entries {
+        let (id, found) = match *entry {
+            Entry::Free => continue,
+            Entry::Plain { generation, offset } => {
+                let id = ObjectIdentifier::new(number, generation);
+                (id, object_at(file, offset) == Some(id))
+            }
+            Entry::Packed { stream } => {
+                let found = matches!(xref.entries.get(&stream), Some(Entry::Plain { .. }));
+                (ObjectIdentifier::new(number, 0), found)
+            }
+        };
+        if !found {
+            astray.insert(id);
+            continue;
+        }
+        // A new object would take its place. Not so an xref stream's own: that's found by its offset.
+        let is_section =
+            matches!(entry, Entry::Plain { offset, .. } if xref.sections.contains(&skip_ws(file, *offset)));
+        if number >= last.next_object_number() && !is_section {
+            return false;
+        }
     }
-    astray.is_empty()
+    astray.is_empty() || !objects(file).any(|id| astray.contains(&id))
 }
 
 /// The identifier of the object that starts at `at` in `file`, if one does.
@@ -42,52 +87,107 @@ fn objects(file: &[u8]) -> impl Iterator<Item = ObjectIdentifier> {
     })
 }
 
-/// The offsets that the sections of `file` from the one at `last` back give, each object's newest
-/// one; None if one of them can't be read.
-fn offsets(file: &[u8], last: usize) -> Option<Offsets> {
-    let mut offsets = Offsets::new();
-    let mut read = HashSet::new();
-    let mut next = Some(last);
-    while let Some(at) = next {
-        if !read.insert(at) {
+impl Xref {
+    /// The sections of `file` from the one at `last` back; None if hayro can't read one of them.
+    fn read(file: &[u8], last: usize) -> Option<Xref> {
+        let mut xref = Xref::default();
+        let mut next = Some(last);
+        while let Some(at) = next {
+            let start = skip_ws(file, at);
+            if xref.sections.len() == MAX_SECTIONS || !xref.sections.insert(start) {
+                return None;
+            }
+            let previous = if file.get(start..)?.starts_with(b"xref") {
+                let (trailer, free) = xref.read_table(file, start + b"xref".len())?;
+                // In a file for old and new readers alike: objects the table calls free, as the
+                // old ones wouldn't find them.
+                if let Some(at) = trailer.get::<i64>(b"XRefStm") {
+                    let at = skip_ws(file, usize::try_from(at).ok()?);
+                    if xref.supplements.insert(at) {
+                        xref.read_stream(file, at)?;
+                    }
+                }
+                free.into_iter().for_each(|number| xref.add(number, Entry::Free));
+                trailer.get::<i64>(b"Prev")
+            } else {
+                xref.read_stream(file, start)?.get::<i64>(b"Prev")
+            };
+            next = previous.map(usize::try_from).transpose().ok()?;
+        }
+        Some(xref)
+    }
+
+    /// Adds object `number`'s entry, unless a newer section gave it one.
+    fn add(&mut self, number: u32, entry: Entry) {
+        self.entries.entry(number).or_insert(entry);
+    }
+
+    /// Adds the entries of the table whose subsections start at `at`, but for the free ones; its
+    /// trailer and the numbers of those.
+    fn read_table<'a>(&mut self, file: &'a [u8], at: usize) -> Option<(Dict<'a>, Vec<u32>)> {
+        let mut at = skip_ws(file, at);
+        let mut free = Vec::new();
+        while !file.get(at..)?.starts_with(b"trailer") {
+            let first: u32 = number(file, &mut at)?;
+            let count: u32 = number(file, &mut at)?;
+            for i in 0..count {
+                // `oooooooooo ggggg n` and an end of line of two bytes.
+                let entry = file.get(at..at + 20)?;
+                let number_of = |digits: &[u8]| number(digits, &mut 0);
+                let (offset, generation) = (number_of(&entry[..10])?, number_of(&entry[11..16])?);
+                let object = first.checked_add(i)?;
+                match entry[17] {
+                    b'n' => self.add(object, Entry::Plain { generation: i32::try_from(generation).ok()?, offset }),
+                    _ => free.push(object),
+                }
+                at += 20;
+            }
+            at = skip_ws(file, at);
+        }
+        Some((Dict::from_bytes(&file[skip_ws(file, at + b"trailer".len())..])?, free))
+    }
+
+    /// Adds the entries of the xref stream that starts at `at`; its dictionary.
+    fn read_stream<'a>(&mut self, file: &'a [u8], at: usize) -> Option<Dict<'a>> {
+        object_at(file, at)?;
+        let dict_at = at + file[at..].windows(3).position(|w| w == b"obj")? + 3;
+        let stream = Stream::from_bytes(&file[skip_ws(file, dict_at)..])?;
+        let dict = stream.dict().clone();
+        let widths = dict.get::<[u8; 3]>(b"W")?.map(usize::from);
+        // The widths hayro reads; with any others it rebuilds the data.
+        if widths[0] > 1 || widths[1] == 0 || widths[1..].iter().any(|w| !matches!(w, 0..=4 | 8)) {
             return None;
         }
-        let start = skip_ws(file, at);
-        let previous = if file.get(start..)?.starts_with(b"xref") {
-            let trailer = read_table(file, start + b"xref".len(), &mut offsets)?;
-            // In a file for old and new readers alike, objects the old ones don't see.
-            if let Some(at) = trailer.get::<i64>(b"XRefStm") {
-                read_stream(file, usize::try_from(at).ok()?, &mut offsets)?;
+        let subsections: Vec<(u32, u32)> = match dict.get::<Array<'_>>(b"Index") {
+            Some(index) => {
+                let pairs: Vec<_> = index.iter::<(u32, u32)>().collect();
+                // Reading them ends at the first that isn't one.
+                (2 * pairs.len() == index.raw_iter().count()).then_some(pairs)?
             }
-            trailer.get::<i64>(b"Prev")
-        } else {
-            read_stream(file, at, &mut offsets)?.get::<i64>(b"Prev")
+            None => vec![(0, dict.get::<u32>(b"Size")?)],
         };
-        next = previous.map(usize::try_from).transpose().ok()?;
-    }
-    Some(offsets)
-}
-
-/// Adds what the table whose subsections start at `at` says to `offsets`, where they don't have
-/// the object yet; the table's trailer.
-fn read_table<'a>(file: &'a [u8], at: usize, offsets: &mut Offsets) -> Option<Dict<'a>> {
-    let mut at = skip_ws(file, at);
-    while !file.get(at..)?.starts_with(b"trailer") {
-        let first: u32 = number(file, &mut at)?;
-        let count: u32 = number(file, &mut at)?;
-        for i in 0..count {
-            // `oooooooooo ggggg n` and an end of line of two bytes.
-            let entry = file.get(at..at + 20)?;
-            let (mut offset_at, mut generation_at) = (0, 11);
-            let (offset, generation) = (number(entry, &mut offset_at)?, number(entry, &mut generation_at)?);
-            if entry[17] == b'n' {
-                offsets.entry(ObjectIdentifier::new(first.checked_add(i)?, generation)).or_insert(offset);
+        let data = stream.decoded().ok()?;
+        let mut entries = data.chunks_exact(widths.iter().sum());
+        for (first, count) in subsections {
+            for i in 0..count {
+                let mut entry = entries.next()?;
+                let [kind, second, third] = widths.map(|w| {
+                    let (field, rest) = entry.split_at(w);
+                    entry = rest;
+                    (w > 0).then(|| field.iter().fold(0u64, |n, &b| n << 8 | u64::from(b)))
+                });
+                let (second, third) = (second?, third.unwrap_or(0));
+                let entry = match kind.unwrap_or(1) {
+                    0 => Entry::Free,
+                    1 => Entry::Plain { generation: i32::try_from(third).ok()?, offset: usize::try_from(second).ok()? },
+                    2 => Entry::Packed { stream: u32::try_from(second).ok()? },
+                    _ => return None,
+                };
+                self.add(first.checked_add(i)?, entry);
             }
-            at += 20;
         }
-        at = skip_ws(file, at);
+        Some(dict)
     }
-    Dict::from_bytes(&file[skip_ws(file, at + b"trailer".len())..])
 }
 
 /// The decimal number at `at` in `data`, which moves on to what follows it and white space.
@@ -98,39 +198,137 @@ fn number<T: std::str::FromStr>(data: &[u8], at: &mut usize) -> Option<T> {
     Some(number)
 }
 
-/// Adds what the xref stream at `at` says to `offsets`, where they don't have the object yet; the
-/// stream's dictionary.
-fn read_stream<'a>(file: &'a [u8], at: usize, offsets: &mut Offsets) -> Option<Dict<'a>> {
-    let at = skip_ws(file, at);
-    object_at(file, at)?;
-    let dict_at = at + file[at..].windows(3).position(|w| w == b"obj")? + 3;
-    let stream = Stream::from_bytes(&file[skip_ws(file, dict_at)..])?;
-    let dict = stream.dict().clone();
-    let widths = dict.get::<[u8; 3]>(b"W")?.map(usize::from);
-    let subsections: Vec<(u32, u32)> = match dict.get::<Array<'_>>(b"Index") {
-        Some(index) => index.iter::<(u32, u32)>().collect(),
-        None => vec![(0, dict.get::<u32>(b"Size")?)],
-    };
-    let data = stream.decoded().ok()?;
-    let width = widths.iter().sum::<usize>();
-    if width == 0 || widths.iter().any(|&w| w > 8) {
-        return None;
-    }
-    let mut entries = data.chunks_exact(width);
-    for (first, count) in subsections {
-        for i in 0..count {
-            let mut entry = entries.next()?;
-            let [kind, offset, generation] = widths.map(|w| {
-                let (field, rest) = entry.split_at(w);
-                entry = rest;
-                (w > 0).then(|| field.iter().fold(0u64, |n, &b| n << 8 | u64::from(b)))
-            });
-            if kind.unwrap_or(1) == 1 {
-                let generation = i32::try_from(generation.unwrap_or(0)).ok()?;
-                let id = ObjectIdentifier::new(first.checked_add(i)?, generation);
-                offsets.entry(id).or_insert(usize::try_from(offset?).ok()?);
-            }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A file put together piece by piece, which names the offsets its sections need.
+    #[derive(Default)]
+    struct File(Vec<u8>);
+
+    impl File {
+        /// Adds `text`; where it starts.
+        fn add(&mut self, text: &str) -> usize {
+            self.0.extend_from_slice(text.as_bytes());
+            self.0.len() - text.len()
+        }
+
+        /// Adds a table with `entries` (number, offset, generation, `n` or `f`) and a trailer
+        /// with `/Size` `size` and `rest`.
+        fn table(&mut self, entries: &[(u32, usize, u32, char)], size: u32, rest: &str) -> usize {
+            let entries: String =
+                entries.iter().map(|(n, o, g, kind)| format!("{n} 1\n{o:010} {g:05} {kind} \n")).collect();
+            self.add(&format!("xref\n{entries}trailer\n<< /Size {size} /Root 1 0 R {rest} >>\n"))
+        }
+
+        /// Adds xref stream `number` with `/W` `w`, `data` and what else `rest` says.
+        fn stream(&mut self, number: u32, w: &str, data: &[u8], rest: &str) -> usize {
+            let dict = format!("/Type /XRef /Root 1 0 R /W {w} /Length {} {rest}", data.len());
+            let at = self.add(&format!("{number} 0 obj\n<< {dict} >>\nstream\n"));
+            self.0.extend_from_slice(data);
+            self.add("\nendstream\nendobj\n");
+            at
+        }
+
+        /// Does it lead to its objects, with the last section at `at`?
+        fn leads(&self, at: usize) -> bool {
+            let end = format!("startxref\n{at}\n%%EOF\n");
+            let file = [&self.0, end.as_bytes()].concat();
+            leads_to_objects(&file, &BaseXref::read(&file).expect("a last section"))
         }
     }
-    Some(dict)
+
+    /// A file with object 1, and object 5 at an offset its first section gets wrong.
+    fn with_5_astray() -> (File, usize, usize) {
+        let mut file = File::default();
+        let one = file.add("1 0 obj\n<< >>\nendobj\n");
+        file.add("5 0 obj\n(old)\nendobj\n");
+        let first = file.table(&[(1, one, 0, 'n'), (5, 3, 0, 'n')], 6, "");
+        (file, one, first)
+    }
+
+    #[test]
+    fn a_newer_entry_of_any_kind_stands_in_for_a_wrong_one() {
+        let (file, _, first) = with_5_astray();
+        assert!(!file.leads(first));
+        let prev = format!("/Prev {first}");
+
+        let (mut file, ..) = with_5_astray();
+        let last = file.table(&[(5, 0, 1, 'f')], 6, &prev);
+        assert!(file.leads(last), "freed");
+
+        let (mut file, ..) = with_5_astray();
+        let five = file.add("5 1 obj\n(new)\nendobj\n");
+        let last = file.table(&[(5, five, 1, 'n')], 6, &prev);
+        assert!(file.leads(last), "another generation");
+
+        let (mut file, ..) = with_5_astray();
+        let six = file.add("6 0 obj\n<< /Type /ObjStm >>\nendobj\n") as u8;
+        let data = [2, 6, 0, 1, six, 0];
+        let last = file.stream(7, "[1 1 1]", &data, &format!("/Size 8 /Index [5 2] {prev}"));
+        assert!(file.leads(last), "in an object stream");
+    }
+
+    #[test]
+    fn a_table_s_supplement_has_the_objects_it_calls_free() {
+        let hybrid = |offset: usize| {
+            let mut file = File::default();
+            let one = file.add("1 0 obj\n<< >>\nendobj\n");
+            let two = file.add("2 0 obj\n()\nendobj\n");
+            let data = [1, (two + offset) as u8, 0];
+            let supplement = file.stream(3, "[1 1 1]", &data, "/Size 4 /Index [2 1]");
+            let entries = [(1, one, 0, 'n'), (2, 0, 0, 'f')];
+            let first = file.table(&entries, 4, &format!("/XRefStm {supplement}"));
+            // Named again by a later one.
+            let last = file.table(&[(1, one, 0, 'n')], 4, &format!("/XRefStm {supplement} /Prev {first}"));
+            file.leads(last)
+        };
+        assert!(hybrid(0));
+        assert!(!hybrid(1));
+    }
+
+    #[test]
+    fn an_object_number_past_the_size_is_one_a_new_object_would_take() {
+        let table = |size| {
+            let mut file = File::default();
+            let entries = [1, 2, 3].map(|n| (n, file.add(&format!("{n} 0 obj\n<< >>\nendobj\n")), 0, 'n'));
+            let last = file.table(&entries, size, "");
+            file.leads(last)
+        };
+        assert!(table(4));
+        assert!(!table(3));
+        // An xref stream that doesn't count itself.
+        let mut file = File::default();
+        let one = file.add("1 0 obj\n<< >>\nendobj\n") as u8;
+        let own = file.0.len() as u8;
+        let last = file.stream(2, "[1 1 1]", &[1, one, 0, 1, own, 0], "/Size 2 /Index [1 2]");
+        assert!(file.leads(last));
+    }
+
+    #[test]
+    fn xref_streams_that_hayro_cant_read_are_damaged() {
+        let leads = |w: &str, data: &[u8], rest: &str| {
+            let mut file = File::default();
+            assert_eq!(file.add("1 0 obj\n<< >>\nendobj\n"), 0);
+            let last = file.stream(2, w, data, &format!("/Size 3 {rest}"));
+            file.leads(last)
+        };
+        assert!(leads("[1 1 1]", &[1, 0, 0], "/Index [1 1]"));
+        assert!(leads("[0 2 0]", &[0, 0], "/Index [1 1]"), "plain unless it says otherwise");
+        assert!(!leads("[1 1 1]", &[3, 0, 0], "/Index [1 1]"), "of an unknown kind");
+        assert!(!leads("[1 1 1]", &[1, 0, 0], "/Index [1 1 (bad) 1]"));
+        assert!(!leads("[1 1 1]", &[1, 0, 0], "/Index [1 2]"), "more entries than there are");
+        assert!(!leads("[1 1 1]", &[2, 9, 0], "/Index [1 1]"), "in an object stream that isn't there");
+        assert!(!leads("[1 5 0]", &[1, 0, 0, 0, 0, 0], "/Index [1 1]"));
+        assert!(!leads("[2 1 0]", &[0, 1, 0], "/Index [1 1]"));
+    }
+
+    #[test]
+    fn sections_in_a_circle_are_damaged() {
+        let mut file = File::default();
+        let one = file.add("1 0 obj\n<< >>\nendobj\n");
+        let at = file.0.len();
+        file.table(&[(1, one, 0, 'n')], 2, &format!("/Prev {at}"));
+        assert!(!file.leads(at));
+    }
 }
