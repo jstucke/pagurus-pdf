@@ -84,7 +84,8 @@ impl State {
         links.chain(comments).chain(spots).max_by_key(|(order, _)| *order).map(|(_, id)| id)
     }
 
-    /// Does a click on annotation `id` do anything? If not it isn't shown as one to click.
+    /// Does a click on annotation `id` do anything? If not it isn't shown as one to click, and
+    /// the page takes the click.
     pub(crate) fn takes_clicks(&self, id: AnnotationId) -> bool {
         match id {
             AnnotationId::Link(_) | AnnotationId::Comment(_) => true,
@@ -97,8 +98,9 @@ impl State {
     pub(crate) fn on_annotation_drag(&mut self, element: AnnotationId, d: &mut Drag, inside: bool, tx: &mut Tx) {
         match (d.phase, self.annotation_gesture) {
             (Phase::Down, _) => {
-                let Some(on) = self.annotation_at(d.x, d.y) else {
-                    // On the element but off any annotation: the page's drag.
+                let Some(on) = self.annotation_at(d.x, d.y).filter(|&on| self.takes_clicks(on)) else {
+                    // On the element but off any annotation, or on one a click does nothing on:
+                    // the page's click or drag.
                     self.annotation_gesture = None;
                     return self.on_doc_drag(d, tx);
                 };
@@ -130,6 +132,14 @@ impl State {
             (Phase::Move, _) => {}
         }
         self.on_doc_drag(d, tx);
+    }
+
+    /// Drops a [`AnnotationGesture::Released`] left after a frame's presses: Rune presses no
+    /// element after a drag, and assistive technology's next press would be taken for that one.
+    pub(crate) fn clear_released_annotation_gesture(&mut self) {
+        if matches!(self.annotation_gesture, Some(AnnotationGesture::Released)) {
+            self.annotation_gesture = None;
+        }
     }
 
     /// A press on an element of annotation `id`: from assistive tech, which activates it as a

@@ -73,6 +73,10 @@ pub(super) fn signatures_tab(s: &State, k: &Kit, t: &tok::Theme) -> El {
         .scroll(ScrollSpec { stick_bottom: false })
         // Not on the list itself, which couldn't have the keys then.
         .on_background_press_tx(|s: &mut State, tx| s.press_beside_signature_rows(tx))
+        .on_wheel(|s: &mut State, _, _| {
+            s.signature_list.forget_click();
+            false
+        })
         .child(col().w_full().children(rows));
     // A signature's row is gone while a check runs, though it stays selected.
     let list = match selected.filter(|&id| s.signature_list.row_ids().any(|r| r == id)) {
