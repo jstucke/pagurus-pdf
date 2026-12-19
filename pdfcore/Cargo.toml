@@ -12,7 +12,7 @@ hayro.workspace = true
 miniz_oxide = "0.8"
 # Encrypt what a save writes into an encrypted document (pure Rust, RustCrypto): AES and RC4 for the
 # data, MD5 and SHA-2 for the file key. Also the make_fixture example's encrypted documents.
-aes = "0.9"
+aes = { version = "0.9", features = ["zeroize"] }
 md-5 = "0.11"
 rc4 = "0.2"
 sha2 = "0.11"
@@ -36,7 +36,7 @@ pkcs5 = { version = "0.8", features = ["pbes2", "sha1-insecure", "3des"] }
 cbc = "0.2"
 des = { version = "0.9", features = ["zeroize"] }
 rc2 = { version = "0.9", features = ["zeroize"] }
-hmac = "0.13"
+hmac = { version = "0.13", features = ["zeroize"] }
 zeroize = "1.8"
 
 [dev-dependencies]

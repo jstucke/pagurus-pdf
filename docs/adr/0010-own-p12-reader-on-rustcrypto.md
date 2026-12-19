@@ -2,14 +2,15 @@
 
 Status: accepted (2026-12-17)
 
-Signing (step 8b) needs a signing identity's key and certificates from a .p12/.pfx file. Real
-files use two kinds of encryption: PBES2 with PBKDF2 and AES-256-CBC (OpenSSL 3, Java since
-8u301, Windows' AES option) and the legacy `pbeWithSHAAnd3-KeyTripleDES-CBC` and
+Signing (`planned.md`, step 8b) needs a signing identity's key and certificates from a .p12/.pfx
+file. Real files use two kinds of encryption: PBES2 with PBKDF2 and AES-256-CBC (OpenSSL 3, Java
+since 8u301, Windows' AES option) and the legacy `pbeWithSHAAnd3-KeyTripleDES-CBC` and
 `pbeWithSHAAnd40BitRC2-CBC` (OpenSSL 1.1, Windows' default `TripleDES_SHA1`, macOS Keychain,
-Firefox's own backup). We read both with our own reader of about 450 lines in `pdfcore`, on
-RustCrypto's `pkcs12` 0.2.0-rc.0 (ASN.1 types and the RFC 7292 key derivation), `pkcs5` 0.8,
-`des`, `rc2`, `cbc` and `hmac`, and check the file's MAC ourselves. These build on the `der` 0.8
-stack we already have (ADR 0009), so the build keeps one ASN.1 parser.
+Firefox's own backup). PBES2 with Triple DES comes along, as `pkcs5` reads it too. We read both
+with our own reader of about 450 lines in `pdfcore`, on RustCrypto's `pkcs12` 0.2.0-rc.0 (ASN.1
+types and the RFC 7292 key derivation), `pkcs5` 0.8, `des`, `rc2`, `cbc` and `hmac`, and check
+the file's MAC ourselves. These build on the `der` 0.8 stack we already have (ADR 0009), so the
+build keeps one ASN.1 parser.
 
 Some programs write the file in BER. `der` reads BER only in part (no strings written in parts of
 a definite length, nor any inside an `ANY`), so a small step of our own makes DER of it first.
@@ -30,4 +31,4 @@ a definite length, nor any inside an `ANY`), so a small step of our own makes DE
   2-key 3DES, files whose private key isn't encrypted and files without a MAC; they're refused
   with a reason.
 - Signing goes through a signing-identity interface (certificate chain, "sign these bytes"),
-  so a smart card (step 8e) is a second implementation, not a change to this reader.
+  so a smart card (`planned.md`, step 8e) is a second implementation, not a change to this reader.

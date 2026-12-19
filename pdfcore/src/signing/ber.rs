@@ -15,8 +15,9 @@ const OCTET_STRING_IN_PARTS: u8 = 0x24;
 /// part; None if it isn't one. What its OCTET STRINGs hold stays as it is, and so does all else
 /// BER leaves open (the order of sets, say). Wiped when dropped, as it may be a key.
 pub(super) fn to_der(bytes: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
-    let mut der = Zeroizing::new(Vec::with_capacity(bytes.len()));
-    value(&mut &*bytes, 0)?.write(&mut der);
+    let value = value(&mut &*bytes, 0)?;
+    let mut der = Zeroizing::new(Vec::with_capacity(value.max_len()));
+    value.write(&mut der);
     Some(der)
 }
 
@@ -27,6 +28,11 @@ struct Value {
 }
 
 impl Value {
+    /// How many bytes [`Value::write`] adds at most.
+    fn max_len(&self) -> usize {
+        self.id.len() + 1 + size_of::<usize>() + self.contents.len()
+    }
+
     /// Adds it to `out` as DER.
     fn write(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.id);
@@ -81,7 +87,7 @@ fn value(rest: &mut &[u8], depth: usize) -> Option<Value> {
         return Some(Value { id, contents: Zeroizing::new(contents?.to_vec()) });
     }
     let in_parts = id == [OCTET_STRING_IN_PARTS];
-    let mut out = Zeroizing::new(Vec::with_capacity(contents.unwrap_or(rest).len()));
+    let mut parts = Vec::new();
     loop {
         let from = match &mut contents {
             Some([]) => break,
@@ -93,16 +99,18 @@ fn value(rest: &mut &[u8], depth: usize) -> Option<Value> {
             None => &mut *rest,
         };
         let part = value(from, depth + 1)?;
-        if !in_parts {
-            part.write(&mut out);
-        } else if part.id == [OCTET_STRING] {
-            out.extend_from_slice(&part.contents);
-        } else {
+        if in_parts && part.id != [OCTET_STRING] {
             return None;
         }
+        parts.push(part);
     }
+    // With room for all of them from the start: growing would leave copies behind, not wiped.
+    let mut out = Zeroizing::new(Vec::with_capacity(parts.iter().map(Value::max_len).sum()));
     if in_parts {
+        parts.iter().for_each(|part| out.extend_from_slice(&part.contents));
         id = vec![OCTET_STRING];
+    } else {
+        parts.iter().for_each(|part| part.write(&mut out));
     }
     Some(Value { id, contents: out })
 }
