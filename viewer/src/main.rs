@@ -159,6 +159,8 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     s.drop_stale_wheel_build();
     // Clear any leftover thumbnail-release marker after the frame's press queue has drained.
     s.clear_released_thumb_gesture();
+    // And an annotation's, which a drag released over it leaves.
+    s.clear_released_annotation_gesture();
     // Last, as an edit made above changes it.
     if let Some(title) = s.title.take() {
         tx.set_title(title);

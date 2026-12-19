@@ -21,7 +21,8 @@
 //! second click of a double-click may fall on another row, a "Sign…" button or under the rows:
 //! it belongs to the row the first one was on all the same (see [`State::second_click_of`]).
 //!
-//! The list is one focus stop, as the comment list: a click on a row gives it the keys; Up and
+//! The list is one focus stop, as the comment list, but for the "Sign…" button, which Tab
+//! reaches after it: a click on a row or the button gives the list the keys; Up and
 //! Down choose the previous or next row (from nothing, the first), Home and End the first and
 //! last; Esc closes a comment card, else goes back to the document.
 //!
@@ -175,6 +176,12 @@ impl SignatureList {
         self.bar_closed = true;
     }
 
+    /// Forgets the last click on a row: the next is a first one. For whatever moves the rows but
+    /// a click on one.
+    pub(crate) fn forget_click(&mut self) {
+        self.first_click = None;
+    }
+
     /// The document's signature fields are `fields` now: it opened, or an edit. The row of an
     /// empty field stays selected if it's still the same field's.
     pub(crate) fn set_fields(&mut self, fields: SignatureFields) {
@@ -183,6 +190,7 @@ impl SignatureList {
             self.selected = self.selected.filter(|_| name(&self.fields) == name(&fields));
         }
         self.fields = fields;
+        self.forget_click();
     }
 
     /// Where the field of row `id` is now, if the document still has it.
@@ -217,6 +225,7 @@ impl SignatureList {
         };
         // The same signatures, after a save: the row stays selected.
         self.selected = self.selected.filter(|&id| self.row_ids().any(|r| r == id));
+        self.forget_click();
         true
     }
 }
@@ -231,9 +240,9 @@ impl State {
         let list = &mut self.signature_list;
         list.check += 1;
         list.checked = CheckState::Checking;
+        list.forget_click();
         if fresh {
             list.selected = None;
-            list.first_click = None;
             list.bar_closed = false;
         }
         if let (Some(w), Some(doc)) = (&self.workers, &self.doc) {
@@ -253,8 +262,9 @@ impl State {
     }
 
     /// The row whose double-click a press now completes, though the rows moved since its first
-    /// click: None without a click on one just before and just there. Assistive technology's
-    /// presses and the keys' are no clicks. Forgets that click.
+    /// click: None without a click on one just before and just there, or if they moved for
+    /// another reason since. Assistive technology's presses and the keys' are no clicks. Forgets
+    /// that click.
     fn second_click_of(&mut self, tx: &Tx) -> Option<RowId> {
         let first = self.signature_list.first_click.take()?;
         let p = tx.press_point()?;
@@ -286,11 +296,15 @@ impl State {
     }
 
     /// A press on the "Sign…" button of the empty field at `i`: signs in it, unless the button
-    /// only came under the pointer between the clicks of a double-click, which jumps.
+    /// only came under the pointer between the clicks of a double-click, which jumps. Either way
+    /// the list has the keys after it, as after a click on a row, not the button.
     pub(crate) fn press_sign_button(&mut self, i: usize, tx: &mut Tx) {
         match self.second_click_of(tx) {
             Some(first) => self.jump_to_signature_row(first, tx),
-            None => self.sign_in_field(i, tx),
+            None => {
+                tx.focus(LIST, false);
+                self.sign_in_field(i, tx);
+            }
         }
     }
 
@@ -321,6 +335,7 @@ impl State {
     /// A key in the list, which has the focus. True if the list used it; the rest go on to the
     /// window's keys.
     pub(crate) fn signature_list_key(&mut self, e: &KeyEvent, tx: &mut Tx) -> bool {
+        self.signature_list.forget_click();
         if e.mods != Mods::default() {
             return false;
         }

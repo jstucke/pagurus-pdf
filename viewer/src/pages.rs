@@ -209,6 +209,7 @@ impl State {
         self.overlays.sidebar_menu = false;
         self.thumb_gesture = None;
         self.file_drop = None;
+        self.signature_list.forget_click();
     }
 
     /// Drops any leftover `ThumbGesture::Released` marker after a frame's press queue has drained.

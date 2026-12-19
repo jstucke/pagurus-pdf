@@ -291,10 +291,18 @@ fn a_double_click_jumps_to_its_row_although_the_rows_move_between_its_clicks() {
 #[test]
 fn clicks_apart_in_time_or_place_are_no_double_click() {
     let mut rt = on_signatures(FIELDS);
-    click_row(&mut rt, APPROVER, 1);
+    let [x, y, _, _] = rt.presented(&row_key(APPROVER)).unwrap().0;
+    click(&mut rt, (x + 50.0, y + 12.0), 1);
+    let before = rt.state.now;
+    for _ in 0..10 {
+        rt.frame(1.0 / 60.0);
+    }
     // At once after the row's click, but elsewhere.
-    press(&mut rt, "empty-field2-sign");
+    click_on(&mut rt, "empty-field2-sign");
+    assert!(rt.state.now - before < 0.4, "within a double-click's time");
     assert_eq!(signing(&rt), Some(("Approver", 2)), "the button signs");
+    assert!(list_has_keys(&rt), "the list keeps the keys");
+    settle(&mut rt);
     rt.state.signing = None;
     click_row(&mut rt, BUYER, 1);
     let [x, y, _, _] = rt.presented(&row_key(WITNESS)).unwrap().0;
@@ -322,6 +330,47 @@ fn a_click_under_the_rows_gives_the_list_the_keys_and_chooses_nothing() {
 }
 
 #[test]
+fn a_click_after_the_rows_moved_for_another_reason_is_a_first_one() {
+    type Move = fn(&mut Runtime<State>);
+    let moves: [(&str, Move); 4] = [
+        ("a key", |rt| key(rt, Key::Home)),
+        ("the wheel", |rt| {
+            let [x, y, w, h] = rt.presented("signatures-scroll").unwrap().0;
+            rt.wheel_event(rune::WheelEvent::new(0.0, 10.0).at(x + w / 2.0, y + h / 2.0));
+        }),
+        ("a check", |rt| {
+            let bytes = rt.state.doc.as_ref().unwrap().bytes.clone();
+            rt.update(|s, _| s.check_signatures(bytes, false));
+        }),
+        ("an edit", |rt| {
+            rt.update(|s, tx| s.rotate_pages(vec![0], crate::edit::Rotation::Right, tx));
+        }),
+    ];
+    for (what, move_rows) in moves {
+        let mut rt = on_signatures(FIELDS);
+        click_row(&mut rt, BUYER, 1);
+        let [x, y, _, _] = rt.presented(&row_key(APPROVER)).unwrap().0;
+        // Where the row's "Sign…" button or another row comes after the click: a second one on
+        // the row itself would be Rune's to tell.
+        let at = (x + 50.0, y + 28.0);
+        click(&mut rt, at, 1);
+        move_rows(&mut rt);
+        for _ in 0..10 {
+            rt.frame(1.0 / 60.0);
+        }
+        let before = rt.state.scroll.get();
+        click(&mut rt, at, 1);
+        settle(&mut rt);
+        assert_eq!(rt.state.scroll.get(), before, "{what}: no jump");
+        assert!(!rt.state.history.can_go_back(), "{what}: no jump");
+        match what {
+            "a key" => assert_eq!(rt.state.signature_list.selected(), Some(RowId::Signature(0)), "{what}"),
+            _ => assert_eq!(signing(&rt), Some(("Approver", 2)), "{what}: the button signs"),
+        }
+    }
+}
+
+#[test]
 fn a_held_enter_asks_to_sign_once() {
     let mut rt = on_signatures(FIELDS);
     click_row(&mut rt, BUYER, 1);
@@ -330,6 +379,29 @@ fn a_held_enter_asks_to_sign_once() {
     rt.repeat_key(KeyEvent { key: Key::Enter, mods: Mods::default() });
     settle(&mut rt);
     assert_eq!(signing(&rt), None);
+}
+
+#[test]
+fn a_click_on_a_field_that_cant_be_signed_is_the_pages() {
+    let mut rt = app_on(FINAL);
+    select_on(&mut rt, 0, "Signature fields");
+    assert!(rt.state.sel.is_some());
+    let at = over_spot(&rt, BUYER);
+    click(&mut rt, at, 1);
+    settle(&mut rt);
+    assert!(rt.state.sel.is_none(), "it clears the selection, as anywhere on the page");
+    assert_eq!(signing(&rt), None);
+}
+
+#[test]
+fn assistive_technology_can_press_a_field_right_after_a_pan_from_it() {
+    let mut rt = app_on(FIELDS);
+    type_key(&mut rt, "h", Mods::default());
+    let (x, y) = over_spot(&rt, BUYER);
+    drag(&mut rt, (x, y), &[(x, y - 40.0), (x, y - 80.0)]);
+    settle(&mut rt);
+    rt.update(|s, tx| s.press_annotation(AnnotationId::SignatureField(SpotId { page: 0, row: BUYER }), tx));
+    assert_eq!(signing(&rt), Some(("Buyer", 0)));
 }
 
 #[test]
