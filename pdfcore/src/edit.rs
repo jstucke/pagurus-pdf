@@ -512,10 +512,7 @@ pub fn apply_edits_with_password(base: &Bytes, password: &str, edits: &[Edit]) -
         crate::form_packets::write(pdf.xref(), &[("datasets", datasets), ("form", form)], &mut next, &mut update)?;
     }
     update.drop_unreferenced(first);
-    Ok(Arc::new(match &encryption {
-        Some(encryption) => writer::append_encrypted(base, &last_xref, &update, encryption)?,
-        None => writer::append(base, &last_xref, &update)?,
-    }))
+    Ok(Arc::new(writer::append(base, &last_xref, &update, encryption.as_ref())?.bytes))
 }
 
 /// The error for a change to the comment at place `order` of page `page`'s annotations that

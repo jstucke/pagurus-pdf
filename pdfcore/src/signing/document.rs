@@ -6,7 +6,7 @@
 //! itself: `/Contents` as long as the CMS gets at most, in zeros, and a `/ByteRange` wide enough
 //! for any file. Then the byte range is put in, spaces filling it up, then the CMS of the bytes
 //! it names; the zeros left over stay. The file is otherwise the writer's, and the same each time
-//! for the same time and key.
+//! for the same time and identity, if that one's signatures are (a smart card's may differ).
 
 use std::fmt;
 use std::sync::Arc;
@@ -14,7 +14,7 @@ use std::sync::Arc;
 use hayro::hayro_syntax::object::{Array, Dict as HayroDict, ObjectIdentifier};
 use hayro::hayro_syntax::xref::XRef;
 
-use super::cms::Signer;
+use super::cms::CmsBuilder;
 use super::{CantSign, SigningError, SigningIdentity};
 use crate::pdf_date::pdf_date;
 use crate::text_string::text_bytes;
@@ -50,7 +50,7 @@ pub enum SignError {
     NoSuchPage(usize),
     /// The signing time is one a PDF can't say: before 1970 or after 9999.
     Time,
-    /// The signing identity's certificate can't be read, or isn't for its key.
+    /// One of the signing identity's certificates can't be read, or its own isn't for its key.
     Certificate,
     /// The signing identity couldn't sign.
     Identity(SigningError),
@@ -63,7 +63,7 @@ impl fmt::Display for SignError {
             SignError::CantSign(reason) => write!(f, "{reason}."),
             SignError::NoSuchPage(p) => write!(f, "The document has no page {}.", p + 1),
             SignError::Time => f.write_str("The computer's clock is wrong."),
-            SignError::Certificate => f.write_str("The signing identity's certificate can't be read."),
+            SignError::Certificate => f.write_str("One of the signing identity's certificates can't be used."),
             SignError::Identity(e) => write!(f, "{e}."),
         }
     }
@@ -71,7 +71,7 @@ impl fmt::Display for SignError {
 
 impl std::error::Error for SignError {}
 
-/// For the certificate, the only thing read here.
+/// For the certificates, the only DER here that isn't ours: what we write ourselves always encodes.
 impl From<der::Error> for SignError {
     fn from(_: der::Error) -> SignError {
         SignError::Certificate
@@ -103,7 +103,9 @@ impl From<WriteError> for SignError {
 const BYTE_RANGE_PLACEHOLDER: i64 = 999_999_999_999;
 
 /// What a save of `bytes`, a document's current bytes, writes ([`prepare_save`]), signed as
-/// [`sign`] does, and what the save made of them: whether removed content is gone from them.
+/// [`sign`] does, and what the save made of them: whether removed content is gone from them. A
+/// compacted rewrite mends cross-reference data that doesn't lead to the objects, so `bytes` may
+/// be signed here where [`Document::may_sign`] calls them damaged.
 pub fn save_and_sign(
     bytes: &Bytes,
     password: &str,
@@ -136,8 +138,8 @@ pub fn sign(
         true => Some(doc.security.encryption(password).ok_or(CantSign::Encryption)?),
         false => None,
     };
-    let signer = Signer::new(identity)?;
-    let contents_len = signer.max_len()?;
+    let cms_builder = CmsBuilder::new(identity)?;
+    let contents_len = cms_builder.max_len()?;
 
     let mut update = Update::default();
     let mut next = base_xref.next_object_number();
@@ -145,11 +147,11 @@ pub fn sign(
     update.set(signature, Obj::Value(Value::Dict(signature_dict(details, contents_len)?)));
     add_invisible_field(&doc, page, signature, &mut next, &mut update)?;
 
-    let written = writer::append_located(bytes, base_xref, &update, encryption.as_ref())?;
+    let written = writer::append(bytes, base_xref, &update, encryption.as_ref())?;
     let at = written.offset(signature).expect("the update has the signature");
     let mut signed = written.bytes;
     let [start, end] = fill_in_byte_range(&mut signed, at);
-    let cms = signer.sign(&[&signed[..start], &signed[end..]])?;
+    let cms = cms_builder.sign(&[&signed[..start], &signed[end..]])?;
     if cms.len() > contents_len {
         return Err(SigningError("the signature is longer than its certificate's key makes them".into()).into());
     }
@@ -307,6 +309,7 @@ fn new_field_name(xref: &XRef) -> String {
 mod tests {
     use std::time::{Duration, UNIX_EPOCH};
 
+    use hayro::hayro_syntax::object::FromBytes as _;
     use p384::ecdsa::signature::Signer as _;
     use rsa::pkcs8::DecodePrivateKey;
 
@@ -434,7 +437,7 @@ mod tests {
             dict.set(b"Annots", Value::Ref(ObjectIdentifier::new(8, 0)));
             update.set(id, Obj::Value(Value::Dict(dict)));
         }
-        Arc::new(writer::append(&base, &BaseXref::read(&base).unwrap(), &update).unwrap())
+        Arc::new(writer::append(&base, &BaseXref::read(&base).unwrap(), &update, None).unwrap().bytes)
     }
 
     #[test]
@@ -456,5 +459,37 @@ mod tests {
         assert!(text.contains("/Annots [7 0 R 10 0 R]"), "{text}");
         let doc = Document::open(signed).unwrap();
         assert_eq!((doc.comments(0).len(), doc.comments(1).len()), (1, 1));
+    }
+
+    #[test]
+    fn an_encrypted_and_certified_document_is_signed_where_its_level_allows_it() {
+        let file = format!("{}/../fixtures/viewer-test-password-aes256.pdf", env!("CARGO_MANIFEST_DIR"));
+        let base = Arc::new(std::fs::read(file).unwrap());
+        let doc = Document::open_with_password(base.clone(), "owner").unwrap();
+        let certified = |level: &str| {
+            let perms = format!(
+                "<< /DocMDP << /Type /Sig /Reference [<< /TransformMethod /DocMDP /TransformParams << /P {level} >> >>] >> >>"
+            );
+            let perms = Dict::from_hayro(&HayroDict::from_bytes(perms.as_bytes()).unwrap());
+            let mut update = Update::default();
+            let root = doc.pdf.xref().root_id();
+            let mut catalog = writer::current_dict(&update, doc.pdf.xref(), root).unwrap();
+            catalog.set(b"Perms", Value::Dict(perms));
+            update.set(root, Obj::Value(Value::Dict(catalog)));
+            let encryption = doc.security.encryption("owner").unwrap();
+            let xref = doc.last_xref.as_ref().unwrap();
+            Arc::new(writer::append(&base, xref, &update, Some(&encryption)).unwrap().bytes)
+        };
+        let signed = |base: &Bytes| {
+            let time = LocalTime { time: UNIX_EPOCH, utc_offset_minutes: 0 };
+            let details = SigningDetails { time, reason: None, location: None, contact: None };
+            sign(base, "owner", &P384::new(), SignaturePlace::Invisible { page: 0 }, &details)
+        };
+        for level in ["1", "2"] {
+            assert_eq!(signed(&certified(level)), Err(CantSign::Certified.into()), "{level}");
+        }
+        let signed = signed(&certified("3")).unwrap();
+        let signatures = Document::open_with_password(signed, "owner").unwrap().signatures();
+        assert_eq!(signatures.last().unwrap().outcome, SignatureOutcome::Intact);
     }
 }

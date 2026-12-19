@@ -133,19 +133,22 @@ pub(crate) fn usage_rights<'a>(catalog: &Dict<'a>) -> Option<Dict<'a>> {
 }
 
 /// The level of changes certifying signature `sig` allows: its DocMDP reference's transform
-/// parameters' `/P`, 2 if it doesn't say (or says something else). A reference without a
-/// `/TransformMethod` is a DocMDP one (its default).
+/// parameters' `/P`, 2 if it doesn't say (or says something else).
 fn docmdp_level(sig: &Dict<'_>, xref: &XRef) -> u8 {
-    sig.get::<Array<'_>>(b"Reference")
-        .into_iter()
-        .flat_map(|r| dicts(r, xref))
-        .map(|(_, r)| r)
-        .find(|r| r.get::<Name<'_>>(b"TransformMethod").is_none_or(|m| m.as_ref() == b"DocMDP"))
-        .and_then(|r| r.get::<Dict<'_>>(b"TransformParams"))
+    transform_params(sig, b"DocMDP", xref)
         .and_then(|t| t.get::<i64>(b"P"))
         .and_then(|p| u8::try_from(p).ok())
         .filter(|p| (1..=3).contains(p))
         .unwrap_or(2)
+}
+
+/// The parameters of signature `sig`'s first reference with transform method `method`. One
+/// without a `/TransformMethod` is a DocMDP one (its default).
+pub(crate) fn transform_params<'a>(sig: &Dict<'a>, method: &[u8], xref: &'a XRef) -> Option<Dict<'a>> {
+    dicts(sig.get::<Array<'_>>(b"Reference")?, xref)
+        .map(|(_, r)| r)
+        .find(|r| r.get::<Name<'_>>(b"TransformMethod").as_deref().unwrap_or(b"DocMDP") == method)?
+        .get::<Dict<'_>>(b"TransformParams")
 }
 
 #[cfg(test)]

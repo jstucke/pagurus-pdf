@@ -7,12 +7,12 @@
 
 use std::fmt;
 
-use hayro::hayro_syntax::object::{Array, Dict, Name, Object};
+use hayro::hayro_syntax::object::{Array, Dict, Object};
 use hayro::hayro_syntax::xref::XRef;
 
 use crate::form_packets;
-use crate::objects::{dicts, resolve};
-use crate::restrictions::{certification_level, usage_rights};
+use crate::objects::resolve;
+use crate::restrictions::{certification_level, transform_params, usage_rights};
 
 /// Which signatures a document allows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,7 +46,8 @@ impl MaySign {
 /// Why a document doesn't allow a signature.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CantSign {
-    /// It's damaged: an update can't be appended to it.
+    /// It's damaged: its cross-reference data can't be read or doesn't lead to its objects, so an
+    /// update can't build on it.
     Damaged,
     /// It's a dynamic form, whose pages aren't what's shown.
     DynamicForm,
@@ -98,13 +99,7 @@ fn by_certification(catalog: &Dict<'_>, xref: &XRef) -> MaySign {
 /// what they don't name they don't allow (ISO 32000-1, 12.8.2.3).
 fn by_usage_rights(catalog: &Dict<'_>, xref: &XRef) -> MaySign {
     let Some(sig) = usage_rights(catalog) else { return MaySign::ANYWHERE };
-    let rights = sig
-        .get::<Array<'_>>(b"Reference")
-        .into_iter()
-        .flat_map(|r| dicts(r, xref))
-        .map(|(_, r)| r)
-        .find(|r| r.get::<Name<'_>>(b"TransformMethod").is_some_and(|m| m.as_ref() == b"UR3"))
-        .and_then(|r| r.get::<Dict<'_>>(b"TransformParams"));
+    let rights = transform_params(&sig, b"UR3", xref);
     let granted = |kind: &[u8], right: &[u8]| {
         let listed = rights.as_ref().and_then(|r| r.get::<Array<'_>>(kind));
         listed.is_some_and(|l| {

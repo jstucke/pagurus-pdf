@@ -4,12 +4,13 @@
 //! update to it is encrypted.
 //!
 //! Encrypting what an update writes into an encrypted document lets a filled-in dynamic form, or
-//! files attached or removed, be saved into one whose permissions allow it (ADR 0008): the
-//! standard security handler's file key from the password that opened it, and with it each
-//! string and stream of a written object encrypted for that object, by RC4, AES-128 (AESV2) or
-//! AES-256 (AESV3) as the crypt filters say (`/EFF` for embedded files), but for a signature's
-//! `/Contents`, which is never encrypted. hayro decrypts what it reads but doesn't encrypt, so
-//! this mirrors its key derivation, which also tells which documents it opens.
+//! files attached or removed, be saved into one whose permissions allow it (ADR 0008), and a
+//! signature be added where they do: the standard security handler's file key from the password
+//! that opened it, and with it each string and stream of a written object encrypted for that
+//! object, by RC4, AES-128 (AESV2) or AES-256 (AESV3) as the crypt filters say (`/EFF` for
+//! embedded files), but for a signature's `/Contents`, which is never encrypted. hayro decrypts
+//! what it reads but doesn't encrypt, so this mirrors its key derivation, which also tells which
+//! documents it opens.
 //!
 //! The `/Encrypt` dictionary is read as written: hayro would decrypt its `/O` and `/U` strings,
 //! which the encryption leaves out, when read through a document it decrypts. Its `/P` may be
