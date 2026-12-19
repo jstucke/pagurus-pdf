@@ -27,13 +27,13 @@ x509-cert = { version = "0.3", default-features = false }
 rsa = { version = "0.10", default-features = false, features = ["std", "encoding", "pkcs1v15", "getrandom"] }
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8", "std"] }
 p384 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8", "std"] }
-sha1 = "0.11"
+sha1 = { version = "0.11", features = ["zeroize"] }
 # Read signing identities from .p12 files (ADR 0010, pure Rust, RustCrypto): the file's structure
 # and its own key derivation, PBES2, the older files' Triple DES and RC2, and the MAC. `pkcs12` is
 # pinned at the release candidate built on `der` 0.8; move to 0.2.0 once it's out.
 pkcs12 = { version = "=0.2.0-rc.0", default-features = false, features = ["kdf"] }
 pkcs5 = { version = "0.8", features = ["pbes2", "sha1-insecure", "3des"] }
-cbc = "0.2"
+cbc = { version = "0.2", features = ["zeroize"] }
 des = { version = "0.9", features = ["zeroize"] }
 rc2 = { version = "0.9", features = ["zeroize"] }
 hmac = { version = "0.13", features = ["zeroize"] }

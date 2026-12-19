@@ -32,3 +32,6 @@ a definite length, nor any inside an `ANY`), so a small step of our own makes DE
   with a reason.
 - Signing goes through a signing-identity interface (certificate chain, "sign these bytes"),
   so a smart card (`planned.md`, step 8e) is a second implementation, not a change to this reader.
+- The key and what we decrypt are wiped from memory, but not all the crates work with: `pkcs5`
+  keeps the key derived from the password until its memory is reused (a TODO of theirs), and
+  `pkcs12` and `rc2` leave a copy of theirs.
