@@ -4,10 +4,11 @@
 //! what unlocked it, so that a smart card can be another one.
 //!
 //! [`sign`] signs a document with one, appending one incremental update (`document.rs`) with a
-//! signature as PAdES has it, its CMS made in `cms.rs`. Which signatures a document allows is in
-//! `allowed.rs`.
+//! signature as PAdES has it, its CMS made in `cms.rs` and what it looks like on its page in
+//! `appearance.rs`. Which signatures a document allows is in `allowed.rs`.
 
 mod allowed;
+mod appearance;
 mod ber;
 mod cms;
 mod document;

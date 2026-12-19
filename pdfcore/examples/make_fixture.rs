@@ -70,6 +70,15 @@
 //! - `fixtures/viewer-test-signed-encrypted.pdf`, the approval-signed document encrypted (AES-128,
 //!   empty user password), signed after encryption as signers do.
 //!
+//! The documents with empty signature fields (see [`signature_fields`]), each with one more that
+//! `pdfcore::sign` signed, as the viewer does:
+//! - `fixtures/viewer-test-signature-field.pdf`;
+//! - `fixtures/viewer-test-signature-field-certified.pdf`, certified first, allowing to fill in
+//!   forms and to sign (`/P 2`), so its empty fields can be signed but it takes no new ones;
+//! - `fixtures/viewer-test-signature-field-encrypted.pdf`, encrypted (AES-128, empty user
+//!   password, owner password `owner`) with permission to fill in forms only (bit 9 of `/P`, but
+//!   neither 6 nor 4), which allows the same.
+//!
 //! `fixtures/viewer-test-usage-rights.pdf`, two pages like the read-only ones, carries usage
 //! rights (`/Perms /UR3`, see [`usage_rights`]), so a save appends an incremental update. Its
 //! signature's contents are zeros too.
@@ -88,12 +97,15 @@
 
 use std::fmt::Write as _;
 use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, UNIX_EPOCH};
 
 #[path = "../src/signatures/test_signing.rs"]
 mod test_signing;
 
 use aes::cipher::{Block, BlockCipherEncrypt, KeyInit};
 use aes::{Aes128, Aes256};
+use pdfcore::{LocalTime, SignaturePlace, SigningDetails};
 use sha2::{Digest, Sha256, Sha384, Sha512};
 use test_signing::{Cms, Content, SIGNING_TIME, Signer, sign_last, sign_last_with_gap, signature_dict};
 
@@ -507,6 +519,16 @@ fn main() {
     sign_last_with_gap(&mut unsupported, 0, test_signing::x509_rsa_sha1);
     write_file(&unsupported, "viewer-test-signed-unsupported.pdf");
     write_file(&signed_encrypted(&aes_128("", "owner", -44, id), &rsa), "viewer-test-signed-encrypted.pdf");
+    let fields = pdf_bytes(&as_bytes(&signature_fields(None)), "");
+    write_file(&sign_seller(fields), "viewer-test-signature-field.pdf");
+    let certified = signed_with(&signature_fields(Some(2)), &rsa);
+    write_file(&sign_seller(certified), "viewer-test-signature-field-certified.pdf");
+    // Permission to print (bit 3) and fill in forms (bit 9).
+    let fill_in = aes_128("", "owner", -3904 + 4 + 256, id);
+    write_file(
+        &sign_seller(encrypted_objects(&signature_fields(None), &fill_in)),
+        "viewer-test-signature-field-encrypted.pdf",
+    );
     write_pdf(&usage_rights(), "viewer-test-usage-rights.pdf");
     let state = FORM_STATE.replace("{checksum}", &xfa::checksum(FORM_TEMPLATE.as_bytes(), FORM_DATASETS.as_bytes()));
     let packets = [
@@ -1485,9 +1507,7 @@ fn signed(docmdp: Option<u8>) -> Vec<String> {
                 _ => "Certified, comments allowed",
             },
             " /Perms << /DocMDP 9 0 R >>",
-            format!(
-                " /Reference [<< /Type /SigRef /TransformMethod /DocMDP /TransformParams << /Type /TransformParams /P {p} /V /1.2 >> >>]"
-            ),
+            docmdp_reference(p),
         ),
         None => ("Signed for approval", "", String::new()),
     };
@@ -1510,6 +1530,13 @@ fn signed(docmdp: Option<u8>) -> Vec<String> {
     objects.push("<< /Type /Filespec /F (terms.txt) /EF << /F 12 0 R >> >>".to_string());
     objects.push(embedded_file("Signed as agreed.", "/Size 17", ""));
     objects
+}
+
+/// A certifying signature's `/Reference` entry, allowing changes of level `p`.
+fn docmdp_reference(p: u8) -> String {
+    format!(
+        " /Reference [<< /Type /SigRef /TransformMethod /DocMDP /TransformParams << /Type /TransformParams /P {p} /V /1.2 >> >>]"
+    )
 }
 
 /// A document signed three times, each in a revision of its own: field `First` (10, on page 1)
@@ -1585,17 +1612,85 @@ fn append_update(pdf: &mut Vec<u8>, objects: &[(usize, String)], size: usize) {
     pdf.extend_from_slice(xref.as_bytes());
 }
 
-/// The approval-signed document encrypted with `security` (its literal strings sealed, its
-/// `/Contents` hex string not, as signatures' never are), then signed with `cms`.
+/// The approval-signed document encrypted with `security`, then signed with `cms`.
 fn signed_encrypted(security: &Security, cms: &Cms) -> Vec<u8> {
-    let mut objects: Vec<Vec<u8>> =
-        signed(None).iter().enumerate().map(|(i, o)| seal_object(security, i + 1, o)).collect();
-    objects.push(security.dict.clone().into_bytes());
-    let encrypt = objects.len();
-    let trailer = format!(" /Encrypt {encrypt} 0 R /ID [<{0}> <{0}>]", hex(&security.id));
-    let mut pdf = pdf_bytes(&objects, &trailer);
+    let mut pdf = encrypted_objects(&signed(None), security);
     sign_last(&mut pdf, cms);
     pdf
+}
+
+/// A PDF of `objects` encrypted with `security`: their literal strings and streams sealed, their
+/// hex strings (a signature's `/Contents`) not, as signatures' never are.
+fn encrypted_objects(objects: &[String], security: &Security) -> Vec<u8> {
+    let mut objects: Vec<Vec<u8>> = objects.iter().enumerate().map(|(i, o)| seal_object(security, i + 1, o)).collect();
+    objects.push(security.dict.clone().into_bytes());
+    let encrypt = objects.len();
+    pdf_bytes(&objects, &format!(" /Encrypt {encrypt} 0 R /ID [<{0}> <{0}>]", hex(&security.id)))
+}
+
+/// A form with a text field `Amount` (9) and signature fields, all empty: on page 1 `Seller` (10)
+/// and `Buyer` (11), whose appearance (12) says "Sign here", and `Witness` (13) without a spot to
+/// see; on page 2 (turned sideways) `Approver`, whose `/Lock` names `Amount` (14, its widget an
+/// object of its own, 15). `docmdp` certifies it with a signature (17) in a field `Author` (16)
+/// without a spot, allowing changes of that level.
+fn signature_fields(docmdp: Option<u8>) -> Vec<String> {
+    let (title, author, perms, flags) = match docmdp {
+        Some(_) => ("Signature fields, certified", " 16 0 R", " /Perms << /DocMDP 17 0 R >>", 3),
+        None => ("Signature fields", "", "", 0),
+    };
+    let mut objects = vec![
+        format!(
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [9 0 R 10 0 R 11 0 R 13 0 R 14 0 R{author}] /SigFlags {flags} /DA (/F3 11 Tf 0 g) /DR << /Font << /F3 8 0 R >> >> >>{perms} >>"
+        ),
+        "<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>".to_string(),
+    ];
+    objects.extend(two_pages(title, &format!(" /Annots [9 0 R 10 0 R 11 0 R 13 0 R{author}]")));
+    objects[5] = objects[5].replace("/Rotate 90", "/Rotate 90 /Annots [15 0 R]");
+    let widget = |page: usize, rect: &str, rest: &str| {
+        format!("<< /Type /Annot /Subtype /Widget /P {page} 0 R /Rect [{rect}] {rest} >>")
+    };
+    let appearance = |text: &str, (w, h): (u32, u32)| {
+        let data = format!("0.9 g 0 0 {w} {h} re f 0 g BT /F3 11 Tf 5 {} Td ({text}) Tj ET\n", h / 2 - 4);
+        format!(
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 {w} {h}] /Resources << /Font << /F3 8 0 R >> >> /Length {} >>\nstream\n{data}endstream",
+            data.len()
+        )
+    };
+    objects.extend([
+        widget(4, "72 620 272 640", "/FT /Tx /T (Amount) /V (100 euros) /F 4 /AP << /N 18 0 R >>"),
+        widget(4, "72 540 272 590", "/FT /Sig /T (Seller) /F 4 /AP << /N 12 0 R >>"),
+        widget(4, "312 540 512 590", "/FT /Sig /T (Buyer) /F 4 /AP << /N 12 0 R >>"),
+        appearance("Sign here", (200, 50)),
+        widget(4, "0 0 0 0", "/FT /Sig /T (Witness) /F 132"),
+        "<< /FT /Sig /T (Approver) /Kids [15 0 R] /Lock << /Type /SigFieldLock /Action /Include /Fields [(Amount)] >> >>"
+            .to_string(),
+        // As it shows: 200 points wide and 50 tall.
+        widget(6, "100 72 150 272", "/Parent 14 0 R /F 4"),
+    ]);
+    match docmdp {
+        Some(p) => objects.extend([
+            widget(4, "0 0 0 0", "/FT /Sig /T (Author) /V 17 0 R /F 132"),
+            signature_dict("adbe.pkcs7.detached", &format!(" /M (D:20261214103000+01'00'){}", docmdp_reference(p))),
+        ]),
+        None => objects.extend(["null".to_string(), "null".to_string()]),
+    }
+    objects.push(appearance("100 euros", (200, 20)));
+    objects
+}
+
+/// `pdf`, a document of [`signature_fields`], signed in its field `Seller` by `pdfcore::sign` with
+/// the RSA test identity, an hour after it was certified, if it was.
+fn sign_seller(pdf: Vec<u8>) -> Vec<u8> {
+    let identity = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/test-signer-rsa.p12");
+    let identity = pdfcore::signing::p12::open(&std::fs::read(identity).unwrap(), "test").unwrap();
+    let details = SigningDetails {
+        time: LocalTime { time: UNIX_EPOCH + Duration::from_secs(SIGNING_TIME + 3600), utc_offset_minutes: 60 },
+        reason: Some("Sold as agreed".to_string()),
+        location: None,
+        contact: None,
+    };
+    let seller = SignaturePlace::EmptyField { field: "Seller".to_string(), field_order: 0 };
+    pdfcore::sign(&Arc::new(pdf), "", &identity, &seller, &details).unwrap().to_vec()
 }
 
 /// `objects` as bytes.

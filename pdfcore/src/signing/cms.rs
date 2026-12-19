@@ -21,7 +21,7 @@ use crate::oids::{
     CONTENT_TYPE, DATA, EC_PUBLIC_KEY, ECDSA_WITH_SHA256, ECDSA_WITH_SHA384, MESSAGE_DIGEST, P256, P384, RSA,
     SIGNED_DATA,
 };
-use crate::signatures::DigestAlg;
+use crate::signatures::{self, DigestAlg};
 
 const SIGNING_CERTIFICATE_V2: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.16.2.47");
 
@@ -64,6 +64,11 @@ impl<'a> CmsBuilder<'a> {
             _ => return Err(SignError::Certificate),
         };
         Ok(CmsBuilder { identity, certificate, digest, algorithm, max_signature_len })
+    }
+
+    /// Who signs, as the identity's certificate names them and the signature check shows them.
+    pub(super) fn signer_name(&self) -> Option<String> {
+        signatures::signer_name(&self.certificate)
     }
 
     /// The most bytes [`CmsBuilder::sign`] gives, worked out without the identity signing: a smart

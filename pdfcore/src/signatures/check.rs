@@ -306,7 +306,7 @@ fn certificate_details(cert: &Certificate) -> SignerCertificate {
 }
 
 /// The name `cert` gives its subject: its common name, else its organization.
-fn signer_name(cert: &Certificate) -> Option<String> {
+pub(crate) fn signer_name(cert: &Certificate) -> Option<String> {
     let subject = cert.tbs_certificate().subject();
     let name = subject.common_name().ok().flatten().or_else(|| subject.organization().ok().flatten())?;
     let name = name.value().trim().to_string();

@@ -4,8 +4,9 @@
 //! the document was changed after it. Who signed isn't verified: there's no trust check yet.
 //!
 //! Signatures are the values of signature fields (`/FT /Sig`, the field's own or inherited);
-//! usage rights (`/Perms /UR3`) count only if a field names them too, and fields not signed
-//! yet not at all. The CMS check is in `check.rs` (ADR 0009).
+//! usage rights (`/Perms /UR3`) count only if a field names them too. Fields not signed yet are
+//! no signatures, and read on their own ([`EmptySignatureField`]). The CMS check is in `check.rs`
+//! (ADR 0009).
 
 mod check;
 #[cfg(test)]
@@ -28,7 +29,7 @@ use crate::pdf_date::parse_moment;
 use crate::text_string::{one_line, text_string};
 
 use check::Content;
-pub(crate) use check::DigestAlg;
+pub(crate) use check::{DigestAlg, signer_name};
 
 /// How deep a form's field tree may go: real ones have a few levels.
 const MAX_DEPTH: usize = 32;
@@ -85,6 +86,17 @@ pub struct SignatureSpot {
     /// Its widget's place in that page's annotation order, as [`crate::Link::order`]: its index
     /// in the page's `/Annots`. None if the page doesn't list it.
     pub order: Option<usize>,
+}
+
+/// A signature field nobody has signed in yet, which [`crate::sign`] can sign in
+/// ([`crate::SignaturePlace::EmptyField`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct EmptySignatureField {
+    /// Its name and where its widget is; [`SignatureSpot::field_order`] is its place among the
+    /// document's empty signature fields, which a compacted rewrite keeps.
+    pub spot: SignatureSpot,
+    /// Does signing in it lock fields of the form (`/Lock`)?
+    pub has_lock: bool,
 }
 
 /// What signed.
@@ -224,9 +236,30 @@ pub(crate) fn spots(pdf: &Pdf) -> Vec<SignatureSpot> {
     signed_fields(&catalog, xref)
         .iter()
         .enumerate()
-        .map(|(field_order, f)| {
-            let Place { page, rect, order } = pages.place(f);
-            SignatureSpot { field: f.name.clone(), field_order, page, rect, order }
+        .map(|(field_order, f)| pages.place(f.widget.as_ref()).spot_of(&f.name, field_order))
+        .collect()
+}
+
+/// The empty signature fields of `pdf`, in the field tree's order.
+pub(crate) fn empty_signature_fields(pdf: &Pdf) -> Vec<EmptySignatureField> {
+    let spot = |(order, (f, place)): (usize, (EmptyField<'_>, Place))| EmptySignatureField {
+        spot: place.spot_of(&f.name, order),
+        has_lock: f.dict.get::<Dict<'_>>(b"Lock").is_some(),
+    };
+    empty_fields(pdf).into_iter().enumerate().map(spot).collect()
+}
+
+/// The empty signature fields of `pdf` with where their widgets are, in the field tree's order.
+pub(crate) fn empty_fields(pdf: &Pdf) -> Vec<(EmptyField<'_>, Place)> {
+    let xref = pdf.xref();
+    let Some(catalog) = xref.get::<Dict<'_>>(xref.root_id()) else { return Vec::new() };
+    let pages = Pages::of(pdf);
+    let empty = signature_fields(&catalog, xref).empty;
+    empty
+        .into_iter()
+        .map(|f| {
+            let place = pages.place(f.widget.as_ref());
+            (f, place)
         })
         .collect()
 }
@@ -234,12 +267,27 @@ pub(crate) fn spots(pdf: &Pdf) -> Vec<SignatureSpot> {
 /// The signed signature fields of the document with catalog `catalog`, in the field tree's
 /// order: fields of type `/Sig` (their own or inherited) whose value is a dictionary.
 pub(crate) fn signed_fields<'a>(catalog: &Dict<'a>, xref: &'a XRef) -> Vec<SignedField<'a>> {
-    let mut found = Vec::new();
+    signature_fields(catalog, xref).signed
+}
+
+/// The signature fields of the document with catalog `catalog`.
+fn signature_fields<'a>(catalog: &Dict<'a>, xref: &'a XRef) -> SignatureFields<'a> {
+    let mut found = SignatureFields::default();
     if let Some(fields) = catalog.get::<Dict<'_>>(b"AcroForm").and_then(|f| f.get::<Array<'_>>(b"Fields")) {
         collect(&fields, xref, &Parent::default(), 0, &mut HashSet::new(), &mut found);
     }
     found
 }
+
+/// A document's signature fields, each kind in the field tree's order.
+#[derive(Default)]
+struct SignatureFields<'a> {
+    signed: Vec<SignedField<'a>>,
+    empty: Vec<EmptyField<'a>>,
+}
+
+/// A widget annotation, with its object id if it's an object.
+type Widget<'a> = (Option<ObjectIdentifier>, Dict<'a>);
 
 /// A signed signature field, as [`signed_fields`] finds it.
 pub(crate) struct SignedField<'a> {
@@ -248,8 +296,20 @@ pub(crate) struct SignedField<'a> {
     /// Its value, the signature dictionary, and that one's object id if it's an object.
     value: Dict<'a>,
     value_id: Option<ObjectIdentifier>,
-    /// Its widget: itself if it is one, else its first kid; with its object id.
-    widget: Option<(Option<ObjectIdentifier>, Dict<'a>)>,
+    /// Its widget: itself if it is one, else its first kid.
+    widget: Option<Widget<'a>>,
+}
+
+/// An empty signature field, as [`empty_fields`] finds it. It and its widget are objects, as
+/// the standard asks for: an update couldn't change them otherwise.
+pub(crate) struct EmptyField<'a> {
+    /// Its full name.
+    pub(crate) name: String,
+    /// Itself, and its object id.
+    pub(crate) id: ObjectIdentifier,
+    pub(crate) dict: Dict<'a>,
+    /// Its widget: itself if it is one, else its first kid.
+    pub(crate) widget: Option<Widget<'a>>,
 }
 
 /// What a field inherits from its parent.
@@ -261,7 +321,7 @@ struct Parent {
     sig: bool,
 }
 
-/// Adds the signed signature fields among `fields` (and under them, `depth` levels down) to
+/// Adds the signature fields among `fields` (and under them, `depth` levels down) to
 /// `found`, in the tree's order; `seen` holds the fields already looked at, so a tree that loops
 /// ends.
 fn collect<'a>(
@@ -270,7 +330,7 @@ fn collect<'a>(
     parent: &Parent,
     depth: usize,
     seen: &mut HashSet<ObjectIdentifier>,
-    found: &mut Vec<SignedField<'a>>,
+    found: &mut SignatureFields<'a>,
 ) {
     if depth > MAX_DEPTH {
         return;
@@ -282,13 +342,23 @@ fn collect<'a>(
         let name = full_name(&f, &parent.name);
         let sig = f.get::<Name<'_>>(b"FT").map_or(parent.sig, |t| t.as_ref() == b"Sig");
         let kids = f.get::<Array<'_>>(b"Kids");
+        let widget = || match is_widget(&f) {
+            true => Some((id, f.clone())),
+            false => dicts(kids.clone()?, xref).find(|(_, k)| is_widget(k)),
+        };
         if sig && let Some((value_id, value)) = value(&f, xref) {
-            let widget = if is_widget(&f) {
-                Some((id, f.clone()))
-            } else {
-                kids.and_then(|k| dicts(k, xref).find(|(_, k)| is_widget(k)))
-            };
-            found.push(SignedField { name, value, value_id, widget });
+            found.signed.push(SignedField { name, value, value_id, widget: widget() });
+            continue;
+        }
+        // Not a parent of fields, if its kids are only its widgets: those have no names.
+        let only_widget = |k: &Dict<'_>| is_widget(k) && own_name(k).is_none() && value(k, xref).is_none();
+        if sig && kids.iter().flat_map(|k| dicts(k.clone(), xref)).all(|(_, k)| only_widget(&k)) {
+            let widget = widget();
+            if let Some(id) = id
+                && widget.as_ref().is_none_or(|(id, _)| id.is_some())
+            {
+                found.empty.push(EmptyField { name, id, dict: f, widget });
+            }
             continue;
         }
         if let Some(kids) = kids {
@@ -297,9 +367,14 @@ fn collect<'a>(
     }
 }
 
+/// Field `f`'s own name (`/T`), if it has one.
+fn own_name(f: &Dict<'_>) -> Option<String> {
+    f.get::<PdfString<'_>>(b"T").map(|t| text_string(t.as_bytes()))
+}
+
 /// The full name of field `f`, whose parent's is `parent`.
 fn full_name(f: &Dict<'_>, parent: &str) -> String {
-    match f.get::<PdfString<'_>>(b"T").map(|t| text_string(t.as_bytes())) {
+    match own_name(f) {
         None => parent.to_string(),
         Some(t) if parent.is_empty() => t,
         Some(t) => format!("{parent}.{t}"),
@@ -357,13 +432,21 @@ struct Pages<'a> {
 }
 
 /// Where a signature field's widget is.
-struct Place {
+pub(crate) struct Place {
     /// The page it's on, if any.
-    page: Option<usize>,
+    pub(crate) page: Option<usize>,
     /// Its spot there (see [`Pages::spot`]).
-    rect: Option<Rect>,
+    pub(crate) rect: Option<Rect>,
     /// Its index in the page's `/Annots`, if the page lists it.
     order: Option<usize>,
+}
+
+impl Place {
+    /// The place of the widget of field `field`, the `field_order`th of its kind.
+    fn spot_of(&self, field: &str, field_order: usize) -> SignatureSpot {
+        let &Place { page, rect, order } = self;
+        SignatureSpot { field: field.to_string(), field_order, page, rect, order }
+    }
 }
 
 impl<'a> Pages<'a> {
@@ -391,9 +474,9 @@ impl<'a> Pages<'a> {
         listed.or_else(|| w.get_ref(b"P").and_then(|p| self.by_id.get(&ObjectIdentifier::from(p))).map(|&p| (p, None)))
     }
 
-    /// Where field `f`'s widget is.
-    fn place(&self, f: &SignedField<'_>) -> Place {
-        let found = f.widget.as_ref().and_then(|(id, w)| Some((w, self.of_widget(*id, w)?)));
+    /// Where a field's widget `widget` is, if it has one.
+    fn place(&self, widget: Option<&Widget<'_>>) -> Place {
+        let found = widget.and_then(|(id, w)| Some((w, self.of_widget(*id, w)?)));
         let Some((w, (page, order))) = found else { return Place { page: None, rect: None, order: None } };
         Place { page: Some(page), rect: self.spot(page, w), order }
     }
@@ -706,7 +789,7 @@ fn signature(
         }
         None => None,
     };
-    let Place { page, rect, .. } = pages.place(f);
+    let Place { page, rect, .. } = pages.place(f.widget.as_ref());
     let checked_signer = checked.as_ref().and_then(|c| c.signer.clone());
     Signature {
         kind: if is_timestamp { SignatureKind::DocumentTimestamp } else { SignatureKind::Signature },
@@ -1093,6 +1176,71 @@ mod tests {
         assert_eq!(named.len(), 1, "a field names them");
         assert_eq!(named[0].outcome, SignatureOutcome::Broken { reason: BrokenReason::ByteRange });
         assert_eq!((named[0].page, named[0].rect), (None, None), "no widget");
+    }
+
+    /// The empty signature fields of a document with catalog entries `catalog`, objects 7, 8...
+    /// `objects` and then page 1's annotations `annots`.
+    fn empty(catalog: &str, objects: &[&str], annots: &[&str]) -> Vec<EmptySignatureField> {
+        Document::open(pdf_bytes_with(catalog, objects, annots, 0)).unwrap().empty_signature_fields()
+    }
+
+    /// An empty signature field with these details, on page 1 if `order` (its place there) is given.
+    fn empty_field(field: &str, field_order: usize, rect: Option<Rect>, order: Option<usize>) -> EmptySignatureField {
+        let spot = SignatureSpot { field: field.into(), field_order, page: order.map(|_| 0), rect, order };
+        EmptySignatureField { spot, has_lock: false }
+    }
+
+    #[test]
+    fn empty_signature_fields_are_found_with_their_spots() {
+        let annots = [
+            "/Subtype /Widget /FT /Sig /T (Seen) /Rect [72 700 200 715]",
+            "/Subtype /Widget /FT /Sig /T (Zero) /Rect [0 0 0 0] /V null",
+            "/Subtype /Widget /FT /Sig /T (Hidden) /F 2 /V 99 0 R",
+            "/Subtype /Widget /FT /Sig /T (Signed) /V << /Type /Sig >>",
+            "/Subtype /Widget /FT /Tx /T (Text)",
+            "/Subtype /Widget /FT /Sig /T (Locks) /Lock << /Type /SigFieldLock /Action /All >>",
+        ];
+        let fields = "/AcroForm << /Fields [8 0 R 9 0 R 10 0 R 11 0 R 12 0 R 13 0 R 7 0 R] >>";
+        let found = empty(fields, &["<< /FT /Sig /T (Nowhere) >>"], &annots);
+        let spot = Some(Rect::new(72.0, 77.0, 200.0, 92.0));
+        let locks = EmptySignatureField { has_lock: true, ..empty_field("Locks", 3, spot, Some(5)) };
+        assert_eq!(
+            found,
+            [
+                empty_field("Seen", 0, spot, Some(0)),
+                empty_field("Zero", 1, None, Some(1)),
+                empty_field("Hidden", 2, None, Some(2)),
+                locks,
+                empty_field("Nowhere", 4, None, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_field_with_widgets_of_its_own_is_told_apart_from_a_parent_of_fields() {
+        let widget = "/Subtype /Widget /Parent 7 0 R";
+        let of = |parent: &str, annots: &[&str]| {
+            let found = empty("/AcroForm << /Fields [7 0 R] >>", &[parent], annots);
+            found.into_iter().map(|f| (f.spot.field, f.spot.order)).collect::<Vec<_>>()
+        };
+        let parent = "<< /FT /Sig /T (Sigs) /Kids [null 8 0 R 9 0 R] >>";
+        assert_eq!(of(parent, &[widget, widget]), [("Sigs".to_string(), Some(0))], "one field, not two");
+        let named = |name: &str| format!("{widget} /T ({name})");
+        let kids = [named("One"), named("Two")];
+        let kids: Vec<&str> = kids.iter().map(String::as_str).collect();
+        assert_eq!(of(parent, &kids), [("Sigs.One".to_string(), Some(0)), ("Sigs.Two".to_string(), Some(1))]);
+        // A kid that says it's a text field, and one that was signed without the field saying so.
+        assert_eq!(of(parent, &["/Subtype /Widget /T (Text) /FT /Tx", kids[1]]), [("Sigs.Two".to_string(), Some(1))]);
+        assert_eq!(of(parent, &["/Subtype /Widget /V << /Type /Sig >>"]), []);
+        assert_eq!(of("<< /FT /Sig /T (Sigs) /V << /Type /Sig >> /Kids [8 0 R] >>", &[widget]), []);
+    }
+
+    #[test]
+    fn fields_that_arent_objects_cant_be_signed_so_they_arent_empty_fields() {
+        assert_eq!(empty("/AcroForm << /Fields [<< /FT /Sig /T (Inline) >>] >>", &[], &[]), []);
+        let inline_widget = "<< /FT /Sig /T (S) /Kids [<< /Subtype /Widget /Rect [0 0 9 9] >>] >>";
+        assert_eq!(empty("/AcroForm << /Fields [7 0 R] >>", &[inline_widget], &[]), []);
+        assert_eq!(empty("", &[], &[]), [], "no form");
     }
 
     #[test]

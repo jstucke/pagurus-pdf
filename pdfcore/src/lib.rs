@@ -29,8 +29,11 @@
 //! - [`Document::signatures`] finds the document's signatures and document timestamps and
 //!   checks each ([`Signature`]): intact, broken or can't be checked, and whether the document
 //!   was changed after it (ADR 0009),
-//! - [`sign`] signs a document in a new signature field with a [`SigningIdentity`], which
-//!   [`signing::p12::open`] reads from a .p12 file (ADR 0010), as an incremental update;
+//! - [`Document::empty_signature_fields`] lists the signature fields nobody has signed in yet
+//!   ([`EmptySignatureField`]),
+//! - [`sign`] signs a document in a new signature field or an empty one with a
+//!   [`SigningIdentity`], which [`signing::p12::open`] reads from a .p12 file (ADR 0010), as an
+//!   incremental update;
 //!   [`save_and_sign`] signs what a save writes, and [`Document::may_sign`] says which signatures
 //!   the document allows ([`signing`]),
 //! - [`prepare_save`] says what a save writes ([`SaveBytes`]): a document written anew with only
@@ -98,8 +101,8 @@ pub use pdf_date::ClockTime;
 pub use print::{PrintError, pages_to_print};
 pub use restrictions::EditRestrictions;
 pub use signatures::{
-    BrokenReason, CantCheckReason, Signature, SignatureFormat, SignatureKind, SignatureOutcome, SignatureSpot,
-    SignerCertificate, SigningTime, TimeSource,
+    BrokenReason, CantCheckReason, EmptySignatureField, Signature, SignatureFormat, SignatureKind, SignatureOutcome,
+    SignatureSpot, SignerCertificate, SigningTime, TimeSource,
 };
 pub use signing::p12::{P12Error, P12Identity};
 pub use signing::{
@@ -315,6 +318,12 @@ impl Document {
     /// cheap enough to read after every edit.
     pub fn signature_spots(&self) -> Vec<SignatureSpot> {
         signatures::spots(&self.pdf)
+    }
+
+    /// The document's signature fields nobody has signed in yet, in the order of its field tree.
+    /// Cheap enough to read after every edit.
+    pub fn empty_signature_fields(&self) -> Vec<EmptySignatureField> {
+        signatures::empty_signature_fields(&self.pdf)
     }
 
     /// Did the document need a password (a non-empty one) to open? An encrypted one may not.
