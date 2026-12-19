@@ -177,9 +177,8 @@ pub fn sign(
             let found = signatures::empty_fields(&doc.pdf).into_iter().nth(field_order);
             let (field, places) =
                 found.filter(|(f, _)| f.name == *field).ok_or_else(|| SignError::NoSuchField(field.clone()))?;
-            if let Some(lock) = field.dict.get::<HayroDict<'_>>(b"Lock")
-                && let Some(reference) = lock_reference(&lock, doc.pdf.xref())
-            {
+            if let Some((lock, action)) = field.lock() {
+                let reference = lock_reference(&lock, &action, doc.pdf.xref());
                 dict.set(b"Reference", Value::Array(vec![Value::Dict(reference)]));
             }
             added.fill_field(&field, &places)?;
@@ -241,24 +240,20 @@ fn fill_in_byte_range(file: &mut [u8], at: usize) -> [usize; 2] {
     [start, end]
 }
 
-/// The signature reference that locks the fields a signature field's `/Lock`, `lock`, names
-/// (ISO 32000-1, 12.8.2.4): its action and fields, as a FieldMDP transform of the document with
-/// cross-reference data `xref`. None if it names no action the standard has.
-fn lock_reference(lock: &HayroDict<'_>, xref: &XRef) -> Option<Dict> {
+/// The signature reference that locks the fields a signature field's `/Lock`, `lock`, names with
+/// its `action` (ISO 32000-1, 12.8.2.4), as a FieldMDP transform of the document with
+/// cross-reference data `xref`.
+fn lock_reference(lock: &HayroDict<'_>, action: &Name<'_>, xref: &XRef) -> Dict {
     let name = |n: &[u8]| Value::Name(n.to_vec());
-    let action = lock.get::<Name<'_>>(b"Action")?;
-    let fields = match action.as_ref() {
-        b"All" => None,
-        b"Include" | b"Exclude" => Some(lock.get::<Array<'_>>(b"Fields")),
-        _ => return None,
-    };
     let mut params = Dict::default();
     params.set(b"Type", name(b"TransformParams"));
     params.set(b"Action", name(action.as_ref()));
-    if let Some(fields) = fields {
-        let names = fields.into_iter().flat_map(|f| f.raw_iter()).filter_map(|f| match resolve(f, xref)? {
-            Object::String(s) => Some(Value::String(s.as_bytes().to_vec())),
-            _ => None,
+    if action.as_ref() != b"All" {
+        let names = lock.get::<Array<'_>>(b"Fields").into_iter().flat_map(|f| f.raw_iter()).filter_map(|f| {
+            match resolve(f, xref)? {
+                Object::String(s) => Some(Value::String(s.as_bytes().to_vec())),
+                _ => None,
+            }
         });
         params.set(b"Fields", Value::Array(names.collect()));
     }
@@ -268,7 +263,7 @@ fn lock_reference(lock: &HayroDict<'_>, xref: &XRef) -> Option<Dict> {
     reference.set(b"TransformMethod", name(b"FieldMDP"));
     reference.set(b"TransformParams", Value::Dict(params));
     reference.set(b"Data", Value::Ref(xref.root_id()));
-    Some(reference)
+    reference
 }
 
 /// The update that signs a document, as it's made.

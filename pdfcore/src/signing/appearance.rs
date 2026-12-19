@@ -30,9 +30,9 @@ pub(super) fn text(signer: Option<&str>, details: &SigningDetails) -> Vec<String
         "Date: {:04}-{:02}-{:02} {:02}:{:02} {sign}{zone_hours:02}:{zone_minutes:02}",
         clock.year, clock.month, clock.day, clock.hour, clock.minute
     );
-    let signed =
-        signer.map_or("Digitally signed".to_string(), |name| format!("Digitally signed by {}", one_line(name)));
-    let reason = details.reason.as_deref().map(one_line).filter(|r| !r.is_empty());
+    let shown = |text: Option<&str>| text.map(one_line).filter(|t| !t.is_empty());
+    let signed = shown(signer).map_or("Digitally signed".to_string(), |name| format!("Digitally signed by {name}"));
+    let reason = shown(details.reason.as_deref());
     [signed, date].into_iter().chain(reason.map(|r| format!("Reason: {r}"))).collect()
 }
 
@@ -80,13 +80,13 @@ pub(super) fn write(
 }
 
 /// The content stream showing `text` in a box of `width` and `height` from 0 0: at its left,
-/// halfway up.
+/// halfway up; from its top if it doesn't fit.
 fn content(text: &[String], width: f64, height: f64) -> Vec<u8> {
     let text: Vec<Vec<u8>> = text.iter().map(|t| win_ansi(t)).collect();
     let margin = (0.08 * width.min(height)).min(3.0);
     let (size, lines) = fit(&text, width - 2.0 * margin, height - 2.0 * margin);
     let line_height = LINE_HEIGHT * size;
-    let top = (height + line_height * lines.len() as f64) / 2.0;
+    let top = ((height + line_height * lines.len() as f64) / 2.0).min(height - margin);
     let first = top - BASELINE * size;
     let mut out =
         format!("BT\n/Helv {} Tf\n0 g\n{} TL\n{} {} Td\n", fmt(size), fmt(line_height), fmt(margin), fmt(first))
@@ -101,14 +101,16 @@ fn content(text: &[String], width: f64, height: f64) -> Vec<u8> {
 
 /// The largest font size at which `text`, wrapped, fits `width` and `height`, and its lines then.
 fn fit(text: &[Vec<u8>], width: f64, height: f64) -> (f64, Vec<Vec<u8>>) {
+    let widest = text.iter().flatten().map(|&b| byte_width(b)).fold(0.0, f64::max);
     let mut size = MAX_SIZE;
     loop {
-        let (lines, whole_words) = wrap(text, width / size * 1000.0);
-        let fits = LINE_HEIGHT * size * lines.len() as f64 <= height;
-        if fits && (whole_words || size < MIN_WHOLE_WORDS_SIZE) || size < MIN_SIZE {
+        let line_width = width / size * 1000.0;
+        let (lines, whole_words) = wrap(text, line_width);
+        let fits = LINE_HEIGHT * size * lines.len() as f64 <= height && widest <= line_width;
+        if fits && (whole_words || size < MIN_WHOLE_WORDS_SIZE) || size <= MIN_SIZE {
             return (size, lines);
         }
-        size *= 0.95;
+        size = (size * 0.95).max(MIN_SIZE);
     }
 }
 
@@ -208,8 +210,28 @@ mod tests {
         };
         let lines = text(Some("Ben\nB."), &details(-210, Some("Seen\nand agreed")));
         assert_eq!(lines, ["Digitally signed by Ben B.", "Date: 2026-12-19 09:33 -03:30", "Reason: Seen and agreed"]);
+        assert_eq!(text(Some("\u{1}"), &details(0, None))[0], "Digitally signed", "a name of control characters");
         let lines = text(None, &details(0, Some(" \t")));
         assert_eq!(lines, ["Digitally signed", "Date: 2026-12-19 13:03 +00:00"]);
+    }
+
+    #[test]
+    fn text_that_fits_at_no_size_starts_at_the_top_so_that_the_signer_shows() {
+        let reason = format!("Reason: {}", "Approved after reading all of it. ".repeat(500));
+        let content = String::from_utf8(content(&["Digitally signed by Ben".into(), reason], 72.0, 24.0)).unwrap();
+        // The margin is 1.92, and the first baseline 0.9 of the font size below it.
+        assert!(
+            content.starts_with("BT\n/Helv 0.5 Tf\n0 g\n0.575 TL\n1.92 21.63 Td\n(Digitally"),
+            "{}",
+            &content[..80]
+        );
+    }
+
+    #[test]
+    fn text_shrinks_until_its_widest_character_fits_too() {
+        let (size, lines) = fit(&[win_ansi("Mr. Ben")], 3.0, 400.0);
+        assert!(size * byte_width(b'M') / 1000.0 <= 3.0, "{size}");
+        assert_eq!(lines.concat(), b"Mr.Ben");
     }
 
     #[test]
