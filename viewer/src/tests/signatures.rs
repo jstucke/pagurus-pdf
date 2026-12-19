@@ -9,7 +9,7 @@ use rune::accesskit::Role;
 use super::edits::press;
 use super::save::{TempDir, ctrl_s};
 use super::*;
-use crate::signature_list::{CHANGED_AFTER, INTACT, LIST, row_key};
+use crate::signature_list::{CHANGED_AFTER, INTACT, LIST, RowId, row_key};
 
 pub(super) const SIGNED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed.pdf");
 pub(super) const CERTIFIED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-certified.pdf");
@@ -23,7 +23,7 @@ pub(super) const ENCRYPTED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixt
 pub(super) const FORM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-form.pdf");
 
 /// The viewer on `path` with the sidebar open on the Signatures tab.
-fn on_signatures(path: &str) -> Runtime<State> {
+pub(super) fn on_signatures(path: &str) -> Runtime<State> {
     let mut rt = app_on(path);
     open_sidebar(&mut rt);
     choose_tab(&mut rt, "Signatures");
@@ -32,25 +32,25 @@ fn on_signatures(path: &str) -> Runtime<State> {
 }
 
 /// The texts the tab shows, in order, its heading first.
-fn tab_texts(rt: &Runtime<State>) -> Vec<String> {
+pub(super) fn tab_texts(rt: &Runtime<State>) -> Vec<String> {
     overlay_texts(rt, "signatures-tab")
 }
 
 /// The texts row `i` shows, in order.
 fn row_texts(rt: &Runtime<State>, i: usize) -> Vec<String> {
-    overlay_texts(rt, &row_key(i))
+    overlay_texts(rt, &row_key(RowId::Signature(i)))
 }
 
 /// Is the element keyed `key` drawn?
-fn shown(rt: &Runtime<State>, key: &str) -> bool {
+pub(super) fn shown(rt: &Runtime<State>, key: &str) -> bool {
     rt.presented(key).is_some()
 }
 
 /// Window point over the middle of row `i`, scrolled into view first.
 fn over_row(rt: &mut Runtime<State>, i: usize) -> (f32, f32) {
-    rt.update(|_, tx| tx.scroll_into_view_in(LIST, row_key(i)));
+    rt.update(|_, tx| tx.scroll_into_view_in(LIST, row_key(RowId::Signature(i))));
     settle(rt);
-    let [x, y, w, h] = rt.presented(&row_key(i)).expect("the row shows").0;
+    let [x, y, w, h] = rt.presented(&row_key(RowId::Signature(i))).expect("the row shows").0;
     (x + w / 2.0, y + h / 2.0)
 }
 
@@ -66,10 +66,10 @@ pub(super) fn list_has_keys(rt: &Runtime<State>) -> bool {
     rt.elements().into_iter().any(|e| e.key.as_deref() == Some(LIST) && e.focused)
 }
 
-/// Is signature `i`'s spot, where its field is now, entirely in view?
-pub(super) fn spot_in_view(rt: &Runtime<State>, i: usize) -> bool {
+/// Is row `id`'s spot, where its field is now, entirely in view?
+pub(super) fn spot_in_view(rt: &Runtime<State>, id: RowId) -> bool {
     let s = &rt.state;
-    let spot = s.signature_list.spot(i).expect("a spot");
+    let spot = s.signature_list.spot(id).expect("a spot");
     let (page, r) = (spot.page.unwrap(), spot.rect.unwrap());
     let at = |x, y| s.viewport_point(crate::position::Position { page, point: pdfcore::Point::new(x, y) }).unwrap();
     let ([x0, y0], [x1, y1]) = (at(r.x0, r.y0), at(r.x1, r.y1));
@@ -94,7 +94,7 @@ fn the_rows_go_oldest_first_naming_the_signer_or_the_timestamp_service_and_the_t
         ]
     );
     for i in 0..3 {
-        assert!(shown(&rt, &format!("{}-phosphor-seal", row_key(i))), "row {i}: intact's seal");
+        assert!(shown(&rt, &format!("{}-phosphor-seal", row_key(RowId::Signature(i)))), "row {i}: intact's seal");
     }
     // Assistive technology hears each row's name, and its time and result after it.
     let tree = rt.accessibility_tree();
@@ -158,7 +158,7 @@ fn up_down_home_and_end_choose_rows_and_esc_goes_back_to_the_document() {
     let mut rt = on_signatures(TWICE);
     click_row(&mut rt, 0, 1);
     press_key(&mut rt, Key::Down);
-    assert_eq!(rt.state.signature_list.selected(), Some(1));
+    assert_eq!(rt.state.signature_list.selected(), Some(RowId::Signature(1)));
     let tree = rt.accessibility_tree();
     let node = |id| tree.nodes.iter().find(|(i, _)| *i == id).map(|(_, n)| n);
     let (_, list) = tree
@@ -170,32 +170,32 @@ fn up_down_home_and_end_choose_rows_and_esc_goes_back_to_the_document() {
     assert_eq!(active, Some("Test Signer RSA"), "the row assistive technology follows");
     assert!(shown(&rt, "signature1-details") && !shown(&rt, "signature0-details"));
     press_key(&mut rt, Key::End);
-    assert_eq!(rt.state.signature_list.selected(), Some(2));
+    assert_eq!(rt.state.signature_list.selected(), Some(RowId::Signature(2)));
     press_key(&mut rt, Key::Down);
-    assert_eq!(rt.state.signature_list.selected(), Some(2), "stops at the end");
+    assert_eq!(rt.state.signature_list.selected(), Some(RowId::Signature(2)), "stops at the end");
     press_key(&mut rt, Key::Home);
-    assert_eq!(rt.state.signature_list.selected(), Some(0));
+    assert_eq!(rt.state.signature_list.selected(), Some(RowId::Signature(0)));
     press_key(&mut rt, Key::Up);
-    assert_eq!(rt.state.signature_list.selected(), Some(0), "stops at the start");
+    assert_eq!(rt.state.signature_list.selected(), Some(RowId::Signature(0)), "stops at the start");
     assert!(list_has_keys(&rt));
     press_key(&mut rt, Key::Escape);
     assert!(!list_has_keys(&rt), "back to the document");
-    assert_eq!(rt.state.signature_list.selected(), Some(0), "the row stays chosen");
+    assert_eq!(rt.state.signature_list.selected(), Some(RowId::Signature(0)), "the row stays chosen");
 }
 
 #[test]
 fn enter_or_a_double_click_jumps_to_a_signatures_spot_and_back_returns() {
     let mut rt = on_signatures(TWICE);
     click_row(&mut rt, 1, 1);
-    assert!(!spot_in_view(&rt, 1), "on page 2, out of view: a click doesn't jump");
+    assert!(!spot_in_view(&rt, RowId::Signature(1)), "on page 2, out of view: a click doesn't jump");
     press_key(&mut rt, Key::Enter);
-    assert!(spot_in_view(&rt, 1), "Enter jumped to it");
+    assert!(spot_in_view(&rt, RowId::Signature(1)), "Enter jumped to it");
     assert!(rt.state.history.can_go_back());
     rt.update(|s, tx| s.go_back(tx));
     settle(&mut rt);
-    assert!(!spot_in_view(&rt, 1), "Back returns");
+    assert!(!spot_in_view(&rt, RowId::Signature(1)), "Back returns");
     click_row(&mut rt, 1, 2);
-    assert!(spot_in_view(&rt, 1), "a double-click jumps too");
+    assert!(spot_in_view(&rt, RowId::Signature(1)), "a double-click jumps too");
     // A document timestamp has no spot: nothing moves.
     let before = rt.state.scroll.get();
     click_row(&mut rt, 2, 1);
@@ -213,15 +213,15 @@ fn the_jump_finds_the_spot_where_unsaved_page_edits_put_it() {
     settle(&mut rt);
     rt.update(|s, tx| s.jump_to(0.0, f32::MAX, tx));
     settle(&mut rt);
-    assert!(!spot_in_view(&rt, 1));
+    assert!(!spot_in_view(&rt, RowId::Signature(1)));
     click_row(&mut rt, 1, 1);
     press_key(&mut rt, Key::Enter);
-    assert!(spot_in_view(&rt, 1), "on page 1 now");
-    assert_eq!(rt.state.signature_list.spot(1).and_then(|s| s.page), Some(0));
+    assert!(spot_in_view(&rt, RowId::Signature(1)), "on page 1 now");
+    assert_eq!(rt.state.signature_list.spot(RowId::Signature(1)).and_then(|s| s.page), Some(0));
     // Deleted, it has no spot to jump to.
     rt.update(|s, tx| s.delete_pages(vec![0], tx));
     settle(&mut rt);
-    assert_eq!(rt.state.signature_list.spot(1).and_then(|s| s.page), None);
+    assert_eq!(rt.state.signature_list.spot(RowId::Signature(1)).and_then(|s| s.page), None);
     let before = rt.state.scroll.get();
     press_key(&mut rt, Key::Enter);
     assert_eq!(rt.state.scroll.get(), before, "nothing to jump to");
@@ -274,7 +274,11 @@ fn the_tab_says_its_checking_until_the_check_is_done() {
     assert!(list_has_keys(&rt), "the list keeps the keys while it checks");
     rt.poll = Some(poll);
     settle(&mut rt);
-    assert_eq!(rt.state.signature_list.selected(), Some(0), "the same signatures: the row stays chosen");
+    assert_eq!(
+        rt.state.signature_list.selected(),
+        Some(RowId::Signature(0)),
+        "the same signatures: the row stays chosen"
+    );
     assert!(shown(&rt, "signature0-details"));
     assert!(list_has_keys(&rt));
     // Another document without signatures: the keys stay in the list, not on the switcher.

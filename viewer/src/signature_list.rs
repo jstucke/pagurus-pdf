@@ -1,6 +1,7 @@
 //! The signature list (see the glossary: Signature, Document timestamp) on the sidebar's
 //! Signatures tab: the open document's signatures and document timestamps, oldest first, each
-//! checked (see `pdfcore::Signature`).
+//! checked (see `pdfcore::Signature`); then its empty signature fields (see `empty_fields`), in
+//! the order of its form.
 //!
 //! The check runs in the background (see `worker`) as a document opens, against its bytes as
 //! opened, and again after each save, against the bytes saved: the file on disk is what the
@@ -8,11 +9,13 @@
 //! an older check's result, of another document or from before the last save, is dropped.
 //!
 //! Choosing a row (a click on it, or a key) selects it, and the selected row shows its details:
-//! one at a time, so the narrow sidebar has room for them. Enter or a double-click jumps to the
-//! signature's spot on its page, where it has a visible one (none in the form view), as the
-//! comment list does, a run of such jumps being one place in the history. The spot is where its
-//! field is in the document as it is now: read, without a check, as it opens and after every
-//! edit (see `edit`), so a page moved, turned or deleted since the check is followed.
+//! one at a time, so the narrow sidebar has room for them; an empty field's, a "Sign…" button.
+//! Enter or a double-click jumps to the signature's spot on its page, where it has a visible one
+//! (none in the form view), as the comment list does, a run of such jumps being one place in the
+//! history; a double-click on an empty field's row too, but Enter signs in it. The spot is where
+//! its field is in the document as it is now: read, without a check, as it opens and after every
+//! edit (see `edit`), so a page moved, turned or deleted since the check is followed. Empty
+//! fields are read with the spots, so their rows show whatever the check has to say.
 //!
 //! The list is one focus stop, as the comment list: a click on a row gives it the keys; Up and
 //! Down choose the previous or next row (from nothing, the first), Home and End the first and
@@ -21,8 +24,8 @@
 //! Nothing here shows green or a check mark: an intact signature's signer isn't verified.
 
 use pdfcore::{
-    BrokenReason, Bytes, ClockTime, LocalTime, Signature, SignatureKind, SignatureOutcome, SignatureSpot, SigningTime,
-    TimeSource,
+    BrokenReason, Bytes, ClockTime, EmptySignatureField, LocalTime, Signature, SignatureKind, SignatureOutcome,
+    SignatureSpot, SigningTime, TimeSource,
 };
 use rune::{Key, KeyEvent, Mods, Tx};
 
@@ -42,9 +45,21 @@ pub(crate) const INTACT_TIMESTAMP: &str = "Unchanged since timestamping · servi
 /// What a signature after which the document changed says, besides its result.
 pub(crate) const CHANGED_AFTER: &str = "The document was changed after this signature.";
 
-/// The key of the row at `i` in the list.
-pub(crate) fn row_key(i: usize) -> String {
-    format!("signature{i}")
+/// A row of the list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RowId {
+    /// The checked signature or document timestamp at this place among them, oldest first.
+    Signature(usize),
+    /// The empty signature field at this place among them (see `empty_fields`).
+    EmptyField(usize),
+}
+
+/// The key of row `id` in the list.
+pub(crate) fn row_key(id: RowId) -> String {
+    match id {
+        RowId::Signature(i) => format!("signature{i}"),
+        RowId::EmptyField(i) => format!("empty-field{i}"),
+    }
 }
 
 /// One signature or document timestamp of the list.
@@ -66,16 +81,18 @@ pub(crate) enum CheckState {
     Failed,
 }
 
-/// The open document's signatures, as the Signatures tab lists them.
+/// The open document's signatures and empty signature fields, as the Signatures tab lists them.
 #[derive(Default)]
 pub(crate) struct SignatureList {
     /// The number of the check it waits for or shows; every check asked for gets a new one.
     check: u64,
     checked: CheckState,
     /// The selected row, whose details show; None while none is.
-    selected: Option<usize>,
-    /// Where the signature fields are in the document as it is now, edits and all.
+    selected: Option<RowId>,
+    /// Where the signed signature fields are in the document as it is now, edits and all.
     spots: Vec<SignatureSpot>,
+    /// The document's empty signature fields as it is now, in its form's order.
+    empty: Vec<EmptySignatureField>,
     /// The reader closed the signature bar (see `signature_bar`) since opening the document.
     bar_closed: bool,
 }
@@ -86,7 +103,7 @@ impl SignatureList {
         &self.checked
     }
 
-    /// The rows, oldest first; none until the check is done.
+    /// The signatures' rows, oldest first; none until the check is done.
     pub(crate) fn rows(&self) -> &[Row] {
         match &self.checked {
             CheckState::Done(rows) => rows,
@@ -94,8 +111,18 @@ impl SignatureList {
         }
     }
 
-    /// The selected row's place in the list, if one is selected.
-    pub(crate) fn selected(&self) -> Option<usize> {
+    /// The empty signature fields, whose rows go after the signatures'.
+    pub(crate) fn empty_fields(&self) -> &[EmptySignatureField] {
+        &self.empty
+    }
+
+    /// Every row, in order.
+    pub(crate) fn row_ids(&self) -> impl Iterator<Item = RowId> + use<> {
+        (0..self.rows().len()).map(RowId::Signature).chain((0..self.empty.len()).map(RowId::EmptyField))
+    }
+
+    /// The selected row, if one is.
+    pub(crate) fn selected(&self) -> Option<RowId> {
         self.selected
     }
 
@@ -114,15 +141,30 @@ impl SignatureList {
         self.bar_closed = true;
     }
 
-    /// The signature fields are now where `spots` says: the document opened, or an edit.
-    pub(crate) fn set_spots(&mut self, spots: Vec<SignatureSpot>) {
+    /// The signed signature fields are now where `spots` says, and the empty ones are `empty`:
+    /// the document opened, or an edit. The row of an empty field stays selected if it's still
+    /// the same field's.
+    pub(crate) fn set_fields(&mut self, spots: Vec<SignatureSpot>, empty: Vec<EmptySignatureField>) {
+        if let Some(RowId::EmptyField(i)) = self.selected {
+            let name = |fields: &[EmptySignatureField]| fields.get(i).map(|f| f.spot.field.clone());
+            self.selected = self.selected.filter(|_| name(&self.empty) == name(&empty));
+        }
         self.spots = spots;
+        self.empty = empty;
     }
 
-    /// Where the field of the signature at row `i` is now, if the document still has it: the
+    /// Where the field of row `id` is now, if the document still has it.
+    pub(crate) fn spot(&self, id: RowId) -> Option<&SignatureSpot> {
+        match id {
+            RowId::Signature(i) => self.signature_spot(i),
+            RowId::EmptyField(i) => self.empty.get(i).map(|f| &f.spot),
+        }
+    }
+
+    /// Where the field of the signature at `i` is now, if the document still has it: the
     /// field of its name, or among several of that name (or none), the one at its place among
     /// them. Edits take no signature fields away, but a field of another name could go.
-    pub(crate) fn spot(&self, i: usize) -> Option<&SignatureSpot> {
+    fn signature_spot(&self, i: usize) -> Option<&SignatureSpot> {
         let s = &self.rows().get(i)?.signature;
         let same_name = |field: &str| field == s.field;
         let before =
@@ -142,7 +184,7 @@ impl SignatureList {
             None => CheckState::Failed,
         };
         // The same signatures, after a save: the row stays selected.
-        self.selected = self.selected.filter(|&i| i < self.rows().len());
+        self.selected = self.selected.filter(|&id| self.row_ids().any(|r| r == id));
         true
     }
 }
@@ -177,11 +219,11 @@ impl State {
         changed
     }
 
-    /// A press on the row at `i`: selects it, showing its details, and gives the list the keys.
-    pub(crate) fn choose_signature(&mut self, i: usize, tx: &mut Tx) {
-        if i < self.signature_list.rows().len() {
-            self.signature_list.selected = Some(i);
-            tx.scroll_into_view_in(LIST, row_key(i));
+    /// A press on row `id`: selects it, showing its details, and gives the list the keys.
+    pub(crate) fn choose_signature_row(&mut self, id: RowId, tx: &mut Tx) {
+        if self.signature_list.row_ids().any(|r| r == id) {
+            self.signature_list.selected = Some(id);
+            tx.scroll_into_view_in(LIST, row_key(id));
         }
         // The comment card's field gives up the keys too, so as not to take them back as it
         // shows again after a jump (see `comment_list`).
@@ -189,11 +231,11 @@ impl State {
         tx.focus(LIST, false);
     }
 
-    /// Enter or a double-click on the row at `i`: selects it and jumps to its signature's spot
-    /// on its page, where its field is now, if it has a visible one and pages show.
-    pub(crate) fn jump_to_signature(&mut self, i: usize, tx: &mut Tx) {
-        self.choose_signature(i, tx);
-        let Some(spot) = self.signature_list.spot(i) else { return };
+    /// Enter on a signature's row, or a double-click on any, `id`: selects it and jumps to its
+    /// field's spot on its page, where that is now, if it has a visible one and pages show.
+    pub(crate) fn jump_to_signature_row(&mut self, id: RowId, tx: &mut Tx) {
+        self.choose_signature_row(id, tx);
+        let Some(spot) = self.signature_list.spot(id) else { return };
         let (Some(page), Some(rect)) = (spot.page, spot.rect) else { return };
         if self.no_pages() || page >= self.page_count() {
             return;
@@ -213,16 +255,18 @@ impl State {
             Key::Escape if tx.key_repeat() => {}
             Key::Escape if self.card.is_some() => self.escape_card(),
             Key::Escape => tx.blur(),
-            Key::Enter => {
-                if let Some(i) = self.signature_list.selected {
-                    self.jump_to_signature(i, tx);
-                }
-            }
+            Key::Enter => match self.signature_list.selected {
+                Some(id @ RowId::Signature(_)) => self.jump_to_signature_row(id, tx),
+                // Nor do a held Enter's repeats ask to sign again.
+                Some(RowId::EmptyField(i)) if !tx.key_repeat() => self.sign_in_field(i, tx),
+                _ => {}
+            },
             _ => {
-                let list = &self.signature_list;
-                let Some(to) = list_move(&e.key, list.selected, list.rows().len()) else { return false };
+                let rows: Vec<RowId> = self.signature_list.row_ids().collect();
+                let at = rows.iter().position(|&r| Some(r) == self.signature_list.selected);
+                let Some(to) = list_move(&e.key, at, rows.len()) else { return false };
                 if let Some(to) = to {
-                    self.choose_signature(to, tx);
+                    self.choose_signature_row(rows[to], tx);
                 }
             }
         }
@@ -420,9 +464,9 @@ pub(crate) mod tests {
             rect: None,
             order: None,
         };
-        list.set_spots(vec![spot(0, 3), spot(1, 5)]);
-        assert_eq!(list.spot(0).and_then(|s| s.page), Some(5));
-        assert_eq!(list.spot(1).and_then(|s| s.page), Some(3));
+        list.set_fields(vec![spot(0, 3), spot(1, 5)], Vec::new());
+        assert_eq!(list.spot(RowId::Signature(0)).and_then(|s| s.page), Some(5));
+        assert_eq!(list.spot(RowId::Signature(1)).and_then(|s| s.page), Some(3));
     }
 
     #[test]

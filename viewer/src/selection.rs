@@ -135,7 +135,7 @@ impl State {
         let at = self.pointer.map(|[x, y]| (x + sx, y + sy));
         let hit = at.and_then(|(x, y)| self.hit(x, y));
         let over_text = hit.is_some_and(|(page, p)| self.page_text(page).is_some_and(|t| t.in_line(p)));
-        let over_annotation = at.is_some_and(|(x, y)| self.annotation_at(x, y).is_some());
+        let over_annotation = at.is_some_and(|(x, y)| self.annotation_at(x, y).is_some_and(|id| self.takes_clicks(id)));
         let changed = (over_text, over_annotation) != (self.over_text, self.over_annotation);
         (self.over_text, self.over_annotation) = (over_text, over_annotation);
         changed

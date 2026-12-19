@@ -1,17 +1,17 @@
 //! The annotations that react to the pointer (see the glossary): links, comments and the
-//! visible spots of checked signatures. Which one is under a document point, and the gesture a
+//! visible spots of checked signatures and of empty signature fields. Which one is under a document point, and the gesture a
 //! press on one starts, with either tool.
 //!
 //! Each such annotation has elements over its page (for presses, its tooltip and assistive tech),
 //! whose drags come here in doc points. Which annotation a press is on is the hit test's call,
 //! not the element's: where annotations overlap, the one the page draws last (latest in its
 //! annotation order) takes it, and a press on an element but off its annotation (the corner of a
-//! quad at an angle) is the page's. A signature's spot the page doesn't list (only its field
+//! quad at an angle) is the page's. A signature field's spot the page doesn't list (only its field
 //! names the page) is under every other annotation.
 //!
 //! A press on an annotation waits: released before it moves past Rune's drag threshold, it's a
 //! click on the annotation (a link is followed, a comment's card opens, a signature's row in the
-//! sidebar expands) and leaves the selection alone; moved further, it becomes the tool's drag
+//! sidebar expands, signing in an empty field starts) and leaves the selection alone; moved further, it becomes the tool's drag
 //! (it selects or pans) from where it was pressed. Middle drags pan at once, as anywhere on the
 //! page.
 
@@ -20,7 +20,7 @@ use rune::{Drag, Phase, PointerButton, Tx};
 
 use crate::comments::CommentId;
 use crate::links::LinkId;
-use crate::signature_spots::SignatureId;
+use crate::signature_spots::SpotId;
 use crate::state::State;
 
 /// An annotation of the open document that reacts to the pointer.
@@ -28,7 +28,7 @@ use crate::state::State;
 pub(crate) enum AnnotationId {
     Link(LinkId),
     Comment(CommentId),
-    Signature(SignatureId),
+    SignatureField(SpotId),
 }
 
 /// Where a pointer gesture that started on an annotation's element has got to. `element` is the
@@ -52,7 +52,7 @@ impl AnnotationId {
         match self {
             AnnotationId::Link(id) => id.page,
             AnnotationId::Comment(id) => id.page,
-            AnnotationId::Signature(id) => id.page,
+            AnnotationId::SignatureField(id) => id.page,
         }
     }
 }
@@ -80,8 +80,16 @@ impl State {
         let comments = slot.comments.iter().filter(|c| c.contains(p, tolerance));
         let comments = comments.map(|c| (Some(c.order), AnnotationId::Comment(CommentId { page, order: c.order })));
         let spots = self.signature_list.spots_on(page).into_iter().filter(|spot| spot.rect.contains(p));
-        let spots = spots.map(|spot| (spot.order, AnnotationId::Signature(spot.id)));
+        let spots = spots.map(|spot| (spot.order, AnnotationId::SignatureField(spot.id)));
         links.chain(comments).chain(spots).max_by_key(|(order, _)| *order).map(|(_, id)| id)
+    }
+
+    /// Does a click on annotation `id` do anything? If not it isn't shown as one to click.
+    pub(crate) fn takes_clicks(&self, id: AnnotationId) -> bool {
+        match id {
+            AnnotationId::Link(_) | AnnotationId::Comment(_) => true,
+            AnnotationId::SignatureField(spot) => self.spot_takes_clicks(spot),
+        }
     }
 
     /// A drag on an element of annotation `element`, in doc points; `inside` when the pointer is
@@ -140,7 +148,7 @@ impl State {
         match id {
             AnnotationId::Link(link) => self.follow_link(link, ask, tx),
             AnnotationId::Comment(comment) => self.open_card(comment, tx),
-            AnnotationId::Signature(signature) => self.open_signature(signature, tx),
+            AnnotationId::SignatureField(spot) => self.click_spot(spot, tx),
         }
     }
 }

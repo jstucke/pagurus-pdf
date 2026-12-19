@@ -543,7 +543,7 @@ impl State {
         self.submitted.clear();
         self.attached_files.refresh(document.attached_files());
         self.comment_list.refresh(&document);
-        self.signature_list.set_spots(document.signature_spots());
+        self.signature_list.set_fields(document.signature_spots(), document.empty_signature_fields());
         // The file it was open on may be gone.
         self.overlays.file_menu = None;
         self.title = self.window_title();

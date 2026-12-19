@@ -14,6 +14,7 @@ mod attached_files;
 mod comment_list;
 mod comments;
 mod edit;
+mod empty_fields;
 mod failure_toast;
 mod form;
 mod form_effects;
