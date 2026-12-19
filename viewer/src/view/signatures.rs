@@ -1,5 +1,6 @@
 //! The sidebar's Signatures tab: the heading "Signatures", then the signature list (see
-//! `crate::signature_list`), or a line saying the check is under way, failed, or found none.
+//! `crate::signature_list`): its signatures, or a line saying the check is under way or failed,
+//! then its empty signature fields; or a line saying there are neither.
 //!
 //! A row shows its result as an icon (a seal for intact, a warning in the warning color for
 //! broken, a question mark for can't be checked: never green, never a check mark) beside its
@@ -7,15 +8,21 @@
 //! a certifying signature. The selected row is filled and shows its result and details under
 //! that, each line wrapping. Assistive technology reads its name (signer), then the rest; the
 //! selected row is expanded to it.
+//!
+//! An empty signature field's row says so beside its own icon, with its name and page under it.
+//! The selected one shows a "Sign…" button under that, which assistive technology finds in the
+//! row; where the document doesn't allow signing in it, the button is disabled and a line says
+//! why.
 
-use pdfcore::{Signature, SignatureOutcome};
+use pdfcore::{EmptySignatureField, Signature, SignatureOutcome};
 use rune::tok::{self, radius, space};
 use rune::{Color, El, Icon, ScrollSpec, col, icon, row, text};
-use rune_kit::Kit;
+use rune_kit::{Button, ButtonVariant, Kit};
 
 use super::SELECTED;
-use super::icons::{QUESTION, SEAL, WARNING};
-use crate::signature_list::{CheckState, LIST, Row, SCROLL, row_key};
+use super::icons::{QUESTION, SEAL, SIGNATURE, WARNING};
+use crate::empty_fields;
+use crate::signature_list::{CheckState, LIST, Row, RowId, SCROLL, row_key};
 use crate::state::State;
 
 /// The result icon's size.
@@ -41,14 +48,23 @@ pub(super) fn signatures_tab(s: &State, k: &Kit, t: &tok::Theme) -> El {
         .grow(1.0)
         .min_h(0.0)
         .on_key(|s: &mut State, e, tx| s.signature_list_key(e, tx));
-    let rows = match s.signature_list.checked() {
-        CheckState::Checking => return tab.child(list.child(note("Checking signatures…", k))),
-        CheckState::Failed => return tab.child(list.child(note("The signatures couldn't be checked", k))),
-        CheckState::Done(rows) if rows.is_empty() => return tab.child(list.child(note("No signatures", k))),
-        CheckState::Done(rows) => rows,
+    let (signatures, empty) = (s.signature_list.rows(), s.signature_list.empty_fields());
+    let said = match s.signature_list.checked() {
+        CheckState::Checking => Some("Checking signatures…"),
+        CheckState::Failed => Some("The signatures couldn't be checked"),
+        CheckState::Done(_) if signatures.is_empty() && empty.is_empty() => Some("No signatures"),
+        CheckState::Done(_) => None,
     };
     let selected = s.signature_list.selected();
-    let rows = rows.iter().enumerate().map(|(i, r)| signature_row(r, i, selected == Some(i), k, t.text));
+    let is_selected = |id| selected == Some(id);
+    let blocked = s.field_signing_blocked();
+    let signatures =
+        signatures.iter().enumerate().map(|(i, r)| signature_row(r, i, is_selected(RowId::Signature(i)), k, t.text));
+    let empty = empty
+        .iter()
+        .enumerate()
+        .map(|(i, f)| empty_field_row(f, i, is_selected(RowId::EmptyField(i)), blocked, k, t.text));
+    let rows = said.map(|said| note(said, k)).into_iter().chain(signatures).chain(empty);
     let viewport = col()
         .key(SCROLL)
         .w_full()
@@ -56,14 +72,15 @@ pub(super) fn signatures_tab(s: &State, k: &Kit, t: &tok::Theme) -> El {
         .min_h(0.0)
         .scroll(ScrollSpec { stick_bottom: false })
         .child(col().w_full().children(rows));
-    let list = match selected {
-        Some(i) => list.active_descendant(row_key(i)),
+    // A signature's row is gone while a check runs, though it stays selected.
+    let list = match selected.filter(|&id| s.signature_list.row_ids().any(|r| r == id)) {
+        Some(id) => list.active_descendant(row_key(id)),
         None => list,
     };
     tab.child(list.child(viewport))
 }
 
-/// A line in the list in place of its rows, `said`.
+/// A line in the list in place of its signatures, `said`.
 fn note(said: &str, k: &Kit) -> El {
     col()
         .key("signatures-note")
@@ -76,7 +93,8 @@ fn note(said: &str, k: &Kit) -> El {
 /// The row of signature `r`, at `i` in the list; `selected`, it's filled and shows its details.
 /// Its icon is in `ink`, but for a broken signature's.
 fn signature_row(r: &Row, i: usize, selected: bool, k: &Kit, ink: Color) -> El {
-    let key = row_key(i);
+    let id = RowId::Signature(i);
+    let key = row_key(id);
     let texts = &r.texts;
     let muted = |s: &str| text(s.to_string()).font(k.ty.body).color(k.c.text_muted).wrap().w_full();
     let mut title = row().w_full().gap(space::S2).child(
@@ -116,28 +134,75 @@ fn signature_row(r: &Row, i: usize, selected: bool, k: &Kit, ink: Color) -> El {
         }
         lines = lines.child(details);
     }
-    let look = row()
+    let look = look(id, glyph, color, lines);
+    list_row(id, selected, k, [look]).label(texts.name.clone()).description(texts.description.clone())
+}
+
+/// The row of empty signature field `f`, at `i` among them; `selected`, it's filled and shows
+/// its "Sign…" button, disabled if the document doesn't allow signing in it, with a line saying
+/// why (`blocked`). Its icon is in `ink`.
+fn empty_field_row(
+    f: &EmptySignatureField,
+    i: usize,
+    selected: bool,
+    blocked: Option<&'static str>,
+    k: &Kit,
+    ink: Color,
+) -> El {
+    let id = RowId::EmptyField(i);
+    let key = row_key(id);
+    let muted = |s: String| text(s).font(k.ty.body).color(k.c.text_muted).wrap().w_full();
+    let title = text(empty_fields::TITLE).font(k.ty.body_medium).color(k.c.text_base).truncate().w_full();
+    let mut lines = col().w_full().grow(1.0).min_w(0.0).child(title).child(muted(empty_fields::place_line(&f.spot)));
+    if let (true, Some(why)) = (selected, blocked) {
+        lines = lines.child(muted(why.to_string()));
+    }
+    let mut parts = vec![look(id, &SIGNATURE, ink, lines)];
+    if selected {
+        let mut button = Button::new("Sign…")
+            .variant(ButtonVariant::Neutral)
+            .disabled(blocked.is_some())
+            .on_press_tx(move |s: &mut State, tx| s.sign_in_field(i, tx));
+        // The kit's button gives assistive technology its own help, not the element's.
+        if let Some(why) = blocked {
+            button = button.help(why);
+        }
+        // Beside the hidden texts, not among them, so that assistive technology finds it; under
+        // them, past the icon.
+        let button = button.build(k).key(format!("{key}-sign"));
+        parts.push(row().w_full().pt(space::S1).pl(ICON + space::S2).child(button));
+    }
+    list_row(id, selected, k, parts).label(empty_fields::row_name(&f.spot)).description(blocked.unwrap_or_default())
+}
+
+/// What row `id` shows: its icon `glyph` in `color` beside its `lines`. Assistive technology
+/// hears the row's name and description instead.
+fn look(id: RowId, glyph: &'static Icon, color: Color, lines: El) -> El {
+    row()
         .w_full()
         .gap(space::S2)
         .items_start()
-        .child(icon(glyph, ICON).key(format!("{key}-{}", glyph.name)).color(color).mt(2.0))
-        .child(lines);
+        .child(icon(glyph, ICON).key(format!("{}-{}", row_key(id), glyph.name)).color(color).mt(2.0))
+        .child(lines)
+        .a11y_hidden()
+}
+
+/// Row `id` of the list around `parts`, filled if it's `selected`.
+fn list_row(id: RowId, selected: bool, k: &Kit, parts: impl IntoIterator<Item = El>) -> El {
     let mut fill = col().w_full().px(space::S2).py(space::S1).radius(radius::MD).hover(k.c.hover);
     if selected {
         fill = fill.fill(SELECTED);
     }
     col()
-        .key(key)
+        .key(row_key(id))
         .role("option")
-        .label(texts.name.clone())
-        .description(texts.description.clone())
         .focus_selected(selected)
         .expanded(selected)
         .w_full()
         .pb(space::S1)
-        .on_press_tx(move |s: &mut State, tx| s.choose_signature(i, tx))
-        .on_double_press_tx(move |s: &mut State, tx| s.jump_to_signature(i, tx))
-        .child(fill.child(look.a11y_hidden()))
+        .on_press_tx(move |s: &mut State, tx| s.choose_signature_row(id, tx))
+        .on_double_press_tx(move |s: &mut State, tx| s.jump_to_signature_row(id, tx))
+        .child(fill.children(parts))
 }
 
 /// The color of `s`'s result and its icon: the warning color and icon for a broken one, `ink`

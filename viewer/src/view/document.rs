@@ -1,5 +1,5 @@
 //! The document: pages with their images, selection highlights, links, comments and
-//! signatures' spots, in the scrolling viewport that takes drags, the wheel (Ctrl+wheel zoom,
+//! signature fields' spots, in the scrolling viewport that takes drags, the wheel (Ctrl+wheel zoom,
 //! page turns in Single page) and (on macOS) pinches.
 
 use pdfcore::{Action, Comment, Link, Rect};
@@ -12,10 +12,11 @@ use super::comment_menu::comment_context_menu;
 use super::marks::mark_context_menu;
 use crate::annotations::AnnotationId;
 use crate::comments::{self, CommentId, MenuFrom};
+use crate::empty_fields;
 use crate::links::LinkId;
 use crate::schedule::AHEAD;
 use crate::selection::{DragMode, page_range};
-use crate::signature_list::signed_by;
+use crate::signature_list::{RowId, signed_by};
 use crate::signature_spots::{self, PageSpot};
 use crate::state::{Doc, State};
 use crate::tool::Tool;
@@ -78,7 +79,7 @@ pub(super) fn document(s: &State, doc: &Doc, k: &Kit, layer: &mut Vec<El>) -> El
                 page = page.child(canvas(shape.view_box(slot.size[0], slot.size[1])).absolute(0.0, 0.0).size(w, h));
             }
         }
-        // Links, comments and signatures' spots near the viewport (the open card's comment among
+        // Links, comments and signature fields' spots near the viewport (the open card's comment among
         // them, as the card shows only while it's in view), and the one a gesture under way
         // started on wherever it is, so that the gesture's events keep coming. In the page's
         // annotation order: the element on top, whose tooltip shows, is the annotation drawn on
@@ -106,8 +107,8 @@ pub(super) fn document(s: &State, doc: &Doc, k: &Kit, layer: &mut Vec<El>) -> El
             }
         }
         for spot in s.signature_list.spots_on(i) {
-            if near || pressed == Some(AnnotationId::Signature(spot.id)) {
-                annots.push((spot.order, vec![signature_el(s, spot)]));
+            if near || pressed == Some(AnnotationId::SignatureField(spot.id)) {
+                annots.push((spot.order, vec![signature_field_el(s, spot)]));
             }
         }
         // Stable: spots the page doesn't list stay in the list's order.
@@ -191,12 +192,26 @@ fn comment_el(s: &State, id: CommentId, comment: &Comment, k: usize, bounds: Rec
     with_tooltip(e, comments::tooltip_rows(comment))
 }
 
-/// A signature's spot `spot` over its page (see [`annotation_el`]), with its tooltip: who signed
-/// and the result. Assistive tech reads it as a button named by who signed, the result its
-/// description.
-fn signature_el(s: &State, spot: PageSpot) -> El {
-    let e = annotation_el(s, AnnotationId::Signature(spot.id), spot.rect).key(signature_spots::element_key(spot.id));
-    let Some(row) = s.signature_list.rows().get(spot.id.row) else { return e };
+/// A signature field's spot `spot` over its page (see [`annotation_el`]), with its tooltip: who
+/// signed and the result, or on an empty one that a click signs or why it can't. Assistive tech
+/// reads it as a button named by who signed, or by the empty field, the rest its description.
+fn signature_field_el(s: &State, spot: PageSpot) -> El {
+    let e =
+        annotation_el(s, AnnotationId::SignatureField(spot.id), spot.rect).key(signature_spots::element_key(spot.id));
+    let i = match spot.id.row {
+        RowId::Signature(i) => i,
+        RowId::EmptyField(i) => {
+            let Some(field) = s.signature_list.empty_fields().get(i) else { return e };
+            let blocked = s.field_signing_blocked();
+            return e
+                .role("button")
+                .label(empty_fields::spot_name(&field.spot))
+                .description(blocked.unwrap_or(empty_fields::CLICK_TO_SIGN))
+                .aria_disabled(blocked.is_some())
+                .help(empty_fields::tooltip(blocked));
+        }
+    };
+    let Some(row) = s.signature_list.rows().get(i) else { return e };
     let e = e.role("button").label(signed_by(&row.signature)).description(signature_spots::description(row));
     with_tooltip(e, signature_spots::tooltip_rows(row))
 }

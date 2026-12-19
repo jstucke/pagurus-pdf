@@ -161,10 +161,11 @@ impl State {
         let Some(doc) = &mut self.doc else { return };
         // A document that opens without a password opens with any: only the permission tells.
         let unlocked = Document::open_with_password(doc.bytes.clone(), password.as_str());
-        if !unlocked.is_ok_and(|d| d.allows_printing()) {
+        let Some(unlocked) = unlocked.ok().filter(Document::allows_printing) else {
             return self.reject_password(tx);
-        }
+        };
         doc.password = password;
+        doc.may_sign = unlocked.may_sign();
         doc.allows_printing = true;
         self.close_password_prompt();
         self.request_print(tx);

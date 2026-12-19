@@ -389,6 +389,8 @@ fn ctrl_p_on_a_document_that_forbids_printing_asks_for_its_owner_password_then_s
         if let Some(password) = opened_with {
             enter(&mut rt, password);
         }
+        let may_sign = |rt: &Runtime<State>| rt.state.doc.as_ref().unwrap().may_sign.in_new_field.is_ok();
+        assert!(!may_sign(&rt), "its permissions don't allow signing either");
         ask_to_unlock(&mut rt);
         let texts = overlay_texts(&rt, "password-dialog");
         assert_eq!(texts[0], "Owner password required");
@@ -397,6 +399,7 @@ fn ctrl_p_on_a_document_that_forbids_printing_asks_for_its_owner_password_then_s
 
         enter(&mut rt, "owner");
         assert!(!asking(&rt), "{name}");
+        assert!(may_sign(&rt), "its owner may sign it anywhere");
         assert_eq!(dialog_shown(&rt).0, name);
         choose(&mut rt, &[]);
         let printed = pdfcore::Document::open(Arc::new(job_sent(&rt).1)).expect("opens without a password");

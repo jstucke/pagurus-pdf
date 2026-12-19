@@ -25,7 +25,8 @@ A fast, native PDF viewer for Linux, written purely in Rust: view, comment on an
   first, with the signer or timestamp service and the time; one opens to its details (what the
   signer entered, whose clock the time is, the certificate, the format) and jumps to its spot on
   the page. A signature's spot on the page shows its signer and result on hover and opens its
-  details on a click.
+  details on a click. Empty signature fields are listed after the signatures, and their spots on
+  the page say on hover that a signature goes there, or why the document doesn't allow one.
 - **Navigation**: the document's outline, links (web links ask before opening), Back and Forward
   after a jump.
 - **Views**: continuous or single page, fit width, height or page, zoom with Ctrl+wheel or
@@ -123,6 +124,7 @@ has the details, the tests, and how the code is laid out.
   filled.
 - Signatures are checked for changes, but their signers aren't verified yet (no trust check):
   a signature can be intact whoever made it.
+- Documents can't be signed yet: "Sign…" and a click on an empty signature field do nothing so far.
 - Scanned pages without OCR text have nothing to select.
 
 ## License

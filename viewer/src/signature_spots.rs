@@ -1,35 +1,36 @@
-//! A signature's spot on its page (see the glossary: Signature, Annotation): where the field of
-//! a signature or document timestamp is drawn, it reacts as a comment's area does (see
-//! `annotations`), in the page's annotation order among links and comments. Resting on it shows
-//! a tooltip with its signer and result; a click opens the sidebar on the Signatures tab with
-//! its row expanded (see `signature_list`), the page staying where it is. An invisible
-//! signature shows only in the tab.
+//! A signature field's spot on its page (see the glossary: Signature field, Annotation): where
+//! the field of a signature or document timestamp, or an empty one, is drawn, it reacts as a
+//! comment's area does (see `annotations`), in the page's annotation order among links and
+//! comments. Resting on a signature's shows a tooltip with its signer and result; a click opens
+//! the sidebar on the Signatures tab with its row expanded (see `signature_list`), the page
+//! staying where it is. A click on an empty field's starts signing in it (see `empty_fields`).
+//! An invisible field shows only in the tab.
 //!
 //! The spots are where the fields are in the document as it is now (see
-//! [`SignatureList::spot`]), and react once the check is done: until then there's nothing to
-//! say about them.
+//! [`SignatureList::spot`]). Signatures' react once the check is done: until then there's
+//! nothing to say about them.
 //!
 //! Nothing here shows green or a check mark: an intact signature's signer isn't verified.
 
 use pdfcore::Rect;
 use rune::Tx;
 
-use crate::signature_list::{CHANGED_AFTER, Row, SignatureList, lowercase_first, signed_by};
+use crate::signature_list::{CHANGED_AFTER, Row, RowId, SignatureList, lowercase_first, signed_by};
 use crate::state::State;
 
-/// A signature's spot on its page, as an annotation that reacts to the pointer.
+/// A signature field's spot on its page, as an annotation that reacts to the pointer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SignatureId {
+pub(crate) struct SpotId {
     /// The page the spot is on.
     pub(crate) page: usize,
-    /// The signature's row in the signature list.
-    pub(crate) row: usize,
+    /// The row of its signature, or of the empty field, in the signature list.
+    pub(crate) row: RowId,
 }
 
-/// A checked signature's visible spot on a page.
+/// The visible spot of a checked signature or an empty signature field on a page.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PageSpot {
-    pub(crate) id: SignatureId,
+    pub(crate) id: SpotId,
     /// Where it is, in page points.
     pub(crate) rect: Rect,
     /// Its place in the page's annotation order (see `pdfcore::SignatureSpot::order`); None,
@@ -37,9 +38,12 @@ pub(crate) struct PageSpot {
     pub(crate) order: Option<usize>,
 }
 
-/// The key of signature `id`'s element over its page.
-pub(crate) fn element_key(id: SignatureId) -> String {
-    format!("signature-spot{}-{}", id.page, id.row)
+/// The key of spot `id`'s element over its page.
+pub(crate) fn element_key(id: SpotId) -> String {
+    match id.row {
+        RowId::Signature(i) => format!("signature-spot{}-{i}", id.page),
+        RowId::EmptyField(i) => format!("empty-field-spot{}-{i}", id.page),
+    }
 }
 
 /// The rows of `row`'s tooltip: who made it and its result, as its row in the tab says it;
@@ -61,27 +65,45 @@ fn changed_after(row: &Row) -> Option<String> {
 }
 
 impl SignatureList {
-    /// The checked signatures with a visible spot on `page`, where their fields are now, in
-    /// the list's order.
+    /// The checked signatures and empty fields with a visible spot on `page`, where their
+    /// fields are now, in the list's order.
     pub(crate) fn spots_on(&self, page: usize) -> Vec<PageSpot> {
-        (0..self.rows().len())
+        self.row_ids()
             .filter_map(|row| {
                 let spot = self.spot(row).filter(|spot| spot.page == Some(page))?;
-                Some(PageSpot { id: SignatureId { page, row }, rect: spot.rect?, order: spot.order })
+                Some(PageSpot { id: SpotId { page, row }, rect: spot.rect?, order: spot.order })
             })
             .collect()
     }
 }
 
 impl State {
-    /// A click on signature `id`'s spot: closes the comment card, committing its typing (a
-    /// press from assistive technology doesn't take the field's focus first), and opens the
-    /// sidebar on the Signatures tab with its row selected, its details showing, and the list
-    /// taking the keys; the page doesn't move.
-    pub(crate) fn open_signature(&mut self, id: SignatureId, tx: &mut Tx) {
+    /// Does a click on spot `id` do anything? Not on an empty field the document doesn't allow
+    /// signing in.
+    pub(crate) fn spot_takes_clicks(&self, id: SpotId) -> bool {
+        match id.row {
+            RowId::Signature(_) => true,
+            RowId::EmptyField(_) => self.field_signing_blocked().is_none(),
+        }
+    }
+
+    /// A click on spot `id`, if it takes one: closes the comment card, committing its typing (a
+    /// press from assistive technology doesn't take the field's focus first). Then, on a
+    /// signature's, opens the sidebar on the Signatures tab with its row selected, its details
+    /// showing, and the list taking the keys, the page not moving; on an empty field's, starts
+    /// signing in it.
+    pub(crate) fn click_spot(&mut self, id: SpotId, tx: &mut Tx) {
+        if !self.spot_takes_clicks(id) {
+            return;
+        }
         self.commit_and_close_card(tx);
-        self.open_signatures(tx);
-        self.choose_signature(id.row, tx);
+        match id.row {
+            RowId::Signature(_) => {
+                self.open_signatures(tx);
+                self.choose_signature_row(id.row, tx);
+            }
+            RowId::EmptyField(i) => self.sign_in_field(i, tx),
+        }
     }
 }
 

@@ -9,9 +9,10 @@
 //! an encrypted document is read-only but where its permissions allow filling in its form or
 //! changing its attached files, and a certifying signature allows what its level allows. A
 //! document whose permissions forbid printing doesn't block Print…, which asks for its owner
-//! password instead (see `password`).
+//! password instead (see `password`). Signing has rules of its own (`pdfcore::MaySign`), as each
+//! that applies to the document counts.
 
-use pdfcore::{Edit, EditRestrictions};
+use pdfcore::{CantSign, Edit, EditRestrictions};
 
 use crate::state::{Doc, DocContent};
 
@@ -28,6 +29,8 @@ pub(crate) enum Action {
     FillForm,
     /// Print it.
     Print,
+    /// Sign in one of its empty signature fields.
+    SignInEmptyField,
 }
 
 impl Action {
@@ -59,6 +62,8 @@ const FORM_COMMENTS: &str = "Can't add comments to a form in the form view";
 const FORM_PRINT: &str = "Print this form from Adobe Reader";
 /// Why the pages of a dynamic form that isn't supported can't change, nor its comments.
 const UNSUPPORTED: &str = "The pages of this form aren't shown";
+/// Why a form in the form view can't be signed.
+const FORM_SIGN: &str = "Forms shown in the form view can't be signed yet";
 /// Why a document that shows its pages isn't filled in (no edit asks for it).
 const NO_FORM: &str = "Only a dynamic form in the form view can be filled in";
 
@@ -73,6 +78,13 @@ const SIGNED_FILES: &str = "The document's signature doesn't allow changes to at
 const ENCRYPTED_FILL: &str = "The document's permissions don't allow filling in the form";
 const SIGNED_FILL: &str = "The document's signature doesn't allow filling in the form";
 
+// Why a document can't be signed, whatever restricts it.
+const DAMAGED_SIGN: &str = "This document is damaged and can't be signed";
+const CERTIFIED_SIGN: &str = "The certifying signature doesn't allow more signatures";
+const ENCRYPTION_SIGN: &str = "Documents with this encryption can't be signed";
+const PERMISSIONS_SIGN: &str = "The document's permissions don't allow signing";
+const USAGE_RIGHTS_SIGN: &str = "The document's usage rights don't allow signing";
+
 impl Doc {
     /// Why the document doesn't let the reader do `action`, to show where it's disabled; `None`
     /// if it does.
@@ -83,6 +95,9 @@ impl Doc {
                 Action::EditPages | Action::EditComments | Action::EditAttachedFiles | Action::Print,
             ) => None,
             (DocContent::Pages, Action::FillForm) => Some(NO_FORM),
+            (DocContent::Pages, Action::SignInEmptyField) => {
+                return self.may_sign.in_empty_field.err().map(cant_sign);
+            }
             (DocContent::Form(_), Action::EditPages) => Some(FORM_PAGES),
             (DocContent::Form(_), Action::EditComments) => Some(FORM_COMMENTS),
             (DocContent::Form(_), Action::EditAttachedFiles) => None,
@@ -90,7 +105,10 @@ impl Doc {
             (DocContent::Form(fv), Action::FillForm) => {
                 return restriction(self.restrictions, action).or(fv.catalog_bound().then_some(CATALOG_BOUND));
             }
-            (DocContent::UnsupportedForm(_), Action::EditPages | Action::EditComments) => Some(UNSUPPORTED),
+            (DocContent::Form(_), Action::SignInEmptyField) => Some(FORM_SIGN),
+            (DocContent::UnsupportedForm(_), Action::EditPages | Action::EditComments | Action::SignInEmptyField) => {
+                Some(UNSUPPORTED)
+            }
             (DocContent::UnsupportedForm(_), Action::EditAttachedFiles) => None,
             (DocContent::UnsupportedForm(_), Action::FillForm) => Some(crate::form::UNSUPPORTED_TITLE),
             (DocContent::Form(_) | DocContent::UnsupportedForm(_), Action::Print) => Some(FORM_PRINT),
@@ -105,14 +123,27 @@ impl Doc {
     }
 }
 
-/// Why `restrictions` don't allow `action`; `None` if they do. Printing isn't theirs to block.
+/// Why a document can't be signed where `reason` forbids it.
+fn cant_sign(reason: CantSign) -> &'static str {
+    match reason {
+        CantSign::Damaged => DAMAGED_SIGN,
+        CantSign::DynamicForm => FORM_SIGN,
+        CantSign::Certified => CERTIFIED_SIGN,
+        CantSign::Encryption => ENCRYPTION_SIGN,
+        CantSign::Permissions => PERMISSIONS_SIGN,
+        CantSign::UsageRights => USAGE_RIGHTS_SIGN,
+    }
+}
+
+/// Why `restrictions` don't allow `action`; `None` if they do. Printing and signing aren't
+/// theirs to block.
 fn restriction(restrictions: EditRestrictions, action: Action) -> Option<&'static str> {
     let (allowed, encrypted, signed) = match action {
         Action::EditPages => (restrictions.can_edit_pages(), ENCRYPTED_PAGES, SIGNED_PAGES),
         Action::EditComments => (restrictions.can_edit_comments(), ENCRYPTED_COMMENTS, SIGNED_COMMENTS),
         Action::EditAttachedFiles => (restrictions.can_edit_attached_files(), ENCRYPTED_FILES, SIGNED_FILES),
         Action::FillForm => (restrictions.can_fill_forms(), ENCRYPTED_FILL, SIGNED_FILL),
-        Action::Print => return None,
+        Action::Print | Action::SignInEmptyField => return None,
     };
     match restrictions {
         _ if allowed => None,
@@ -128,7 +159,7 @@ mod tests {
     use std::sync::Arc;
     use std::time::SystemTime;
 
-    use pdfcore::{Color, Edit, EditRestrictions, LocalTime, TextMark, TextMarkKind};
+    use pdfcore::{CantSign, Color, Edit, EditRestrictions, LocalTime, MaySign, TextMark, TextMarkKind};
 
     use super::Action;
     use crate::state::{Doc, new_state};
@@ -159,6 +190,46 @@ mod tests {
     const FORM_PRINT: &str = "Print this form from Adobe Reader";
     const UNSUPPORTED: &str = "The pages of this form aren't shown";
     const UNSUPPORTED_FILL: &str = "This dynamic form isn't supported";
+
+    /// What each rule against signing says, on a document that shows its pages; a dynamic form's
+    /// own reason comes first. What the document allows besides doesn't matter.
+    #[test]
+    fn signing_in_an_empty_field_is_blocked_by_what_the_document_allows_to_sign() {
+        let mut pages = doc("viewer-test.pdf");
+        pages.restrictions = EditRestrictions::CertifiedDocMdp { p: 2 };
+        assert_eq!(pages.block_reason(Action::SignInEmptyField), None);
+        for (reason, says) in [
+            (CantSign::Damaged, "This document is damaged and can't be signed"),
+            (CantSign::Certified, "The certifying signature doesn't allow more signatures"),
+            (CantSign::Encryption, "Documents with this encryption can't be signed"),
+            (CantSign::Permissions, "The document's permissions don't allow signing"),
+            (CantSign::UsageRights, "The document's usage rights don't allow signing"),
+        ] {
+            pages.may_sign = MaySign { in_empty_field: Err(reason), in_new_field: Err(reason) };
+            assert_eq!(pages.block_reason(Action::SignInEmptyField), Some(says));
+            pages.may_sign = MaySign { in_empty_field: Ok(()), in_new_field: Err(reason) };
+            assert_eq!(pages.block_reason(Action::SignInEmptyField), None, "only a new field is blocked");
+        }
+        let form = doc("viewer-test-form.pdf").block_reason(Action::SignInEmptyField);
+        assert_eq!(form, Some("Forms shown in the form view can't be signed yet"));
+        assert_eq!(doc("viewer-test-form-unsupported.pdf").block_reason(Action::SignInEmptyField), Some(UNSUPPORTED));
+    }
+
+    /// What the fixtures allow, as they open.
+    #[test]
+    fn empty_fields_can_be_signed_where_the_certification_or_the_permissions_allow_it() {
+        for (fixture, says) in [
+            ("viewer-test-signature-field.pdf", None),
+            ("viewer-test-signature-field-certified.pdf", None),
+            ("viewer-test-signature-field-encrypted.pdf", None),
+            (
+                "viewer-test-signature-field-certified-final.pdf",
+                Some("The certifying signature doesn't allow more signatures"),
+            ),
+        ] {
+            assert_eq!(doc(fixture).block_reason(Action::SignInEmptyField), says, "{fixture}");
+        }
+    }
 
     /// Kinds of restrictions, each with why it blocks page, comment and attached file edits, and
     /// filling in a form in the form view (`None` where it doesn't).

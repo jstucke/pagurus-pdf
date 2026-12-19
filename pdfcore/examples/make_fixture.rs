@@ -75,6 +75,8 @@
 //! - `fixtures/viewer-test-signature-field.pdf`;
 //! - `fixtures/viewer-test-signature-field-certified.pdf`, certified first, allowing to fill in
 //!   forms and to sign (`/P 2`), so its empty fields can be signed but it takes no new ones;
+//! - `fixtures/viewer-test-signature-field-certified-final.pdf`, certified allowing no changes
+//!   (`/P 1`), so none of its fields can be signed, `Seller` empty too;
 //! - `fixtures/viewer-test-signature-field-encrypted.pdf`, encrypted (AES-128, empty user
 //!   password, owner password `owner`) with permission to print and fill in forms only (bits 3 and 9
 //!   of `/P`, but neither 6 nor 4), which allows the same.
@@ -523,6 +525,7 @@ fn main() {
     write_file(&sign_seller(fields), "viewer-test-signature-field.pdf");
     let certified = signed_with(&signature_fields(Some(2)), &rsa);
     write_file(&sign_seller(certified), "viewer-test-signature-field-certified.pdf");
+    write_file(&signed_with(&signature_fields(Some(1)), &rsa), "viewer-test-signature-field-certified-final.pdf");
     // Permission to print (bit 3) and fill in forms (bit 9).
     let fill_in = aes_128("", "owner", -3904 + 4 + 256, id);
     write_file(

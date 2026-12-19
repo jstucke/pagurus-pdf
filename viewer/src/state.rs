@@ -6,7 +6,10 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use pdfcore::{Bytes, Comment, Document, EditRestrictions, Link, OpenError, SaveBytes, TextMarkKind, TextPage};
+use pdfcore::{
+    Bytes, Comment, Document, EditRestrictions, Link, MaySign, OpenError, SaveBytes, SignaturePlace, TextMarkKind,
+    TextPage,
+};
 use rune::{FileDialogOptions, Pixels, TextEdit, Tx};
 use rune_kit::TreeModel;
 
@@ -123,6 +126,8 @@ pub(crate) struct Doc {
     pub(crate) max_w: f32,
     /// Tallest page, in points.
     pub(crate) max_h: f32,
+    /// Which signatures it allows.
+    pub(crate) may_sign: MaySign,
     /// What the main area shows: the pages, or for a dynamic form the form view or why it can't.
     pub(crate) content: DocContent,
 }
@@ -198,8 +203,8 @@ pub(crate) struct State {
     pub(crate) drag: DragMode,
     /// The pointer is over a text line (in an extracted text layer), as of its last move.
     pub(crate) over_text: bool,
-    /// The pointer is over an annotation that reacts to it (a link or a comment), as of its last
-    /// move.
+    /// The pointer is over an annotation that takes clicks (a link or a comment, say), as of its
+    /// last move.
     pub(crate) over_annotation: bool,
     /// Where the pointer last moved over the document, in viewport points.
     pub(crate) pointer: Option<[f32; 2]>,
@@ -243,8 +248,11 @@ pub(crate) struct State {
     pub(crate) attached_files: AttachedFiles,
     /// The open document's comments, as the sidebar's Comments tab lists them.
     pub(crate) comment_list: CommentList,
-    /// The open document's signatures, as the sidebar's Signatures tab lists them.
+    /// The open document's signatures and empty signature fields, as the sidebar's Signatures tab
+    /// lists them.
     pub(crate) signature_list: SignatureList,
+    /// Where the signature the reader asked to make goes (see `empty_fields`).
+    pub(crate) signing: Option<SignaturePlace>,
     /// The comment whose card is open (see `comments`); None while none is.
     pub(crate) card: Option<CommentId>,
     /// Whether the open card showed as of the last frame (see [`State::card_shows`]).
@@ -354,6 +362,7 @@ pub(crate) fn new_state(headless: bool) -> State {
         attached_files: AttachedFiles::default(),
         comment_list: CommentList::default(),
         signature_list: SignatureList::default(),
+        signing: None,
         overlays: Overlays::default(),
         form_effects: FormEffects::default(),
         warned_overwrite_session: false,
@@ -409,7 +418,8 @@ impl State {
         tx: Option<&mut Tx>,
     ) -> Result<(), OpenError> {
         let opened = Document::open_with_password(bytes.clone(), password.as_str()).map(|d| {
-            let files = (d.attached_files(), d.opens_with_attached_files(), CommentList::read(&d), d.signature_spots());
+            let files = (d.attached_files(), d.opens_with_attached_files(), CommentList::read(&d));
+            let signature_fields = (d.signature_spots(), d.empty_signature_fields());
             let (content, opening_messages) = match FormView::of(&d) {
                 Some(Ok((fv, messages))) => (DocContent::Form(Box::new(fv)), messages),
                 Some(Err(why)) => (DocContent::UnsupportedForm(why), Vec::new()),
@@ -419,16 +429,16 @@ impl State {
                 d.page_sizes(),
                 d.outline(),
                 d.opens_with_outline(),
-                files,
-                (d.restrictions(), d.allows_printing(), (content, opening_messages)),
+                (files, signature_fields),
+                (d.restrictions(), d.allows_printing(), d.may_sign(), (content, opening_messages)),
             )
         });
         let (
             sizes,
             entries,
             asks_for_outline,
-            (files, asks_for_files, comment_list, signature_spots),
-            (restrictions, allows_printing, (content, opening_messages)),
+            ((files, asks_for_files, comment_list), (signature_spots, empty_fields)),
+            (restrictions, allows_printing, may_sign, (content, opening_messages)),
         ) = opened?;
         let id = self.next_id;
         self.next_id += 1;
@@ -461,6 +471,7 @@ impl State {
             warned_signed_removals: false,
             max_w,
             max_h,
+            may_sign,
             content,
         });
         self.error = None;
@@ -474,7 +485,8 @@ impl State {
         self.attached_files = AttachedFiles::new(files);
         self.comment_list = comment_list;
         self.check_signatures(bytes_for_check, true);
-        self.signature_list.set_spots(signature_spots);
+        self.signature_list.set_fields(signature_spots, empty_fields);
+        self.signing = None;
         if asks_for_files {
             self.sidebar_open = true;
             self.sidebar_tab = SidebarTab::Files;
