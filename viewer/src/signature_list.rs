@@ -17,6 +17,10 @@
 //! edit (see `edit`), so a page moved, turned or deleted since the check is followed. Empty
 //! fields are read with the spots, so their rows show whatever the check has to say.
 //!
+//! A row that expands moves the rows under it, and the one that closes for it those above, so the
+//! second click of a double-click may fall on another row, a "Sign…" button or under the rows:
+//! it belongs to the row the first one was on all the same (see [`State::second_click_of`]).
+//!
 //! The list is one focus stop, as the comment list: a click on a row gives it the keys; Up and
 //! Down choose the previous or next row (from nothing, the first), Home and End the first and
 //! last; Esc closes a comment card, else goes back to the document.
@@ -24,10 +28,10 @@
 //! Nothing here shows green or a check mark: an intact signature's signer isn't verified.
 
 use pdfcore::{
-    BrokenReason, Bytes, ClockTime, EmptySignatureField, LocalTime, Signature, SignatureKind, SignatureOutcome,
-    SignatureSpot, SigningTime, TimeSource,
+    BrokenReason, Bytes, ClockTime, Document, EmptySignatureField, LocalTime, Signature, SignatureKind,
+    SignatureOutcome, SignatureSpot, SigningTime, TimeSource,
 };
-use rune::{Key, KeyEvent, Mods, Tx};
+use rune::{Key, KeyEvent, Mods, PointerEvent, Tx};
 
 use crate::sidebar::list_move;
 use crate::state::State;
@@ -81,6 +85,36 @@ pub(crate) enum CheckState {
     Failed,
 }
 
+/// The signature fields of a document as it is now, edits and all, read without a check.
+#[derive(Default)]
+pub(crate) struct SignatureFields {
+    /// Where the signed ones are.
+    signed: Vec<SignatureSpot>,
+    /// The empty ones, in its form's order.
+    empty: Vec<EmptySignatureField>,
+}
+
+impl SignatureFields {
+    /// Those of `document`.
+    pub(crate) fn read(document: &Document) -> SignatureFields {
+        SignatureFields { signed: document.signature_spots(), empty: document.empty_signature_fields() }
+    }
+}
+
+/// How long after a click on a row, in seconds, and how far from it, in points either way, a
+/// second one makes it a double-click: Rune's slop, and its interval where the system has none.
+const DOUBLE_CLICK_SECS: f64 = 0.5;
+const CLICK_SLOP: f32 = 4.0;
+
+/// A click on a row that a second one may make a double-click.
+struct FirstClick {
+    row: RowId,
+    /// When, as [`State::now`].
+    at: f64,
+    /// Where, in window points.
+    point: [f32; 2],
+}
+
 /// The open document's signatures and empty signature fields, as the Signatures tab lists them.
 #[derive(Default)]
 pub(crate) struct SignatureList {
@@ -89,10 +123,10 @@ pub(crate) struct SignatureList {
     checked: CheckState,
     /// The selected row, whose details show; None while none is.
     selected: Option<RowId>,
-    /// Where the signed signature fields are in the document as it is now, edits and all.
-    spots: Vec<SignatureSpot>,
-    /// The document's empty signature fields as it is now, in its form's order.
-    empty: Vec<EmptySignatureField>,
+    /// The last click on a row, until another click.
+    first_click: Option<FirstClick>,
+    /// The document's signature fields.
+    fields: SignatureFields,
     /// The reader closed the signature bar (see `signature_bar`) since opening the document.
     bar_closed: bool,
 }
@@ -113,12 +147,12 @@ impl SignatureList {
 
     /// The empty signature fields, whose rows go after the signatures'.
     pub(crate) fn empty_fields(&self) -> &[EmptySignatureField] {
-        &self.empty
+        &self.fields.empty
     }
 
     /// Every row, in order.
     pub(crate) fn row_ids(&self) -> impl Iterator<Item = RowId> + use<> {
-        (0..self.rows().len()).map(RowId::Signature).chain((0..self.empty.len()).map(RowId::EmptyField))
+        (0..self.rows().len()).map(RowId::Signature).chain((0..self.fields.empty.len()).map(RowId::EmptyField))
     }
 
     /// The selected row, if one is.
@@ -128,7 +162,7 @@ impl SignatureList {
 
     /// Does the document have a signature or document timestamp, as found without a check?
     pub(crate) fn has_spots(&self) -> bool {
-        !self.spots.is_empty()
+        !self.fields.signed.is_empty()
     }
 
     /// Did the reader close the signature bar since opening the document?
@@ -141,23 +175,21 @@ impl SignatureList {
         self.bar_closed = true;
     }
 
-    /// The signed signature fields are now where `spots` says, and the empty ones are `empty`:
-    /// the document opened, or an edit. The row of an empty field stays selected if it's still
-    /// the same field's.
-    pub(crate) fn set_fields(&mut self, spots: Vec<SignatureSpot>, empty: Vec<EmptySignatureField>) {
+    /// The document's signature fields are `fields` now: it opened, or an edit. The row of an
+    /// empty field stays selected if it's still the same field's.
+    pub(crate) fn set_fields(&mut self, fields: SignatureFields) {
         if let Some(RowId::EmptyField(i)) = self.selected {
-            let name = |fields: &[EmptySignatureField]| fields.get(i).map(|f| f.spot.field.clone());
-            self.selected = self.selected.filter(|_| name(&self.empty) == name(&empty));
+            let name = |fields: &SignatureFields| fields.empty.get(i).map(|f| f.spot.field.clone());
+            self.selected = self.selected.filter(|_| name(&self.fields) == name(&fields));
         }
-        self.spots = spots;
-        self.empty = empty;
+        self.fields = fields;
     }
 
     /// Where the field of row `id` is now, if the document still has it.
     pub(crate) fn spot(&self, id: RowId) -> Option<&SignatureSpot> {
         match id {
             RowId::Signature(i) => self.signature_spot(i),
-            RowId::EmptyField(i) => self.empty.get(i).map(|f| &f.spot),
+            RowId::EmptyField(i) => self.fields.empty.get(i).map(|f| &f.spot),
         }
     }
 
@@ -169,7 +201,7 @@ impl SignatureList {
         let same_name = |field: &str| field == s.field;
         let before =
             self.rows().iter().filter(|r| same_name(&r.signature.field) && r.signature.field_order < s.field_order);
-        self.spots.iter().filter(|p| same_name(&p.field)).nth(before.count())
+        self.fields.signed.iter().filter(|p| same_name(&p.field)).nth(before.count())
     }
 
     /// Accepts check `done` if it's the one it waits for. True if it was.
@@ -201,6 +233,7 @@ impl State {
         list.checked = CheckState::Checking;
         if fresh {
             list.selected = None;
+            list.first_click = None;
             list.bar_closed = false;
         }
         if let (Some(w), Some(doc)) = (&self.workers, &self.doc) {
@@ -219,7 +252,49 @@ impl State {
         changed
     }
 
-    /// A press on row `id`: selects it, showing its details, and gives the list the keys.
+    /// The row whose double-click a press now completes, though the rows moved since its first
+    /// click: None without a click on one just before and just there. Assistive technology's
+    /// presses and the keys' are no clicks. Forgets that click.
+    fn second_click_of(&mut self, tx: &Tx) -> Option<RowId> {
+        let first = self.signature_list.first_click.take()?;
+        let p = tx.press_point()?;
+        let near =
+            (p.window_x - first.point[0]).abs() <= CLICK_SLOP && (p.window_y - first.point[1]).abs() <= CLICK_SLOP;
+        (near && self.now - first.at <= DOUBLE_CLICK_SECS).then_some(first.row)
+    }
+
+    /// A press on row `id`: chooses it, unless it completes a double-click on another row, which
+    /// jumps to that one's field. One on the same row Rune tells itself.
+    pub(crate) fn press_signature_row(&mut self, id: RowId, tx: &mut Tx) {
+        match self.second_click_of(tx) {
+            Some(first) if first != id => self.jump_to_signature_row(first, tx),
+            Some(_) => self.choose_signature_row(id, tx),
+            None => {
+                let click = |p: PointerEvent| FirstClick { row: id, at: self.now, point: [p.window_x, p.window_y] };
+                self.signature_list.first_click = tx.press_point().map(click);
+                self.choose_signature_row(id, tx);
+            }
+        }
+    }
+
+    /// A press in the list but on no row: jumps to the field of the row whose double-click it
+    /// completes, if any.
+    pub(crate) fn press_beside_signature_rows(&mut self, tx: &mut Tx) {
+        if let Some(first) = self.second_click_of(tx) {
+            self.jump_to_signature_row(first, tx);
+        }
+    }
+
+    /// A press on the "Sign…" button of the empty field at `i`: signs in it, unless the button
+    /// only came under the pointer between the clicks of a double-click, which jumps.
+    pub(crate) fn press_sign_button(&mut self, i: usize, tx: &mut Tx) {
+        match self.second_click_of(tx) {
+            Some(first) => self.jump_to_signature_row(first, tx),
+            None => self.sign_in_field(i, tx),
+        }
+    }
+
+    /// Selects row `id`, showing its details, and gives the list the keys.
     pub(crate) fn choose_signature_row(&mut self, id: RowId, tx: &mut Tx) {
         if self.signature_list.row_ids().any(|r| r == id) {
             self.signature_list.selected = Some(id);
@@ -263,9 +338,13 @@ impl State {
             },
             _ => {
                 let rows: Vec<RowId> = self.signature_list.row_ids().collect();
-                let at = rows.iter().position(|&r| Some(r) == self.signature_list.selected);
+                let selected = self.signature_list.selected;
+                let at = rows.iter().position(|&r| Some(r) == selected);
                 let Some(to) = list_move(&e.key, at, rows.len()) else { return false };
-                if let Some(to) = to {
+                // A selected signature has no row while a check runs: it stays selected for after.
+                if let Some(to) = to
+                    && at.is_some() == selected.is_some()
+                {
                     self.choose_signature_row(rows[to], tx);
                 }
             }
@@ -464,7 +543,7 @@ pub(crate) mod tests {
             rect: None,
             order: None,
         };
-        list.set_fields(vec![spot(0, 3), spot(1, 5)], Vec::new());
+        list.set_fields(SignatureFields { signed: vec![spot(0, 3), spot(1, 5)], empty: Vec::new() });
         assert_eq!(list.spot(RowId::Signature(0)).and_then(|s| s.page), Some(5));
         assert_eq!(list.spot(RowId::Signature(1)).and_then(|s| s.page), Some(3));
     }

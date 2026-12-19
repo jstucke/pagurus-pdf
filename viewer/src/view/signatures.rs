@@ -49,7 +49,7 @@ pub(super) fn signatures_tab(s: &State, k: &Kit, t: &tok::Theme) -> El {
         .min_h(0.0)
         .on_key(|s: &mut State, e, tx| s.signature_list_key(e, tx));
     let (signatures, empty) = (s.signature_list.rows(), s.signature_list.empty_fields());
-    let said = match s.signature_list.checked() {
+    let status = match s.signature_list.checked() {
         CheckState::Checking => Some("Checking signatures…"),
         CheckState::Failed => Some("The signatures couldn't be checked"),
         CheckState::Done(_) if signatures.is_empty() && empty.is_empty() => Some("No signatures"),
@@ -64,13 +64,15 @@ pub(super) fn signatures_tab(s: &State, k: &Kit, t: &tok::Theme) -> El {
         .iter()
         .enumerate()
         .map(|(i, f)| empty_field_row(f, i, is_selected(RowId::EmptyField(i)), blocked, k, t.text));
-    let rows = said.map(|said| note(said, k)).into_iter().chain(signatures).chain(empty);
+    let rows = status.map(|status| note(status, k)).into_iter().chain(signatures).chain(empty);
     let viewport = col()
         .key(SCROLL)
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec { stick_bottom: false })
+        // Not on the list itself, which couldn't have the keys then.
+        .on_background_press_tx(|s: &mut State, tx| s.press_beside_signature_rows(tx))
         .child(col().w_full().children(rows));
     // A signature's row is gone while a check runs, though it stays selected.
     let list = match selected.filter(|&id| s.signature_list.row_ids().any(|r| r == id)) {
@@ -134,8 +136,9 @@ fn signature_row(r: &Row, i: usize, selected: bool, k: &Kit, ink: Color) -> El {
         }
         lines = lines.child(details);
     }
-    let look = look(id, glyph, color, lines);
-    list_row(id, selected, k, [look]).label(texts.name.clone()).description(texts.description.clone())
+    list_row(id, selected, k, [row_look(id, glyph, color, lines)])
+        .label(texts.name.clone())
+        .description(texts.description.clone())
 }
 
 /// The row of empty signature field `f`, at `i` among them; `selected`, it's filled and shows
@@ -157,12 +160,12 @@ fn empty_field_row(
     if let (true, Some(why)) = (selected, blocked) {
         lines = lines.child(muted(why.to_string()));
     }
-    let mut parts = vec![look(id, &SIGNATURE, ink, lines)];
+    let mut parts = vec![row_look(id, &SIGNATURE, ink, lines)];
     if selected {
         let mut button = Button::new("Sign…")
             .variant(ButtonVariant::Neutral)
             .disabled(blocked.is_some())
-            .on_press_tx(move |s: &mut State, tx| s.sign_in_field(i, tx));
+            .on_press_tx(move |s: &mut State, tx| s.press_sign_button(i, tx));
         // The kit's button gives assistive technology its own help, not the element's.
         if let Some(why) = blocked {
             button = button.help(why);
@@ -177,7 +180,7 @@ fn empty_field_row(
 
 /// What row `id` shows: its icon `glyph` in `color` beside its `lines`. Assistive technology
 /// hears the row's name and description instead.
-fn look(id: RowId, glyph: &'static Icon, color: Color, lines: El) -> El {
+fn row_look(id: RowId, glyph: &'static Icon, color: Color, lines: El) -> El {
     row()
         .w_full()
         .gap(space::S2)
@@ -200,7 +203,7 @@ fn list_row(id: RowId, selected: bool, k: &Kit, parts: impl IntoIterator<Item = 
         .expanded(selected)
         .w_full()
         .pb(space::S1)
-        .on_press_tx(move |s: &mut State, tx| s.choose_signature_row(id, tx))
+        .on_press_tx(move |s: &mut State, tx| s.press_signature_row(id, tx))
         .on_double_press_tx(move |s: &mut State, tx| s.jump_to_signature_row(id, tx))
         .child(fill.children(parts))
 }

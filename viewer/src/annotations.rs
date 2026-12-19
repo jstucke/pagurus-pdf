@@ -1,6 +1,6 @@
 //! The annotations that react to the pointer (see the glossary): links, comments and the
-//! visible spots of checked signatures and of empty signature fields. Which one is under a document point, and the gesture a
-//! press on one starts, with either tool.
+//! visible spots of checked signatures and empty signature fields. Which one is under a document
+//! point, and the gesture a press on one starts, with either tool.
 //!
 //! Each such annotation has elements over its page (for presses, its tooltip and assistive tech),
 //! whose drags come here in doc points. Which annotation a press is on is the hit test's call,
@@ -11,9 +11,9 @@
 //!
 //! A press on an annotation waits: released before it moves past Rune's drag threshold, it's a
 //! click on the annotation (a link is followed, a comment's card opens, a signature's row in the
-//! sidebar expands, signing in an empty field starts) and leaves the selection alone; moved further, it becomes the tool's drag
-//! (it selects or pans) from where it was pressed. Middle drags pan at once, as anywhere on the
-//! page.
+//! sidebar expands, signing in an empty field starts) and leaves the selection alone; moved
+//! further, it becomes the tool's drag (it selects or pans) from where it was pressed. Middle
+//! drags pan at once, as anywhere on the page.
 
 use rune::drag_out::DRAG_THRESHOLD;
 use rune::{Drag, Phase, PointerButton, Tx};

@@ -36,9 +36,9 @@ pub(super) fn tab_texts(rt: &Runtime<State>) -> Vec<String> {
     overlay_texts(rt, "signatures-tab")
 }
 
-/// The texts row `i` shows, in order.
-fn row_texts(rt: &Runtime<State>, i: usize) -> Vec<String> {
-    overlay_texts(rt, &row_key(RowId::Signature(i)))
+/// The texts row `id` shows, in order.
+pub(super) fn row_texts(rt: &Runtime<State>, id: RowId) -> Vec<String> {
+    overlay_texts(rt, &row_key(id))
 }
 
 /// Is the element keyed `key` drawn?
@@ -46,18 +46,12 @@ pub(super) fn shown(rt: &Runtime<State>, key: &str) -> bool {
     rt.presented(key).is_some()
 }
 
-/// Window point over the middle of row `i`, scrolled into view first.
-fn over_row(rt: &mut Runtime<State>, i: usize) -> (f32, f32) {
-    rt.update(|_, tx| tx.scroll_into_view_in(LIST, row_key(RowId::Signature(i))));
+/// Clicks row `id`'s title `times` times, scrolled into view first.
+pub(super) fn click_row(rt: &mut Runtime<State>, id: RowId, times: usize) {
+    rt.update(|_, tx| tx.scroll_into_view_in(LIST, row_key(id)));
     settle(rt);
-    let [x, y, w, h] = rt.presented(&row_key(RowId::Signature(i))).expect("the row shows").0;
-    (x + w / 2.0, y + h / 2.0)
-}
-
-/// Clicks row `i` `times` times.
-fn click_row(rt: &mut Runtime<State>, i: usize, times: usize) {
-    let at = over_row(rt, i);
-    click(rt, at, times);
+    let [x, y, w, _] = rt.presented(&row_key(id)).expect("the row shows").0;
+    click(rt, (x + w / 2.0, y + 12.0), times);
     settle(rt);
 }
 
@@ -112,19 +106,23 @@ fn the_rows_go_oldest_first_naming_the_signer_or_the_timestamp_service_and_the_t
 #[test]
 fn a_certifying_signature_carries_the_tag() {
     let rt = on_signatures(CERTIFIED);
-    assert_eq!(row_texts(&rt, 0), ["Test Signer RSA", "Certifying", "14 Dec 2026 09:30 UTC"]);
+    assert_eq!(row_texts(&rt, RowId::Signature(0)), ["Test Signer RSA", "Certifying", "14 Dec 2026 09:30 UTC"]);
     let rt = on_signatures(SIGNED);
-    assert_eq!(row_texts(&rt, 0), ["Test Signer RSA", "14 Dec 2026 09:30 UTC"], "no tag on an approval signature");
+    assert_eq!(
+        row_texts(&rt, RowId::Signature(0)),
+        ["Test Signer RSA", "14 Dec 2026 09:30 UTC"],
+        "no tag on an approval signature"
+    );
 }
 
 #[test]
 fn a_click_expands_a_row_to_its_details_one_at_a_time_and_gives_the_list_the_keys() {
     let mut rt = on_signatures(TWICE);
     assert!(!shown(&rt, "signature0-details"), "none expanded to start with");
-    click_row(&mut rt, 0, 1);
+    click_row(&mut rt, RowId::Signature(0), 1);
     assert!(list_has_keys(&rt));
     assert_eq!(
-        row_texts(&rt, 0),
+        row_texts(&rt, RowId::Signature(0)),
         [
             "Test Signer EC",
             "14 Dec 2026 09:30 UTC",
@@ -139,9 +137,9 @@ fn a_click_expands_a_row_to_its_details_one_at_a_time_and_gives_the_list_the_key
             "Field: First, page 1",
         ]
     );
-    click_row(&mut rt, 2, 1);
+    click_row(&mut rt, RowId::Signature(2), 1);
     assert!(!shown(&rt, "signature0-details"), "the first closed");
-    let timestamp = row_texts(&rt, 2);
+    let timestamp = row_texts(&rt, RowId::Signature(2));
     assert!(
         timestamp.contains(&"Timestamped 14 Dec 2026 11:30 UTC, by the timestamp service's clock".to_string()),
         "{timestamp:?}"
@@ -156,7 +154,7 @@ fn a_click_expands_a_row_to_its_details_one_at_a_time_and_gives_the_list_the_key
 #[test]
 fn up_down_home_and_end_choose_rows_and_esc_goes_back_to_the_document() {
     let mut rt = on_signatures(TWICE);
-    click_row(&mut rt, 0, 1);
+    click_row(&mut rt, RowId::Signature(0), 1);
     press_key(&mut rt, Key::Down);
     assert_eq!(rt.state.signature_list.selected(), Some(RowId::Signature(1)));
     let tree = rt.accessibility_tree();
@@ -186,7 +184,7 @@ fn up_down_home_and_end_choose_rows_and_esc_goes_back_to_the_document() {
 #[test]
 fn enter_or_a_double_click_jumps_to_a_signatures_spot_and_back_returns() {
     let mut rt = on_signatures(TWICE);
-    click_row(&mut rt, 1, 1);
+    click_row(&mut rt, RowId::Signature(1), 1);
     assert!(!spot_in_view(&rt, RowId::Signature(1)), "on page 2, out of view: a click doesn't jump");
     press_key(&mut rt, Key::Enter);
     assert!(spot_in_view(&rt, RowId::Signature(1)), "Enter jumped to it");
@@ -194,11 +192,11 @@ fn enter_or_a_double_click_jumps_to_a_signatures_spot_and_back_returns() {
     rt.update(|s, tx| s.go_back(tx));
     settle(&mut rt);
     assert!(!spot_in_view(&rt, RowId::Signature(1)), "Back returns");
-    click_row(&mut rt, 1, 2);
+    click_row(&mut rt, RowId::Signature(1), 2);
     assert!(spot_in_view(&rt, RowId::Signature(1)), "a double-click jumps too");
     // A document timestamp has no spot: nothing moves.
     let before = rt.state.scroll.get();
-    click_row(&mut rt, 2, 1);
+    click_row(&mut rt, RowId::Signature(2), 1);
     press_key(&mut rt, Key::Enter);
     assert_eq!(rt.state.scroll.get(), before);
 }
@@ -214,7 +212,7 @@ fn the_jump_finds_the_spot_where_unsaved_page_edits_put_it() {
     rt.update(|s, tx| s.jump_to(0.0, f32::MAX, tx));
     settle(&mut rt);
     assert!(!spot_in_view(&rt, RowId::Signature(1)));
-    click_row(&mut rt, 1, 1);
+    click_row(&mut rt, RowId::Signature(1), 1);
     press_key(&mut rt, Key::Enter);
     assert!(spot_in_view(&rt, RowId::Signature(1)), "on page 1 now");
     assert_eq!(rt.state.signature_list.spot(RowId::Signature(1)).and_then(|s| s.page), Some(0));
@@ -225,30 +223,37 @@ fn the_jump_finds_the_spot_where_unsaved_page_edits_put_it() {
     let before = rt.state.scroll.get();
     press_key(&mut rt, Key::Enter);
     assert_eq!(rt.state.scroll.get(), before, "nothing to jump to");
-    assert_eq!(row_texts(&rt, 1)[0], "Test Signer RSA", "the row stays: the file on disk still has it");
+    assert_eq!(
+        row_texts(&rt, RowId::Signature(1))[0],
+        "Test Signer RSA",
+        "the row stays: the file on disk still has it"
+    );
 }
 
 #[test]
 fn a_broken_signature_shows_a_warning_and_one_that_cant_be_checked_a_question_mark_saying_why() {
     let mut rt = on_signatures(BROKEN);
     assert!(shown(&rt, "signature0-phosphor-warning"));
-    click_row(&mut rt, 0, 1);
-    assert_eq!(row_texts(&rt, 0)[2], "Changed or damaged since signing");
+    click_row(&mut rt, RowId::Signature(0), 1);
+    assert_eq!(row_texts(&rt, RowId::Signature(0))[2], "Changed or damaged since signing");
     let mut rt = on_signatures(BYTE_RANGE);
     assert!(shown(&rt, "signature0-phosphor-warning"));
-    click_row(&mut rt, 0, 1);
-    assert_eq!(row_texts(&rt, 0)[2], "The signature doesn't cover its whole revision");
+    click_row(&mut rt, RowId::Signature(0), 1);
+    assert_eq!(row_texts(&rt, RowId::Signature(0))[2], "The signature doesn't cover its whole revision");
     let mut rt = on_signatures(UNSUPPORTED);
     assert!(shown(&rt, "signature0-phosphor-question"));
-    assert_eq!(row_texts(&rt, 0)[0], "Unknown signer");
-    click_row(&mut rt, 0, 1);
-    assert_eq!(row_texts(&rt, 0)[2], "Can't be checked: its format (adbe.x509.rsa_sha1) isn't supported");
+    assert_eq!(row_texts(&rt, RowId::Signature(0))[0], "Unknown signer");
+    click_row(&mut rt, RowId::Signature(0), 1);
+    assert_eq!(
+        row_texts(&rt, RowId::Signature(0))[2],
+        "Can't be checked: its format (adbe.x509.rsa_sha1) isn't supported"
+    );
 }
 
 #[test]
 fn an_encrypted_signed_document_is_checked_as_any_other() {
     let rt = on_signatures(ENCRYPTED);
-    assert_eq!(row_texts(&rt, 0), ["Test Signer RSA", "14 Dec 2026 09:30 UTC"]);
+    assert_eq!(row_texts(&rt, RowId::Signature(0)), ["Test Signer RSA", "14 Dec 2026 09:30 UTC"]);
     assert!(shown(&rt, "signature0-phosphor-seal"));
 }
 
@@ -264,7 +269,7 @@ fn a_document_without_signatures_says_so_also_in_the_form_view_whose_usage_right
 #[test]
 fn the_tab_says_its_checking_until_the_check_is_done() {
     let mut rt = on_signatures(SIGNED);
-    click_row(&mut rt, 0, 1);
+    click_row(&mut rt, RowId::Signature(0), 1);
     // A check whose result isn't taken yet: no polling for a frame.
     rt.poll = None;
     let bytes = rt.state.doc.as_ref().unwrap().bytes.clone();
@@ -294,17 +299,20 @@ fn the_check_runs_again_after_a_save_and_not_for_edits_not_saved() {
     let dir = TempDir::new("signatures");
     let path = dir.copy_fixture(SIGNED, "signed.pdf");
     let mut rt = on_signatures(path.to_str().unwrap());
-    click_row(&mut rt, 0, 1);
-    assert!(!row_texts(&rt, 0).contains(&CHANGED_AFTER.to_string()));
+    click_row(&mut rt, RowId::Signature(0), 1);
+    assert!(!row_texts(&rt, RowId::Signature(0)).contains(&CHANGED_AFTER.to_string()));
     rt.update(|s, tx| s.rotate_pages(vec![0], crate::edit::Rotation::Right, tx));
     settle(&mut rt);
     assert!(rt.state.dirty());
-    assert!(!row_texts(&rt, 0).contains(&CHANGED_AFTER.to_string()), "not saved yet: the file hasn't changed");
+    assert!(
+        !row_texts(&rt, RowId::Signature(0)).contains(&CHANGED_AFTER.to_string()),
+        "not saved yet: the file hasn't changed"
+    );
     ctrl_s(&mut rt);
     press(&mut rt, "saveprompt-save");
     settle(&mut rt);
     assert!(!rt.state.dirty());
-    let texts = row_texts(&rt, 0);
+    let texts = row_texts(&rt, RowId::Signature(0));
     assert_eq!(texts[2], INTACT, "the signed bytes stay as they were");
     assert!(texts.contains(&CHANGED_AFTER.to_string()), "the saved file has more after them: {texts:?}");
 }
@@ -312,7 +320,7 @@ fn the_check_runs_again_after_a_save_and_not_for_edits_not_saved() {
 #[test]
 fn another_document_starts_with_no_row_chosen() {
     let mut rt = on_signatures(TWICE);
-    click_row(&mut rt, 2, 1);
+    click_row(&mut rt, RowId::Signature(2), 1);
     open_document(&mut rt, Path::new(SIGNED));
     assert_eq!(rt.state.signature_list.selected(), None);
     assert_eq!(tab_texts(&rt), ["Signatures", "Test Signer RSA", "14 Dec 2026 09:30 UTC"]);
