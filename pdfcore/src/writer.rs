@@ -12,11 +12,11 @@
 //! stream itself stays as it was. Everything not in the update stays byte for byte. New objects
 //! that nothing written names aren't written ([`Update::drop_unreferenced`]).
 //!
-//! An encrypted base takes no update from [`append`], only one from [`append_encrypted`], whose
-//! objects' strings and streams are encrypted as the base's are (see `encrypt`), or from
-//! [`append_plain`], whose objects hold none and so need no encrypting. Its trailer carries the
-//! base's `/Encrypt` over, and its `/ID` (which the file key comes from) exactly as it was, or
-//! none if it had none; the xref stream, if any, isn't encrypted.
+//! [`append`] encrypts the strings and streams of an encrypted base's update as the base's are
+//! (see `encrypt`); [`append_plain`] takes one whose objects hold none and so need no
+//! encrypting. Its trailer carries the base's `/Encrypt` over, and its `/ID` (which the file key
+//! comes from) exactly as it was, or none if it had none; the xref stream, if any, isn't
+//! encrypted.
 //!
 //! [`write_whole`] writes a whole file instead, for a compacted rewrite (see `compact`, ADR 0007).
 
@@ -232,8 +232,8 @@ pub(crate) enum WriteError {
     /// The base file's last xref section or trailer can't be read: it's damaged (hayro may
     /// still open it by rebuilding its xref, but an update can't point back to it).
     NoXref,
-    /// The base file is encrypted, and the update holds strings or streams but isn't written
-    /// through [`append_encrypted`]; or the base isn't encrypted and the update is; or an object
+    /// The base file is encrypted, and the update holds strings or streams but isn't to be
+    /// encrypted; or the base isn't encrypted and the update is to be; or an object
     /// can't be encrypted (a stream with a `/Crypt` filter of its own).
     Encrypted,
 }
@@ -311,6 +311,11 @@ impl BaseXref {
         Ok(BaseXref { kind, offset, size, root, info, id, encrypt, raw_id })
     }
 
+    /// Where the section starts.
+    pub(crate) fn offset(&self) -> usize {
+        self.offset
+    }
+
     /// The trailer's `/Encrypt` (a reference to the encryption dictionary, or the dictionary
     /// itself). None if the base isn't encrypted.
     pub(crate) fn encrypt(&self) -> Option<&Value> {
@@ -327,8 +332,7 @@ impl BaseXref {
         }
     }
 
-    /// The first object number an update [`append`] (or [`append_encrypted`]) writes can give a
-    /// new object: the base's `/Size`.
+    /// The first object number an update can give a new object: the base's `/Size`.
     pub(crate) fn next_object_number(&self) -> u32 {
         self.size
     }
@@ -337,24 +341,6 @@ impl BaseXref {
     pub(crate) fn root_and_info(&self) -> (ObjectIdentifier, Option<ObjectIdentifier>) {
         (self.root, self.info)
     }
-}
-
-/// `base`, whose last xref section is `xref`, with `update` appended as one incremental update.
-/// An error if `base` is encrypted.
-pub(crate) fn append(base: &[u8], xref: &BaseXref, update: &Update) -> Result<Vec<u8>, WriteError> {
-    Ok(append_located(base, xref, update, None)?.bytes)
-}
-
-/// `base`, whose last xref section is `xref` and which is encrypted as `encryption` says, with
-/// `update` appended as one incremental update whose objects' strings and streams are encrypted
-/// likewise.
-pub(crate) fn append_encrypted(
-    base: &[u8],
-    xref: &BaseXref,
-    update: &Update,
-    encryption: &Encryption,
-) -> Result<Vec<u8>, WriteError> {
-    Ok(append_located(base, xref, update, Some(encryption))?.bytes)
 }
 
 /// A file with an update appended, and where the update's objects are.
@@ -371,8 +357,10 @@ impl Appended {
     }
 }
 
-/// [`append`], or [`append_encrypted`] with `encryption`, telling where the objects are.
-pub(crate) fn append_located(
+/// `base`, whose last xref section is `xref`, with `update` appended as one incremental update. If
+/// `base` is encrypted, `encryption` says how, and the strings and streams of the update's objects
+/// are encrypted likewise; an error if only one of them is.
+pub(crate) fn append(
     base: &[u8],
     xref: &BaseXref,
     update: &Update,
@@ -823,7 +811,7 @@ fn write_name(out: &mut Vec<u8>, n: &[u8]) {
 }
 
 /// The first byte at or after `i` that isn't white space or in a comment (`%` to the line's end).
-fn skip_ws(data: &[u8], mut i: usize) -> usize {
+pub(crate) fn skip_ws(data: &[u8], mut i: usize) -> usize {
     loop {
         match data.get(i) {
             Some(b' ' | b'\t' | b'\r' | b'\n' | b'\x0c' | b'\0') => i += 1,

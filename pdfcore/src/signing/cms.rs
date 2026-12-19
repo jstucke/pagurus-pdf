@@ -26,7 +26,7 @@ use crate::signatures::DigestAlg;
 const SIGNING_CERTIFICATE_V2: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.16.2.47");
 
 /// What the CMS of each signature by one identity has in common.
-pub(super) struct Signer<'a> {
+pub(super) struct CmsBuilder<'a> {
     identity: &'a dyn SigningIdentity,
     certificate: Certificate,
     digest: DigestAlg,
@@ -36,10 +36,10 @@ pub(super) struct Signer<'a> {
     max_signature_len: usize,
 }
 
-impl<'a> Signer<'a> {
-    /// Signing with `identity`; an error if its certificate can't be read, or isn't one for a key
-    /// of its algorithm.
-    pub(super) fn new(identity: &'a dyn SigningIdentity) -> Result<Signer<'a>, SignError> {
+impl<'a> CmsBuilder<'a> {
+    /// Signing with `identity`; an error if one of its certificates can't be read, or its own isn't
+    /// for a key of its algorithm.
+    pub(super) fn new(identity: &'a dyn SigningIdentity) -> Result<CmsBuilder<'a>, SignError> {
         // All of them are read, as the signature couldn't be checked with one that can't be.
         let certificates: Vec<Certificate> =
             identity.certificates().iter().map(|der| Certificate::from_der(der)).collect::<Result<_, _>>()?;
@@ -63,10 +63,10 @@ impl<'a> Signer<'a> {
             }
             _ => return Err(SignError::Certificate),
         };
-        Ok(Signer { identity, certificate, digest, algorithm, max_signature_len })
+        Ok(CmsBuilder { identity, certificate, digest, algorithm, max_signature_len })
     }
 
-    /// The most bytes [`Signer::sign`] gives, worked out without the identity signing: a smart
+    /// The most bytes [`CmsBuilder::sign`] gives, worked out without the identity signing: a smart
     /// card may ask for its PIN each time it does.
     pub(super) fn max_len(&self) -> Result<usize, SignError> {
         let attributes = self.signed_attributes(&[])?;
@@ -175,8 +175,8 @@ mod tests {
 
     /// The CMS of a signature of `agreed` by `identity`, and how long it was said to get.
     fn cms(identity: &Identity) -> (Vec<u8>, usize) {
-        let signer = Signer::new(identity).unwrap();
-        (signer.sign(&[b"agr", b"eed"]).unwrap(), signer.max_len().unwrap())
+        let builder = CmsBuilder::new(identity).unwrap();
+        (builder.sign(&[b"agr", b"eed"]).unwrap(), builder.max_len().unwrap())
     }
 
     fn items(contents: &[u8]) -> Vec<Any> {
@@ -261,7 +261,7 @@ mod tests {
         let damaged = rsa[..rsa.len() - 1].to_vec();
         for certificates in [vec![], vec![ec], vec![damaged.clone()], vec![rsa, damaged]] {
             let identity = Identity::with(certificates);
-            assert_eq!(Signer::new(&identity).err(), Some(SignError::Certificate));
+            assert_eq!(CmsBuilder::new(&identity).err(), Some(SignError::Certificate));
         }
     }
 }

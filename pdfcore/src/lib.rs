@@ -70,6 +70,7 @@ pub mod signing;
 pub mod text;
 mod text_string;
 mod writer;
+mod xref_check;
 
 use std::cell::OnceCell;
 use std::collections::HashMap;
@@ -290,9 +291,13 @@ impl Document {
 
     /// Which signatures the document allows: in an empty signature field it has, and in a new one.
     /// Worked out from every rule that applies, where [`Document::restrictions`] names only the
-    /// most restrictive one.
+    /// most restrictive one. Goes through all of the document's cross-reference data each time.
     pub fn may_sign(&self) -> MaySign {
-        let damaged = self.last_xref.is_err() || !self.security.trailer_matches_encryption();
+        let readable = self
+            .last_xref
+            .as_ref()
+            .is_ok_and(|xref| xref_check::leads_to_objects(self.pdf.data().as_ref(), xref.offset()));
+        let damaged = !readable || !self.security.trailer_matches_encryption();
         signing::may_sign(damaged, self.security.may_sign(), self.pdf.xref())
     }
 

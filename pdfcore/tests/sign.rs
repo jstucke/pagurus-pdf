@@ -136,6 +136,21 @@ fn an_encrypted_document_is_signed_with_its_owner_password() {
 }
 
 #[test]
+fn an_encrypted_document_is_signed_where_its_permissions_allow_it() {
+    let base = file("viewer-test-password-aes256.pdf");
+    assert_eq!(signed(&base, "user"), Err(SignError::CantSign(CantSign::Permissions)), "bits 4 and 6 clear");
+    // With both set (as long, so the offsets hold). The key doesn't come from them.
+    let at = base.windows(6).position(|w| w == b"/P -48").unwrap();
+    let base = Arc::new([&base[..at], b"/P -8 ", &base[at + 6..]].concat());
+    let signed = signed(&base, "user").unwrap();
+    // The encryption dictionary has a copy of the permissions that isn't changed here.
+    qpdf_check_but_with_password(&signed, "signed-by-permission.pdf", "/Perms field", "user");
+    for password in ["user", "owner"] {
+        assert_intact(&signed, password, &["Signature1"]);
+    }
+}
+
+#[test]
 fn signing_again_leaves_earlier_signatures_intact() {
     let base = file("viewer-test-signed-twice.pdf");
     let signed = signed(&base, "").unwrap();
@@ -201,6 +216,60 @@ fn a_damaged_document_isnt_signed() {
     assert_eq!(signed(&bytes, ""), Err(damaged.clone()));
     assert_eq!(save_and_sign(&bytes, "", &rsa(), PAGE_1, &details()).map(|s| s.bytes), Err(damaged));
     assert_eq!(pdfcore::prepare_save(&bytes).outcome, SaveOutcome::Damaged, "a save says so too");
+}
+
+/// `pdf` with the offset of object `number` in its first xref table far past its end.
+fn with_wrong_offset(pdf: &[u8], number: usize) -> Bytes {
+    let first = b" 65535 f";
+    let entry = pdf.windows(first.len()).position(|w| w == first).expect("a table") - 10 + 20 * number;
+    let mut pdf = pdf.to_vec();
+    assert!(pdf[entry] == b'0' && pdf[entry + 17] == b'n');
+    pdf[entry] = b'9';
+    Arc::new(pdf)
+}
+
+/// `pdf`, of one revision, with a comment after its first line, and `startxref` moved with the
+/// xref section it names, but not what that says.
+fn with_comment_put_in(pdf: &[u8]) -> Bytes {
+    const COMMENT: &[u8] = b"% put in\n";
+    let line = pdf.iter().position(|&b| b == b'\n').unwrap() + 1;
+    let at = pdf.windows(10).rposition(|w| w == b"startxref\n").unwrap() + 10;
+    let offset: usize = std::str::from_utf8(&pdf[at..]).unwrap().lines().next().unwrap().parse().unwrap();
+    let end = format!("{}\n%%EOF\n", offset + COMMENT.len());
+    Arc::new([&pdf[..line], COMMENT, &pdf[line..at], end.as_bytes()].concat())
+}
+
+#[test]
+fn a_document_whose_xref_leads_astray_isnt_signed() {
+    for (name, password, astray) in [
+        ("viewer-test.pdf", "", with_wrong_offset(&file("viewer-test.pdf"), 1)),
+        ("viewer-test.pdf", "", with_comment_put_in(&file("viewer-test.pdf"))),
+        ("viewer-test-xref-stream.pdf", "", with_comment_put_in(&file("viewer-test-xref-stream.pdf"))),
+        ("viewer-test-certified-comments.pdf", "", with_wrong_offset(&file("viewer-test-certified-comments.pdf"), 2)),
+        ("viewer-test-signed-twice.pdf", "", with_wrong_offset(&file("viewer-test-signed-twice.pdf"), 2)),
+        ("viewer-test-encrypted.pdf", "owner", with_wrong_offset(&file("viewer-test-encrypted.pdf"), 1)),
+    ] {
+        assert!(signed(&file(name), password).is_ok(), "{name}");
+        let doc = Document::open_with_password(astray.clone(), password);
+        let doc = doc.unwrap_or_else(|e| panic!("{name}: opens, its cross-reference data rebuilt: {e}"));
+        assert_eq!(doc.may_sign().in_empty_field, Err(CantSign::Damaged), "{name}");
+        assert_eq!(signed(&astray, password), Err(SignError::CantSign(CantSign::Damaged)), "{name}");
+    }
+}
+
+#[test]
+fn a_wrong_offset_that_nothing_goes_by_doesnt_keep_a_document_from_being_signed() {
+    // The catalog's, whose newer versions in later revisions have their own.
+    let replaced = with_wrong_offset(&file("viewer-test-signed-twice.pdf"), 1);
+    // One of an object that isn't in the file.
+    let base = file("viewer-test.pdf");
+    let table = base.windows(5).rposition(|w| w == b"\nxref").unwrap();
+    let trailer = table + base[table..].windows(7).position(|w| w == b"trailer").unwrap();
+    let missing = Arc::new([&base[..trailer], b"9000 1\n0000000042 00000 n \n", &base[trailer..]].concat());
+    for pdf in [replaced, missing] {
+        let signed = signed(&pdf, "").unwrap();
+        assert_eq!(signatures(&signed, "").last().unwrap().outcome, SignatureOutcome::Intact);
+    }
 }
 
 #[test]
