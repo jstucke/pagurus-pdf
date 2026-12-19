@@ -14,9 +14,9 @@ tree, `page_tree.rs`; inserted pages' object graphs are copied by `insert.rs`), 
 once it reads back the same, ADR 0007, or as given if signed, certified, encrypted, carrying
 usage rights or damaged; `compact.rs`),
 `sign` and `save_and_sign` (sign a document in a new signature field, visible or not, or in an
-empty one it has, `Document::empty_signature_fields`, with a `SigningIdentity`, such as `signing::p12::open` reads from a .p12 file, ADR 0010, as one
-incremental update; `Document::may_sign` says which signatures the document allows;
-`signing.rs`),
+empty one it has, `Document::empty_signature_fields`, with a `SigningIdentity`, such as `signing::p12::open` reads
+from a .p12 file, ADR 0010, as one incremental update; `Document::may_sign` says which signatures
+the document allows; `signing.rs`),
 `Document::form_packets` (a dynamic form's XML packets, which the `xfa` crate reads;
 `form_packets.rs`) and `text::TextPage` (glyph boxes → lines → blocks → reading order (XY-cut) →
 carets, words, lines, highlight quads, text). The only crate that depends on hayro.

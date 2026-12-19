@@ -36,8 +36,15 @@ impl LocalTime {
 }
 
 /// `utc_offset_minutes`, or 0 if it's a day or more, which no time zone is.
-pub(crate) fn real_offset(utc_offset_minutes: i32) -> i32 {
+fn real_offset(utc_offset_minutes: i32) -> i32 {
     if utc_offset_minutes.unsigned_abs() < 24 * 60 { utc_offset_minutes } else { 0 }
+}
+
+/// The sign, hours and minutes of an offset of `utc_offset_minutes` from UTC, as a time zone is
+/// written; one of a day or more counts as none.
+pub(crate) fn offset_parts(utc_offset_minutes: i32) -> (char, i32, i32) {
+    let o = real_offset(utc_offset_minutes);
+    (if o < 0 { '-' } else { '+' }, o.abs() / 60, o.abs() % 60)
 }
 
 /// The date and time of day `secs` seconds after 1970-01-01 00:00 (before it if negative).
@@ -83,8 +90,8 @@ pub(crate) fn pdf_date(time: SystemTime, utc_offset_minutes: i32) -> Option<Stri
     let zone = match utc_offset_minutes {
         0 => "Z".to_string(),
         o => {
-            let (sign, o) = if o < 0 { ('-', -o) } else { ('+', o) };
-            format!("{sign}{:02}'{:02}'", o / 60, o % 60)
+            let (sign, hours, minutes) = offset_parts(o);
+            format!("{sign}{hours:02}'{minutes:02}'")
         }
     };
     Some(format!("D:{year:04}{month:02}{day:02}{hour:02}{minute:02}{second:02}{zone}"))

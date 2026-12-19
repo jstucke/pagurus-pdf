@@ -1,6 +1,6 @@
 //! Prints what `Document::signatures` and then `Document::empty_signature_fields` find in each PDF
-//! given, to compare with another
-//! checker (the spec's pdfsig cross-check): `cargo run -p pdfcore --example signatures -- FILE...`.
+//! given, to compare with another checker (the spec's pdfsig cross-check):
+//! `cargo run -p pdfcore --example signatures -- FILE...`.
 //! An encrypted file opens with the password in `PDF_PASSWORD`, if set.
 
 use std::sync::Arc;

@@ -21,6 +21,7 @@ use hayro::hayro_syntax::object::{Array, ObjectIdentifier};
 use hayro::hayro_syntax::xref::XRef;
 use hayro::kurbo::{Point, Rect};
 
+use crate::appearance::{appearance_dict, fmt, rect_value, round};
 use crate::pdf_date::pdf_date;
 use crate::text_string::text_bytes;
 use crate::writer::{Dict, Obj, Update, Value, alloc};
@@ -117,11 +118,6 @@ impl TextMark {
     pub(crate) fn marked_pages(&self) -> impl Iterator<Item = (usize, &[[Point; 4]])> {
         self.pages.iter().filter(|(_, quads)| !quads.is_empty()).map(|(p, quads)| (*p, quads.as_slice()))
     }
-}
-
-/// `v` to three places, as marks and signatures write their numbers.
-pub(crate) fn round(v: f64) -> f64 {
-    (v * 1000.0).round() / 1000.0
 }
 
 /// Writes into `update` the annotation of `mark` over `quads` on page `page` (its object),
@@ -323,18 +319,6 @@ fn marked_quads(quads: &[[Point; 4]]) -> Vec<[Point; 4]> {
     quads.iter().map(|q| q.map(|p| Point::new(round(p.x), round(p.y)))).filter(|&q| height(q).is_some()).collect()
 }
 
-/// `rect` as an array of numbers.
-pub(crate) fn rect_value(rect: Rect) -> Value {
-    Value::Array([rect.x0, rect.y0, rect.x1, rect.y1].map(Value::Real).to_vec())
-}
-
-/// An annotation's `/AP` whose normal appearance is form `appearance`.
-pub(crate) fn appearance_dict(appearance: ObjectIdentifier) -> Value {
-    let mut ap = Dict::default();
-    ap.set(b"N", Value::Ref(appearance));
-    Value::Dict(ap)
-}
-
 /// Writes into `update`, as object `id`, the appearance of a mark of `kind` in `color` over
 /// `quads`: a form over `rect` (with `/BBox` the same, so its space is the page's), a
 /// highlight's multiplied with what's under it. Its object.
@@ -476,13 +460,6 @@ fn bounds(quads: &[[Point; 4]]) -> Option<Rect> {
     let mut points = quads.iter().flatten();
     let first = *points.next()?;
     Some(points.fold(Rect::from_points(first, first), |r, p| r.union_pt(*p)))
-}
-
-/// `v` as a content stream number: up to three places, no trailing zeros.
-pub(crate) fn fmt(v: f64) -> String {
-    let s = format!("{v:.3}");
-    let s = s.trim_end_matches('0').trim_end_matches('.');
-    if s == "-0" { "0".into() } else { s.into() }
 }
 
 #[cfg(test)]

@@ -370,7 +370,7 @@ fn a_visible_signatures_text_shrinks_and_wraps_to_fit_its_box() {
     };
     let (lines, tall) = shown(Rect::new(300.0, 20.0, 500.0, 70.0), "Agreed");
     assert_eq!(lines, VISIBLE);
-    // The smallest box the viewer makes.
+    // A very small box.
     let (lines, small) = shown(Rect::new(400.0, 20.0, 472.0, 44.0), "Agreed");
     assert!(small < tall);
     assert_eq!(lines.concat().replace(' ', ""), VISIBLE.concat().replace(' ', ""), "nothing is cut off");
@@ -467,6 +467,10 @@ fn each_empty_field_is_signed_in_turn_also_where_new_ones_arent_allowed() {
             qpdf_check(&signed, name);
             fields.push(field);
             assert_intact(&signed, "", &fields);
+            // Its lock, in what qpdf reads of it.
+            let lock: &[u8] = b"/Action /Include /Fields [ (Amount) ]";
+            let locks = qpdf_decrypted(&signed, "").map(|d| d.windows(lock.len()).filter(|w| *w == lock).count());
+            assert!(locks.is_none_or(|n| n == 2), "{name}: {field}: the field's and the signature's, {locks:?}");
             let doc = Document::open(signed.clone()).unwrap();
             let s = doc.signatures().pop().unwrap();
             assert_eq!((s.page, s.rect), (empty.spot.page, empty.spot.rect), "{name}: {field}");
@@ -481,17 +485,18 @@ fn each_empty_field_is_signed_in_turn_also_where_new_ones_arent_allowed() {
 
 #[test]
 fn a_field_is_found_by_its_name_and_place_after_a_compacted_rewrite_too() {
-    let unsigned = file("viewer-test-signature-field.pdf");
-    // As it was before `Seller` was signed, with a page deleted.
-    let first = unsigned.windows(5).position(|w| w == b"%%EOF").unwrap() + 6;
-    let unsigned = Arc::new(unsigned[..first].to_vec());
-    let edited = apply_edits(&unsigned, &[Edit::DeletePages { pages: vec![1] }]).unwrap();
-    let buyer = empty_fields(&edited).into_iter().find(|f| f.spot.field == "Buyer").unwrap();
-    let saved = save_and_sign(&edited, "", &rsa(), &place_of(&buyer), &details()).unwrap();
+    let seller_signed = file("viewer-test-signature-field.pdf");
+    // As it was before that, with the page deleted that has the fields before `Approver`.
+    let first = seller_signed.windows(5).position(|w| w == b"%%EOF").unwrap() + 6;
+    let unsigned = Arc::new(seller_signed[..first].to_vec());
+    let edited = apply_edits(&unsigned, &[Edit::DeletePages { pages: vec![0] }]).unwrap();
+    let approver = empty_fields(&edited).into_iter().find(|f| f.spot.field == "Approver").unwrap();
+    let saved = save_and_sign(&edited, "", &rsa(), &place_of(&approver), &details()).unwrap();
     assert_eq!(saved.outcome, SaveOutcome::Compacted);
     qpdf_check(&saved.bytes, "signed-field-compacted.pdf");
-    assert_intact(&saved.bytes, "", &["Buyer"]);
-    assert_eq!(signatures(&saved.bytes, "")[0].rect, buyer.spot.rect);
+    assert_intact(&saved.bytes, "", &["Approver"]);
+    let s = &signatures(&saved.bytes, "")[0];
+    assert_eq!((s.page, s.rect), (Some(0), approver.spot.rect));
 }
 
 #[test]

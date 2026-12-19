@@ -71,13 +71,13 @@
 //!   empty user password), signed after encryption as signers do.
 //!
 //! The documents with empty signature fields (see [`signature_fields`]), each with one more that
-//! `pdfcore::sign` signed, as the viewer does:
+//! `pdfcore::sign` signed:
 //! - `fixtures/viewer-test-signature-field.pdf`;
 //! - `fixtures/viewer-test-signature-field-certified.pdf`, certified first, allowing to fill in
 //!   forms and to sign (`/P 2`), so its empty fields can be signed but it takes no new ones;
 //! - `fixtures/viewer-test-signature-field-encrypted.pdf`, encrypted (AES-128, empty user
-//!   password, owner password `owner`) with permission to fill in forms only (bit 9 of `/P`, but
-//!   neither 6 nor 4), which allows the same.
+//!   password, owner password `owner`) with permission to print and fill in forms only (bits 3 and 9
+//!   of `/P`, but neither 6 nor 4), which allows the same.
 //!
 //! `fixtures/viewer-test-usage-rights.pdf`, two pages like the read-only ones, carries usage
 //! rights (`/Perms /UR3`, see [`usage_rights`]), so a save appends an incremental update. Its
