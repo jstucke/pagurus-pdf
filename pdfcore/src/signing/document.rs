@@ -18,8 +18,8 @@ use hayro::kurbo::Rect;
 
 use super::cms::CmsBuilder;
 use super::{CantSign, SigningError, SigningIdentity, appearance};
+use crate::appearance::{appearance_dict, rect_value, round};
 use crate::links::{Quad, annot_rect, page_transform};
-use crate::mark::{appearance_dict, rect_value, round};
 use crate::objects::resolve;
 use crate::pdf_date::pdf_date;
 use crate::signatures::{EmptyField, Place};
@@ -60,7 +60,7 @@ pub enum SignError {
     CantSign(CantSign),
     /// It has no such page.
     NoSuchPage(usize),
-    /// The box for the signature has no area.
+    /// The spot for the signature has no area.
     NoArea,
     /// It has no such empty signature field, by its name.
     NoSuchField(String),
@@ -78,7 +78,7 @@ impl fmt::Display for SignError {
             SignError::Open(e) => e.fmt(f),
             SignError::CantSign(reason) => write!(f, "{reason}."),
             SignError::NoSuchPage(p) => write!(f, "The document has no page {}.", p + 1),
-            SignError::NoArea => f.write_str("The box for the signature has no area."),
+            SignError::NoArea => f.write_str("The spot for the signature has no area."),
             SignError::NoSuchField(name) => write!(f, "The document has no empty signature field “{name}”."),
             SignError::Time => f.write_str("The computer's clock is wrong."),
             SignError::Certificate => f.write_str("One of the signing identity's certificates can't be used."),
@@ -119,6 +119,9 @@ impl From<WriteError> for SignError {
 
 /// A number as wide as any a byte range needs, where it's put in later.
 const BYTE_RANGE_PLACEHOLDER: i64 = 999_999_999_999;
+
+/// The flag (`/F`) of an annotation that stays as it is where its page is turned.
+const NO_ROTATE: i64 = 16;
 
 /// What a save of `bytes`, a document's current bytes, writes ([`prepare_save`]), signed as
 /// [`sign`] does, and what the save made of them: whether removed content is gone from them. A
@@ -166,23 +169,23 @@ pub fn sign(
     let mut next = base_xref.next_object_number();
     let signature = alloc(&mut next);
     let text = appearance::text(cms_builder.signer_name().as_deref(), details);
-    let mut addition = Addition { doc: &doc, signature, text, next, update: Update::default() };
+    let mut added = SignatureUpdate { doc: &doc, signature, text, next, update: Update::default() };
     match *place {
-        SignaturePlace::Invisible { page } => addition.add_field(page, None)?,
-        SignaturePlace::Visible { page, rect } => addition.add_field(page, Some(rect))?,
+        SignaturePlace::Invisible { page } => added.add_field(page, None)?,
+        SignaturePlace::Visible { page, rect } => added.add_field(page, Some(rect))?,
         SignaturePlace::EmptyField { ref field, field_order } => {
             let found = signatures::empty_fields(&doc.pdf).into_iter().nth(field_order);
-            let (field, place) =
+            let (field, places) =
                 found.filter(|(f, _)| f.name == *field).ok_or_else(|| SignError::NoSuchField(field.clone()))?;
             if let Some(lock) = field.dict.get::<HayroDict<'_>>(b"Lock")
                 && let Some(reference) = lock_reference(&lock, doc.pdf.xref())
             {
                 dict.set(b"Reference", Value::Array(vec![Value::Dict(reference)]));
             }
-            addition.fill_field(&field, &place)?;
+            added.fill_field(&field, &places)?;
         }
     }
-    let mut update = addition.update;
+    let mut update = added.update;
     update.set(signature, Obj::Value(Value::Dict(dict)));
 
     let written = writer::append(bytes, base_xref, &update, encryption.as_ref())?;
@@ -268,8 +271,8 @@ fn lock_reference(lock: &HayroDict<'_>, xref: &XRef) -> Option<Dict> {
     Some(reference)
 }
 
-/// What signing adds to a document.
-struct Addition<'a> {
+/// The update that signs a document, as it's made.
+struct SignatureUpdate<'a> {
     doc: &'a Document,
     /// The signature dictionary.
     signature: ObjectIdentifier,
@@ -280,7 +283,7 @@ struct Addition<'a> {
     update: Update,
 }
 
-impl Addition<'_> {
+impl SignatureUpdate<'_> {
     /// Adds a new signature field on page `page` holding the signature, its own widget: at
     /// `rect` (in page points), or without any area.
     fn add_field(&mut self, page: usize, rect: Option<Rect>) -> Result<(), SignError> {
@@ -328,28 +331,32 @@ impl Addition<'_> {
         if self.push(&mut new_page, b"Annots", field) {
             self.set(page_id, new_page);
         }
-        self.sign_form(Some(field))
+        self.mark_form_signed(Some(field))
     }
 
-    /// Puts the signature in empty field `field`, whose widget is at `place`, and what it shows in
-    /// place of what the widget did, if it has a spot to see.
-    fn fill_field(&mut self, field: &EmptyField<'_>, place: &Place) -> Result<(), SignError> {
+    /// Puts the signature in empty field `field`, whose widgets are at `places`, and what it shows
+    /// in place of what each of them with a spot to see did.
+    fn fill_field(&mut self, field: &EmptyField<'_>, places: &[Place]) -> Result<(), SignError> {
         let mut dict = Dict::from_hayro(&field.dict);
         dict.set(b"V", Value::Ref(self.signature));
-        if let (Some((Some(widget_id), widget)), Some(page), Some(_)) = (&field.widget, place.page, place.rect)
-            && let Some(rect) = annot_rect(widget)
-        {
-            let appearance = self.appearance(rect, self.doc.pdf.pages()[page].rotation());
-            if *widget_id == field.id {
+        for ((id, widget), place) in field.widgets.iter().zip(places) {
+            let (Some(id), Some(page), Some(_), Some(rect)) = (*id, place.page, place.rect, annot_rect(widget)) else {
+                continue;
+            };
+            // A widget that doesn't turn with its page (NoRotate) is upright as it is.
+            let turns = widget.get::<i64>(b"F").is_none_or(|f| f & NO_ROTATE == 0);
+            let rotation = if turns { self.doc.pdf.pages()[page].rotation() } else { Rotation::None };
+            let appearance = self.appearance(rect, rotation);
+            if id == field.id {
                 dict.set(b"AP", appearance);
             } else {
                 let mut widget = Dict::from_hayro(widget);
                 widget.set(b"AP", appearance);
-                self.set(*widget_id, widget);
+                self.set(id, widget);
             }
         }
         self.set(field.id, dict);
-        self.sign_form(None)
+        self.mark_form_signed(None)
     }
 
     /// A widget's `/AP` showing the signature's text, for one whose `/Rect` is `rect` on a page
@@ -361,7 +368,7 @@ impl Addition<'_> {
     /// Says in the form (`/AcroForm`) that the document is signed, and adds the new signature
     /// field `new_field` to it. The catalog is written anew only if the form is in it or there's
     /// none yet.
-    fn sign_form(&mut self, new_field: Option<ObjectIdentifier>) -> Result<(), SignError> {
+    fn mark_form_signed(&mut self, new_field: Option<ObjectIdentifier>) -> Result<(), SignError> {
         let xref = self.doc.pdf.xref();
         let mut catalog = writer::current_dict(&self.update, xref, xref.root_id()).ok_or(CantSign::Damaged)?;
         let existing = match catalog.get(b"AcroForm") {
@@ -626,6 +633,23 @@ mod tests {
         assert!(text.contains("/AP <</N 99 0 R>>"), "what it looked like stays, hidden: {text}");
         let (_, _, numbers) = signed_in(&pdf_bytes_with(catalog, &["<< /FT /Sig /T (S) >>"], &[] as &[&str], 0), "S");
         assert_eq!(numbers, [7, 8], "a field without a widget");
+    }
+
+    #[test]
+    fn every_widget_of_a_field_shows_the_signature_upright() {
+        let catalog = "/AcroForm << /Fields [7 0 R] /SigFlags 3 >>";
+        // The first has no area, and the last doesn't turn with its page.
+        let widgets = ["/Rect [0 0 0 0]", "/Rect [10 10 60 210]", "/Rect [100 10 300 60] /F 20"];
+        let widgets = widgets.map(|w| format!("/Subtype /Widget /Parent 7 0 R {w}"));
+        let base = pdf_bytes_with(catalog, &["<< /FT /Sig /T (S) /Kids [8 0 R 9 0 R 10 0 R] >>"], &widgets, 90);
+        let rect = Document::open(base.clone()).unwrap().empty_signature_fields()[0].spot.rect;
+        assert_eq!(rect, Some(Rect::new(10.0, 10.0, 210.0, 60.0)), "the first one with a spot to see");
+        let (signed, text, numbers) = signed_in(&base, "S");
+        assert_eq!(numbers, [7, 9, 10, 11, 12, 13, 14, 15]);
+        assert_eq!(Document::open(signed).unwrap().signatures()[0].rect, rect);
+        for turned in ["/BBox [0 0 200 50]/Matrix [0 1 -1 0 50 0]", "/BBox [0 0 200 50]/Matrix [1 0 0 1 0 0]"] {
+            assert!(text.contains(turned), "{turned}: {text}");
+        }
     }
 
     #[test]

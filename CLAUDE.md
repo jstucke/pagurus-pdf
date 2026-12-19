@@ -31,7 +31,7 @@
   Empty signature fields (`Buyer`; `Witness`, invisible; `Approver`, with `/Lock`, on the turned
   page 2) next to one signed by `pdfcore::sign` (`Seller`): `viewer-test-signature-field.pdf`, and
   two that take no new fields: `-signature-field-certified.pdf` (P=2) and
-  `-signature-field-encrypted.pdf` (AES-128, empty user password, `/P` bit 9 only).
+  `-signature-field-encrypted.pdf` (AES-128, empty user password, `/P` bits 3 and 9).
   Signing identities: `test-signer-rsa.p12`, `-rsa-legacy.p12` (RC2-40, Triple DES) and `-ec.p12`,
   password `test` (made from the `.pem` files as `fixtures/test-signer.md` says).
   Editable but saved incrementally: `viewer-test-usage-rights.pdf` (usage rights, `/Perms /UR3`).

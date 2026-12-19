@@ -7,8 +7,8 @@ use hayro::hayro_syntax::page::Rotation;
 use hayro::kurbo::Rect;
 
 use super::document::SigningDetails;
-use crate::mark::{fmt, rect_value};
-use crate::pdf_date::real_offset;
+use crate::appearance::{fmt, rect_value};
+use crate::pdf_date::offset_parts;
 use crate::text_string::one_line;
 use crate::writer::{Dict, Obj, Update, Value, alloc, write_value};
 
@@ -25,17 +25,10 @@ const BASELINE: f64 = 0.9;
 /// The lines a signature by `signer` with `details` shows, before any wrapping.
 pub(super) fn text(signer: Option<&str>, details: &SigningDetails) -> Vec<String> {
     let clock = details.time.clock();
-    let offset = real_offset(details.time.utc_offset_minutes);
-    let sign = if offset < 0 { '-' } else { '+' };
+    let (sign, zone_hours, zone_minutes) = offset_parts(details.time.utc_offset_minutes);
     let date = format!(
-        "Date: {:04}-{:02}-{:02} {:02}:{:02} {sign}{:02}:{:02}",
-        clock.year,
-        clock.month,
-        clock.day,
-        clock.hour,
-        clock.minute,
-        offset.abs() / 60,
-        offset.abs() % 60
+        "Date: {:04}-{:02}-{:02} {:02}:{:02} {sign}{zone_hours:02}:{zone_minutes:02}",
+        clock.year, clock.month, clock.day, clock.hour, clock.minute
     );
     let signed =
         signer.map_or("Digitally signed".to_string(), |name| format!("Digitally signed by {}", one_line(name)));

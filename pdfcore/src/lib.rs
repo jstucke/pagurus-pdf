@@ -49,6 +49,7 @@
 //! Geometry in the text layer uses `kurbo` types (re-exported as [`Point`] and [`Rect`], and in [`text`]);
 //! nothing else of hayro is part of this interface.
 
+mod appearance;
 mod area;
 mod attach;
 pub mod attached_files;
