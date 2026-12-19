@@ -22,10 +22,22 @@ sha2 = "0.11"
 cms = { version = "=0.3.0-rc.2", default-features = false }
 der = { version = "0.8", features = ["alloc", "ber", "oid"] }
 x509-cert = { version = "0.3", default-features = false }
-rsa = { version = "0.10", default-features = false, features = ["std", "encoding", "pkcs1v15"] }
-p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
-p384 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+# Also sign with them: RSA with `getrandom`, or its private-key operations aren't blinded (the
+# signatures are the same either way); `pkcs8` reads the private keys.
+rsa = { version = "0.10", default-features = false, features = ["std", "encoding", "pkcs1v15", "getrandom"] }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8", "std"] }
+p384 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8", "std"] }
 sha1 = "0.11"
+# Read signing identities from .p12 files (ADR 0010, pure Rust, RustCrypto): the file's structure
+# and its own key derivation, PBES2, the older files' Triple DES and RC2, and the MAC. `pkcs12` is
+# pinned at the release candidate built on `der` 0.8; move to 0.2.0 once it's out.
+pkcs12 = { version = "=0.2.0-rc.0", default-features = false, features = ["kdf"] }
+pkcs5 = { version = "0.8", features = ["pbes2", "sha1-insecure", "3des"] }
+cbc = "0.2"
+des = { version = "0.9", features = ["zeroize"] }
+rc2 = { version = "0.9", features = ["zeroize"] }
+hmac = "0.13"
+zeroize = "1.8"
 
 [dev-dependencies]
 # For the inspect example's overlay PNGs.
@@ -35,6 +47,4 @@ xfa = { path = "../xfa" }
 # For signing the test fixtures (and the signatures module's tests) with the test-only keys in
 # `fixtures/test-signer-*.pem`: reading the PEM keys, and a fixed "random" salt for RSA-PSS.
 der = { version = "0.8", features = ["pem"] }
-p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8"] }
-p384 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8"] }
 rand_core = "0.10"

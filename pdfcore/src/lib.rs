@@ -28,7 +28,9 @@
 //!   [`TextPage::mark_quads`]).
 //! - [`Document::signatures`] finds the document's signatures and document timestamps and
 //!   checks each ([`Signature`]): intact, broken or can't be checked, and whether the document
-//!   was changed after it (ADR 0009).
+//!   was changed after it (ADR 0009),
+//! - [`signing`] has what a signature is made with: a [`SigningIdentity`], which
+//!   [`signing::p12::open`] reads from a .p12 file (ADR 0010).
 //! - [`prepare_save`] says what a save writes ([`SaveBytes`]): a document written anew with only
 //!   what it still uses, as one revision (ADR 0007), once it reads back as the document did, or
 //!   the bytes as given ([`SaveOutcome`] says why).
@@ -61,6 +63,7 @@ mod pdf_date;
 mod print;
 mod restrictions;
 pub mod signatures;
+pub mod signing;
 pub mod text;
 mod text_string;
 mod writer;
@@ -94,6 +97,8 @@ pub use signatures::{
     BrokenReason, CantCheckReason, Signature, SignatureFormat, SignatureKind, SignatureOutcome, SignatureSpot,
     SignerCertificate, SigningTime, TimeSource,
 };
+pub use signing::p12::{P12Error, P12Identity};
+pub use signing::{SigningAlgorithm, SigningError, SigningIdentity};
 pub use text::TextPage;
 
 use encrypt::Security;
