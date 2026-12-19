@@ -277,9 +277,10 @@ pub(crate) fn quad_area(annot: &Dict<'_>, to_page: Affine) -> Option<Vec<Quad>> 
 }
 
 /// Annotation `annot`'s `/Rect`, in the PDF's user space, whichever way round its corners come.
+/// None if a number in it is too large to be one.
 pub(crate) fn annot_rect(annot: &Dict<'_>) -> Option<Rect> {
     let r = annot.get::<hayro::hayro_syntax::object::Rect>(b"Rect")?;
-    Some(Rect::new(r.x0, r.y0, r.x1, r.y1).abs())
+    Some(Rect::new(r.x0, r.y0, r.x1, r.y1).abs()).filter(Rect::is_finite)
 }
 
 /// Annotation `annot`'s `/QuadPoints`, in the PDF's user space: eight numbers per quad,

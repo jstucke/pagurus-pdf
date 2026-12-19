@@ -245,7 +245,7 @@ pub(crate) fn spots(pdf: &Pdf) -> Vec<SignatureSpot> {
 pub(crate) fn empty_signature_fields(pdf: &Pdf) -> Vec<EmptySignatureField> {
     let spot = |(order, (f, places)): (usize, (EmptyField<'_>, Vec<Place>))| EmptySignatureField {
         spot: Place::shown(places).spot_of(&f.name, order),
-        has_lock: f.dict.get::<Dict<'_>>(b"Lock").is_some(),
+        has_lock: f.lock().is_some(),
     };
     empty_fields(pdf).into_iter().enumerate().map(spot).collect()
 }
@@ -314,6 +314,16 @@ pub(crate) struct EmptyField<'a> {
     pub(crate) widgets: Vec<Widget<'a>>,
 }
 
+impl<'a> EmptyField<'a> {
+    /// What signing in it locks, if anything: its `/Lock` (ISO 32000-1, Table 233) and that one's
+    /// `/Action`, if it's one the standard has.
+    pub(crate) fn lock(&self) -> Option<(Dict<'a>, Name<'a>)> {
+        let lock = self.dict.get::<Dict<'a>>(b"Lock")?;
+        let action = lock.get::<Name<'a>>(b"Action")?;
+        matches!(action.as_ref(), b"All" | b"Include" | b"Exclude").then_some((lock, action))
+    }
+}
+
 /// What a field inherits from its parent.
 #[derive(Default)]
 struct Parent {
@@ -324,8 +334,8 @@ struct Parent {
 }
 
 /// Adds the signature fields among `fields` (and under them, `depth` levels down) to
-/// `found`, in the tree's order; `seen` holds the fields already looked at, so a tree that loops
-/// ends.
+/// `found`, in the tree's order; `seen` holds the fields and lists of kids already looked at, so a
+/// tree that loops ends.
 fn collect<'a>(
     fields: &Array<'a>,
     xref: &'a XRef,
@@ -343,7 +353,7 @@ fn collect<'a>(
         }
         let name = full_name(&f, &parent.name);
         let sig = f.get::<Name<'_>>(b"FT").map_or(parent.sig, |t| t.as_ref() == b"Sig");
-        let kids = f.get::<Array<'_>>(b"Kids");
+        let kids = kids(&f, seen);
         let widgets = || match is_widget(&f) {
             true => vec![(id, f.clone())],
             false => kids.iter().flat_map(|k| dicts(k.clone(), xref)).filter(|(_, k)| is_widget(k)).collect(),
@@ -367,6 +377,13 @@ fn collect<'a>(
             collect(&kids, xref, &Parent { name, sig }, depth + 1, seen, found);
         }
     }
+}
+
+/// Field `f`'s `/Kids`, unless they're a list of its own that `seen` has already: no two fields
+/// have the same kids, and going through them once for each could take forever.
+fn kids<'a>(f: &Dict<'a>, seen: &mut HashSet<ObjectIdentifier>) -> Option<Array<'a>> {
+    let is_new = f.get_ref(b"Kids").is_none_or(|list| seen.insert(list.into()));
+    f.get::<Array<'a>>(b"Kids").filter(|_| is_new)
 }
 
 /// Field `f`'s own name (`/T`), if it has one.
@@ -397,7 +414,7 @@ pub(crate) fn field_names(catalog: &Dict<'_>, xref: &XRef) -> HashSet<String> {
             }
             let name = full_name(&f, &parent);
             if depth < MAX_DEPTH
-                && let Some(kids) = f.get::<Array<'_>>(b"Kids")
+                && let Some(kids) = kids(&f, &mut seen)
             {
                 todo.push((kids, name.clone(), depth + 1));
             }
@@ -1245,6 +1262,41 @@ mod tests {
         assert_eq!(of(parent, &["/Subtype /Widget /T (Text) /FT /Tx", kids[1]]), [("Sigs.Two".to_string(), Some(1))]);
         assert_eq!(of(parent, &["/Subtype /Widget /V << /Type /Sig >>"]), []);
         assert_eq!(of("<< /FT /Sig /T (Sigs) /V << /Type /Sig >> /Kids [8 0 R] >>", &[widget]), []);
+    }
+
+    #[test]
+    fn fields_that_share_their_kids_are_gone_through_at_once() {
+        // Each level names the next one's array twice, from fields that aren't objects: 2^31 ways.
+        let levels: Vec<String> =
+            (8..39).map(|next| format!("[<< /T (a) /Kids {next} 0 R >> << /T (b) /Kids {next} 0 R >>]")).collect();
+        let levels: Vec<&str> = levels.iter().map(String::as_str).chain(["[40 0 R]"]).collect();
+        let field = ["null", "<< /FT /Sig /T (S) >>"];
+        let objects: Vec<&str> = levels.into_iter().chain(field).collect();
+        let doc = Document::open(pdf_bytes_with("/AcroForm << /Fields 7 0 R >>", &objects, &[] as &[&str], 0)).unwrap();
+        let started = std::time::Instant::now();
+        let found = doc.empty_signature_fields();
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(doc.signatures().is_empty());
+        let xref = doc.pdf.xref();
+        let names = field_names(&xref.get::<Dict<'_>>(xref.root_id()).unwrap(), xref);
+        assert!(names.contains(&found[0].spot.field));
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_rect_past_any_number_is_no_spot() {
+        let huge = format!("/Subtype /Widget /FT /Sig /T (S) /Rect [0 0 100 4{}]", "0".repeat(38));
+        assert_eq!(empty("/AcroForm << /Fields [7 0 R] >>", &[], &[&huge]), [empty_field("S", 0, None, Some(0))]);
+    }
+
+    #[test]
+    fn a_lock_without_an_action_the_standard_has_locks_nothing() {
+        let has_lock = |lock: &str| {
+            let field = format!("<< /FT /Sig /T (S) /Lock << {lock} >> >>");
+            empty("/AcroForm << /Fields [7 0 R] >>", &[&field], &[])[0].has_lock
+        };
+        assert!(has_lock("/Action /All") && has_lock("/Action /Exclude /Fields []"));
+        assert!(!has_lock("/Fields [(Name)]") && !has_lock("/Action /Other"));
     }
 
     #[test]
