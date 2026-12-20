@@ -55,13 +55,13 @@ impl State {
     }
 
     /// Starts signing in the empty signature field at `i`, if the document allows it.
-    pub(crate) fn sign_in_field(&mut self, i: usize, _tx: &mut Tx) {
+    pub(crate) fn sign_in_field(&mut self, i: usize, tx: &mut Tx) {
         if self.field_signing_blocked().is_some() {
             return;
         }
         let Some(EmptySignatureField { spot, .. }) = self.signature_list.empty_fields().get(i) else { return };
         let (field, field_order) = (spot.field.clone(), spot.field_order);
-        self.sign_at(SignaturePlace::EmptyField { field, field_order });
+        self.sign_at(SignaturePlace::EmptyField { field, field_order }, tx);
     }
 }
 

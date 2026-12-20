@@ -27,6 +27,14 @@ A fast, native PDF viewer for Linux, written purely in Rust: view, comment on an
   the page. A signature's spot on the page shows its signer and result on hover and opens its
   details on a click. Empty signature fields are listed after the signatures, and show on hover
   over their spots on the page, with the reason where the document doesn't allow signing in them.
+- **Signing** with a certificate file (.p12 or .pfx): "Sign…" in the toolbar lets you choose where the
+  signature goes (a box you drag on a page, an empty signature field, or a click for one that
+  doesn't show), then asks for the file and its password, shows the certificate, with a warning if it
+  isn't valid today, and takes a reason, location and contact. The signed copy is saved as a new file, with
+  every change made so far, checked before it's written, and opens in the window; the original stays
+  as it was. If content you deleted could still be recovered from the signed copy, it asks first.
+  The file's path, the reason and the location are remembered for the next signature, the password
+  never.
 - **Navigation**: the document's outline, links (web links ask before opening), Back and Forward
   after a jump.
 - **Views**: continuous or single page, fit width, height or page, zoom with Ctrl+wheel or
@@ -50,7 +58,7 @@ A fast, native PDF viewer for Linux, written purely in Rust: view, comment on an
 - **Printing** through the desktop's print dialog.
 - **Password-protected PDFs** open with their user or owner password, which is never stored.
   They are read-only, but for a dynamic form whose permissions (or owner password) allow filling in,
-  and attached files where they allow changes.
+  attached files where they allow changes, and signing where they allow it.
 - **PDFs that forbid printing** ask for their owner password when you print, unless it opened
   them, and stay unlocked until they're closed. What is printed of them or of a
   password-protected PDF, also to a file, isn't encrypted.
@@ -103,8 +111,8 @@ has the details, the tests, and how the code is laid out.
 ## Known limitations
 
 - Linux only so far.
-- Encrypted PDFs can't be edited, except for filling in a dynamic form and attaching or removing
-  files, where their permissions allow it.
+- Encrypted PDFs can't be edited, except for filling in a dynamic form, attaching or removing
+  files and signing, where their permissions allow it.
 - A PDF that forbids printing and has an empty owner password can't be unlocked.
 - Only dynamic forms built from common parts show in the form view: text, date, time, number,
   dropdown, checkbox, radio and button fields, sections, tables, text, images and lines, with
@@ -124,9 +132,11 @@ has the details, the tests, and how the code is laid out.
   filled.
 - Signatures are checked for changes, but their signers aren't verified yet (no trust check):
   a signature can be intact whoever made it.
-- Documents can't be signed yet: "Sign…" in the toolbar lets you choose where the signature goes (a
-  box you drag on a page, an empty signature field, or a click for one that doesn't show), or says why
-  the document can't be signed, but nothing is signed so far.
+- Documents can be signed only with a certificate file (.p12 or .pfx), not with a smart card, a
+  token or the system's certificates. Signatures carry the computer's time, without a timestamp from
+  a service or data for long-term validation, and can't certify a document (limit what may change
+  after). Dynamic forms can't be signed, nor can documents whose permissions or earlier signatures
+  forbid it; "Sign…" says why.
 - Scanned pages without OCR text have nothing to select.
 
 ## License

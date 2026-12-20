@@ -1,8 +1,8 @@
 //! Error toasts at the bottom right of the window: a web address that didn't open (with Copy
 //! link), a document that couldn't be saved or was saved without compacting it (or a form saved
 //! with fields flagged), pages that couldn't be inserted, a file that couldn't be attached, a
-//! copy of an attached file that couldn't be saved, a print: sent, or why not, or a form that
-//! couldn't be mailed. Each stays for [`TOAST_SECS`] unless closed first. Drawn by `view::failure_toast`.
+//! copy of an attached file that couldn't be saved, a print: sent, or why not, a form that
+//! couldn't be mailed, or a document signed, or why not. Each stays for [`TOAST_SECS`] unless closed first. Drawn by `view::failure_toast`.
 
 use std::time::Duration;
 
@@ -51,6 +51,10 @@ pub(crate) enum ToastContent {
     },
     /// A form couldn't be mailed: why.
     Mail(String),
+    /// The document was signed and the signed copy saved, under this name.
+    Signed(String),
+    /// The document couldn't be signed: why.
+    Sign(String),
 }
 
 /// The error toast showing at the bottom right.
@@ -117,6 +121,16 @@ impl State {
     /// Shows a toast saying why a form couldn't be mailed.
     pub(crate) fn show_mail_error(&mut self, why: String) {
         self.show_toast(ToastContent::Mail(why));
+    }
+
+    /// Shows a toast saying the signed copy was saved as `name`.
+    pub(crate) fn show_signed(&mut self, name: String) {
+        self.show_toast(ToastContent::Signed(name));
+    }
+
+    /// Shows a toast saying why the document wasn't signed.
+    pub(crate) fn show_sign_error(&mut self, why: String) {
+        self.show_toast(ToastContent::Sign(why));
     }
 
     /// Shows a toast saying the print service didn't confirm a job, which may still print:

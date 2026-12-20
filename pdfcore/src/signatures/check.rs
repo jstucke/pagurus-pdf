@@ -294,7 +294,7 @@ fn system_time(time: Time) -> SystemTime {
 }
 
 /// What `cert` says about itself.
-fn certificate_details(cert: &Certificate) -> SignerCertificate {
+pub(crate) fn certificate_details(cert: &Certificate) -> SignerCertificate {
     let tbs = cert.tbs_certificate();
     SignerCertificate {
         subject: tbs.subject().to_string(),

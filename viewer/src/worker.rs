@@ -9,19 +9,23 @@
 //!
 //! A signature check ([`Workers::check_signatures`]) runs on a thread of its own, as it's asked
 //! for only as a document opens and after a save, and mustn't wait behind pages (nor be dropped
-//! as the next scroll replaces them). Its result waits in [`Workers::take_signatures`].
+//! as the next scroll replaces them). Its result waits in [`Workers::take_signatures`]. So does
+//! opening a .p12 file ([`Workers::open_identity`]), whose result waits in
+//! [`Workers::take_identities`].
 //!
 //! Headless runs (`--snap`, `--script`, ...) use [`Workers::sync`]: no threads, and `poll` does the
 //! work in [`Workers::run_pending`], so snapshots are deterministic.
 
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
-use pdfcore::{Bytes, Comment, Document, Link, Renderer, Signature, TextPage};
+use pdfcore::{Bytes, Comment, Document, Link, P12Error, P12Identity, Renderer, Signature, TextPage};
 use rune::{Pixels, Waker};
 
 use crate::password::Password;
+use crate::sign;
 
 pub enum Job {
     Render {
@@ -71,6 +75,14 @@ pub struct TextDone {
     pub comments: Vec<Comment>,
 }
 
+/// A .p12 file opened, or not.
+pub struct IdentityDone {
+    /// The attempt's number, as [`Workers::open_identity`] was given it.
+    pub number: u64,
+    /// The signing identity, or why the file doesn't open, in a sentence.
+    pub identity: Result<Box<P12Identity>, String>,
+}
+
 /// A finished signature check.
 pub struct SignaturesDone {
     /// The check's number, as [`Workers::check_signatures`] was given it.
@@ -91,6 +103,10 @@ struct Queue {
     check: Option<(u64, Bytes, Password)>,
     /// Finished signature checks.
     checked: Vec<SignaturesDone>,
+    /// Headless: the .p12 file to open, which [`Workers::run_pending`] opens.
+    identity: Option<(u64, PathBuf, Password)>,
+    /// The .p12 files opened, or not.
+    identities: Vec<IdentityDone>,
 }
 
 struct Shared {
@@ -199,15 +215,45 @@ impl Workers {
         std::mem::take(&mut self.shared.lock().checked)
     }
 
+    /// Opens the .p12 file `file` with `password`, as attempt `number`: on a thread of its own, as
+    /// it may ask for millions of rounds of key derivation, or headless in
+    /// [`Workers::run_pending`]. The result lands in [`Workers::take_identities`], and wakes the
+    /// window.
+    pub fn open_identity(&self, number: u64, file: PathBuf, password: Password) {
+        if !self.threaded {
+            self.shared.lock().identity = Some((number, file, password));
+            return;
+        }
+        let shared = self.shared.clone();
+        let spawned = std::thread::Builder::new().name("p12-open".into()).spawn(move || {
+            let done = open_identity(number, &file, password);
+            shared.lock().identities.push(done);
+            (shared.waker)();
+        });
+        if let Err(e) = spawned {
+            let identity = Err(format!("Couldn't open the file: {e}"));
+            self.shared.lock().identities.push(IdentityDone { number, identity });
+            (self.shared.waker)();
+        }
+    }
+
+    pub fn take_identities(&self) -> Vec<IdentityDone> {
+        std::mem::take(&mut self.shared.lock().identities)
+    }
+
     /// Run every queued job on this thread (sync mode only).
     pub fn run_pending(&self) {
         if self.threaded {
             return;
         }
-        let (doc, jobs, check) = {
+        let (doc, jobs, check, identity) = {
             let mut q = self.shared.lock();
-            (q.doc.clone(), std::mem::take(&mut q.jobs), q.check.take())
+            (q.doc.clone(), std::mem::take(&mut q.jobs), q.check.take(), q.identity.take())
         };
+        if let Some((number, file, password)) = identity {
+            let done = open_identity(number, &file, password);
+            self.shared.lock().identities.push(done);
+        }
         if let Some((check, bytes, password)) = check {
             let done = check_signatures(check, bytes, password);
             self.shared.lock().checked.push(done);
@@ -234,6 +280,8 @@ impl Drop for Workers {
         q.doc = None;
         q.jobs.clear();
         q.check = None;
+        q.identity = None;
+        q.identities.clear();
     }
 }
 
@@ -323,6 +371,14 @@ fn check_signatures(check: u64, bytes: Bytes, password: Password) -> SignaturesD
     SignaturesDone { check, signatures }
 }
 
+/// Attempt `number` to open the .p12 file `file` with `password`, which goes before the result is
+/// handed over. One that makes the reader panic is as good as damaged.
+fn open_identity(number: u64, file: &Path, password: Password) -> IdentityDone {
+    let opened = catch_unwind(AssertUnwindSafe(|| sign::open_identity(file, &password)));
+    drop(password);
+    IdentityDone { number, identity: opened.unwrap_or_else(|_| Err(format!("{}.", P12Error::Malformed))) }
+}
+
 /// Keys of the current document's jobs that are running.
 fn running_keys(q: &Queue) -> Vec<(usize, Kind)> {
     let doc = q.doc.as_ref().map(|d| d.0);
@@ -393,6 +449,24 @@ mod tests {
         let signatures = checked[0].signatures.as_ref().expect("checked");
         assert_eq!(signatures.len(), 1);
         assert_eq!(signatures[0].outcome, pdfcore::SignatureOutcome::Intact);
+    }
+
+    #[test]
+    fn a_p12_file_opens_on_a_thread_of_its_own_and_wakes_the_window() {
+        let (done, finished) = std::sync::mpsc::channel();
+        let w = Workers::spawn(
+            Arc::new(move || {
+                let _ = done.send(());
+            }),
+            1,
+        );
+        let file = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/test-signer-ec.p12"));
+        let password = Password::new("test");
+        w.open_identity(3, file, password.clone());
+        finished.recv_timeout(std::time::Duration::from_secs(30)).expect("it opens");
+        let opened = w.take_identities();
+        assert_eq!((opened.len(), opened[0].number, opened[0].identity.is_ok()), (1, 3, true));
+        assert_eq!(password.copies(), 1, "the thread kept no password");
     }
 
     #[test]

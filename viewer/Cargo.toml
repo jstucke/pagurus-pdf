@@ -28,3 +28,6 @@ zeroize = "1.8"
 jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 # Decodes the images dynamic forms embed (GIF, JPEG, PNG; pure Rust; already in the tree via rune).
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png"] }
+# The settings file (pure Rust; already in the tree via rune, but for toml's serde layer).
+serde = { version = "1", features = ["derive"] }
+toml = { version = "1", default-features = false, features = ["std", "serde", "parse", "display"] }

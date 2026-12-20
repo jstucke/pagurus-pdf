@@ -34,7 +34,7 @@ const APPROVER: RowId = RowId::EmptyField(2);
 
 /// The field signing was asked for, if it was.
 fn signing(rt: &Runtime<State>) -> Option<(&str, usize)> {
-    match rt.state.signing.as_ref()? {
+    match rt.state.signing_place()? {
         SignaturePlace::EmptyField { field, field_order } => Some((field, *field_order)),
         place => panic!("not in an empty field: {place:?}"),
     }
@@ -137,7 +137,7 @@ fn enter_on_an_empty_fields_row_signs_in_it_and_a_double_click_jumps_to_its_spot
     press_key(&mut rt, Key::Enter);
     assert_eq!(signing(&rt), Some(("Approver", 2)));
     assert!(!spot_in_view(&rt, APPROVER), "nor does Enter");
-    rt.state.signing = None;
+    rt.state.cancel_signing();
     click_row(&mut rt, APPROVER, 2);
     assert!(spot_in_view(&rt, APPROVER));
     assert!(rt.state.history.can_go_back());
@@ -301,9 +301,9 @@ fn clicks_apart_in_time_or_place_are_no_double_click() {
     click_on(&mut rt, "empty-field2-sign");
     assert!(rt.state.now - before < 0.4, "within a double-click's time");
     assert_eq!(signing(&rt), Some(("Approver", 2)), "the button signs");
-    assert!(list_has_keys(&rt), "the list keeps the keys");
     settle(&mut rt);
-    rt.state.signing = None;
+    press_key(&mut rt, Key::Escape);
+    assert!(signing(&rt).is_none() && list_has_keys(&rt), "the list has the keys again after the Sign dialog");
     click_row(&mut rt, BUYER, 1);
     let [x, y, _, _] = rt.presented(&row_key(WITNESS)).unwrap().0;
     click(&mut rt, (x + 50.0, y + 40.0), 1);
@@ -375,7 +375,13 @@ fn a_held_enter_asks_to_sign_once() {
     let mut rt = on_signatures(FIELDS);
     click_row(&mut rt, BUYER, 1);
     press_key(&mut rt, Key::Enter);
-    assert!(rt.state.signing.take().is_some());
+    assert!(signing(&rt).is_some());
+    // Nor tries a password, with a file chosen.
+    rt.repeat_key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+    settle(&mut rt);
+    assert_eq!(rt.state.overlays.sign().and_then(|d| d.error()), None);
+    rt.state.cancel_signing();
+    rt.frame(1.0 / 60.0);
     rt.repeat_key(KeyEvent { key: Key::Enter, mods: Mods::default() });
     settle(&mut rt);
     assert_eq!(signing(&rt), None);

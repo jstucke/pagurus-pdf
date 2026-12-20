@@ -13,14 +13,21 @@
 //! - "Password required": asks for a password-protected document's password in a secure field,
 //!   with Cancel and Open (default, disabled while the field is empty). "Owner password required"
 //!   is the same with Unlock, before printing a document whose permissions forbid it.
+//! - "Sign document": asks for the .p12 file with the signing identity, its password, and an
+//!   optional reason, location and contact; once unlocked, it shows the certificate and its
+//!   default button says "Sign as NAME…" (see `sign`). Taller than the window, its middle scrolls.
+//! - "Sign with deleted content?": asks in its place before signing a file that deleted content
+//!   stays in, with Cancel (back to it) and Sign anyway (default).
 
 use pdfcore::WebAddress;
 use rune::{El, TextEdit, Tx, col, el, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, Dialog, Kit};
+use rune_kit::{Button, ButtonVariant, Dialog, Kit, popover};
 
 use crate::attach::AttachPrompt;
 use crate::password::PasswordPrompt;
-use crate::save::{SavePrompt, signed_save_note};
+use crate::save::{SavePrompt, file_name, signed_save_note};
+use crate::sign::{SignDialog, SignText};
+use crate::signature_list::utc_date;
 use crate::state::State;
 
 fn cancel_button(key: &str, on_press: fn(&mut State), k: &Kit) -> El {
@@ -36,6 +43,29 @@ fn primary_button(label: &str, key: &str, on_press: fn(&mut State, &mut Tx), k: 
         .default_button()
         .focusable(true)
         .autofocus()
+}
+
+/// A one-line text field of a dialog, editing `typed`; in the error look if `invalid`.
+///
+/// Rune's own field, not rune-kit's, which can't be what the dialog focuses: a click beside it
+/// would move the focus to the close button.
+fn dialog_field(typed: &TextEdit, invalid: bool, k: &Kit) -> El {
+    let ring = match (invalid, typed.focused) {
+        (true, _) => k.c.danger.fg,
+        (false, true) => k.c.border_focus,
+        (false, false) => k.c.border_muted,
+    };
+    text_input(typed, k.ty.ui_compact)
+        .single_line()
+        .invalid(invalid)
+        .w_full()
+        .px(8.0)
+        .py(6.0)
+        .radius(k.radius.md)
+        .fill(k.c.bg_base)
+        .outline(1.0, 0.0, ring)
+        .color(k.c.text_base)
+        .caret(k.c.text_base, k.selection())
 }
 
 /// Adds the "Open link?" dialog asking about `address` to `layer`.
@@ -138,11 +168,6 @@ pub(super) fn attach_dialog(prompt: &AttachPrompt, k: &Kit, layer: &mut Vec<El>)
 
 /// Adds the dialog asking for `prompt`'s password to `layer`; `typed` is what its field holds.
 pub(super) fn password_dialog(prompt: &PasswordPrompt, typed: &TextEdit, k: &Kit, layer: &mut Vec<El>) {
-    let ring = match (prompt.wrong, typed.focused) {
-        (true, _) => k.c.danger.fg,
-        (false, true) => k.c.border_focus,
-        (false, false) => k.c.border_muted,
-    };
     let mut body = col()
         .w_full()
         .px(16.0)
@@ -151,24 +176,12 @@ pub(super) fn password_dialog(prompt: &PasswordPrompt, typed: &TextEdit, k: &Kit
             text(prompt.question()).key("password-body").font(k.ty.body).color(k.c.text_base).wrap_anywhere().w_full(),
         )
         .child(
-            // Rune's own field, not rune-kit's, which can't be what the dialog focuses: a click
-            // beside it would move the focus to the close button.
-            text_input(typed, k.ty.ui_compact)
+            dialog_field(typed, prompt.wrong, k)
                 .key("password-field")
-                .single_line()
                 .secure()
                 .autofocus()
                 .label("Password")
                 .description(if prompt.wrong { prompt.wrong_text() } else { "" })
-                .invalid(prompt.wrong)
-                .w_full()
-                .px(8.0)
-                .py(6.0)
-                .radius(k.radius.md)
-                .fill(k.c.bg_base)
-                .outline(1.0, 0.0, ring)
-                .color(k.c.text_base)
-                .caret(k.c.text_base, k.selection())
                 .on_edit(|s: &mut State| s.overlays.password_text_mut()),
         );
     if prompt.wrong {
@@ -278,6 +291,159 @@ pub(super) fn save_dialog(prompt: &SavePrompt, name: &str, edits_remove_content:
         .open(true)
         .on_close(State::cancel_save_prompt)
         .child(body)
+        .child(actions)
+        .build(k, layer);
+}
+
+/// How wide the Sign dialog's column of labels is, in points.
+const LABELS_W: f32 = 72.0;
+
+/// Adds the question whether to sign though deleted content stays in the file to `layer`.
+fn sign_deleted_dialog(k: &Kit, layer: &mut Vec<El>) {
+    let says = |key: &'static str, what: &'static str| text(what).key(key).font(k.ty.body).wrap().w_full();
+    let body = col()
+        .w_full()
+        .px(16.0)
+        .gap(8.0)
+        .child(
+            says("signdeleted-body", "Deleted pages and comments stay recoverable in the signed copy.")
+                .color(k.c.text_base),
+        )
+        .child(
+            says("signdeleted-why", "They can't be removed later, as that would break the signature.")
+                .color(k.c.text_muted),
+        );
+    let actions = row()
+        .w_full()
+        .padding(16.0)
+        .gap(8.0)
+        .justify_end()
+        .child(cancel_button("signdeleted-cancel", State::back_to_sign_dialog, k))
+        .child(primary_button("Sign anyway", "signdeleted-sign", State::sign_anyway, k));
+    Dialog::new("signdeleted", "Sign with deleted content?")
+        .fit()
+        .open(true)
+        .on_close(State::back_to_sign_dialog)
+        .child(body)
+        .child(actions)
+        .build(k, layer);
+}
+
+/// Adds the Sign dialog `dialog` to `layer`, or the question it asks before signing.
+pub(super) fn sign_dialog(dialog: &SignDialog, k: &Kit, layer: &mut Vec<El>) {
+    if dialog.asks_about_deleted() {
+        return sign_deleted_dialog(k, layer);
+    }
+    // What a line says, beside its label.
+    let line = |label: &'static str, content: El| {
+        row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            // The field or button beside it is named the same.
+            .child(text(label).font(k.ty.body).color(k.c.text_muted).w(LABELS_W).a11y_hidden())
+            .child(content.grow(1.0).min_w(0.0))
+    };
+    let says = |key: &'static str, what: String| text(what).key(key).font(k.ty.body).wrap_anywhere().w_full();
+
+    let name = dialog.file().map_or_else(|| "No file chosen".to_string(), file_name);
+    let mut name = text(name).key("sign-file").font(k.ty.body).truncate().grow(1.0).min_w(0.0);
+    name = match dialog.file() {
+        Some(path) => name.color(k.c.text_base).help(path.display().to_string()),
+        None => name.color(k.c.text_muted),
+    };
+    let mut choose = Button::new("Choose…")
+        .variant(ButtonVariant::Neutral)
+        .on_press_tx(State::ask_identity_file)
+        .build(k)
+        .key("sign-choose")
+        .label("Choose the file with the signing identity…");
+    if dialog.file().is_none() {
+        choose = choose.autofocus();
+    }
+    let mut body = col()
+        .key("sign-body")
+        .w_full()
+        .px(16.0)
+        // Room for the fields' outlines inside the part that scrolls.
+        .py(2.0)
+        .gap(8.0)
+        .child(line("File", row().gap(8.0).center_y().child(name).child(choose)));
+    if let Some(password) = dialog.password() {
+        let mut field = dialog_field(password, dialog.error().is_some(), k)
+            .key("sign-password")
+            .secure()
+            .label("Password")
+            .description(dialog.error().unwrap_or_default().to_string())
+            .on_submit(State::unlock_identity)
+            .on_edit(|s: &mut State| s.overlays.sign_password_mut());
+        if dialog.file().is_some() {
+            field = field.autofocus();
+        }
+        let unlock = Button::new(if dialog.is_unlocking() { "Unlocking…" } else { "Unlock" })
+            .variant(ButtonVariant::Neutral)
+            .disabled(dialog.file().is_none())
+            .on_press_tx(State::unlock_identity)
+            .build(k)
+            .key("sign-unlock");
+        let field = el().grow(1.0).min_w(0.0).child(field);
+        body = body.child(line("Password", row().gap(8.0).center_y().child(field).child(unlock)));
+    }
+    if let Some(error) = dialog.error() {
+        body = body.child(says("sign-error", error.to_string()).color(k.c.danger.fg));
+    }
+    if let Some((signer, warning)) = dialog.signer() {
+        let c = &signer.certificate;
+        for (label, what, key) in [
+            ("Subject", c.subject.clone(), "sign-subject"),
+            ("Issuer", c.issuer.clone(), "sign-issuer"),
+            ("Valid to", utc_date(c.valid_to), "sign-valid"),
+        ] {
+            // Read out with its label: nothing beside it is named the same.
+            let what = says(key, what.clone()).color(k.c.text_base).label(format!("{label}: {what}"));
+            body = body.child(line(label, what).items_start());
+        }
+        if let Some(warning) = warning {
+            body = body.child(says("sign-warning", warning.to_string()).color(k.c.warning.fg));
+        }
+    }
+    for (which, label, key) in [
+        (SignText::Reason, "Reason", "sign-reason"),
+        (SignText::Location, "Location", "sign-location"),
+        (SignText::Contact, "Contact", "sign-contact"),
+    ] {
+        let field = dialog_field(dialog.text(which), false, k)
+            .key(key)
+            .placeholder("Optional", k.c.text_muted)
+            .label(label)
+            .on_edit(move |s: &mut State| s.sign_text_mut(which));
+        body = body.child(line(label, field));
+    }
+    let open = dialog.signer().is_some();
+    let mut sign = Button::new(dialog.sign_label())
+        .variant(ButtonVariant::Submit)
+        .disabled(!open)
+        .on_press_tx(State::request_signature)
+        .build(k)
+        .key("sign-submit")
+        .default_button();
+    if open {
+        sign = sign.focusable(true).autofocus();
+    }
+    let actions = row()
+        .w_full()
+        .padding(16.0)
+        .gap(8.0)
+        .justify_end()
+        .child(cancel_button("sign-cancel", State::cancel_signing, k))
+        .child(sign);
+    Dialog::new("sign", "Sign document")
+        .fit()
+        .open(true)
+        // A click beside it would throw away what was entered.
+        .click_outside(false)
+        .on_close(State::cancel_signing)
+        .child(popover::fit_scroll(body))
         .child(actions)
         .build(k, layer);
 }

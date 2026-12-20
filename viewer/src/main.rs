@@ -38,7 +38,9 @@ mod read_only;
 mod save;
 mod schedule;
 mod selection;
+mod settings;
 mod sidebar;
+mod sign;
 mod signature_bar;
 mod signature_list;
 mod signature_spots;
@@ -110,11 +112,13 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     changed |= s.apply_texts();
     changed |= s.apply_signatures();
+    changed |= s.apply_identities(tx);
     // Before scheduling: a mark changes pages, which then render again.
     changed |= s.poll_mark(tx);
     // After it, as a mark clears the selection the Mark menu was for.
     changed |= s.close_stale_mark_menu();
     changed |= s.poll_placing();
+    changed |= s.close_stale_sign_dialog();
     // The More menu goes with its button, once the window is wide enough for every button.
     if s.overlays.more_menu && !s.more_shown.get() {
         s.overlays.more_menu = false;
@@ -134,6 +138,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         }
         changed |= s.apply_texts();
         changed |= s.apply_signatures();
+        changed |= s.apply_identities(tx);
     }
     changed |= s.poll_form_effects(tx);
     s.overlays.forget_late_typing();

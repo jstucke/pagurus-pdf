@@ -14,6 +14,8 @@
 //!
 //! The box is the two corners' rectangle on the page it started on, as the reader sees the page,
 //! at least [`MIN_BOX`] big. It shows while it's dragged, as it would be on release.
+//!
+//! The place chosen goes to the Sign dialog (see `sign`).
 
 use std::time::Duration;
 
@@ -134,13 +136,6 @@ impl State {
         }
     }
 
-    /// Starts signing at `place`, which ends placing mode. Until the Sign dialog is there, this
-    /// only notes where the signature would go.
-    pub(crate) fn sign_at(&mut self, place: SignaturePlace) {
-        self.placing = None;
-        self.signing = Some(place);
-    }
-
     /// A key, before whatever has the focus gets it: Esc leaves placing mode, unless a menu or
     /// dialog over it takes it, and its repeats, if it's held, do nothing more. True if that
     /// used it.
@@ -232,12 +227,13 @@ impl State {
             ..before
         };
         if d.phase == Phase::Up {
-            return self.sign_at(if press.dragged {
+            let place = if press.dragged {
                 let rect = page_box(press.from, press.to, self.page_size(press.page));
                 SignaturePlace::Visible { page: press.page, rect }
             } else {
                 SignaturePlace::Invisible { page: press.page }
-            });
+            };
+            return self.sign_at(place, tx);
         }
         self.placing = Some(Placing { press: Some(press), canceled: false });
         if press.dragged {
