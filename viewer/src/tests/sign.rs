@@ -325,6 +325,11 @@ fn a_double_click_on_unlock_or_the_page_leaves_the_password_dialog_open() {
     click(&mut rt, (x + w / 2.0, y + h / 2.0), 1);
     settle(&mut rt);
     assert!(asks_password(&rt));
+    // Wherever the button was.
+    let [left, top, ..] = rt.presented("password-dialog").unwrap().0;
+    click(&mut rt, (left + 10.0, top - 10.0), 1);
+    settle(&mut rt);
+    assert!(asks_password(&rt));
 }
 
 #[test]
@@ -413,6 +418,11 @@ fn a_long_file_name_leaves_the_password_dialog_in_the_window() {
             ("W".repeat(200), None),
             ("印".repeat(80), None),
             ("i".repeat(200), None),
+            ("%".repeat(20), None),
+            ("%".repeat(60), None),
+            ("🎉".repeat(16), None),
+            ("🎉".repeat(50), None),
+            ("a\n".repeat(40), None),
             // What fits stays whole.
             ("anna.mueller-signature-key-2026".into(), Some("Unlock anna.mueller-signature-key-2026.p12")),
         ] {
@@ -429,6 +439,8 @@ fn a_long_file_name_leaves_the_password_dialog_in_the_window() {
             assert!(title.rect[0] + drawn < close.rect[0], "{:?}, {drawn} wide, in {w}", title.text);
             let shown = title.text.clone().unwrap_or_default();
             assert!(shown.starts_with("Unlock ") && shown.ends_with(".p12"), "{shown}");
+            let buttons = rt.presented("password-submit").expect("drawn").0;
+            assert!(buttons[1] + buttons[3] <= top + height, "{name} in {w}");
             if let Some(whole) = whole {
                 assert_eq!(shown, whole);
             }
@@ -474,14 +486,31 @@ fn while_a_password_is_tried_the_field_takes_no_typing_and_cancel_works() {
     assert_eq!(typed(&rt).as_deref(), Some(""), "rather than lost once it fails");
     finish_opening(&mut rt);
     assert!(wrong(&rt).is_some());
-    start_unlocking(&mut rt, "test");
-    assert_eq!(wrong(&rt), None, "not while the next is tried");
-    press(&mut rt, "password-cancel");
-    assert!(asking(&rt) && !asks_password(&rt));
+    for esc in [true, false] {
+        start_unlocking(&mut rt, "test");
+        assert_eq!(wrong(&rt), None, "not while the next is tried");
+        if esc {
+            press_key(&mut rt, Key::Escape);
+        } else {
+            press(&mut rt, "password-cancel");
+        }
+        assert!(asking(&rt) && !asks_password(&rt));
+        finish_opening(&mut rt);
+        assert_eq!((line(&rt, "sign-subject"), line(&rt, "sign-error")), (None, None), "canceled");
+        assert!(line(&rt, "sign-locked").is_some());
+        press(&mut rt, "sign-unlock");
+    }
+    // Text an assistive technology sets in the same frame tries nothing more.
+    start_unlocking(&mut rt, "nope");
+    rt.update(|s, tx| {
+        s.overlays.password_text_mut().text = "second".into();
+        s.submit_password(tx);
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(toolbar_button(&rt, "password-submit").2);
+    assert_eq!(typed(&rt).as_deref(), Some("second"), "not taken as the next one");
     finish_opening(&mut rt);
-    assert_eq!((line(&rt, "sign-subject"), line(&rt, "sign-error")), (None, None), "canceled");
-    assert!(line(&rt, "sign-locked").is_some());
-    press(&mut rt, "sign-unlock");
+    assert_eq!((wrong(&rt).is_some(), typed(&rt).as_deref()), (true, Some("")));
     unlock(&mut rt, "test");
     assert!(line(&rt, "sign-subject").is_some());
 }
@@ -533,6 +562,17 @@ fn enter_while_a_file_opens_doesnt_press_choose_again() {
     assert_eq!(focused(&rt).as_deref(), Some("sign-locked"));
     press_key(&mut rt, Key::Enter);
     assert!(rt.file_dialog().is_none());
+    // Nor once another choice is canceled, or after a click on a text.
+    press(&mut rt, "sign-choose");
+    answer_file_dialog(&mut rt, ScriptedFileDialog { kind: FileDialogKind::Open, path: None });
+    assert_eq!(focused(&rt).as_deref(), Some("sign-locked"));
+    press(&mut rt, "sign-file");
+    assert_eq!(focused(&rt).as_deref(), Some("sign-locked"));
+    // Tab passes it by.
+    for _ in 0..12 {
+        press_key(&mut rt, Key::Tab);
+        assert_ne!(focused(&rt).as_deref(), Some("sign-locked"));
+    }
     finish_opening(&mut rt);
     unlock(&mut rt, "test");
     assert!(line(&rt, "sign-subject").is_some());
@@ -754,12 +794,13 @@ fn an_edit_behind_the_dialog_closes_it_as_the_place_may_have_moved() {
         }
         match step {
             "password typed" => type_key(&mut rt, "test", Mods::default()),
-            "password tried" => start_unlocking(&mut rt, "test"),
+            "password tried" => start_unlocking(&mut rt, "nope"),
             _ => {}
         }
         rt.update(|s, tx| s.delete_pages(vec![1], tx));
         finish_opening(&mut rt);
         assert!(!asking(&rt) && !asks_password(&rt));
+        assert!(!announced(&rt).contains("Wrong"), "nothing about a password no longer asked for");
         assert_eq!(
             overlay_texts(&rt, "signfailed"),
             ["Couldn't sign the document", "It was changed meanwhile. Choose the place for your signature again."]

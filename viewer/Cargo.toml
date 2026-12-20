@@ -31,3 +31,5 @@ image = { version = "0.25", default-features = false, features = ["gif", "jpeg",
 # The settings file (pure Rust; serde and toml's parser are already in the tree via rune).
 serde = { version = "1", features = ["derive"] }
 toml = { version = "1", default-features = false, features = ["std", "serde", "parse", "display"] }
+# Cuts long file names between characters as they're read (pure Rust; already in the tree via rune).
+unicode-segmentation = "1"

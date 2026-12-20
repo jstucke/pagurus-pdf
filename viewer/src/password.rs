@@ -17,9 +17,11 @@ use std::sync::Arc;
 
 use pdfcore::{Bytes, Document, OpenError};
 use rune::{LiveRegion, TextEdit, Tx};
+use unicode_segmentation::UnicodeSegmentation;
 use zeroize::Zeroizing;
 
 use crate::save::{PendingAction, file_name};
+use crate::sign::one_line;
 use crate::state::State;
 
 /// A document's password, empty for one that opens without. Its clones share one copy, which is
@@ -93,24 +95,31 @@ fn title_name(name: &str) -> String {
     const ROOM: usize = 120;
     /// What's left of it at each side of the "…".
     const END: usize = 55;
-    fn width(c: char) -> usize {
-        if matches!(c, 'a'..='l' | 'n'..='v' | 'x'..='z' | '0'..='9' | ' '..='/' | '_') { 3 } else { 5 }
+    /// How wide `shown` is, one character as it's read (an "é" may be two of Unicode's).
+    fn width(shown: &str) -> usize {
+        let width = |c| match c {
+            'a'..='l' | 'n'..='v' | 'x'..='z' | '0'..='9' | ' ' | '-' | '.' | '_' | ',' | '(' | ')' => 3,
+            // Emoji, for the most part.
+            '\u{2600}'..='\u{27bf}' | '\u{1f000}'.. => 7,
+            _ => 5,
+        };
+        shown.chars().map(width).max().unwrap_or(0)
     }
-    if name.chars().map(width).sum::<usize>() <= ROOM {
-        return name.to_string();
-    }
-    /// How many of `chars`, from the first on, fit at one side.
-    fn fit(chars: impl Iterator<Item = char>) -> usize {
-        let widths = chars.scan(0, |sum, c| {
-            *sum += width(c);
+    /// How many of `shown`, from the first on, fit at one side.
+    fn fit<'a>(shown: impl Iterator<Item = &'a str>) -> usize {
+        let widths = shown.scan(0, |sum, s| {
+            *sum += width(s);
             Some(*sum)
         });
         widths.take_while(|&sum| sum <= END).count()
     }
-    let chars: Vec<char> = name.chars().collect();
-    let (start, end) = (fit(chars.iter().copied()), fit(chars.iter().rev().copied()));
-    let part = |chars: &[char]| chars.iter().collect::<String>();
-    format!("{}…{}", part(&chars[..start]), part(&chars[chars.len() - end..]))
+    let name = one_line(name);
+    let shown: Vec<&str> = name.graphemes(true).collect();
+    if shown.iter().copied().map(width).sum::<usize>() <= ROOM {
+        return name;
+    }
+    let (start, end) = (fit(shown.iter().copied()), fit(shown.iter().rev().copied()));
+    format!("{}…{}", shown[..start].concat(), shown[shown.len() - end..].concat())
 }
 
 impl PasswordPrompt {
@@ -190,10 +199,10 @@ impl State {
     }
 
     /// The password dialog's default button: tries the field's password. Nothing while the field
-    /// is empty.
+    /// is empty or a password is being tried.
     pub(crate) fn submit_password(&mut self, tx: &mut Tx) {
         let Some(PasswordDialog { prompt, text }) = self.overlays.password() else { return };
-        if text.text.is_empty() {
+        if text.text.is_empty() || prompt.trying {
             return;
         }
         match &prompt.purpose {
@@ -280,6 +289,9 @@ mod tests {
             format!("{}…{}.p12", "a".repeat(18), "a".repeat(14))
         );
         assert_eq!(title_name(&"印".repeat(25)), format!("{0}…{0}", "印".repeat(11)));
+        // Accents of their own stay on their letters; a line break doesn't make it two lines.
+        assert_eq!(title_name(&"e\u{301}".repeat(30)), format!("{0}…{0}", "e\u{301}".repeat(11)));
+        assert_eq!(title_name("anna\n\nmüller.p12"), "anna müller.p12");
         assert_eq!(PasswordPrompt::identity("a".into()).wrong_text(), format!("{}.", pdfcore::P12Error::WrongPassword));
     }
 }
