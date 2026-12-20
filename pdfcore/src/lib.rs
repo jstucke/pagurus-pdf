@@ -107,8 +107,8 @@ pub use signatures::{
 };
 pub use signing::p12::{P12Error, P12Identity};
 pub use signing::{
-    CantSign, MaySign, SignError, SignaturePlace, SigningAlgorithm, SigningDetails, SigningError, SigningIdentity,
-    save_and_sign, sign,
+    CantSign, IdentitySigner, MaySign, SignError, SignaturePlace, SigningAlgorithm, SigningDetails, SigningError,
+    SigningIdentity, identity_signer, save_and_sign, sign,
 };
 pub use text::TextPage;
 

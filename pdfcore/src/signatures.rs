@@ -29,7 +29,7 @@ use crate::pdf_date::parse_moment;
 use crate::text_string::{one_line, text_string};
 
 use check::Content;
-pub(crate) use check::{DigestAlg, signer_name};
+pub(crate) use check::{DigestAlg, certificate_details, signer_name};
 
 /// How deep a form's field tree may go: real ones have a few levels.
 const MAX_DEPTH: usize = 32;

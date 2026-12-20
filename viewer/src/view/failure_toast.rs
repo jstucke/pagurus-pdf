@@ -1,7 +1,7 @@
 //! Toasts at the window's bottom right: a web link that didn't open (with Copy link), a save that
 //! failed or wasn't compacted, a form saved with fields flagged, pages that couldn't be inserted,
-//! a file that couldn't be attached, a copy of an attached file that couldn't be saved, or a
-//! print: sent, or why not. Each goes on its own after `failure_toast::TOAST_SECS`.
+//! a file that couldn't be attached, a copy of an attached file that couldn't be saved, a
+//! print: sent, or why not, or a document signed, or why not. Each goes on its own after `failure_toast::TOAST_SECS`.
 
 use rune::El;
 use rune_kit::{Kit, Toast, ToastRegion};
@@ -63,6 +63,16 @@ pub(super) fn failure_toast(content: &ToastContent, k: &Kit, layer: &mut Vec<El>
             .on_close(State::close_failure_toast)
             .build(k),
         ToastContent::Mail(why) => Toast::new("mailfailed", "Couldn't email the form")
+            .icon(k, k.glyph.circle_x)
+            .description(why.clone())
+            .on_close(State::close_failure_toast)
+            .build(k),
+        // Without an icon: a check mark would say its signature is trusted.
+        ToastContent::Signed(name) => Toast::new("signed", "Signed and saved as")
+            .description(name.clone())
+            .on_close(State::close_failure_toast)
+            .build(k),
+        ToastContent::Sign(why) => Toast::new("signfailed", "Couldn't sign the document")
             .icon(k, k.glyph.circle_x)
             .description(why.clone())
             .on_close(State::close_failure_toast)

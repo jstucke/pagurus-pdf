@@ -1,5 +1,5 @@
 //! What shows over the window: at most one modal dialog ("Open link?", a save prompt,
-//! "Attach files?", the password dialog) and the context menus. Showing a dialog closes the
+//! "Attach files?", the password dialog, the Sign dialog) and the context menus. Showing a dialog closes the
 //! menus and any other dialog, so dialogs never stack; nothing behind one takes keys or dropped
 //! files meanwhile (see [`crate::state::State::dialog_open`], which counts a form script's
 //! message too: see `form_effects`).
@@ -13,6 +13,7 @@ use crate::marks::MarkMenu;
 use crate::pages::ThumbMenu;
 use crate::password::{PasswordPrompt, password_field};
 use crate::save::SavePrompt;
+use crate::sign::SignDialog;
 
 /// A modal dialog.
 pub(crate) enum Modal {
@@ -25,6 +26,9 @@ pub(crate) enum Modal {
     /// The password dialog (see `password`), with its field: closing the dialog wipes what was
     /// typed.
     Password { prompt: PasswordPrompt, text: Box<TextEdit> },
+    /// The Sign dialog (see `sign`): closing it wipes the password typed and the key of the
+    /// signing identity opened.
+    Sign(Box<SignDialog>),
 }
 
 /// The dialog and the menus showing.
@@ -44,7 +48,7 @@ pub(crate) struct Overlays {
     /// Is the sidebar's dropdown open, the switcher where its tabs don't fit (see
     /// `view::sidebar`)?
     pub(crate) sidebar_menu: bool,
-    /// What the password field edits while its dialog is closed; never shown, and wiped each
+    /// What the password fields edit while their dialog is closed; never shown, and wiped each
     /// frame (see [`Overlays::forget_late_typing`]).
     spare: TextEdit,
 }
@@ -160,6 +164,39 @@ impl Overlays {
         }
     }
 
+    /// Closes the Sign dialog, if it shows; returns it.
+    pub(crate) fn close_sign(&mut self) -> Option<Box<SignDialog>> {
+        match self.modal.take_if(|m| matches!(m, Modal::Sign(_)))? {
+            Modal::Sign(dialog) => Some(dialog),
+            _ => None,
+        }
+    }
+
+    /// The Sign dialog, if it shows.
+    pub(crate) fn sign(&self) -> Option<&SignDialog> {
+        match &self.modal {
+            Some(Modal::Sign(dialog)) => Some(dialog),
+            _ => None,
+        }
+    }
+
+    /// [`Overlays::sign`], to change.
+    pub(crate) fn sign_mut(&mut self) -> Option<&mut SignDialog> {
+        match &mut self.modal {
+            Some(Modal::Sign(dialog)) => Some(dialog),
+            _ => None,
+        }
+    }
+
+    /// What the Sign dialog's password field edits: its own, or once its file is open or the
+    /// dialog closed (an edit arriving late) the one nothing reads.
+    pub(crate) fn sign_password_mut(&mut self) -> &mut TextEdit {
+        match &mut self.modal {
+            Some(Modal::Sign(dialog)) => dialog.password_mut().unwrap_or(&mut self.spare),
+            _ => &mut self.spare,
+        }
+    }
+
     /// What the password field edits: its dialog's field, or while that's closed (an edit
     /// arriving late) an empty one nothing reads.
     pub(crate) fn password_text_mut(&mut self) -> &mut TextEdit {
@@ -169,7 +206,7 @@ impl Overlays {
         }
     }
 
-    /// Wipes what reached the password field after its dialog closed (a key or a paste of the
+    /// Wipes what reached a password field after its dialog closed (a key or a paste of the
     /// same frame); `poll` calls it each frame, so nothing typed outlives it.
     pub(crate) fn forget_late_typing(&mut self) {
         if !self.spare.text.is_empty() {
@@ -186,6 +223,9 @@ mod tests {
     fn typing_that_arrives_after_the_password_dialog_closed_is_forgotten() {
         let mut overlays = Overlays::default();
         overlays.password_text_mut().text = "hunter2".into();
+        overlays.forget_late_typing();
+        assert_eq!(overlays.spare.text, "");
+        overlays.sign_password_mut().text = "hunter2".into();
         overlays.forget_late_typing();
         assert_eq!(overlays.spare.text, "");
     }

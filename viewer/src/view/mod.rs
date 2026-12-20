@@ -2,7 +2,7 @@
 //! form view, or the message of a dynamic form that isn't supported, in place of the pages) with
 //! placing mode's hint and the signature bar above it, or the empty state; over them, the open
 //! comment card, the failure toast, and modal dialogs ("Open link?", save confirmation / unsaved
-//! changes, the password).
+//! changes, the password, signing).
 
 mod comment_card;
 mod comment_list;
@@ -37,7 +37,7 @@ const OPEN_AT_ONCE: &str = "Ctrl+click to open";
 /// fainter.
 const SELECTED: Color = Color { r: 0.22, g: 0.47, b: 1.0, a: 0.22 };
 use comment_card::comment_card;
-use dialog::{attach_dialog, form_message_dialog, link_dialog, password_dialog, save_dialog};
+use dialog::{attach_dialog, form_message_dialog, link_dialog, password_dialog, save_dialog, sign_dialog};
 use document::document;
 use failure_toast::failure_toast;
 use kit::kit;
@@ -103,6 +103,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
             }
         }
         Some(Modal::Password { prompt, text }) => password_dialog(prompt, text, &k, &mut layer),
+        Some(Modal::Sign(dialog)) => sign_dialog(dialog, &k, &mut layer),
         None => {
             if let Some(message) = s.form_effects.current_message() {
                 form_message_dialog(message, &k, &mut layer);

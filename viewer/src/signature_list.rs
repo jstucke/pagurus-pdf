@@ -28,6 +28,8 @@
 //!
 //! Nothing here shows green or a check mark: an intact signature's signer isn't verified.
 
+use std::time::SystemTime;
+
 use pdfcore::{
     BrokenReason, Bytes, ClockTime, Document, EmptySignatureField, LocalTime, Signature, SignatureKind,
     SignatureOutcome, SignatureSpot, SigningTime, TimeSource,
@@ -412,8 +414,7 @@ pub(crate) fn row_texts(s: &Signature) -> RowTexts {
     if let Some(c) = &s.certificate {
         details.push(format!("Subject: {}", c.subject));
         details.push(format!("Issuer: {}", c.issuer));
-        let date = |at| date(LocalTime { time: at, utc_offset_minutes: 0 }.clock());
-        details.push(format!("Valid from {} to {}", date(c.valid_from), date(c.valid_to)));
+        details.push(format!("Valid from {} to {}", utc_date(c.valid_from), utc_date(c.valid_to)));
         details.push(format!("Serial number: {}", c.serial_number));
     }
     let format: Vec<&str> =
@@ -500,6 +501,11 @@ fn date_time(at: LocalTime) -> String {
         o => format!("UTC{}{:02}:{:02}", if o < 0 { '-' } else { '+' }, o.unsigned_abs() / 60, o.unsigned_abs() % 60),
     };
     format!("{} {:02}:{:02} {zone}", date(c), c.hour, c.minute)
+}
+
+/// The date of `at` in UTC, as a certificate gives its dates: `16 Jul 2009`.
+pub(crate) fn utc_date(at: SystemTime) -> String {
+    date(LocalTime { time: at, utc_offset_minutes: 0 }.clock())
 }
 
 /// The date of `c`: `16 Jul 2009`.

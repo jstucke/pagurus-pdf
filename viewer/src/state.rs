@@ -7,8 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use pdfcore::{
-    Bytes, Comment, Document, EditRestrictions, Link, MaySign, OpenError, SaveBytes, SignaturePlace, TextMarkKind,
-    TextPage,
+    Bytes, Comment, Document, EditRestrictions, Link, MaySign, OpenError, SaveBytes, TextMarkKind, TextPage,
 };
 use rune::{FileDialogOptions, Pixels, TextEdit, Tx};
 use rune_kit::TreeModel;
@@ -35,6 +34,7 @@ use crate::print::PrintMemory;
 use crate::save::file_name;
 use crate::selection::{DragMode, Selection};
 use crate::sidebar::{SidebarTab, SidebarWidth};
+use crate::sign::Clock;
 use crate::signature_list::{SignatureFields, SignatureList};
 use crate::tool::Tool;
 use crate::view_mode::ViewMode;
@@ -259,8 +259,12 @@ pub(crate) struct State {
     pub(crate) placing: Option<Placing>,
     /// The last key was the Esc that left placing mode: it may still be held.
     pub(crate) placing_escaped: bool,
-    /// Where the signature the reader asked to make goes (see [`State::sign_at`]).
-    pub(crate) signing: Option<SignaturePlace>,
+    /// The last number given to a Sign dialog or an attempt to open its file (see `sign`).
+    pub(crate) last_sign_number: u64,
+    /// The settings file (see `settings`); None where there's no place for one.
+    pub(crate) settings_file: Option<PathBuf>,
+    /// The time, for signing: now, unless a test sets another.
+    pub(crate) clock: Clock,
     /// The comment whose card is open (see `comments`); None while none is.
     pub(crate) card: Option<CommentId>,
     /// Whether the open card showed as of the last frame (see [`State::card_shows`]).
@@ -373,7 +377,9 @@ pub(crate) fn new_state(headless: bool) -> State {
         signature_list: SignatureList::default(),
         placing: None,
         placing_escaped: false,
-        signing: None,
+        last_sign_number: 0,
+        settings_file: crate::settings::default_file(),
+        clock: crate::marks::now,
         overlays: Overlays::default(),
         form_effects: FormEffects::default(),
         warned_overwrite_session: false,
@@ -498,7 +504,6 @@ impl State {
         self.check_signatures(bytes_for_check, true);
         self.signature_list.set_fields(signature_fields);
         self.placing = None;
-        self.signing = None;
         if asks_for_files {
             self.sidebar_open = true;
             self.sidebar_tab = SidebarTab::Files;

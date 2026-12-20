@@ -54,7 +54,7 @@ fn where_the_document_cant_be_signed_the_button_is_disabled_and_says_why() {
         press(&mut rt, "sign");
         rt.update(|s, tx| s.press_sign(tx));
         settle(&mut rt);
-        assert!(!rt.state.is_placing() && rt.state.signing.is_none(), "{path}");
+        assert!(!rt.state.is_placing() && rt.state.signing_place().is_none(), "{path}");
         // And in the More menu.
         resize(&mut rt, 480.0, WINDOW.1);
         press(&mut rt, "more");
@@ -80,15 +80,15 @@ fn hint(rt: &Runtime<State>) -> Option<String> {
 /// points: the page, and left, top, right and bottom.
 fn visible(rt: &Runtime<State>) -> (usize, [i32; 4]) {
     assert!(!rt.state.is_placing(), "a chosen place ends placing mode");
-    match rt.state.signing {
-        Some(SignaturePlace::Visible { page, rect: r }) => (page, [r.x0, r.y0, r.x1, r.y1].map(|v| v.round() as i32)),
-        ref place => panic!("not in a visible new field: {place:?}"),
+    match rt.state.signing_place() {
+        Some(&SignaturePlace::Visible { page, rect: r }) => (page, [r.x0, r.y0, r.x1, r.y1].map(|v| v.round() as i32)),
+        place => panic!("not in a visible new field: {place:?}"),
     }
 }
 
 /// Is nothing chosen, and placing mode still on?
 fn still_placing(rt: &Runtime<State>) -> bool {
-    rt.state.is_placing() && rt.state.signing.is_none()
+    rt.state.is_placing() && rt.state.signing_place().is_none()
 }
 
 /// Presses at page point `from` of page 1 and moves to `to`, without a release; returns where the
@@ -273,7 +273,7 @@ fn a_click_signs_without_a_visible_signature_on_its_page() {
     let at = over_page(&rt, 1, 300.0, 400.0);
     click(&mut rt, at, 1);
     settle(&mut rt);
-    assert_eq!(rt.state.signing, Some(SignaturePlace::Invisible { page: 1 }));
+    assert_eq!(rt.state.signing_place(), Some(&SignaturePlace::Invisible { page: 1 }));
     assert!(!rt.state.is_placing());
 }
 
@@ -284,7 +284,7 @@ fn a_click_on_an_empty_field_signs_in_it_and_a_drag_from_it_draws_a_box() {
     assert_eq!(cursor_at(&mut rt, at), Cursor::Pointer);
     click(&mut rt, at, 1);
     settle(&mut rt);
-    assert_eq!(rt.state.signing, Some(SignaturePlace::EmptyField { field: "Buyer".into(), field_order: 0 }));
+    assert_eq!(rt.state.signing_place(), Some(&SignaturePlace::EmptyField { field: "Buyer".into(), field_order: 0 }));
     assert!(!rt.state.is_placing());
     assert_eq!(hint(&rt), None);
 
@@ -300,7 +300,7 @@ fn signing_from_the_tab_ends_placing_mode() {
     rt.update(|s, tx| s.choose_signature_row(RowId::EmptyField(1), tx));
     settle(&mut rt);
     press_key(&mut rt, Key::Enter);
-    assert_eq!(rt.state.signing, Some(SignaturePlace::EmptyField { field: "Witness".into(), field_order: 1 }));
+    assert_eq!(rt.state.signing_place(), Some(&SignaturePlace::EmptyField { field: "Witness".into(), field_order: 1 }));
     assert!(!rt.state.is_placing());
 }
 
@@ -331,7 +331,7 @@ fn links_take_no_clicks_or_drags() {
     let page = rt.state.page;
     click(&mut rt, at, 1);
     settle(&mut rt);
-    assert_eq!(rt.state.signing, Some(SignaturePlace::Invisible { page: 0 }));
+    assert_eq!(rt.state.signing_place(), Some(&SignaturePlace::Invisible { page: 0 }));
     assert_eq!(rt.state.page, page, "not followed");
     assert!(!dialog_open(&rt));
     let mut rt = placing_on(SAMPLE);
@@ -354,7 +354,7 @@ fn comments_take_no_clicks_and_open_no_menu_and_an_open_card_closes() {
     click(&mut rt, at, 1);
     settle(&mut rt);
     assert_eq!(rt.state.card, None);
-    assert_eq!(rt.state.signing, Some(SignaturePlace::Invisible { page: 1 }));
+    assert_eq!(rt.state.signing_place(), Some(&SignaturePlace::Invisible { page: 1 }));
 }
 
 #[test]
@@ -364,7 +364,7 @@ fn signatures_take_no_clicks() {
     assert_eq!(cursor_at(&mut rt, at), Cursor::Crosshair);
     click(&mut rt, at, 1);
     settle(&mut rt);
-    assert_eq!(rt.state.signing, Some(SignaturePlace::Invisible { page: 0 }));
+    assert_eq!(rt.state.signing_place(), Some(&SignaturePlace::Invisible { page: 0 }));
     assert!(!rt.state.sidebar_shown());
 }
 
@@ -403,7 +403,7 @@ fn esc_leaves_placing_mode_before_it_does_anything_else() {
     select_on(&mut rt, 0, "Signature fields");
     press(&mut rt, "sign");
     press_key(&mut rt, Key::Escape);
-    assert!(!rt.state.is_placing() && rt.state.signing.is_none());
+    assert!(!rt.state.is_placing() && rt.state.signing_place().is_none());
     assert!(rt.state.sel.is_some(), "the selection stays");
     rt.repeat_key(KeyEvent { key: Key::Escape, mods: Mods::default() });
     settle(&mut rt);
@@ -467,7 +467,7 @@ fn esc_during_a_drag_drops_the_box_and_leaves_placing_mode() {
         rt.pointer_move(from.0 + 120.0, from.1 + 100.0);
         rt.pointer_up(from.0 + 120.0, from.1 + 100.0);
         settle(&mut rt);
-        assert!(!rt.state.is_placing() && rt.state.signing.is_none());
+        assert!(!rt.state.is_placing() && rt.state.signing_place().is_none());
         assert!(overlay(&rt, "placing-box").is_none());
         assert!(rt.state.sel.is_none());
     }
@@ -488,7 +488,7 @@ fn where_only_empty_fields_can_be_signed_the_hint_says_so_and_the_page_takes_not
     assert_eq!(cursor_at(&mut rt, at), Cursor::Pointer);
     click(&mut rt, at, 1);
     settle(&mut rt);
-    assert_eq!(rt.state.signing, Some(SignaturePlace::EmptyField { field: "Buyer".into(), field_order: 0 }));
+    assert_eq!(rt.state.signing_place(), Some(&SignaturePlace::EmptyField { field: "Buyer".into(), field_order: 0 }));
     assert!(!rt.state.is_placing());
 }
 
@@ -507,7 +507,7 @@ fn where_only_empty_fields_can_be_signed_and_none_shows_sign_opens_the_tab_at_th
     let mut rt = app_on(path.to_str().unwrap());
     assert_eq!(toolbar_button(&rt, "sign"), (Role::Button, "Sign…".to_string(), false));
     press(&mut rt, "sign");
-    assert!(!rt.state.is_placing() && rt.state.signing.is_none());
+    assert!(!rt.state.is_placing() && rt.state.signing_place().is_none());
     assert!(rt.state.sidebar_shown());
     assert_eq!(rt.state.sidebar_tab(), SidebarTab::Signatures);
     assert_eq!(rt.state.signature_list.selected(), Some(RowId::EmptyField(0)));
@@ -592,7 +592,7 @@ fn esc_on_a_pressed_field_leaves_placing_mode_and_signs_nothing() {
     esc(&mut rt);
     rt.pointer_up(x, y);
     settle(&mut rt);
-    assert!(!rt.state.is_placing() && rt.state.signing.is_none());
+    assert!(!rt.state.is_placing() && rt.state.signing_place().is_none());
 }
 
 #[test]
@@ -712,5 +712,5 @@ fn the_crosshair_stays_from_the_press_to_the_release() {
     assert_eq!(rt.cursor(), Cursor::Crosshair);
     rt.pointer_up(x + 4.0, y);
     space_up(&mut rt);
-    assert_eq!(rt.state.signing, Some(SignaturePlace::Invisible { page: 0 }));
+    assert_eq!(rt.state.signing_place(), Some(&SignaturePlace::Invisible { page: 0 }));
 }
