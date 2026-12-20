@@ -1,19 +1,23 @@
 //! The signature bar (see the glossary: Signature): above a document with at least one
 //! signature or document timestamp, pages or form view, below the toolbar. It says the check
 //! is under way, then sums it up: if every signature is intact, who signed, that the document is
-//! unchanged since (or was changed after the newest), and that the signer isn't verified; that
+//! unchanged since (or was changed after the newest), and whether the signers are verified; that
 //! one is broken, in the danger look, if any is; else how many can't be checked. Its Signatures
 //! button opens the sidebar on the Signatures tab (see `signature_list`); its close button hides
 //! it until the document is opened again, a save's check bringing nothing back.
 //!
-//! A check mark stands beside "Unchanged since signing" alone, never beside who signed, and
-//! nothing is green: an intact signature's signer isn't verified.
+//! It's green only if everything is good: every signer is verified, and nothing follows the newest
+//! signature. A document timestamp after that one keeps it from green, as its service isn't
+//! verified: whoever changes a document can get one, and so make the change look like part of it.
+//! One before it doesn't matter.
 
 use pdfcore::{Signature, SignatureKind, SignatureOutcome};
 use rune::Tx;
 
 use crate::sidebar::SidebarTab;
-use crate::signature_list::{CheckState, LIST, Statement, Symbol, in_one_line, not_verified, signed_by, unchanged};
+use crate::signature_list::{
+    CheckState, LIST, Statement, Symbol, holds_up, in_one_line, is_verified, not_verified, signed_by, unchanged,
+};
 use crate::state::State;
 
 /// What the bar says while the check is under way.
@@ -28,6 +32,9 @@ pub(crate) const FAILED: &str = "The signatures couldn't be checked";
 pub(crate) enum BarLook {
     /// The check is under way: no icon.
     Checking,
+    /// Every signature is intact, by a verified signer, and nothing follows the newest: green, a
+    /// seal with a check mark.
+    Good,
     /// Every signature is intact: a seal, in the text's color.
     Intact,
     /// At least one is broken: the broken icon, in the danger colors.
@@ -64,7 +71,7 @@ impl Bar {
 /// counted, each kind on its own; else all are intact, and it names the first signer
 /// ("Certified by" when the first signature certifies), with how many other signers there are,
 /// says whether the document changed after the newest of `signatures` (an earlier one always has
-/// another after it), and that the signer isn't verified. A document with only document
+/// another after it), and whether the signers are verified. A document with only document
 /// timestamps names the first timestamp's service. Only where all are intact does it speak of
 /// later changes, as only there would it say "Unchanged since signing"; the tab always does.
 pub(crate) fn summary(signatures: &[&Signature]) -> Bar {
@@ -92,7 +99,7 @@ pub(crate) fn summary(signatures: &[&Signature]) -> Bar {
         return Bar::saying(text, BarLook::CantCheck);
     }
     let signed: Vec<&Signature> = signatures.iter().copied().filter(|s| s.kind == SignatureKind::Signature).collect();
-    let text = match signed.first() {
+    let (text, others) = match signed.first() {
         Some(first) => {
             // Other signers, each once: a signer who signed twice is one. One without a name
             // may be anyone, so each counts.
@@ -108,31 +115,58 @@ pub(crate) fn summary(signatures: &[&Signature]) -> Bar {
                     None => others += 1,
                 }
             }
-            let others = match others {
+            let more = match others {
                 0 => String::new(),
                 1 => " and 1 other".into(),
                 n => format!(" and {n} others"),
             };
-            format!("{}{others}", signed_by(first))
+            (format!("{}{more}", signed_by(first)), others)
         }
         // Only document timestamps: the first's service.
-        None => signatures.first().map_or_else(|| "Timestamped".into(), |first| signed_by(first)),
+        None => (signatures.first().map_or_else(|| "Timestamped".into(), |first| signed_by(first)), 0),
     };
     let kind = if signed.is_empty() { SignatureKind::DocumentTimestamp } else { SignatureKind::Signature };
-    let content = if signatures.last().is_some_and(|newest| newest.changed_after) {
-        Statement::new(changed_since(kind), Some(Symbol::Caution))
-    } else {
-        Statement::new(unchanged(kind), Some(Symbol::Check))
+    let verified = signed.iter().filter(|s| is_verified(s)).count();
+    let all_verified = !signed.is_empty() && verified == signed.len();
+    let good = all_verified && signatures.last().is_some_and(|newest| holds_up(newest));
+    let check = if good { Symbol::Good } else { Symbol::Check };
+    let signers = match (verified, others) {
+        _ if signed.is_empty() => not_verified(kind),
+        (_, 0) if all_verified => Statement::new("Signer verified", Some(check)),
+        _ if all_verified => Statement::new("Signers verified", Some(check)),
+        (0, 0) => not_verified(kind),
+        (0, _) => Statement::new("Signers not verified", Some(Symbol::Caution)),
+        _ => Statement::new("Not all signers verified", Some(Symbol::Caution)),
     };
-    Bar { text, look: BarLook::Intact, statements: vec![content, not_verified(kind)] }
+    let content = if signatures.last().is_some_and(|newest| newest.changed_after) {
+        Statement::new(changed_after(signatures), Some(Symbol::Caution))
+    } else {
+        Statement::new(unchanged_since(signatures), Some(check))
+    };
+    Bar { text, look: if good { BarLook::Good } else { BarLook::Intact }, statements: vec![content, signers] }
 }
 
-/// What the bar says when the document changed after its newest signature, or document timestamp
-/// if it has no others.
-fn changed_since(kind: SignatureKind) -> &'static str {
-    match kind {
-        SignatureKind::Signature => "The document was changed after signing",
-        SignatureKind::DocumentTimestamp => "The document was changed after timestamping",
+/// What the bar says when nothing follows the newest of `signatures`: with several, that it's
+/// about the last one, as the document may well have changed after an earlier one.
+fn unchanged_since(signatures: &[&Signature]) -> &'static str {
+    match signatures {
+        [.., _, last] => match last.kind {
+            SignatureKind::Signature => "Unchanged since the last signature",
+            SignatureKind::DocumentTimestamp => "Unchanged since the last timestamp",
+        },
+        [only] => unchanged(only.kind),
+        [] => unchanged(SignatureKind::Signature),
+    }
+}
+
+/// What it says when the document changed after the newest of `signatures`.
+fn changed_after(signatures: &[&Signature]) -> &'static str {
+    let several = signatures.len() > 1;
+    match signatures.last().map(|last| last.kind) {
+        Some(SignatureKind::DocumentTimestamp) if several => "The document was changed after the last timestamp",
+        Some(SignatureKind::DocumentTimestamp) => "The document was changed after timestamping",
+        _ if several => "The document was changed after the last signature",
+        _ => "The document was changed after signing",
     }
 }
 
@@ -181,7 +215,7 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use pdfcore::{BrokenReason, CantCheckReason, SignatureFormat};
+    use pdfcore::{BrokenReason, CantCheckReason, NotVerifiedReason, SignatureFormat, TrustedThrough, Verification};
 
     use super::*;
 
@@ -193,6 +227,7 @@ mod tests {
             outcome: SignatureOutcome::Intact,
             changed_after: false,
             signer: Some(signer.into()),
+            verification: Some(Verification::NotVerified { reason: NotVerifiedReason::SelfSigned }),
             time: None,
             reason: None,
             location: None,
@@ -208,7 +243,12 @@ mod tests {
 
     /// An intact document timestamp from `service`.
     fn timestamp(service: &str) -> Signature {
-        Signature { kind: SignatureKind::DocumentTimestamp, ..by(service) }
+        Signature { kind: SignatureKind::DocumentTimestamp, verification: None, ..by(service) }
+    }
+
+    /// An intact signature by `signer`, whom a trusted certificate verifies.
+    fn verified(signer: &str) -> Signature {
+        Signature { verification: Some(Verification::Verified { through: TrustedThrough::Signer }), ..by(signer) }
     }
 
     /// `s`, but it can't be checked.
@@ -221,17 +261,17 @@ mod tests {
         super::summary(&signatures.iter().collect::<Vec<_>>())
     }
 
-    /// The bar of intact signatures naming `who` made them, the newest with nothing after it.
-    fn intact(who: &str) -> Bar {
-        Bar {
-            text: who.into(),
-            look: BarLook::Intact,
-            statements: vec![
-                Statement::new("Unchanged since signing", Some(Symbol::Check)),
-                Statement::new("Signer not verified", Some(Symbol::Caution)),
-            ],
-        }
+    /// The bar saying `who` made the signatures, all intact, then `content` and `signers`.
+    fn intact(who: &str, content: (&str, Symbol), signers: (&str, Symbol)) -> Bar {
+        let statement = |(text, symbol): (&str, Symbol)| Statement::new(text, Some(symbol));
+        Bar { text: who.into(), look: BarLook::Intact, statements: vec![statement(content), statement(signers)] }
     }
+
+    const SINCE_SIGNING: (&str, Symbol) = ("Unchanged since signing", Symbol::Check);
+    const SINCE_LAST: (&str, Symbol) = ("Unchanged since the last signature", Symbol::Check);
+    const SINCE_TIMESTAMP: (&str, Symbol) = ("Unchanged since the last timestamp", Symbol::Check);
+    const NOT_VERIFIED: (&str, Symbol) = ("Signer not verified", Symbol::Caution);
+    const NONE_VERIFIED: (&str, Symbol) = ("Signers not verified", Symbol::Caution);
 
     /// `s`, with the document changed after it.
     fn changed_after(s: Signature) -> Signature {
@@ -240,70 +280,106 @@ mod tests {
 
     #[test]
     fn all_intact_names_the_first_signer_and_counts_the_other_signers() {
-        assert_eq!(summary(vec![by("Anna")]), intact("Signed by Anna"));
+        assert_eq!(summary(vec![by("Anna")]), intact("Signed by Anna", SINCE_SIGNING, NOT_VERIFIED));
         assert_eq!(
             summary(vec![by("Anna"), by("Ben"), timestamp("TSA")]),
-            intact("Signed by Anna and 1 other"),
+            intact("Signed by Anna and 1 other", SINCE_TIMESTAMP, NONE_VERIFIED),
             "a document timestamp isn't a signer"
         );
         assert_eq!(
             summary(vec![by("Anna"), by("Ben"), by("Anna"), by("Cleo"), by("Ben")]),
-            intact("Signed by Anna and 2 others"),
+            intact("Signed by Anna and 2 others", SINCE_LAST, NONE_VERIFIED),
             "each signer once"
         );
         let unknown = || Signature { signer: None, ..by("") };
         assert_eq!(
             summary(vec![by("Anna"), unknown(), unknown()]),
-            intact("Signed by Anna and 2 others"),
+            intact("Signed by Anna and 2 others", SINCE_LAST, NONE_VERIFIED),
             "signers without a name may be anyone: each counts"
         );
-        assert_eq!(summary(vec![unknown(), unknown()]), intact("Signed by an unknown signer and 1 other"));
-        assert_eq!(summary(vec![unknown()]), intact("Signed by an unknown signer"));
+        assert_eq!(
+            summary(vec![unknown(), unknown()]),
+            intact("Signed by an unknown signer and 1 other", SINCE_LAST, NONE_VERIFIED)
+        );
+        assert_eq!(summary(vec![unknown()]), intact("Signed by an unknown signer", SINCE_SIGNING, NOT_VERIFIED));
     }
 
     #[test]
     fn a_certifying_first_signature_certifies() {
         let certifying = Signature { certifying: true, ..by("Anna") };
-        assert_eq!(summary(vec![certifying, by("Ben")]), intact("Certified by Anna and 1 other"));
+        assert_eq!(
+            summary(vec![certifying, by("Ben")]),
+            intact("Certified by Anna and 1 other", SINCE_LAST, NONE_VERIFIED)
+        );
     }
 
     #[test]
     fn only_document_timestamps_name_their_service() {
-        let timestamped = |first| Bar {
-            text: "Timestamped by TSA".into(),
-            look: BarLook::Intact,
-            statements: vec![first, Statement::new("Service not verified", Some(Symbol::Caution))],
-        };
-        assert_eq!(
-            summary(vec![changed_after(timestamp("TSA")), timestamp("Other TSA")]),
-            timestamped(Statement::new("Unchanged since timestamping", Some(Symbol::Check)))
-        );
+        let timestamped = |content| intact("Timestamped by TSA", content, ("Service not verified", Symbol::Caution));
+        assert_eq!(summary(vec![timestamp("TSA")]), timestamped(("Unchanged since timestamping", Symbol::Check)));
+        assert_eq!(summary(vec![changed_after(timestamp("TSA")), timestamp("Other")]), timestamped(SINCE_TIMESTAMP));
         assert_eq!(
             summary(vec![changed_after(timestamp("TSA"))]),
-            timestamped(Statement::new("The document was changed after timestamping", Some(Symbol::Caution)))
+            timestamped(("The document was changed after timestamping", Symbol::Caution))
         );
     }
 
     #[test]
-    fn a_document_changed_after_its_newest_signature_says_so_in_place_of_unchanged() {
-        let changed = Bar {
-            statements: vec![
-                Statement::new("The document was changed after signing", Some(Symbol::Caution)),
-                Statement::new("Signer not verified", Some(Symbol::Caution)),
-            ],
-            ..intact("Signed by Anna")
+    fn with_several_it_says_the_document_is_unchanged_since_the_last_or_changed_after_it() {
+        let content = |signatures| {
+            let bar = summary(signatures);
+            (bar.statements[0].text.clone(), bar.statements[0].symbol.unwrap())
         };
-        assert_eq!(summary(vec![changed_after(by("Anna"))]), changed);
-        assert_eq!(
-            summary(vec![changed_after(by("Anna")), changed_after(timestamp("TSA"))]),
-            changed,
-            "a timestamp can be the newest"
-        );
-        // Another signature always comes after an earlier one, so that one doesn't count.
-        assert_eq!(summary(vec![changed_after(by("Anna")), by("Anna")]), intact("Signed by Anna"));
-        assert_eq!(summary(vec![changed_after(by("Anna")), timestamp("TSA")]), intact("Signed by Anna"));
-        // Where it can't say "Unchanged since signing" anyway, later changes are left to the tab.
+        let says = |(text, symbol): (&str, Symbol)| (text.to_string(), symbol);
+        let anna = || changed_after(by("Anna"));
+        // Another one always comes after an earlier one, so that one's later changes don't count.
+        assert_eq!(content(vec![anna(), by("Anna")]), says(SINCE_LAST));
+        assert_eq!(content(vec![anna(), timestamp("TSA")]), says(SINCE_TIMESTAMP));
+        assert_eq!(content(vec![changed_after(timestamp("TSA")), by("Anna")]), says(SINCE_LAST));
+        let changed = |after: &str| (format!("The document was changed after {after}"), Symbol::Caution);
+        assert_eq!(content(vec![anna()]), changed("signing"));
+        assert_eq!(content(vec![anna(), changed_after(by("Ben"))]), changed("the last signature"));
+        assert_eq!(content(vec![anna(), changed_after(timestamp("TSA"))]), changed("the last timestamp"));
+        // Where it can't say that it's unchanged anyway, later changes are left to the tab.
         assert_eq!(summary(vec![changed_after(cant_check(by("Anna")))]).statements, []);
+    }
+
+    /// The look of the bar over `signatures`, and what it says of the signers.
+    fn signers(signatures: Vec<Signature>) -> (BarLook, String, Symbol) {
+        let bar = summary(signatures);
+        let Statement { text, symbol } = bar.statements[1].clone();
+        (bar.look, text, symbol.unwrap())
+    }
+
+    #[test]
+    fn its_green_if_every_signer_is_verified_and_nothing_follows_the_newest_signature() {
+        let good = |text: &str| (BarLook::Good, text.to_string(), Symbol::Good);
+        assert_eq!(signers(vec![verified("Anna")]), good("Signer verified"));
+        let bar = summary(vec![verified("Anna")]);
+        assert_eq!(bar.statements[0], Statement::new("Unchanged since signing", Some(Symbol::Good)));
+        let anna = || changed_after(verified("Anna"));
+        assert_eq!(signers(vec![anna(), verified("Ben")]), good("Signers verified"));
+        assert_eq!(signers(vec![anna(), verified("Anna")]), good("Signer verified"), "one who signed twice");
+        // A timestamp before the newest signature, which signed it too, doesn't matter.
+        assert_eq!(signers(vec![changed_after(timestamp("TSA")), verified("Anna")]), good("Signer verified"));
+    }
+
+    #[test]
+    fn its_not_green_with_a_signer_not_verified_or_anything_after_the_newest_signature() {
+        let not = |text: &str, symbol| (BarLook::Intact, text.to_string(), symbol);
+        let anna = || changed_after(verified("Anna"));
+        assert_eq!(signers(vec![anna()]), not("Signer verified", Symbol::Check));
+        // Anyone can change the document after Anna and have a service timestamp the result.
+        let timestamped = summary(vec![anna(), timestamp("TSA")]);
+        assert_eq!(timestamped, intact("Signed by Anna", SINCE_TIMESTAMP, ("Signer verified", Symbol::Check)));
+        for mixed in [vec![anna(), by("Ben")], vec![changed_after(by("Ben")), verified("Anna")]] {
+            assert_eq!(signers(mixed), not("Not all signers verified", Symbol::Caution));
+        }
+        let same_name = vec![anna(), by("Anna")];
+        assert_eq!(signers(same_name), not("Not all signers verified", Symbol::Caution), "another of that name");
+        let broken = Signature { outcome: SignatureOutcome::Broken { reason: BrokenReason::Changed }, ..by("Ben") };
+        assert_eq!(summary(vec![anna(), broken]).look, BarLook::Broken);
+        assert_eq!(summary(vec![anna(), cant_check(by("Ben"))]).look, BarLook::CantCheck);
     }
 
     #[test]

@@ -195,7 +195,7 @@ fn signed_copy(
     let copy = Document::open_with_password(signed.clone(), password.as_str()).map_err(|e| e.to_string())?;
     // Only the new signature signs the whole file: the others have it after them. Those may be
     // broken, as they were before.
-    if !copy.signatures().iter().any(|s| s.outcome == SignatureOutcome::Intact && !s.changed_after) {
+    if !copy.signatures(&[]).iter().any(|s| s.outcome == SignatureOutcome::Intact && !s.changed_after) {
         return Err("The new signature didn't pass its check.".into());
     }
     Ok(signed)

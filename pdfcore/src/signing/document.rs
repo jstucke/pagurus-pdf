@@ -479,7 +479,7 @@ mod tests {
         let blank = Some(" ".to_string());
         let details = SigningDetails { time, reason: blank.clone(), location: blank, contact: None };
         let signed = sign(base, "", &P384::new(), &SignaturePlace::Invisible { page: 0 }, &details).unwrap();
-        let mut signatures = Document::open(signed.clone()).unwrap().signatures();
+        let mut signatures = Document::open(signed.clone()).unwrap().signatures(&[]);
         assert_eq!(signatures.len(), 1);
         let signature = signatures.remove(0);
         assert_eq!((&signature.outcome, signature.page), (&SignatureOutcome::Intact, Some(0)));
@@ -603,7 +603,7 @@ mod tests {
         let details = SigningDetails { time, reason: None, location: None, contact: None };
         let place = SignaturePlace::EmptyField { field: field.into(), field_order: 0 };
         let signed = sign(base, "", &P384::new(), &place, &details).unwrap();
-        let signatures = Document::open(signed.clone()).unwrap().signatures();
+        let signatures = Document::open(signed.clone()).unwrap().signatures(&[]);
         assert_eq!((signatures[0].field.as_str(), &signatures[0].outcome), (field, &SignatureOutcome::Intact));
         let (text, numbers) = appended(base, &signed);
         (signed, text, numbers)
@@ -641,7 +641,7 @@ mod tests {
         assert_eq!(rect, Some(Rect::new(10.0, 10.0, 210.0, 60.0)), "the first one with a spot to see");
         let (signed, text, numbers) = signed_in(&base, "S");
         assert_eq!(numbers, [7, 9, 10, 11, 12, 13, 14, 15]);
-        assert_eq!(Document::open(signed).unwrap().signatures()[0].rect, rect);
+        assert_eq!(Document::open(signed).unwrap().signatures(&[])[0].rect, rect);
         for turned in ["/BBox [0 0 200 50]/Matrix [0 1 -1 0 50 0]", "/BBox [0 0 200 50]/Matrix [1 0 0 1 0 0]"] {
             assert!(text.contains(turned), "{turned}: {text}");
         }
@@ -699,7 +699,7 @@ mod tests {
             assert_eq!(signed(&certified(level)), Err(CantSign::Certified.into()), "{level}");
         }
         let signed = signed(&certified("3")).unwrap();
-        let signatures = Document::open_with_password(signed, "owner").unwrap().signatures();
+        let signatures = Document::open_with_password(signed, "owner").unwrap().signatures(&[]);
         assert_eq!(signatures.last().unwrap().outcome, SignatureOutcome::Intact);
     }
 }

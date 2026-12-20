@@ -44,7 +44,7 @@ fn signed(base: &Bytes, password: &str) -> Result<Bytes, SignError> {
 }
 
 fn signatures(bytes: &Bytes, password: &str) -> Vec<Signature> {
-    Document::open_with_password(bytes.clone(), password).expect("opens").signatures()
+    Document::open_with_password(bytes.clone(), password).expect("opens").signatures(&[])
 }
 
 #[test]
@@ -378,7 +378,7 @@ fn a_visible_signature_shows_who_signed_when_and_why_in_its_box_upright() {
             qpdf_check(&signed, "signed-visible.pdf");
             assert_intact(&signed, "", &["Signature1"]);
             let doc = Document::open(signed).unwrap();
-            let s = &doc.signatures()[0];
+            let s = &doc.signatures(&[])[0];
             assert_eq!((s.page, s.rect), (Some(page), Some(rect)), "{name}, {delta_deg}");
             assert_eq!(shown_in(&doc, page, rect), VISIBLE, "{name}, {delta_deg}");
             heights.push(height_in(&doc, page, rect));
@@ -419,7 +419,7 @@ fn characters_the_appearances_font_hasnt_are_question_marks_there_only() {
     let place = SignaturePlace::Visible { page: 0, rect };
     let doc = Document::open(sign(&file("viewer-test.pdf"), "", &rsa(), &place, &details).unwrap()).unwrap();
     assert_eq!(shown_in(&doc, 0, rect)[2], "Reason: ?ó?? für 5 € “ok” – ½ \\(a)");
-    assert_eq!(doc.signatures()[0].reason.as_deref(), Some(reason));
+    assert_eq!(doc.signatures(&[])[0].reason.as_deref(), Some(reason));
 }
 
 #[test]
@@ -501,7 +501,7 @@ fn each_empty_field_is_signed_in_turn_also_where_new_ones_arent_allowed() {
             let locks = qpdf_decrypted(&signed, "").map(|d| d.windows(lock.len()).filter(|w| *w == lock).count());
             assert!(locks.is_none_or(|n| n == 2), "{name}: {field}: the field's and the signature's, {locks:?}");
             let doc = Document::open(signed.clone()).unwrap();
-            let s = doc.signatures().pop().unwrap();
+            let s = doc.signatures(&[]).pop().unwrap();
             assert_eq!((s.page, s.rect), (empty.spot.page, empty.spot.rect), "{name}: {field}");
             assert_eq!(s.rect.is_some(), is_shown);
             if let (Some(page), Some(rect)) = (s.page, s.rect) {

@@ -20,14 +20,21 @@ A fast, native PDF viewer for Linux, written purely in Rust: view, comment on an
 - **Attached files**: list, save a copy, add and remove.
 - **Signatures**: each signature and document timestamp is checked in the background as a document
   opens and after each save: whether it's unchanged since signing (intact), broken, or why it can't
-  be checked, and whether the document was changed after it. A bar above a signed document sums it
-  up (who signed, whether the document is unchanged since, and that the signer isn't verified; or
-  that a signature is broken) and opens the sidebar's list of them, oldest first, with the signer or
-  timestamp service and the time; one opens to its details (what the signer entered, whose clock the
-  time is, the certificate, the format) and jumps to its spot on the page. A signature's spot on the
+  be checked, whether the document was changed after it, and whether a certificate you trust verifies
+  its signer. A bar above a signed document sums it up (who signed, whether the document is
+  unchanged since, and whether the signers are verified; or that a signature is broken), in green if
+  all is good, and opens the sidebar's list of them, oldest first, with the signer or
+  timestamp service and the time; one opens to its details (through which certificate its signer is
+  verified or why not, what the signer entered, whose clock the time is, the certificate, the
+  format) and jumps to its spot on the page. A signature's spot on the
   page shows its signer and result on hover and opens its details on a click. Empty signature fields
   are listed after the signatures, and show on hover over their spots on the page, with the reason
   where the document doesn't allow signing in them.
+- **Trusted certificates**: put the certificate file (PEM or DER, one certificate each) of an issuer
+  you trust, such as your organization's root, in `~/.config/pagurus-pdf/trusted-certificates/issuers`,
+  and everyone with a certificate issued under it is a verified signer; or a single signer's in
+  `…/trusted-certificates/signers`. They're read as a document opens and after each save. The check
+  is offline, and asks whether the certificates were valid when the document was signed.
 - **Signing** with a signing identity from a .p12 or .pfx file (a certificate with its key): "Sign…" in the toolbar lets you choose where the
   signature goes (a box you drag on a page, an empty signature field, or a click for one that
   doesn't show), then asks for the file and, in a dialog of its own, its password, if it has one,
@@ -132,11 +139,15 @@ has the details, the tests, and how the code is laid out.
   their format are flagged). A dynamic form stored inline in the document's catalog without data or
   form state is read-only, as saving it would change the catalog. Forms drawn on the pages can't be
   filled.
-- Signatures are checked for changes, but their signers aren't verified yet (no trust check):
-  a signature can be intact whoever made it.
-  The bar's "Unchanged since signing" is about the newest signature or document timestamp: that the
-  document was changed after an earlier one, if only by the next signature, shows in the sidebar's
-  list.
+- A signer is verified only by the certificates you put in a folder yourself; there's no dialog for
+  that yet, and the system's certificates, the EU Trusted Lists and Adobe's list aren't used.
+  Whether a certificate was revoked isn't checked, and the time it must have been valid at is the
+  signer's computer's, which can be set back. Issuers with name constraints, SHA-1 and RSA keys
+  under 2048 bits verify nobody. Timestamp services are never verified, so a document with a
+  document timestamp after its newest signature doesn't show in green.
+- In a document with several signatures or document timestamps, the bar speaks of the last one
+  ("Unchanged since the last signature"): that the document was changed after an earlier one, if
+  only by the next signature, shows in the sidebar's list.
 - Documents can be signed only with a .p12 or .pfx file, not with a smart card, a
   token or the system's certificates. Signatures carry the computer's time, without a timestamp from
   a service or data for long-term validation, and can't certify a document (limit what may change

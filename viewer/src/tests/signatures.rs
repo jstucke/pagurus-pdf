@@ -14,6 +14,11 @@ use crate::signature_list::{CHANGED_AFTER, LIST, RowId, row_key};
 pub(super) const SIGNED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed.pdf");
 pub(super) const CERTIFIED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-certified.pdf");
 pub(super) const TWICE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed-twice.pdf");
+/// Signed with a certificate issued under the test root, `fixtures/test-root.pem`; and that one
+/// signed by the RSA signer too.
+pub(super) const ISSUED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed-issued.pdf");
+pub(super) const ISSUED_TWICE: &str =
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed-issued-twice.pdf");
 pub(super) const BROKEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed-broken.pdf");
 pub(super) const BYTE_RANGE: &str =
     concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed-byterange.pdf");
@@ -21,6 +26,23 @@ pub(super) const UNSUPPORTED: &str =
     concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed-unsupported.pdf");
 pub(super) const ENCRYPTED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed-encrypted.pdf");
 pub(super) const FORM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-form.pdf");
+
+/// The viewer on `path`, the reader trusting the certificates `trusted` alone: files of the
+/// fixtures, each with the folder of its kind before its name, put beside settings in `dir`.
+pub(super) fn app_trusting(path: &str, dir: &TempDir, trusted: &[&str]) -> Runtime<State> {
+    let folder = dir.path("trusted-certificates");
+    let _ = std::fs::remove_dir_all(&folder);
+    for file in trusted {
+        let (kind, name) = file.split_once('/').unwrap();
+        std::fs::create_dir_all(folder.join(kind)).unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures").join(name);
+        std::fs::copy(fixture, folder.join(file)).unwrap();
+    }
+    let mut rt = app_on(path);
+    rt.state.settings_file = Some(dir.path("settings.toml"));
+    open_document(&mut rt, Path::new(path));
+    rt
+}
 
 /// The viewer on `path` with the sidebar open on the Signatures tab.
 pub(super) fn on_signatures(path: &str) -> Runtime<State> {
@@ -47,11 +69,13 @@ pub(super) fn shown(rt: &Runtime<State>, key: &str) -> bool {
 }
 
 /// The statements under `key`, a selected row's or the signature bar's, each with the name of its
-/// symbol's icon. Asserts that both have the colors of that symbol, none of them green.
+/// symbol's icon ("green check" for a green one). Asserts that both have the colors of that
+/// symbol, a check mark the text's if it isn't green.
 pub(super) fn statements(rt: &Runtime<State>, key: &str) -> Vec<(String, &'static str)> {
     // The tests run with the dark theme.
     let c = crate::view::app_kit(true).c;
-    let ink = rune::tok::theme(true).text;
+    let in_green_bar = overlay(rt, key).is_some_and(|(e, _)| e.fill == c.success.bg);
+    let ink = if in_green_bar { c.success.fg } else { rune::tok::theme(true).text };
     // Each icon, its color and its text's.
     let looks = [
         ("check", ink, ink),
@@ -68,6 +92,9 @@ pub(super) fn statements(rt: &Runtime<State>, key: &str) -> Vec<(String, &'stati
             let (_, inside) = overlay(rt, &key).unwrap();
             let said = inside.into_iter().find(|e| e.text.is_some()).expect("a text");
             let (name, text_color) = shown.map_or(("none", ink), |(name, color, text, drawn)| {
+                if name == "check" && drawn == Some(c.success.icon) {
+                    return ("green check", text);
+                }
                 assert_eq!(drawn, Some(color), "{name}'s color");
                 (name, text)
             });
@@ -161,6 +188,7 @@ fn a_click_expands_a_row_to_its_details_one_at_a_time_and_gives_the_list_the_key
             "Unchanged since signing",
             "Signer not verified",
             CHANGED_AFTER,
+            "The certificate is self-signed and isn't trusted",
             "Signed 14 Dec 2026 09:30 UTC, by the signer's computer's clock",
             "Subject: CN=Test Signer EC,O=Pagurus PDF tests",
             "Issuer: CN=Test Signer EC,O=Pagurus PDF tests",
@@ -212,6 +240,46 @@ fn an_intact_signature_says_its_unchanged_and_its_signer_not_verified_each_with_
         statements(&rt, "signature2"),
         [("Unchanged since timestamping".into(), "check"), ("Service not verified".into(), "warning")]
     );
+}
+
+#[test]
+fn a_verified_signature_gets_a_green_check_mark_and_says_through_whom_if_nothing_came_after() {
+    let dir = TempDir::new("signatures-trusted");
+    let on_signatures = |path, trusted: &[&str]| {
+        let mut rt = app_trusting(path, &dir, trusted);
+        open_sidebar(&mut rt);
+        choose_tab(&mut rt, "Signatures");
+        rt
+    };
+    let mut rt = on_signatures(ISSUED, &["issuers/test-root.pem"]);
+    // The tests run with the dark theme.
+    let green = crate::view::app_kit(true).c.success.icon;
+    let (seal, _) = overlay(&rt, "signature0-phosphor-seal-check").expect("a check mark for the whole signature");
+    assert_eq!(seal.text_color, Some(green));
+    click_row(&mut rt, RowId::Signature(0), 1);
+    assert_eq!(
+        statements(&rt, "signature0"),
+        [("Unchanged since signing".into(), "green check"), ("Signer verified".into(), "green check")]
+    );
+    let texts = row_texts(&rt, RowId::Signature(0));
+    let clock = "Signed 14 Dec 2026 09:30 UTC, by the signer's computer's clock";
+    assert_eq!(texts[4..7], ["Trusted through Test Root", "Revocation not checked", clock]);
+    // Not for one with another after it.
+    let mut rt = on_signatures(ISSUED_TWICE, &["issuers/test-root.pem"]);
+    assert!(shown(&rt, "signature0-phosphor-seal") && shown(&rt, "signature1-phosphor-seal"));
+    click_row(&mut rt, RowId::Signature(0), 1);
+    assert_eq!(
+        statements(&rt, "signature0"),
+        [
+            ("Unchanged since signing".into(), "none"),
+            ("Signer verified".into(), "check"),
+            (CHANGED_AFTER.into(), "warning"),
+        ]
+    );
+    let mut rt = on_signatures(ISSUED, &[]);
+    click_row(&mut rt, RowId::Signature(0), 1);
+    let why = row_texts(&rt, RowId::Signature(0))[4].clone();
+    assert_eq!(why, "Issued by Test Root, which isn't trusted");
 }
 
 #[test]

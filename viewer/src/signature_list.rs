@@ -26,20 +26,22 @@
 //! Down choose the previous or next row (from nothing, the first), Home and End the first and
 //! last; Esc closes a comment card, else goes back to the document.
 //!
-//! A check mark stands beside "Unchanged since signing" alone, and nothing is green: an intact
-//! signature's signer isn't verified (see [`Symbol`]).
+//! Whether an intact signature's signer is verified depends on the reader's trusted certificates
+//! (see `trusted`). Green check marks are for a signature that [`holds_up`] alone: intact, by a
+//! verified signer, and with nothing changed after it (see [`Symbol`]).
 
 use std::time::SystemTime;
 
 use pdfcore::{
     BrokenReason, Bytes, ClockTime, Document, EmptySignatureField, LocalTime, Signature, SignatureKind,
-    SignatureOutcome, SignatureSpot, SigningTime, TimeSource,
+    SignatureOutcome, SignatureSpot, SigningTime, TimeSource, TrustedThrough, Verification,
 };
 use rune::{Key, KeyEvent, Mods, PointerEvent, Tx};
 
 use crate::sidebar::list_move;
 use crate::state::State;
-use crate::worker::SignaturesDone;
+use crate::trusted;
+use crate::worker::{SignatureCheck, SignaturesDone};
 
 /// The list's key.
 pub(crate) const LIST: &str = "signatures";
@@ -53,8 +55,10 @@ pub(crate) const CHANGED_AFTER: &str = "The document was changed after this sign
 /// `view::signatures`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Symbol {
-    /// A check mark: the signed content is unchanged, and nothing came after it. Never for the
-    /// signer or the signature as a whole, and not green: nobody verified who signed.
+    /// A green check mark: the statement is good, and so is all there is to say of the signature
+    /// (or in the bar, of them all).
+    Good,
+    /// A check mark in the text's color: the statement is good, something else isn't.
     Check,
     /// A caution sign: the reader should know, though nothing is broken.
     Caution,
@@ -90,13 +94,23 @@ pub(crate) fn unchanged(kind: SignatureKind) -> &'static str {
     }
 }
 
-/// What an intact signature says about its signer, a document timestamp about its service.
+/// What an intact signature or document timestamp says whose signer or service isn't verified.
 pub(crate) fn not_verified(kind: SignatureKind) -> Statement {
     let text = match kind {
         SignatureKind::Signature => "Signer not verified",
         SignatureKind::DocumentTimestamp => "Service not verified",
     };
     Statement::new(text, Some(Symbol::Caution))
+}
+
+/// Does a trusted certificate verify the signer of `s`?
+pub(crate) fn is_verified(s: &Signature) -> bool {
+    matches!(s.verification, Some(Verification::Verified { .. }))
+}
+
+/// Is `s` good in every way: intact, by a verified signer, the document not changed after it?
+pub(crate) fn holds_up(s: &Signature) -> bool {
+    s.outcome == SignatureOutcome::Intact && is_verified(s) && !s.changed_after
 }
 
 /// A row of the list.
@@ -295,7 +309,9 @@ impl State {
             list.bar_closed = false;
         }
         if let (Some(w), Some(doc)) = (&self.workers, &self.doc) {
-            w.check_signatures(list.check, bytes, doc.password.clone());
+            let trusted = self.settings_file.as_deref().map(trusted::folder);
+            let password = doc.password.clone();
+            w.check_signatures(SignatureCheck { number: list.check, bytes, password, trusted });
         }
     }
 
@@ -427,13 +443,13 @@ pub(crate) struct RowTexts {
     pub(crate) service: Option<String>,
     /// When it was signed, as its clock says ("16 Jul 2009 16:47").
     pub(crate) time: Option<String>,
-    /// Its result: for an intact one that its content is unchanged, and that its signer isn't
+    /// Its result: for an intact one that its content is unchanged, and whether its signer is
     /// verified; else the one that says what's wrong.
     pub(crate) results: Vec<Statement>,
     /// That the document changed after it, if it did.
     pub(crate) changed_after: Option<Statement>,
-    /// Its details, each a line, as the selected row shows them under its statements: what the
-    /// signer entered, its time and whose clock it is, its certificate, its format, its field
+    /// Its details, each a line, as the selected row shows them under its statements: how its
+    /// signer was verified or why not, what the signer entered, its time and whose clock it is, its certificate, its format, its field
     /// and page.
     pub(crate) details: Vec<String>,
     /// What assistive technology reads as its name: its title, and a document timestamp's
@@ -459,7 +475,7 @@ pub(crate) fn row_texts(s: &Signature) -> RowTexts {
     let time = s.time.map(|t| date_time(t.at));
     let results = results(s);
     let changed_after = s.changed_after.then(|| Statement::new(CHANGED_AFTER, Some(Symbol::Caution)));
-    let mut details = Vec::new();
+    let mut details = verification_lines(s);
     for (label, entered) in [("Reason", &s.reason), ("Location", &s.location), ("Contact", &s.contact)] {
         if let Some(entered) = entered {
             details.push(format!("{label}: {entered}"));
@@ -499,6 +515,22 @@ pub(crate) fn row_texts(s: &Signature) -> RowTexts {
     RowTexts { title, service, time, results, changed_after, details, name, description }
 }
 
+/// How the signer of `s` was verified, or why not, each a line; none for a document timestamp, or
+/// one that isn't intact.
+fn verification_lines(s: &Signature) -> Vec<String> {
+    match &s.verification {
+        Some(Verification::Verified { through }) => {
+            let through = match through {
+                TrustedThrough::Signer => "the signer's own certificate",
+                TrustedThrough::Issuer(name) => name,
+            };
+            vec![format!("Trusted through {through}"), "Revocation not checked".into()]
+        }
+        Some(Verification::NotVerified { reason }) => vec![reason.to_string()],
+        None => Vec::new(),
+    }
+}
+
 /// The results of `s`, a signature or document timestamp; a document timestamp's speak of
 /// timestamping, not of signing. "Unchanged since signing" gets no check mark if the document
 /// changed after it, so as not to suggest that it is as it was signed.
@@ -507,8 +539,10 @@ fn results(s: &Signature) -> Vec<Statement> {
     let broken = |text: String| vec![Statement::new(text, Some(Symbol::Broken))];
     match &s.outcome {
         SignatureOutcome::Intact => {
-            let check = (!s.changed_after).then_some(Symbol::Check);
-            vec![Statement::new(unchanged(s.kind), check), not_verified(s.kind)]
+            let check = if holds_up(s) { Symbol::Good } else { Symbol::Check };
+            let signer =
+                if is_verified(s) { Statement::new("Signer verified", Some(check)) } else { not_verified(s.kind) };
+            vec![Statement::new(unchanged(s.kind), (!s.changed_after).then_some(check)), signer]
         }
         SignatureOutcome::Broken { reason: BrokenReason::ByteRange } if timestamp => {
             broken("The timestamp doesn't cover its whole revision".into())
@@ -582,7 +616,7 @@ fn date(c: ClockTime) -> String {
 pub(crate) mod tests {
     use std::time::{Duration, UNIX_EPOCH};
 
-    use pdfcore::{BrokenReason, CantCheckReason, SignatureFormat, SignerCertificate};
+    use pdfcore::{BrokenReason, CantCheckReason, NotVerifiedReason, SignatureFormat, SignerCertificate};
 
     use super::*;
 
@@ -601,6 +635,7 @@ pub(crate) mod tests {
             outcome: SignatureOutcome::Intact,
             changed_after: false,
             signer: Some("Anna".into()),
+            verification: Some(Verification::NotVerified { reason: NotVerifiedReason::SelfSigned }),
             time: None,
             reason: None,
             location: None,
@@ -672,6 +707,7 @@ pub(crate) mod tests {
                     Some(Symbol::Caution)
                 )),
                 details: vec![
+                    "The certificate is self-signed and isn't trusted".into(),
                     "Reason: I agree".into(),
                     "Location: Bonn".into(),
                     "Contact: anna@example.com".into(),
@@ -690,6 +726,7 @@ pub(crate) mod tests {
                     "Unchanged since signing",
                     "Signer not verified",
                     "The document was changed after this signature.",
+                    "The certificate is self-signed and isn't trusted",
                     "Reason: I agree",
                     "Location: Bonn",
                     "Contact: anna@example.com",
@@ -715,10 +752,29 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_verified_signer_says_through_whom_green_only_if_nothing_came_after() {
+        let verified = |through, changed_after| {
+            let verification = Some(Verification::Verified { through });
+            row_texts(&Signature { verification, changed_after, ..bare() })
+        };
+        let issuer = TrustedThrough::Issuer("Example Root".into());
+        let texts = verified(issuer.clone(), false);
+        let says = |content, signer| {
+            [Statement::new("Unchanged since signing", content), Statement::new("Signer verified", Some(signer))]
+        };
+        assert_eq!(texts.results, says(Some(Symbol::Good), Symbol::Good));
+        assert_eq!(texts.details[..2], ["Trusted through Example Root", "Revocation not checked"]);
+        assert_eq!(verified(issuer, true).results, says(None, Symbol::Check));
+        let own = verified(TrustedThrough::Signer, false);
+        assert_eq!(own.details[0], "Trusted through the signer's own certificate");
+    }
+
+    #[test]
     fn a_document_timestamps_row_names_its_service_and_its_clock() {
         let s = Signature {
             kind: SignatureKind::DocumentTimestamp,
             signer: Some("Example TSA".into()),
+            verification: None,
             time: Some(SigningTime { at: at(SIGNED, 0), source: TimeSource::TimestampService }),
             ..bare()
         };
@@ -777,6 +833,7 @@ pub(crate) mod tests {
         let texts = row_texts(&s);
         assert_eq!(texts.title, "Unknown signer");
         assert_eq!(texts.time, None);
-        assert_eq!(texts.details, ["No signing time", "Field without a name"]);
+        let self_signed = "The certificate is self-signed and isn't trusted";
+        assert_eq!(texts.details, [self_signed, "No signing time", "Field without a name"]);
     }
 }

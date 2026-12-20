@@ -20,10 +20,10 @@ sha2 = "0.11"
 # (pure Rust; already in the tree through winit's wayland-scanner).
 quick-xml = { version = "0.41", default-features = false }
 # Check signatures (ADR 0009, pure Rust, RustCrypto): CMS and certificates, RSA and ECDSA keys,
-# SHA-1 and SHA-2 digests. `cms` is pinned at the release candidate built on the `der` 0.8 /
+# SHA-1 and SHA-2 digests; `der`'s `pem` reads the reader's trusted certificates. `cms` is pinned at the release candidate built on the `der` 0.8 /
 # `digest` 0.11 that hayro already brings; move to 0.3.0 once it's out.
 cms = { version = "=0.3.0-rc.2", default-features = false }
-der = { version = "0.8", features = ["alloc", "ber", "oid"] }
+der = { version = "0.8", features = ["alloc", "ber", "oid", "pem"] }
 x509-cert = { version = "0.3", default-features = false }
 # Also sign with them: RSA with `getrandom`, or its private-key operations aren't blinded (the
 # signatures are the same either way); `pkcs8` reads the private keys.
@@ -48,6 +48,5 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 # For the make_fixture example's dynamic forms: their form state's checksum.
 xfa = { path = "../xfa" }
 # For signing the test fixtures (and the signatures module's tests) with the test-only keys in
-# `fixtures/test-signer-*.pem`: reading the PEM keys, and a fixed "random" salt for RSA-PSS.
-der = { version = "0.8", features = ["pem"] }
+# `fixtures/test-signer-*.pem`: a fixed "random" salt for RSA-PSS.
 rand_core = "0.10"

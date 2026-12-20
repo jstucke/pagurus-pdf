@@ -121,7 +121,7 @@ their certificate. Usage rights are not signatures in this sense.
 _Avoid_: Digital ID, e-signature, sig
 
 **Signer**:
-The person or organization a signature's certificate names. Until signers are verified, that
+The person or organization a signature's certificate names. Unless the signer is verified, that
 name is only what the certificate claims.
 _Avoid_: Author, certificate owner
 
@@ -139,6 +139,18 @@ _Avoid_: Valid, verified, good
 A signature whose signed bytes were changed or whose signature doesn't match its certificate's
 key.
 _Avoid_: Invalid, failed
+
+**Verified**:
+A signer whose certificate the reader trusts, or which was issued, directly or through others, under
+one they trust, all valid when the document was signed. It says nothing about the document: the
+signature must be intact too. A document timestamp's service is never verified yet.
+_Avoid_: Trusted signer, valid, authenticated
+
+**Trusted certificate**:
+A certificate the reader chose to rely on to say who signed: an issuer's, which covers everyone
+with a certificate issued under it, or a signer's, which covers that certificate alone. Those a
+document carries are never trusted for that.
+_Avoid_: Trust anchor, root certificate (an issuer's may be another), trust store
 
 **Signing identity**:
 A certificate together with the private key that signs with it, such as one kept in a .p12 file

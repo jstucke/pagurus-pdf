@@ -1,7 +1,8 @@
 //! A document's signatures and document timestamps ([`Signature`]; see "Signatures" in the
 //! glossary), each checked: whether the bytes it signed are unchanged and its signature matches
 //! its certificate's key (intact), or not (broken), or why that can't be checked, and whether
-//! the document was changed after it. Who signed isn't verified: there's no trust check yet.
+//! the document was changed after it; and whether the reader's trusted certificates verify who
+//! signed (`trust.rs`, ADR 0011).
 //!
 //! Signatures are the values of signature fields (`/FT /Sig`, the field's own or inherited);
 //! usage rights (`/Perms /UR3`) count only if a field names them too. Fields not signed yet are
@@ -11,6 +12,7 @@
 mod check;
 #[cfg(test)]
 pub(crate) mod test_signing;
+mod trust;
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -28,8 +30,12 @@ use crate::objects::dicts;
 use crate::pdf_date::parse_moment;
 use crate::text_string::{one_line, text_string};
 
-use check::Content;
+use check::{Content, ToVerify};
 pub(crate) use check::{DigestAlg, certificate_details, signer_name};
+pub use trust::{
+    CertificateFault, CertificateFileError, NotVerifiedReason, TrustedCertificate, TrustedKind, TrustedThrough,
+    Verification,
+};
 
 /// How deep a form's field tree may go: real ones have a few levels.
 const MAX_DEPTH: usize = 32;
@@ -45,9 +51,12 @@ pub struct Signature {
     /// signed?
     pub changed_after: bool,
     /// Who signed, as the certificate names them (its common name, else its organization), else
-    /// as the signature dictionary does (`/Name`); for a document timestamp its service. Not
-    /// verified.
+    /// as the signature dictionary does (`/Name`), which a verified signer's never is; for a
+    /// document timestamp its service.
     pub signer: Option<String>,
+    /// Is the signer who their certificate says? None for a signature that isn't intact, and for
+    /// document timestamps: their services aren't verified yet.
+    pub verification: Option<Verification>,
     /// When it was signed, and whose clock says so.
     pub time: Option<SigningTime>,
     /// The reason, location and contact the signer entered (`/Reason`, `/Location`,
@@ -185,7 +194,8 @@ pub enum TimeSource {
     TimestampService,
 }
 
-/// A signer's certificate, as it describes itself (nothing of it is verified).
+/// A signer's certificate, as it describes itself ([`Signature::verification`] says whether to
+/// believe it).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SignerCertificate {
     /// Its subject and issuer as distinguished names (RFC 4514: `CN=…,O=…`).
@@ -209,8 +219,9 @@ pub struct SignatureFormat {
 }
 
 /// The signatures and document timestamps of `pdf`, whose file is `bytes`, checked, oldest
-/// first (by where the bytes they signed end; ones whose byte range can't say, last).
-pub(crate) fn read(pdf: &Pdf, bytes: &[u8]) -> Vec<Signature> {
+/// first (by where the bytes they signed end; ones whose byte range can't say, last), their
+/// signers verified by the `trusted` certificates.
+pub(crate) fn read(pdf: &Pdf, bytes: &[u8], trusted: &[TrustedCertificate]) -> Vec<Signature> {
     let xref = pdf.xref();
     let Some(catalog) = xref.get::<Dict<'_>>(xref.root_id()) else { return Vec::new() };
     let certifying = catalog.get::<Dict<'_>>(b"Perms").and_then(|p| p.get_ref(b"DocMDP")).map(ObjectIdentifier::from);
@@ -221,7 +232,7 @@ pub(crate) fn read(pdf: &Pdf, bytes: &[u8]) -> Vec<Signature> {
         .enumerate()
         .map(|(order, f)| {
             let range = ByteRange::read(&f.value, bytes);
-            (ByteRange::end_of(&range), signature(f, order, range, bytes, certifying, &pages))
+            (ByteRange::end_of(&range), signature(f, order, range, bytes, certifying, &pages, trusted))
         })
         .collect();
     signatures.sort_by_key(|(end, _)| end.unwrap_or(usize::MAX));
@@ -773,6 +784,7 @@ fn signature(
     bytes: &[u8],
     certifying: Option<ObjectIdentifier>,
     pages: &Pages<'_>,
+    trusted: &[TrustedCertificate],
 ) -> Signature {
     let sig = &f.value;
     let sub_filter = sig.get::<Name<'_>>(b"SubFilter").map(|n| String::from_utf8_lossy(n.as_ref()).into_owned());
@@ -819,13 +831,24 @@ fn signature(
         None => None,
     };
     let Place { page, rect, .. } = Place::shown(pages.places(&f.widgets));
+    let to_verify = checked.as_ref().and_then(|c| c.to_verify.as_ref()).filter(|_| !is_timestamp);
+    let verification = to_verify.map(|ToVerify { certificates, signer, outdated }| {
+        let signed = trust::Signed { signer: &certificates[*signer], carried: certificates, outdated: *outdated };
+        trust::verify(&signed, time.map(|t| t.at.time), trusted)
+    });
     let checked_signer = checked.as_ref().and_then(|c| c.signer.clone());
+    // What a verified signer is called is what was verified, not what the dictionary claims.
+    let signer = checked_signer.or_else(|| match (&verification, to_verify) {
+        (Some(Verification::Verified { .. }), Some(v)) => Some(trust::subject_name(&v.certificates[v.signer].parsed)),
+        _ => text(b"Name"),
+    });
     Signature {
         kind: if is_timestamp { SignatureKind::DocumentTimestamp } else { SignatureKind::Signature },
         certifying: f.value_id.is_some() && f.value_id == certifying,
         outcome,
         changed_after: end.is_some_and(|end| !nothing_after(bytes, end)),
-        signer: checked_signer.or_else(|| text(b"Name")),
+        signer,
+        verification,
         time,
         reason: text(b"Reason"),
         location: text(b"Location"),
@@ -858,13 +881,13 @@ mod tests {
 
     /// A two-page document whose first page has signature field `S1` (a widget at
     /// [72 700 200 715]) signed with signature dictionary 7, `sig`; its bytes before signing.
-    fn unsigned(sig: &str) -> Vec<u8> {
+    pub(super) fn unsigned(sig: &str) -> Vec<u8> {
         pdf_bytes_with("/AcroForm << /Fields [8 0 R] /SigFlags 3 >>", &[sig], &[FIELD], 0).to_vec()
     }
 
     /// The signatures of `bytes`.
     fn signatures(bytes: Vec<u8>) -> Vec<Signature> {
-        Document::open(Arc::new(bytes)).expect("a valid PDF").signatures()
+        Document::open(Arc::new(bytes)).expect("a valid PDF").signatures(&[])
     }
 
     /// The one signature of a document [`unsigned`] makes with `sig`, signed with `cms`.
@@ -1192,7 +1215,7 @@ mod tests {
     #[test]
     fn unsigned_fields_and_usage_rights_arent_signatures() {
         let doc = |catalog: &str, objects: &[&str]| {
-            Document::open(pdf_bytes_with(catalog, objects, &[] as &[&str], 0)).unwrap().signatures()
+            Document::open(pdf_bytes_with(catalog, objects, &[] as &[&str], 0)).unwrap().signatures(&[])
         };
         let fields = "/AcroForm << /Fields [7 0 R 8 0 R] >>";
         assert!(doc(fields, &["<< /FT /Sig /T (Empty) >>", "<< /FT /Sig /T (Null) /V null >>"]).is_empty());
@@ -1276,7 +1299,7 @@ mod tests {
         let started = std::time::Instant::now();
         let found = doc.empty_signature_fields();
         assert_eq!(found.len(), 1, "{found:?}");
-        assert!(doc.signatures().is_empty());
+        assert!(doc.signatures(&[]).is_empty());
         let xref = doc.pdf.xref();
         let names = field_names(&xref.get::<Dict<'_>>(xref.root_id()).unwrap(), xref);
         assert!(names.contains(&found[0].spot.field));

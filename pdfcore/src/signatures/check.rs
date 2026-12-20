@@ -1,10 +1,9 @@
 //! Checking a signature's CMS `SignedData` against the bytes it signed (RFC 5652, ADR 0009):
 //! find the one signer and its certificate, compare the message digest, and verify the
-//! signature with the certificate's key. Who the signer is isn't checked (no trust yet).
+//! signature with the certificate's key. Who the signer is, `trust.rs` checks.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use cms::cert::CertificateChoices;
 use cms::signed_data::{SignedData, SignerIdentifier, SignerInfo};
 use der::asn1::{Any, AnyRef, GeneralizedTime, ObjectIdentifier, OctetString, SetOfVec};
 use der::{Decode, DecodeValue, Encode, EncodingRules, FixedTag, Header, Reader, SliceReader, Tag, Tagged};
@@ -15,6 +14,7 @@ use sha1::Sha1;
 use sha2::{Sha256, Sha384, Sha512};
 use x509_cert::Certificate;
 use x509_cert::ext::pkix::SubjectKeyIdentifier;
+use x509_cert::name::Name;
 use x509_cert::spki::AlgorithmIdentifierOwned;
 use x509_cert::time::Time;
 
@@ -70,6 +70,40 @@ pub(super) struct Checked {
     pub(super) digest: Option<&'static str>,
     /// The key's algorithm and size, if known.
     pub(super) key: Option<String>,
+    /// What verifying the signer needs, if the signature is intact.
+    pub(super) to_verify: Option<ToVerify>,
+}
+
+/// An intact signature's certificates, to verify its signer by.
+pub(super) struct ToVerify {
+    /// Those it carries, and which of them is its signer's: the one whose key it matches.
+    pub(super) certificates: Vec<RawCertificate>,
+    pub(super) signer: usize,
+    /// Is it made with a digest or key that's no longer safe?
+    pub(super) outdated: bool,
+}
+
+/// A certificate with its bytes as written, which its issuer signed and which tell it from any
+/// other.
+#[derive(Clone, Debug)]
+pub(super) struct RawCertificate {
+    pub(super) parsed: Certificate,
+    pub(super) der: Vec<u8>,
+    /// The part the issuer signed (`tbsCertificate`).
+    pub(super) tbs: Vec<u8>,
+}
+
+impl RawCertificate {
+    pub(super) fn from_der(der: &[u8]) -> Option<RawCertificate> {
+        let parsed = Certificate::from_der(der).ok()?;
+        RawCertificate::of(parsed, &Any::from_der(der).ok()?)
+    }
+
+    /// Certificate `parsed`, read from `raw`.
+    fn of(parsed: Certificate, raw: &Any) -> Option<RawCertificate> {
+        let tbs = items(raw.value())?.first()?.to_der().ok()?;
+        Some(RawCertificate { parsed, der: raw.to_der().ok()?, tbs })
+    }
 }
 
 impl Checked {
@@ -81,6 +115,7 @@ impl Checked {
             time: None,
             digest: None,
             key: None,
+            to_verify: None,
         }
     }
 }
@@ -89,17 +124,18 @@ impl Checked {
 /// `signed`, holding `content`. Without `signed` it only reads what the CMS says (its outcome is
 /// then meaningless).
 pub(super) fn check(contents: &[u8], signed: Option<[&[u8]; 2]>, content: Content) -> Checked {
-    let Some(Parsed { signed_data, raw_attrs }) = parse(contents) else {
+    let Some(Parsed { signed_data, raw_attrs, certificates }) = parse(contents) else {
         return Checked::cant(CantCheckReason::Malformed);
     };
     let [signer_info] = signed_data.signer_infos.0.as_slice() else {
         return Checked::cant(CantCheckReason::NotOneSigner);
     };
-    let Some(cert) = signer_certificate(&signed_data, &signer_info.sid) else {
+    let Some(signer) = signer_certificate(&certificates, &signer_info.sid) else {
         return Checked::cant(CantCheckReason::NoSignerCertificate);
     };
+    let cert = &certificates[signer].parsed;
     let digest = DigestAlg::from_oid(signer_info.digest_alg.oid);
-    let key = Key::read(cert, signer_info, digest);
+    let key = Key::read(cert, &signer_info.signature_algorithm, digest);
     let mut checked = Checked {
         certificate: Some(certificate_details(cert)),
         signer: signer_name(cert),
@@ -117,11 +153,15 @@ pub(super) fn check(contents: &[u8], signed: Option<[&[u8]; 2]>, content: Conten
         return checked;
     };
     let Some(signed) = signed else { return checked };
+    let outdated = digest.is_outdated() || content == Content::Sha1Digest || key.as_ref().is_ok_and(Key::is_outdated);
     checked.outcome =
         match key.and_then(|key| verify(&signed_data, signer_info, raw_attrs, signed, content, digest, &key)) {
             Ok(outcome) => outcome,
             Err(reason) => cant(reason),
         };
+    if checked.outcome == SignatureOutcome::Intact {
+        checked.to_verify = Some(ToVerify { certificates, signer, outdated });
+    }
     checked
 }
 
@@ -221,6 +261,8 @@ struct Parsed {
     /// Its one signer's signed attributes as written (a SET OF need not be sorted), tagged as a
     /// SET; None if it has none, or more than one signer.
     raw_attrs: Option<Vec<u8>>,
+    /// The certificates it carries.
+    certificates: Vec<RawCertificate>,
 }
 
 /// The `SignedData` in `contents` (whatever follows its encoding), DER or BER. Its revocation
@@ -236,9 +278,9 @@ fn parse(contents: &[u8]) -> Option<Parsed> {
     }
     let [signed_data] = &items(explicit.value())?[..] else { return None };
     let fields: Vec<Any> = items(signed_data.value())?;
-    let crls = |f: &&Any| f.tag().is_context_specific() && f.tag().number().0 == 1;
+    let is_numbered = |f: &Any, n| f.tag().is_context_specific() && f.tag().number().0 == n;
     let kept: Vec<u8> =
-        fields.iter().filter(|f| !crls(f)).map(|f| f.to_der().ok()).collect::<Option<Vec<_>>>()?.concat();
+        fields.iter().filter(|f| !is_numbered(f, 1)).map(|f| f.to_der().ok()).collect::<Option<Vec<_>>>()?.concat();
     let rebuilt = Any::new(Tag::Sequence, kept).ok()?.to_der().ok()?;
     let mut reader = SliceReader::new_with_encoding_rules(&rebuilt, EncodingRules::Ber).ok()?;
     let signed_data = SignedData::decode(&mut reader).ok()?;
@@ -250,7 +292,15 @@ fn parse(contents: &[u8]) -> Option<Parsed> {
         let is_attrs = attrs.tag().is_context_specific() && attrs.tag().number().0 == 0;
         is_attrs.then(|| Any::new(Tag::Set, attrs.value().to_vec()).ok()?.to_der().ok())?
     };
-    Some(Parsed { raw_attrs: raw_attrs(), signed_data })
+    // certificates [0] IMPLICIT: each a Certificate, a SEQUENCE, or of another kind, tagged.
+    let raw_certificates = fields.iter().find(|f| is_numbered(f, 0)).and_then(|f| items(f.value())).unwrap_or_default();
+    let certificate = |raw: &Any| {
+        let der = raw.to_der().ok()?;
+        let mut reader = SliceReader::new_with_encoding_rules(&der, EncodingRules::Ber).ok()?;
+        RawCertificate::of(Certificate::decode(&mut reader).ok()?, raw)
+    };
+    let certificates = raw_certificates.iter().filter(|c| c.tag() == Tag::Sequence).filter_map(certificate).collect();
+    Some(Parsed { raw_attrs: raw_attrs(), certificates, signed_data })
 }
 
 /// The time `signer_info`'s `signingTime` attribute gives, if it has one.
@@ -270,14 +320,10 @@ fn items(contents: &[u8]) -> Option<Vec<Any>> {
     Some(items)
 }
 
-/// The certificate among `signed_data`'s that `sid` names.
-fn signer_certificate<'a>(signed_data: &'a SignedData, sid: &SignerIdentifier) -> Option<&'a Certificate> {
-    let certs = signed_data.certificates.as_ref()?.0.iter().filter_map(|c| match c {
-        CertificateChoices::Certificate(c) => Some(c),
-        CertificateChoices::Other(_) => None,
-    });
-    certs.into_iter().find(|c| {
-        let tbs = c.tbs_certificate();
+/// Which of `certificates` is the one that `sid` names.
+fn signer_certificate(certificates: &[RawCertificate], sid: &SignerIdentifier) -> Option<usize> {
+    certificates.iter().position(|c| {
+        let tbs = c.parsed.tbs_certificate();
         match sid {
             SignerIdentifier::IssuerAndSerialNumber(id) => {
                 tbs.issuer() == &id.issuer && tbs.serial_number() == &id.serial_number
@@ -290,7 +336,7 @@ fn signer_certificate<'a>(signed_data: &'a SignedData, sid: &SignerIdentifier) -
 }
 
 /// `time` as a moment.
-fn system_time(time: Time) -> SystemTime {
+pub(super) fn system_time(time: Time) -> SystemTime {
     UNIX_EPOCH + time.to_unix_duration()
 }
 
@@ -308,15 +354,19 @@ pub(crate) fn certificate_details(cert: &Certificate) -> SignerCertificate {
 
 /// `name`, a certificate's, as it's safe to show among other text: on one line, without the marks
 /// that turn the direction of the text around it. Whoever makes a certificate picks its names.
-fn plain(name: &str) -> String {
+pub(super) fn plain(name: &str) -> String {
     let turns = |c: char| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
     one_line(&name.replace(['\u{2028}', '\u{2029}'], " ").replace(turns, ""))
 }
 
 /// The name `cert` gives its subject: its common name, else its organization.
 pub(crate) fn signer_name(cert: &Certificate) -> Option<String> {
-    let subject = cert.tbs_certificate().subject();
-    let name = subject.common_name().ok().flatten().or_else(|| subject.organization().ok().flatten())?;
+    short_name(cert.tbs_certificate().subject())
+}
+
+/// The common name in `name`, else its organization.
+pub(super) fn short_name(name: &Name) -> Option<String> {
+    let name = name.common_name().ok().flatten().or_else(|| name.organization().ok().flatten())?;
     let name = plain(&name.value());
     (!name.is_empty()).then_some(name)
 }
@@ -339,6 +389,21 @@ impl DigestAlg {
             SHA512 => DigestAlg::Sha512,
             _ => return None,
         })
+    }
+
+    /// The digest that signature algorithm `algorithm` names, as a certificate's must.
+    pub(super) fn of_signature(algorithm: &AlgorithmIdentifierOwned) -> Option<DigestAlg> {
+        if algorithm.oid == RSA_PSS {
+            return DigestAlg::from_oid(PssParams::of(algorithm)?.hash);
+        }
+        let named = |with: [ObjectIdentifier; 4]| with.iter().position(|o| *o == algorithm.oid);
+        named(RSA_WITH).or_else(|| named(ECDSA_WITH)).map(|i| WITH_DIGESTS[i])
+    }
+
+    /// Can documents (or certificates) of the same digest be made? Then a signature of one is no
+    /// proof of who signed the other.
+    pub(super) fn is_outdated(self) -> bool {
+        self == DigestAlg::Sha1
     }
 
     pub(crate) fn oid(self) -> ObjectIdentifier {
@@ -377,8 +442,8 @@ impl DigestAlg {
     }
 }
 
-/// The signer's key and how it signs.
-enum Key {
+/// A signer's or an issuer's key and how it signs.
+pub(super) enum Key {
     /// RSA, PKCS#1 v1.5.
     Rsa(rsa::PublicKey),
     /// RSA-PSS with MGF1 over the message's digest and a salt this long.
@@ -388,18 +453,20 @@ enum Key {
 }
 
 impl Key {
-    /// The key of `cert` as `signer_info` signs with it, with digest `digest`; why it can't be
+    /// The key of `cert` as it signs with `algorithm`, with digest `digest`; why it can't be
     /// checked if it can't. A signature algorithm that names a digest must name that one.
-    fn read(cert: &Certificate, signer_info: &SignerInfo, digest: Option<DigestAlg>) -> Result<Key, CantCheckReason> {
+    pub(super) fn read(
+        cert: &Certificate,
+        algorithm: &AlgorithmIdentifierOwned,
+        digest: Option<DigestAlg>,
+    ) -> Result<Key, CantCheckReason> {
         let spki = cert.tbs_certificate().subject_public_key_info();
         let key_bytes = spki.subject_public_key.raw_bytes();
-        let algorithm = &signer_info.signature_algorithm;
         let unsupported = || CantCheckReason::UnsupportedAlgorithm(algorithm.oid.to_string());
         if spki.algorithm.oid == RSA || spki.algorithm.oid == RSA_PSS {
             let key = rsa::PublicKey::from_pkcs1_der(key_bytes).map_err(|_| CantCheckReason::Malformed)?;
             if algorithm.oid == RSA_PSS {
-                let params = algorithm.parameters.as_ref().and_then(|p| p.to_der().ok());
-                let params = params.as_deref().and_then(PssParams::read).ok_or(CantCheckReason::Malformed)?;
+                let params = PssParams::of(algorithm).ok_or(CantCheckReason::Malformed)?;
                 let same_hash = DigestAlg::from_oid(params.hash) == digest
                     && params.mgf == MGF1
                     && DigestAlg::from_oid(params.mgf_hash) == digest;
@@ -447,8 +514,16 @@ impl Key {
         }
     }
 
+    /// Is it too short to be safe? RSA keys of less than 2048 bits are.
+    pub(super) fn is_outdated(&self) -> bool {
+        match self {
+            Key::Rsa(k) | Key::RsaPss(k, _) => rsa::traits::PublicKeyParts::size(k) < 2048 / 8,
+            Key::P256(_) | Key::P384(_) => false,
+        }
+    }
+
     /// Does `signature` sign the `digest` digest `hashed` with this key?
-    fn verifies(&self, digest: DigestAlg, hashed: &[u8], signature: &[u8]) -> bool {
+    pub(super) fn verifies(&self, digest: DigestAlg, hashed: &[u8], signature: &[u8]) -> bool {
         match self {
             Key::Rsa(k) => {
                 let scheme = match digest {
@@ -486,6 +561,10 @@ struct PssParams {
 }
 
 impl PssParams {
+    fn of(algorithm: &AlgorithmIdentifierOwned) -> Option<PssParams> {
+        PssParams::read(&algorithm.parameters.as_ref()?.to_der().ok()?)
+    }
+
     /// `RSASSA-PSS-params ::= SEQUENCE { [0] hashAlgorithm DEFAULT sha1, [1] maskGenAlgorithm
     /// DEFAULT mgf1SHA1, [2] saltLength DEFAULT 20, [3] trailerField DEFAULT 1 }`, each
     /// explicitly tagged.

@@ -27,6 +27,7 @@ use rune::{Pixels, Waker};
 
 use crate::password::Password;
 use crate::sign::{self, NotOpened};
+use crate::trusted;
 
 pub enum Job {
     Render {
@@ -84,6 +85,17 @@ pub struct IdentityDone {
     pub identity: Result<Box<P12Identity>, NotOpened>,
 }
 
+/// A signature check to run.
+pub struct SignatureCheck {
+    /// Its number, which its result has too.
+    pub number: u64,
+    /// The document, and the password it opens with.
+    pub bytes: Bytes,
+    pub password: Password,
+    /// The folder of the reader's trusted certificates, read when it runs (see `trusted`).
+    pub trusted: Option<PathBuf>,
+}
+
 /// A finished signature check.
 pub struct SignaturesDone {
     /// The check's number, as [`Workers::check_signatures`] was given it.
@@ -101,7 +113,7 @@ struct Queue {
     running: Vec<(u64, (usize, Kind))>,
     texts: Vec<TextDone>,
     /// Headless: the signature check asked for, which [`Workers::run_pending`] runs.
-    check: Option<(u64, Bytes, Password)>,
+    check: Option<SignatureCheck>,
     /// Finished signature checks.
     checked: Vec<SignaturesDone>,
     /// Headless: the .p12 files to open, which [`Workers::run_pending`] opens.
@@ -198,22 +210,22 @@ impl Workers {
         std::mem::take(&mut self.shared.lock().texts)
     }
 
-    /// Checks the signatures of `bytes`, which open with `password`, as check number `check`:
-    /// on a thread of its own, or headless in [`Workers::run_pending`]. The result lands in
-    /// [`Workers::take_signatures`], and wakes the window.
-    pub fn check_signatures(&self, check: u64, bytes: Bytes, password: Password) {
+    /// Runs `check`: on a thread of its own, or headless in [`Workers::run_pending`]. The result
+    /// lands in [`Workers::take_signatures`], and wakes the window.
+    pub fn check_signatures(&self, check: SignatureCheck) {
         if !self.threaded {
-            self.shared.lock().check = Some((check, bytes, password));
+            self.shared.lock().check = Some(check);
             return;
         }
+        let number = check.number;
         let shared = self.shared.clone();
         let spawned = std::thread::Builder::new().name("pdf-signatures".into()).spawn(move || {
-            let done = check_signatures(check, bytes, password);
+            let done = check_signatures(check);
             shared.lock().checked.push(done);
             (shared.waker)();
         });
         if spawned.is_err() {
-            self.shared.lock().checked.push(SignaturesDone { check, signatures: None });
+            self.shared.lock().checked.push(SignaturesDone { check: number, signatures: None });
             (self.shared.waker)();
         }
     }
@@ -271,8 +283,8 @@ impl Workers {
             let done = open_identity(number, &file, password);
             self.shared.lock().identities.push(done);
         }
-        if let Some((check, bytes, password)) = check {
-            let done = check_signatures(check, bytes, password);
+        if let Some(check) = check {
+            let done = check_signatures(check);
             self.shared.lock().checked.push(done);
         }
         let Some((id, bytes, password)) = doc else { return };
@@ -374,18 +386,19 @@ fn run(doc: &Document, renderer: &Renderer<'_>, id: u64, job: Job) -> Option<Tex
     }
 }
 
-/// Check number `check`: the signatures of `bytes`, which open with `password` (dropped once
-/// they're open, before the check). hayro is young: a document that makes it panic fails the
-/// check instead of killing the thread.
-fn check_signatures(check: u64, bytes: Bytes, password: Password) -> SignaturesDone {
+/// Runs `check`; its password is dropped once the document is open, before the check itself.
+/// hayro is young: a document that makes it panic fails the check instead of killing the thread.
+fn check_signatures(check: SignatureCheck) -> SignaturesDone {
+    let SignatureCheck { number, bytes, password, trusted } = check;
     let signatures = catch_unwind(AssertUnwindSafe(move || {
         let document = Document::open_with_password(bytes, password.as_str());
         drop(password);
-        document.ok().map(|d| d.signatures())
+        let trusted = trusted.as_deref().map(trusted::read).unwrap_or_default();
+        document.ok().map(|d| d.signatures(&trusted))
     }))
     .ok()
     .flatten();
-    SignaturesDone { check, signatures }
+    SignaturesDone { check: number, signatures }
 }
 
 /// Attempt `number` to open the .p12 file `file` with `password`, which goes before the result is
@@ -448,6 +461,11 @@ mod tests {
         assert_eq!(running_keys(&q), vec![(0, Kind::Render)], "document 2's page 0 still counts as running");
     }
 
+    /// Check `number` of `bytes`, which open without a password, no certificate trusted.
+    fn check(number: u64, bytes: Vec<u8>) -> SignatureCheck {
+        SignatureCheck { number, bytes: Arc::new(bytes), password: Password::default(), trusted: None }
+    }
+
     #[test]
     fn a_signature_check_runs_on_a_thread_of_its_own_without_a_page_job_and_wakes_the_window() {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed.pdf");
@@ -458,7 +476,7 @@ mod tests {
             }),
             1,
         );
-        w.check_signatures(7, Arc::new(std::fs::read(path).unwrap()), Password::default());
+        w.check_signatures(check(7, std::fs::read(path).unwrap()));
         finished.recv_timeout(Duration::from_secs(30)).expect("the check finishes");
         let checked = w.take_signatures();
         assert_eq!(checked.len(), 1);
@@ -489,7 +507,7 @@ mod tests {
     #[test]
     fn a_signature_check_of_bytes_that_dont_open_fails() {
         let w = Workers::sync(Arc::new(|| {}));
-        w.check_signatures(1, Arc::new(b"not a PDF".to_vec()), Password::default());
+        w.check_signatures(check(1, b"not a PDF".to_vec()));
         assert!(w.take_signatures().is_empty(), "headless, it waits for run_pending");
         w.run_pending();
         let checked = w.take_signatures();

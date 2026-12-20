@@ -48,6 +48,7 @@ mod state;
 #[cfg(test)]
 mod tests;
 mod tool;
+mod trusted;
 mod view;
 mod view_mode;
 mod wheel;
