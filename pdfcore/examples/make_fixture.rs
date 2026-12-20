@@ -1705,8 +1705,7 @@ fn signature_field_from_template() -> Vec<String> {
         ),
         ("postamble", "</xdp:xdp>"),
     ];
-    let xfa: Vec<String> =
-        packets.iter().enumerate().map(|(i, (name, _))| format!("({name}) {} 0 R", 10 + i)).collect();
+    let (xfa, streams) = xfa_packets(&packets, 10);
     let mut objects = vec![
         "<< /Type /Catalog /Pages 2 0 R /AcroForm 6 0 R /Extensions << /ADBE << /BaseVersion /1.7 /ExtensionLevel 3 >> >> >>"
             .to_string(),
@@ -1714,7 +1713,7 @@ fn signature_field_from_template() -> Vec<String> {
     objects.extend(one_page("Signed as drawn", " /Annots [8 0 R]"));
     let appearance = "0.9 g 0 0 200 50 re f\n";
     objects.extend([
-        format!("<< /Fields [7 0 R] /DA (/Helv 0 Tf 0 g) /XFA [{}] >>", xfa.join(" ")),
+        format!("<< /Fields [7 0 R] /DA (/Helv 0 Tf 0 g) /XFA {xfa} >>"),
         "<< /T (Form1[0]) /Kids [8 0 R] >>".to_string(),
         "<< /Type /Annot /Subtype /Widget /P 3 0 R /Rect [72 540 272 590] /Parent 7 0 R /FT /Sig /T (Approval[0]) /F 4 /AP << /N 9 0 R >> >>"
             .to_string(),
@@ -1723,8 +1722,16 @@ fn signature_field_from_template() -> Vec<String> {
             appearance.len()
         ),
     ]);
-    objects.extend(packets.map(|(_, xml)| format!("<< /Length {} >>\nstream\n{xml}\nendstream", xml.len())));
+    objects.extend(streams);
     objects
+}
+
+/// `/XFA`'s array of `packets` (name, XML), and their streams, to be objects `first` on.
+fn xfa_packets(packets: &[(&str, &str)], first: usize) -> (String, Vec<String>) {
+    let array: Vec<String> =
+        packets.iter().enumerate().map(|(i, (name, _))| format!("({name}) {} 0 R", first + i)).collect();
+    let stream = |(_, xml): &(&str, &str)| format!("<< /Length {} >>\nstream\n{xml}\nendstream", xml.len());
+    (format!("[{}]", array.join(" ")), packets.iter().map(stream).collect())
 }
 
 /// The template of [`signature_field_from_template`]: what its page shows, a heading and the
@@ -1790,17 +1797,15 @@ fn usage_rights() -> Vec<String> {
 fn dynamic_form(packets: &[(&str, &str)], usage_rights: bool, inline: bool) -> Vec<String> {
     let signature_ref = 7 + packets.len();
     let perms = if usage_rights { format!(" /Perms << /UR3 {signature_ref} 0 R >>") } else { String::new() };
-    let xfa: Vec<String> = packets.iter().enumerate().map(|(i, (name, _))| format!("({name}) {} 0 R", 7 + i)).collect();
-    let acroform = format!("<< /Fields [] /XFA [{}] >>", xfa.join(" "));
+    let (xfa, streams) = xfa_packets(packets, 7);
+    let acroform = format!("<< /Fields [] /XFA {xfa} >>");
     let (in_catalog, object_6) = if inline { (acroform, "null".to_string()) } else { ("6 0 R".to_string(), acroform) };
     let mut objects = vec![format!(
         "<< /Type /Catalog /Pages 2 0 R /NeedsRendering true /AcroForm {in_catalog}{perms} /Extensions << /ADBE << /BaseVersion /1.7 /ExtensionLevel 3 >> >> >>"
     )];
     objects.extend(one_page("Please wait...", ""));
     objects.push(object_6);
-    for (_, xml) in packets {
-        objects.push(format!("<< /Length {} >>\nstream\n{xml}\nendstream", xml.len()));
-    }
+    objects.extend(streams);
     if usage_rights {
         objects.push(signature(
             " /Reference [<< /Type /SigRef /TransformMethod /UR3 /TransformParams << /Type /TransformParams /V /2.2 /Document [/FullSave] /Form [/FillIn /Add /Delete /SpawnTemplate] >> >>]",

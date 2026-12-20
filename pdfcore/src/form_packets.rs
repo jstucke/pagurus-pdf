@@ -141,13 +141,15 @@ fn config_packet(array: &Array<'_>, xref: &XRef) -> Result<Option<Vec<u8>>, Form
 }
 
 /// Does the config element `config` finds from the root of `xml` say `dynamicRender` `required`?
-/// None if `xml` can't be read. Bytes that aren't UTF-8 (in a file's path, say) don't matter.
+/// None if `xml` can't be read. Bytes that aren't UTF-8 (in a file's path, say) don't matter, nor
+/// does white space or a zero byte around it.
 fn requires_dynamic_render(
     xml: &[u8],
     config: impl for<'a, 'i> Fn(roxmltree::Node<'a, 'i>) -> Option<roxmltree::Node<'a, 'i>>,
 ) -> Option<bool> {
     let xml = String::from_utf8_lossy(xml);
-    let xml = roxmltree::Document::parse(&xml).ok()?;
+    let xml = xml.trim_matches(|c: char| c.is_whitespace() || c == '\0');
+    let xml = roxmltree::Document::parse(xml).ok()?;
     let says_required = |n: roxmltree::Node<'_, '_>| {
         // Not its `text`, which a comment before the value (Designer writes some) would hide.
         let text: String = n.children().filter(|c| c.is_text()).filter_map(|c| c.text()).collect();
@@ -285,7 +287,7 @@ fn decoded(stream: &Stream<'_>, xref: &XRef) -> Option<Vec<u8>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::links::tests::pdf_with;
 
@@ -301,7 +303,7 @@ mod tests {
     }
 
     /// A stream object holding `data`.
-    fn stream(data: &str) -> String {
+    pub(crate) fn stream(data: &str) -> String {
         format!("<< /Length {} >>\nstream\n{data}\nendstream", data.len())
     }
 

@@ -93,7 +93,8 @@ _Avoid_: Embedded file, document attachment, portfolio
 
 **Form**:
 The fields a document asks its reader to fill in. Some forms are drawn on the document's pages;
-others lay themselves out, and show in the form view instead of pages.
+others lay themselves out, and show in the form view instead of pages. Once signed in Acrobat,
+one of those shows as pages too, but Acrobat still goes by the fields of its template.
 _Avoid_: XFA form, AcroForm, fillable PDF
 
 **Form field**:

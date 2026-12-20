@@ -138,6 +138,7 @@ fn by_form(catalog: &Dict<'_>, xref: &XRef) -> MaySign {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::form_packets::tests::stream;
     use crate::links::tests::pdf_with;
 
     /// What a document with catalog entries `catalog` and objects 7, 8... `objects` allows, where
@@ -228,11 +229,6 @@ mod tests {
         assert_eq!(doc.may_sign(), MaySign::ANYWHERE);
     }
 
-    /// A stream object holding `data`.
-    fn stream(data: &str) -> String {
-        format!("<< /Length {} >>\nstream\n{data}\nendstream", data.len())
-    }
-
     /// A config packet whose `acrobat7` element holds `acrobat7`.
     fn config(acrobat7: &str) -> String {
         format!(
@@ -270,6 +266,8 @@ mod tests {
         assert_eq!(with_config(&config("<dynamicRender>forbidden</dynamicRender>")), MaySign::ANYWHERE);
         assert_eq!(with_config(&config("<dynamicRender/>")), MaySign::ANYWHERE);
         assert_eq!(with_config(&config("")), MaySign::ANYWHERE);
+        let padded = format!("\r\n<?xml version=\"1.0\"?>{}\0", config(""));
+        assert_eq!(with_config(&padded), MaySign::ANYWHERE);
         assert_eq!(with_config(&config(&format!("<!-- {REQUIRED} -->"))), MaySign::ANYWHERE);
     }
 
