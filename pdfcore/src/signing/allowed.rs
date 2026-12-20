@@ -266,8 +266,13 @@ mod tests {
         assert_eq!(with_config(&config("<dynamicRender>forbidden</dynamicRender>")), MaySign::ANYWHERE);
         assert_eq!(with_config(&config("<dynamicRender/>")), MaySign::ANYWHERE);
         assert_eq!(with_config(&config("")), MaySign::ANYWHERE);
+        let elsewhere = format!("<config><present>{REQUIRED}</present><acrobat>{REQUIRED}</acrobat></config>");
+        assert_eq!(with_config(&elsewhere), MaySign::ANYWHERE);
+        // Odd, but readable.
         let padded = format!("\r\n<?xml version=\"1.0\"?>{}\0", config(""));
         assert_eq!(with_config(&padded), MaySign::ANYWHERE);
+        assert_eq!(with_config(&format!("\u{feff}\n<?xml version=\"1.0\"?>{}", config(""))), MaySign::ANYWHERE);
+        assert_eq!(with_config("<!DOCTYPE config><xdp:config>a & b &nbsp;</xdp:config>"), MaySign::ANYWHERE);
         assert_eq!(with_config(&config(&format!("<!-- {REQUIRED} -->"))), MaySign::ANYWHERE);
     }
 
@@ -320,6 +325,17 @@ mod tests {
         // Another packet that can't be read doesn't matter.
         let forbidden = stream("<config/>");
         assert_eq!(of("/AcroForm << /XFA [(template) 99 0 R (config) 7 0 R] >>", &[&forbidden]), MaySign::ANYWHERE);
+    }
+
+    /// Nested namespaces and many attributes, which take an XML tree far too long to build.
+    #[test]
+    fn a_config_packet_made_to_take_long_is_read_at_once() {
+        let nested: String = (0..50_000).map(|i| format!("<a xmlns:n{i}=\"x\">")).collect();
+        let attributes: String = (0..50_000).map(|i| format!(" a{i}=\"\"")).collect();
+        let hostile = format!("<config>{nested}{}<b{attributes}/></config>", "</a>".repeat(50_000));
+        let start = std::time::Instant::now();
+        assert_eq!(with_config(&hostile), MaySign::ANYWHERE);
+        assert!(start.elapsed().as_secs() < 2, "{:?}", start.elapsed());
     }
 
     #[test]
