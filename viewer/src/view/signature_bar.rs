@@ -1,10 +1,10 @@
 //! The signature bar (see `crate::signature_bar`): above the document, below the toolbar
 //! (and placing mode's hint), the check's summary beside a "Signatures" button and a close
-//! button. An intact summary is a seal and who signed, then two statements, each with its sign
-//! (a check mark beside "Unchanged since signing" alone); they wrap in a narrow window, sign and
-//! text together. A broken one has a cross and the danger colors, one that can't be checked a
+//! button. An intact summary is a seal and who signed, then two statements, each with its symbol
+//! (a check mark beside "Unchanged since signing" alone); they wrap in a narrow window, symbol
+//! and text together. A broken one has a cross and the danger colors, one that can't be checked a
 //! question mark, nothing while it checks. Never green: the signer isn't verified. Assistive
-//! technology hears all of it as one status, without the signs, so a summary replacing
+//! technology hears all of it as one status, without the symbols, so a summary replacing
 //! "Checking signatures…" is read out.
 
 use rune::tok::{self, space};
@@ -12,9 +12,9 @@ use rune::{Color, El, Icon, icon, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit};
 
 use super::icons::SEAL;
-use super::signatures::{ICON, sign_look, statement};
+use super::signatures::{ICON, beside_icon, statement, symbol_look};
 use crate::signature_bar::{Bar, BarLook};
-use crate::signature_list::Sign;
+use crate::signature_list::Symbol;
 use crate::state::State;
 
 /// The bar showing `bar`.
@@ -25,9 +25,9 @@ pub(super) fn signature_bar(bar: Bar, k: &Kit, t: &tok::Theme) -> El {
         BarLook::Intact => (t.card, t.separator, t.text, Some((&SEAL, t.text))),
         BarLook::Broken => {
             let c = k.c.danger;
-            (c.bg, c.border, c.fg, Some(sign_look(Sign::Broken, k, c.fg)))
+            (c.bg, c.border, c.fg, Some(symbol_look(Symbol::Broken, k, c.fg)))
         }
-        BarLook::CantCheck => (t.card, t.separator, t.text, Some(sign_look(Sign::Question, k, t.text))),
+        BarLook::CantCheck => (t.card, t.separator, t.text, Some(symbol_look(Symbol::Question, k, t.text))),
     };
     // The live region is the summary alone, so the buttons aren't read out with it: one status,
     // whose parts assistive technology doesn't see.
@@ -39,12 +39,9 @@ pub(super) fn signature_bar(bar: Bar, k: &Kit, t: &tok::Theme) -> El {
         .gaps(0.0, space::S3)
         .grow(1.0)
         .min_w(0.0);
-    let mut first = row().gap(space::S1).items_start().shrink().min_w(0.0).a11y_hidden();
-    if let Some((glyph, color)) = glyph {
-        first = first.child(icon(glyph, ICON).key(format!("signature-bar-{}", glyph.name)).color(color).mt(2.0));
-    }
-    let said = text(bar.text).key("signature-bar-text").font(k.ty.body).color(ink).wrap().shrink().min_w(0.0);
-    summary = summary.child(first.child(said));
+    let glyph = glyph.map(|(glyph, color)| icon(glyph, ICON).key(format!("signature-bar-{}", glyph.name)).color(color));
+    let first = text(bar.text).key("signature-bar-text").font(k.ty.body).color(ink);
+    summary = summary.child(beside_icon(glyph, first).a11y_hidden());
     for (i, s) in bar.statements.iter().enumerate() {
         summary = summary.child(statement(s, format!("signature-bar-statement{i}"), k, ink).a11y_hidden());
     }
@@ -69,4 +66,29 @@ pub(super) fn signature_bar(bar: Bar, k: &Kit, t: &tok::Theme) -> El {
         .build(k)
         .key("signature-bar-close");
     e.child(summary).child(open).child(close)
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::{Env, Runtime};
+
+    use super::super::app_kit;
+    use super::*;
+
+    #[test]
+    fn a_signers_name_longer_than_a_line_wraps_before_the_button() {
+        let bar = |_: &State, _: &mut rune::Cx<State>| {
+            let bar =
+                Bar { text: format!("Signed by {}", "x".repeat(200)), look: BarLook::Intact, statements: Vec::new() };
+            signature_bar(bar, &app_kit(false), &tok::theme(false))
+        };
+        let mut rt = Runtime::new(crate::new_state(true), bar, (480.0, 360.0), Env { system_dark: false, scale: 2.0 });
+        rt.frame(1.0 / 60.0);
+        let elements = rt.elements();
+        let find = |key: &str| elements.iter().find(|e| e.key.as_deref() == Some(key)).expect("shown");
+        let (text, open) = (find("signature-bar-text"), find("signature-bar-open"));
+        let [width, height] = text.text_size.expect("a text");
+        assert!(text.rect[0] + width <= open.rect[0] + 0.5, "{width} wide, drawn up to the button: {:?}", open.rect);
+        assert!(height > 30.0, "on several lines: {height}");
+    }
 }

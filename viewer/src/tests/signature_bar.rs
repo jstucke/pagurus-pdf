@@ -1,7 +1,8 @@
 //! App tests for the signature bar (see the glossary: Signature): above a signed document,
 //! below the toolbar, saying the check is under way, then summing it up: who signed and two
-//! statements with a sign each, in the danger look only for a broken signature; its Signatures button; closing it until the document is opened
-//! again; and no bar without a signature or document timestamp, usage rights alone among them.
+//! statements, each with its symbol, in the danger look only for a broken signature; its
+//! Signatures button; closing it until the document is opened again; and no bar without a
+//! signature or document timestamp, usage rights alone among them.
 
 use rune::accesskit::{Live, Role};
 
@@ -9,7 +10,9 @@ use super::comments::click_comment;
 use super::edits::press;
 use super::marks::select_on;
 use super::save::{TempDir, ctrl_s};
-use super::signatures::{BROKEN, BYTE_RANGE, CERTIFIED, ENCRYPTED, FORM, SIGNED, TWICE, UNSUPPORTED, list_has_keys};
+use super::signatures::{
+    BROKEN, BYTE_RANGE, CERTIFIED, ENCRYPTED, FORM, SIGNED, TWICE, UNSUPPORTED, list_has_keys, statements,
+};
 use super::*;
 use crate::sidebar::SidebarTab;
 use crate::signature_bar::{CHECKING, FAILED};
@@ -27,18 +30,6 @@ fn bar_text(rt: &Runtime<State>) -> Option<String> {
     text.text
 }
 
-/// The bar's statements, each with the name of its sign.
-fn statements(rt: &Runtime<State>) -> Vec<(String, &'static str)> {
-    (0..)
-        .map(|i| format!("signature-bar-statement{i}"))
-        .take_while(|key| showing(rt, key))
-        .map(|key| {
-            let sign = ["check", "warning"].into_iter().find(|sign| showing(rt, &format!("{key}-phosphor-{sign}")));
-            (overlay_texts(rt, &key).concat(), sign.unwrap_or("none"))
-        })
-        .collect()
-}
-
 /// The statements of a document with nothing after its newest signature.
 fn unchanged() -> Vec<(String, &'static str)> {
     vec![("Unchanged since signing".into(), "check"), ("Signer not verified".into(), "warning")]
@@ -50,7 +41,7 @@ fn showing(rt: &Runtime<State>, key: &str) -> bool {
 }
 
 #[test]
-fn all_intact_names_who_signed_then_says_its_unchanged_and_the_signer_not_verified_each_with_its_sign() {
+fn all_intact_names_who_signed_then_says_its_unchanged_and_the_signer_not_verified_each_with_its_symbol() {
     for (path, who) in [
         (SIGNED, "Signed by Test Signer RSA"),
         (CERTIFIED, "Certified by Test Signer RSA"),
@@ -61,7 +52,7 @@ fn all_intact_names_who_signed_then_says_its_unchanged_and_the_signer_not_verifi
         let rt = app_on(path);
         assert_eq!(bar_text(&rt).as_deref(), Some(who), "{path}");
         assert!(showing(&rt, "signature-bar-phosphor-seal"), "no check mark beside who signed: {path}");
-        assert_eq!(statements(&rt), unchanged(), "{path}");
+        assert_eq!(statements(&rt, BAR), unchanged(), "{path}");
     }
 }
 
@@ -72,19 +63,19 @@ fn a_document_changed_after_its_newest_signature_says_so_with_a_caution_sign() {
     let mut rt = app_on(path.to_str().unwrap());
     rt.update(|s, tx| s.rotate_pages(vec![0], crate::edit::Rotation::Right, tx));
     settle(&mut rt);
-    assert_eq!(statements(&rt), unchanged(), "not saved yet: the file hasn't changed");
+    assert_eq!(statements(&rt, BAR), unchanged(), "not saved yet: the file hasn't changed");
     ctrl_s(&mut rt);
     press(&mut rt, "saveprompt-save");
     settle(&mut rt);
     assert_eq!(bar_text(&rt).as_deref(), Some("Signed by Test Signer EC and 1 other"));
     assert_eq!(
-        statements(&rt),
+        statements(&rt, BAR),
         [("The document was changed after signing".into(), "warning"), ("Signer not verified".into(), "warning")]
     );
 }
 
 #[test]
-fn a_statement_wraps_with_its_sign_in_a_narrow_window() {
+fn a_statement_wraps_with_its_symbol_in_a_narrow_window() {
     let mut rt = app_on(SIGNED);
     let place = |rt: &Runtime<State>, key: &str| rt.presented(key).unwrap_or_else(|| panic!("no {key}")).0;
     let row = |rt: &Runtime<State>, i| place(rt, &format!("signature-bar-statement{i}"));
@@ -94,12 +85,12 @@ fn a_statement_wraps_with_its_sign_in_a_narrow_window() {
         resize(&mut rt, width, WINDOW.1);
         let [_, bar_y, _, bar_h] = place(&rt, BAR);
         let open = place(&rt, "signature-bar-open");
-        for (i, sign) in [(0, "check"), (1, "warning")] {
+        for (i, symbol) in [(0, "check"), (1, "warning")] {
             let [x, y, w, h] = row(&rt, i);
             assert!(x >= 0.0 && x + w <= open[0] + 0.5, "{i} ends before the button at {width}: {x} {w} {open:?}");
             assert!(y >= bar_y && y + h <= bar_y + bar_h + 0.5, "{i} is inside the bar at {width}");
-            let [sx, sy, sw, sh] = place(&rt, &format!("signature-bar-statement{i}-phosphor-{sign}"));
-            assert!(sx >= x && sx + sw <= x + w && sy >= y && sy + sh <= y + h, "{i}'s sign is with it at {width}");
+            let [sx, sy, sw, sh] = place(&rt, &format!("signature-bar-statement{i}-phosphor-{symbol}"));
+            assert!(sx >= x && sx + sw <= x + w && sy >= y && sy + sh <= y + h, "{i}'s symbol is with it at {width}");
         }
     }
     assert!(place(&rt, BAR)[3] > height, "the bar grew");
@@ -128,9 +119,9 @@ fn a_broken_signature_shows_the_bar_in_the_danger_look_with_an_icon_of_its_own()
         assert_eq!(bar_text(&rt).as_deref(), Some(crate::signature_bar::BROKEN), "{path}");
         assert!(showing(&rt, "signature-bar-phosphor-x-circle"), "not the caution sign: {path}");
         assert!(!showing(&rt, "signature-bar-phosphor-seal"));
-        assert_eq!(statements(&rt), [], "{path}");
+        assert_eq!(statements(&rt, BAR), [], "{path}");
         // The tests run with the dark theme.
-        let kit = crate::view::kit(true);
+        let kit = crate::view::app_kit(true);
         let (bar, _) = overlay(&rt, BAR).unwrap();
         assert_eq!(bar.fill, kit.c.danger.bg, "{path}");
     }
@@ -141,7 +132,7 @@ fn a_signature_that_cant_be_checked_is_counted() {
     let rt = app_on(UNSUPPORTED);
     assert_eq!(bar_text(&rt).as_deref(), Some("Signed · 1 signature can't be checked"));
     assert!(showing(&rt, "signature-bar-phosphor-question"));
-    assert_eq!(statements(&rt), []);
+    assert_eq!(statements(&rt, BAR), []);
 }
 
 #[test]

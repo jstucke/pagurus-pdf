@@ -10,8 +10,8 @@
 //! [`SignatureList::spot`]). Signatures' react once the check is done: until then there's
 //! nothing to say about them.
 //!
-//! What a spot shows is text, without the signs the tab shows beside it (see
-//! `signature_list::Sign`).
+//! What a spot shows is text, without the symbols the tab shows beside it (see
+//! `signature_list::Symbol`).
 
 use pdfcore::Rect;
 use rune::Tx;
@@ -45,7 +45,7 @@ pub(crate) fn element_key(id: SpotId) -> String {
 }
 
 /// The rows of `row`'s tooltip: who made it and its results, as its row in the tab says them;
-/// then, if the document changed after it, that. Text alone, without the signs the tab shows.
+/// then, if the document changed after it, that. Text alone, without the symbols the tab shows.
 pub(crate) fn tooltip_rows(row: &Row) -> Vec<String> {
     let first = in_one_line(&signed_by(&row.signature), &row.texts.results);
     [first].into_iter().chain(row.texts.changed_after.iter().map(|s| s.text.clone())).collect()

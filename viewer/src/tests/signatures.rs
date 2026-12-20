@@ -1,8 +1,8 @@
 //! App tests for the sidebar's Signatures tab (see the glossary: Signature): its rows, oldest
-//! first, with their icon, signer or service, time and "Certifying" tag; the selected
-//! row's statements, each with its sign, and details; Enter and a double-click jumping to a signature's spot; the list's keys; the
-//! check under way, repeated after a save; and documents without signatures, the form view's
-//! among them.
+//! first, with their icon, signer or service, time and "Certifying" tag; the selected row's
+//! statements, each with its symbol, and details; Enter and a double-click jumping to a
+//! signature's spot; the list's keys; the check under way, repeated after a save; and documents
+//! without signatures, the form view's among them.
 
 use rune::accesskit::Role;
 
@@ -46,15 +46,33 @@ pub(super) fn shown(rt: &Runtime<State>, key: &str) -> bool {
     rt.presented(key).is_some()
 }
 
-/// The statements row `id` shows, selected, each with the name of its sign.
-fn statements(rt: &Runtime<State>, id: RowId) -> Vec<(String, &'static str)> {
+/// The statements under `key`, a selected row's or the signature bar's, each with the name of its
+/// symbol's icon, which is in its own color.
+pub(super) fn statements(rt: &Runtime<State>, key: &str) -> Vec<(String, &'static str)> {
+    // The tests run with the dark theme.
+    let c = crate::view::app_kit(true).c;
+    let colors = [
+        ("check", None),
+        ("warning", Some(c.warning.icon)),
+        ("x-circle", Some(c.danger.icon)),
+        ("question", Some(c.text_muted)),
+    ];
     (0..)
-        .map(|i| format!("{}-statement{i}", row_key(id)))
+        .map(|i| format!("{key}-statement{i}"))
         .take_while(|key| overlay(rt, key).is_some())
         .map(|key| {
-            let mut signs = ["check", "warning", "x-circle", "question"].into_iter();
-            let sign = signs.find(|sign| shown(rt, &format!("{key}-phosphor-{sign}")));
-            (overlay_texts(rt, &key).concat(), sign.unwrap_or("none"))
+            let icon = |name: &str| overlay(rt, &format!("{key}-phosphor-{name}")).map(|(icon, _)| icon.text_color);
+            let shown = colors.into_iter().find_map(|(name, color)| Some((name, color, icon(name)?)));
+            let (_, inside) = overlay(rt, &key).unwrap();
+            let said = inside.into_iter().find(|e| e.text.is_some()).expect("a text");
+            let name = shown.map_or("none", |(name, color, drawn)| {
+                assert_eq!(drawn, color.or(said.text_color), "{name}'s color");
+                name
+            });
+            if name == "x-circle" {
+                assert_eq!(said.text_color, Some(c.danger.fg), "its text is red too");
+            }
+            (said.text.unwrap(), name)
         })
         .collect()
 }
@@ -167,13 +185,13 @@ fn a_click_expands_a_row_to_its_details_one_at_a_time_and_gives_the_list_the_key
 }
 
 #[test]
-fn an_intact_signature_says_its_unchanged_and_its_signer_not_verified_each_with_its_sign() {
+fn an_intact_signature_says_its_unchanged_and_its_signer_not_verified_each_with_its_symbol() {
     let mut rt = on_signatures(SIGNED);
     assert!(shown(&rt, "signature0-phosphor-seal"), "the signature as a whole gets no check mark");
-    assert_eq!(statements(&rt, RowId::Signature(0)), [], "none on a row not selected");
+    assert_eq!(statements(&rt, "signature0"), [], "none on a row not selected");
     click_row(&mut rt, RowId::Signature(0), 1);
     assert_eq!(
-        statements(&rt, RowId::Signature(0)),
+        statements(&rt, "signature0"),
         [("Unchanged since signing".into(), "check"), ("Signer not verified".into(), "warning")]
     );
     assert!(shown(&rt, "signature0-phosphor-seal"), "nor does it when selected");
@@ -181,7 +199,7 @@ fn an_intact_signature_says_its_unchanged_and_its_signer_not_verified_each_with_
     let mut rt = on_signatures(TWICE);
     click_row(&mut rt, RowId::Signature(0), 1);
     assert_eq!(
-        statements(&rt, RowId::Signature(0)),
+        statements(&rt, "signature0"),
         [
             ("Unchanged since signing".into(), "none"),
             ("Signer not verified".into(), "warning"),
@@ -191,7 +209,7 @@ fn an_intact_signature_says_its_unchanged_and_its_signer_not_verified_each_with_
     );
     click_row(&mut rt, RowId::Signature(2), 1);
     assert_eq!(
-        statements(&rt, RowId::Signature(2)),
+        statements(&rt, "signature2"),
         [("Unchanged since timestamping".into(), "check"), ("Service not verified".into(), "warning")]
     );
 }
@@ -283,9 +301,12 @@ fn a_broken_signature_shows_a_cross_and_one_that_cant_be_checked_a_question_mark
         (UNSUPPORTED, "question", "Can't be checked: its format (adbe.x509.rsa_sha1) isn't supported"),
     ] {
         let mut rt = on_signatures(path);
-        assert!(shown(&rt, &format!("signature0-phosphor-{icon}")), "{path}");
+        // The tests run with the dark theme.
+        let c = crate::view::app_kit(true).c;
+        let (row_icon, _) = overlay(&rt, &format!("signature0-phosphor-{icon}")).expect(path);
+        assert_eq!(row_icon.text_color, Some(if icon == "x-circle" { c.danger.icon } else { c.text_muted }), "{path}");
         click_row(&mut rt, RowId::Signature(0), 1);
-        assert_eq!(statements(&rt, RowId::Signature(0)), [(why.to_string(), icon)], "{path}");
+        assert_eq!(statements(&rt, "signature0"), [(why.to_string(), icon)], "{path}");
     }
     let rt = on_signatures(UNSUPPORTED);
     assert_eq!(row_texts(&rt, RowId::Signature(0))[0], "Unknown signer");
