@@ -31,6 +31,7 @@ mod overlays;
 mod pages;
 mod pan;
 mod password;
+mod placing;
 mod position;
 mod print;
 mod read_only;
@@ -113,6 +114,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= s.poll_mark(tx);
     // After it, as a mark clears the selection the Mark menu was for.
     changed |= s.close_stale_mark_menu();
+    changed |= s.drop_stale_placing();
     // The More menu goes with its button, once the window is wide enough for every button.
     if s.overlays.more_menu && !s.more_shown.get() {
         s.overlays.more_menu = false;
@@ -169,6 +171,10 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 }
 
 fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
+    // Where nothing has the focus; the window's root asks first where something does.
+    if s.placing_key(e, tx) {
+        return true;
+    }
     // Modal dialogs and the sidebar's context menus take the keys they use; the document behind
     // them takes none. Consume Ctrl/Cmd+W and Ctrl/Cmd+Q while a modal is open so Rune's macOS
     // unhandled-Close fallback cannot close the window behind an unsaved-changes dialog.

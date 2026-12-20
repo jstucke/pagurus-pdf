@@ -1,4 +1,4 @@
-//! The toolbar: the sidebar, open, save and save as, print, undo and redo, copy and mark
+//! The toolbar: the sidebar, open, save and save as, print, sign, undo and redo, copy and mark
 //! progress, tools, the Mark controls (see `marks`), view modes, Back and Forward, page
 //! navigation, zoom and the fits. Buttons show icons, their names in tooltips; the file's name
 //! is in the window's title (see `edit`), not here. In a window too narrow for them all, groups
@@ -11,7 +11,7 @@ use rune_kit::{Kit, Menu, MenuItem, Placement};
 
 use super::icons::{
     ARROW_LEFT, ARROW_RIGHT, CURSOR_TEXT, DOTS_THREE, FILE, FILE_ARROW_DOWN, FIT_HEIGHT, FIT_WIDTH, FLOPPY_DISK,
-    FOLDER_OPEN, HAND, PRINTER, REDO, ROWS, SIDEBAR, UNDO,
+    FOLDER_OPEN, HAND, PRINTER, REDO, ROWS, SIDEBAR, SIGNATURE, UNDO,
 };
 use super::marks::mark_buttons;
 use crate::TOOLBAR_H;
@@ -96,6 +96,15 @@ fn print_button(s: &State, t: &tok::Theme) -> El {
     )
 }
 
+/// Sign…: drawn pressed in placing mode (see `placing`); disabled, saying why, where the document
+/// can't be signed.
+fn sign_button(s: &State, t: &tok::Theme) -> El {
+    match s.sign_blocked() {
+        Some(why) => with_reason(action_icon_button(&SIGNATURE, "Sign…", "sign", false, t, |_, _| {}), Some(why)),
+        None => icon_button(&SIGNATURE, "Sign…", "sign", s.is_placing(), t).on_press_tx(State::press_sign),
+    }
+}
+
 /// An icon button that chooses `tool`, drawn pressed while it's the current tool; disabled
 /// without pages (`State::no_pages`).
 fn tool_button(s: &State, tool: Tool, icon_: &'static Icon, name: &'static str, key: &str, t: &tok::Theme) -> El {
@@ -151,7 +160,7 @@ fn fit_button(s: &State, fit: Fit, icon_: &'static Icon, name: &'static str, key
 /// for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Group {
-    /// Save As… and Print….
+    /// Save As…, Print… and Sign….
     SaveAsPrint,
     /// Undo and Redo.
     UndoRedo,
@@ -191,7 +200,8 @@ impl Group {
     fn width(self, s: &State, pages: usize) -> f32 {
         let two = 2.0 * SLOT;
         match self {
-            Group::SaveAsPrint | Group::Tools | Group::ViewModes | Group::History | Group::Fits => two,
+            Group::SaveAsPrint => 3.0 * SLOT,
+            Group::Tools | Group::ViewModes | Group::History | Group::Fits => two,
             // The gap before it.
             Group::UndoRedo => SEPARATOR + two,
             Group::Pages => two + text_width(&page_number(s, pages)) + space::S1,
@@ -290,7 +300,8 @@ pub(super) fn toolbar(s: &State, width: f32, t: &tok::Theme, k: &Kit, layer: &mu
             .child(action_icon_button(&FILE_ARROW_DOWN, "Save As… (Ctrl+Shift+S)", "save-as", true, t, |s, tx| {
                 s.ask_save_as(tx)
             }))
-            .child(print_button(s, t));
+            .child(print_button(s, t))
+            .child(sign_button(s, t));
     }
     if shows(Group::UndoRedo) {
         bar = bar
@@ -430,8 +441,15 @@ fn more_menu(s: &State, moved: &[Group], pages: usize, t: &tok::Theme, k: &Kit, 
                     Some(why) => print.disabled(true).description(why),
                     None => print,
                 };
+                let sign = more_item("Sign…", "sign", State::press_sign);
+                let sign = match s.sign_blocked() {
+                    Some(why) => sign.disabled(true).description(why),
+                    None if s.is_placing() => sign.checked(true),
+                    None => sign,
+                };
                 menu.item(more_item("Save As…", "save-as", |s, tx| s.ask_save_as(tx)).shortcut("Ctrl+Shift+S"))
                     .item(print)
+                    .item(sign)
             }
             Group::UndoRedo => menu
                 .item(more_item("Undo", "undo", |s, tx| s.undo(tx)).shortcut("Ctrl+Z").disabled(!s.can_undo()))

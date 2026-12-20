@@ -36,6 +36,7 @@ mod mark_control;
 mod marks;
 mod pages;
 mod password;
+mod placing;
 mod print;
 mod read_only;
 mod reorder;
@@ -1257,7 +1258,7 @@ fn a_manual_zoom_turns_the_fit_off() {
     settle(&mut rt);
     assert_eq!(pressed_fits(&rt), (false, false));
     let zoom = rt.state.zoom;
-    resize(&mut rt, 800.0, 620.0);
+    resize(&mut rt, 840.0, 620.0);
     assert_eq!(rt.state.zoom, zoom, "the zoom no longer follows the window");
 
     click_on(&mut rt, "fitwidth");
@@ -1783,10 +1784,10 @@ fn fit_width_and_fit_height_follow_the_window_in_single_page_too() {
     let mut rt = app();
     click_on(&mut rt, "singlepage");
     click_on(&mut rt, "fitwidth");
-    resize(&mut rt, 800.0, WINDOW.1);
-    assert!((rt.state.zoom - 0.960).abs() < 0.001, "{}", rt.state.zoom);
+    resize(&mut rt, 840.0, WINDOW.1);
+    assert!((rt.state.zoom - 1.010).abs() < 0.001, "{}", rt.state.zoom);
     click_on(&mut rt, "fitheight");
-    resize(&mut rt, 800.0, 620.0);
+    resize(&mut rt, 840.0, 620.0);
     assert!((rt.state.zoom - 0.677).abs() < 0.001, "{}", rt.state.zoom);
     assert_eq!(pressed_fits(&rt), (false, true));
 }

@@ -124,7 +124,9 @@ has the details, the tests, and how the code is laid out.
   filled.
 - Signatures are checked for changes, but their signers aren't verified yet (no trust check):
   a signature can be intact whoever made it.
-- Documents can't be signed yet: "Sign…" and a click on an empty signature field do nothing so far.
+- Documents can't be signed yet: "Sign…" in the toolbar lets you choose where the signature goes (a
+  box you drag on a page, an empty signature field, or a click for one that doesn't show), or says why
+  the document can't be signed, but nothing is signed so far.
 - Scanned pages without OCR text have nothing to select.
 
 ## License

@@ -112,6 +112,15 @@ impl State {
         Some((i, lay.page_point(i, [x, y], self.zoom)))
     }
 
+    /// The shown page under doc point (x, y), if it's on one, and that point in the page's own
+    /// points.
+    pub(crate) fn page_under(&self, x: f32, y: f32) -> Option<(usize, Point)> {
+        let lay = self.layout()?;
+        let on = |[px, py, w, h]: [f32; 4]| (px..=px + w).contains(&x) && (py..=py + h).contains(&y);
+        let page = lay.shown.clone().find(|&i| on(lay.rects[i]))?;
+        Some((page, lay.page_point(page, [x, y], self.zoom)))
+    }
+
     /// Shown pages that show in the viewport (first, last).
     pub(crate) fn visible(&self) -> Option<(usize, usize)> {
         let lay = self.layout()?;

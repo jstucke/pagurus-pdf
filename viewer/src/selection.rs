@@ -54,27 +54,8 @@ impl State {
     }
 
     pub(crate) fn on_drag(&mut self, d: &mut Drag, tx: &mut Tx) {
-        // Past the viewport's edge, scroll towards the pointer, faster the further out it is.
         if d.phase != Phase::Up && self.drag != DragMode::Fixed {
-            let [sx, sy] = self.scroll.get();
-            let [vw, vh] = self.viewport;
-            let (px, py) = (d.x - sx, d.y - sy);
-            let edge = |v: f32, size: f32| {
-                if v < 0.0 {
-                    v
-                } else if v > size {
-                    v - size
-                } else {
-                    0.0
-                }
-            };
-            let (dx, dy) = (edge(px, vw), edge(py, vh));
-            if dx != 0.0 || dy != 0.0 {
-                let step = |v: f32| v.signum() * (v.abs() * 0.4).clamp(2.0, 60.0);
-                let (dx, dy) = (if dx != 0.0 { step(dx) } else { 0.0 }, if dy != 0.0 { step(dy) } else { 0.0 });
-                tx.scroll_to_instant("viewport", (sx + dx).max(0.0), (sy + dy).max(0.0));
-                tx.drag_repeat_after(Duration::from_millis(16));
-            }
+            self.scroll_towards(d.x, d.y, tx);
         }
         let Some((page, p)) = self.hit(d.x, d.y) else { return };
         match d.phase {
@@ -118,7 +99,32 @@ impl State {
         }
     }
 
-    /// The pointer moved to doc point (x, y): note whether it's over a text line or an annotation.
+    /// During a drag to doc point (x, y): if that's past the viewport's edge, scrolls towards
+    /// it, faster the further out it is, and has the drag come again to go on.
+    pub(crate) fn scroll_towards(&self, x: f32, y: f32, tx: &mut Tx) {
+        let [sx, sy] = self.scroll.get();
+        let [vw, vh] = self.viewport;
+        let (px, py) = (x - sx, y - sy);
+        let edge = |v: f32, size: f32| {
+            if v < 0.0 {
+                v
+            } else if v > size {
+                v - size
+            } else {
+                0.0
+            }
+        };
+        let (dx, dy) = (edge(px, vw), edge(py, vh));
+        if dx != 0.0 || dy != 0.0 {
+            let step = |v: f32| v.signum() * (v.abs() * 0.4).clamp(2.0, 60.0);
+            let (dx, dy) = (if dx != 0.0 { step(dx) } else { 0.0 }, if dy != 0.0 { step(dy) } else { 0.0 });
+            tx.scroll_to_instant("viewport", (sx + dx).max(0.0), (sy + dy).max(0.0));
+            tx.drag_repeat_after(Duration::from_millis(16));
+        }
+    }
+
+    /// The pointer moved to doc point (x, y): note whether it's over a text line, an annotation or
+    /// a place for a signature.
     pub(crate) fn pointer_moved(&mut self, x: f32, y: f32, tx: &mut Tx) {
         let [sx, sy] = self.scroll.get();
         self.pointer = Some([x - sx, y - sy]);
@@ -129,15 +135,17 @@ impl State {
 
     /// Hit-tests the pointer's last position again, as the content may have moved or changed
     /// under it (a scroll, a zoom, another document, a page's text and links arriving). True
-    /// when `over_text` or `over_annotation` changed.
+    /// when `over_text`, `over_annotation` or `over_place` changed.
     pub(crate) fn update_hover(&mut self) -> bool {
         let [sx, sy] = self.scroll.get();
         let at = self.pointer.map(|[x, y]| (x + sx, y + sy));
         let hit = at.and_then(|(x, y)| self.hit(x, y));
         let over_text = hit.is_some_and(|(page, p)| self.page_text(page).is_some_and(|t| t.in_line(p)));
         let over_annotation = at.is_some_and(|(x, y)| self.annotation_at(x, y).is_some_and(|id| self.takes_clicks(id)));
-        let changed = (over_text, over_annotation) != (self.over_text, self.over_annotation);
-        (self.over_text, self.over_annotation) = (over_text, over_annotation);
+        let over_place = at.is_some_and(|(x, y)| self.places_at(x, y));
+        let over = (over_text, over_annotation, over_place);
+        let changed = over != (self.over_text, self.over_annotation, self.over_place);
+        (self.over_text, self.over_annotation, self.over_place) = over;
         changed
     }
 

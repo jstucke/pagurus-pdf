@@ -13,13 +13,15 @@
 //! click on the annotation (a link is followed, a comment's card opens, a signature's row in the
 //! sidebar expands, signing in an empty field starts) and leaves the selection alone; moved
 //! further, it becomes the tool's drag (it selects or pans) from where it was pressed. Middle
-//! drags pan at once, as anywhere on the page.
+//! drags pan at once, as anywhere on the page. In placing mode (see `placing`) only empty signature
+//! fields react, and a drag from one draws the signature's box.
 
 use rune::drag_out::DRAG_THRESHOLD;
 use rune::{Drag, Phase, PointerButton, Tx};
 
 use crate::comments::CommentId;
 use crate::links::LinkId;
+use crate::signature_list::RowId;
 use crate::signature_spots::SpotId;
 use crate::state::State;
 
@@ -55,6 +57,11 @@ impl AnnotationId {
             AnnotationId::SignatureField(id) => id.page,
         }
     }
+
+    /// Is it an empty signature field's spot?
+    pub(crate) fn is_empty_field(self) -> bool {
+        matches!(self, AnnotationId::SignatureField(SpotId { row: RowId::EmptyField(_), .. }))
+    }
 }
 
 impl AnnotationGesture {
@@ -70,7 +77,8 @@ impl AnnotationGesture {
 impl State {
     /// The annotation under doc point (x, y), if any: of several, the one latest in the page's
     /// annotation order, which the page draws on top. A drawing is under it near its stroke (see
-    /// [`State::stroke_tolerance`]), and inside only if it's filled.
+    /// [`State::stroke_tolerance`]), and inside only if it's filled. In placing mode (see `placing`)
+    /// only empty signature fields count.
     pub(crate) fn annotation_at(&self, x: f32, y: f32) -> Option<AnnotationId> {
         let (page, p) = self.hit(x, y)?;
         let slot = self.doc.as_ref()?.pages.get(page)?;
@@ -81,7 +89,13 @@ impl State {
         let comments = comments.map(|c| (Some(c.order), AnnotationId::Comment(CommentId { page, order: c.order })));
         let spots = self.signature_list.spots_on(page).into_iter().filter(|spot| spot.rect.contains(p));
         let spots = spots.map(|spot| (spot.order, AnnotationId::SignatureField(spot.id)));
-        links.chain(comments).chain(spots).max_by_key(|(order, _)| *order).map(|(_, id)| id)
+        let reacts = |id: AnnotationId| !self.is_placing() || id.is_empty_field();
+        links
+            .chain(comments)
+            .chain(spots)
+            .filter(|(_, id)| reacts(*id))
+            .max_by_key(|(order, _)| *order)
+            .map(|(_, id)| id)
     }
 
     /// Does a click on annotation `id` do anything? If not it isn't shown as one to click, and
@@ -121,6 +135,7 @@ impl State {
             (Phase::Up, gesture) => {
                 // Rune presses the element after a release over it, but not after a cancel.
                 let released = inside && !d.cancelled();
+                self.leave_placing_if_cancelled(d);
                 self.annotation_gesture = released.then_some(AnnotationGesture::Released);
                 if let Some(AnnotationGesture::Pressed { on, .. }) = gesture {
                     if released {

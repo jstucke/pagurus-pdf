@@ -31,6 +31,8 @@ pub(crate) enum Action {
     Print,
     /// Sign in one of its empty signature fields.
     SignInEmptyField,
+    /// Sign in a new signature field.
+    SignInNewField,
 }
 
 impl Action {
@@ -84,6 +86,8 @@ const CERTIFIED_SIGN: &str = "The certifying signature doesn't allow more signat
 const ENCRYPTION_SIGN: &str = "Documents with this encryption can't be signed";
 const PERMISSIONS_SIGN: &str = "The document's permissions don't allow signing";
 const USAGE_RIGHTS_SIGN: &str = "The document's usage rights don't allow signing";
+/// Why a document that can be signed in its empty signature fields can't be in a new one.
+pub(crate) const ONLY_EMPTY_FIELDS_SIGN: &str = "This document only allows signing its empty signature fields";
 
 impl Doc {
     /// Why the document doesn't let the reader do `action`, to show where it's disabled; `None`
@@ -98,6 +102,10 @@ impl Doc {
             (DocContent::Pages, Action::SignInEmptyField) => {
                 return self.may_sign.in_empty_field.err().map(cant_sign);
             }
+            (DocContent::Pages, Action::SignInNewField) => {
+                let only_empty_fields = self.may_sign.in_new_field.err().map(|_| ONLY_EMPTY_FIELDS_SIGN);
+                return self.block_reason(Action::SignInEmptyField).or(only_empty_fields);
+            }
             (DocContent::Form(_), Action::EditPages) => Some(FORM_PAGES),
             (DocContent::Form(_), Action::EditComments) => Some(FORM_COMMENTS),
             (DocContent::Form(_), Action::EditAttachedFiles) => None,
@@ -105,10 +113,11 @@ impl Doc {
             (DocContent::Form(fv), Action::FillForm) => {
                 return restriction(self.restrictions, action).or(fv.catalog_bound().then_some(CATALOG_BOUND));
             }
-            (DocContent::Form(_), Action::SignInEmptyField) => Some(FORM_SIGN),
-            (DocContent::UnsupportedForm(_), Action::EditPages | Action::EditComments | Action::SignInEmptyField) => {
-                Some(UNSUPPORTED)
-            }
+            (DocContent::Form(_), Action::SignInEmptyField | Action::SignInNewField) => Some(FORM_SIGN),
+            (
+                DocContent::UnsupportedForm(_),
+                Action::EditPages | Action::EditComments | Action::SignInEmptyField | Action::SignInNewField,
+            ) => Some(UNSUPPORTED),
             (DocContent::UnsupportedForm(_), Action::EditAttachedFiles) => None,
             (DocContent::UnsupportedForm(_), Action::FillForm) => Some(crate::form::UNSUPPORTED_TITLE),
             (DocContent::Form(_) | DocContent::UnsupportedForm(_), Action::Print) => Some(FORM_PRINT),
@@ -143,7 +152,7 @@ fn restriction(restrictions: EditRestrictions, action: Action) -> Option<&'stati
         Action::EditComments => (restrictions.can_edit_comments(), ENCRYPTED_COMMENTS, SIGNED_COMMENTS),
         Action::EditAttachedFiles => (restrictions.can_edit_attached_files(), ENCRYPTED_FILES, SIGNED_FILES),
         Action::FillForm => (restrictions.can_fill_forms(), ENCRYPTED_FILL, SIGNED_FILL),
-        Action::Print | Action::SignInEmptyField => return None,
+        Action::Print | Action::SignInEmptyField | Action::SignInNewField => return None,
     };
     match restrictions {
         _ if allowed => None,
@@ -194,10 +203,11 @@ mod tests {
     /// What each rule against signing says, on a document that shows its pages; a dynamic form's
     /// own reason comes first. What the document allows besides doesn't matter.
     #[test]
-    fn signing_in_an_empty_field_is_blocked_by_what_the_document_allows_to_sign() {
+    fn signing_is_blocked_by_what_the_document_allows_to_sign() {
         let mut pages = doc("viewer-test.pdf");
         pages.restrictions = EditRestrictions::CertifiedDocMdp { p: 2 };
         assert_eq!(pages.block_reason(Action::SignInEmptyField), None);
+        assert_eq!(pages.block_reason(Action::SignInNewField), None);
         for (reason, says) in [
             (CantSign::Damaged, "This document is damaged and can't be signed"),
             (CantSign::Certified, "The certifying signature doesn't allow more signatures"),
@@ -207,12 +217,19 @@ mod tests {
         ] {
             pages.may_sign = MaySign { in_empty_field: Err(reason), in_new_field: Err(reason) };
             assert_eq!(pages.block_reason(Action::SignInEmptyField), Some(says));
+            assert_eq!(pages.block_reason(Action::SignInNewField), Some(says));
             pages.may_sign = MaySign { in_empty_field: Ok(()), in_new_field: Err(reason) };
             assert_eq!(pages.block_reason(Action::SignInEmptyField), None, "only a new field is blocked");
+            assert_eq!(
+                pages.block_reason(Action::SignInNewField),
+                Some("This document only allows signing its empty signature fields")
+            );
         }
-        let form = doc("viewer-test-form.pdf").block_reason(Action::SignInEmptyField);
-        assert_eq!(form, Some("Forms shown in the form view can't be signed yet"));
-        assert_eq!(doc("viewer-test-form-unsupported.pdf").block_reason(Action::SignInEmptyField), Some(UNSUPPORTED));
+        let (form, unsupported) = (doc("viewer-test-form.pdf"), doc("viewer-test-form-unsupported.pdf"));
+        for action in [Action::SignInEmptyField, Action::SignInNewField] {
+            assert_eq!(form.block_reason(action), Some("Forms shown in the form view can't be signed yet"));
+            assert_eq!(unsupported.block_reason(action), Some(UNSUPPORTED));
+        }
     }
 
     /// What the fixtures allow, as they open.

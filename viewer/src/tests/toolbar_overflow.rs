@@ -12,9 +12,10 @@ use crate::view_mode::ViewMode;
 const KEPT: [&str; 4] = ["sidebar", "open", "save", "mark"];
 
 /// The buttons that go into the More menu, as their keys.
-const MOVABLE: [&str; 16] = [
+const MOVABLE: [&str; 17] = [
     "save-as",
     "print",
+    "sign",
     "undo",
     "redo",
     "hand",

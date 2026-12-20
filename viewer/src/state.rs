@@ -30,6 +30,7 @@ use crate::outline::{self, Entry};
 use crate::overlays::Overlays;
 use crate::pages::{DropTarget, SelectedPages, ThumbGesture, ThumbsInView};
 use crate::password::Password;
+use crate::placing::Placing;
 use crate::print::PrintMemory;
 use crate::save::file_name;
 use crate::selection::{DragMode, Selection};
@@ -206,6 +207,9 @@ pub(crate) struct State {
     /// The pointer is over an annotation that takes clicks (a link or a comment, say), as of its
     /// last move.
     pub(crate) over_annotation: bool,
+    /// The pointer is where a press would choose a place for a signature (see `placing`), as of
+    /// its last move.
+    pub(crate) over_place: bool,
     /// Where the pointer last moved over the document, in viewport points.
     pub(crate) pointer: Option<[f32; 2]>,
     /// The tool the reader chose; [`State::current_tool`] is the one in use.
@@ -251,7 +255,9 @@ pub(crate) struct State {
     /// The open document's signatures and empty signature fields, as the sidebar's Signatures tab
     /// lists them.
     pub(crate) signature_list: SignatureList,
-    /// Where the signature the reader asked to make goes (see `empty_fields`).
+    /// Placing mode, while it's on (see `placing`).
+    pub(crate) placing: Option<Placing>,
+    /// Where the signature the reader asked to make goes (see [`State::sign_at`]).
     pub(crate) signing: Option<SignaturePlace>,
     /// The comment whose card is open (see `comments`); None while none is.
     pub(crate) card: Option<CommentId>,
@@ -336,6 +342,7 @@ pub(crate) fn new_state(headless: bool) -> State {
         drag: DragMode::None,
         over_text: false,
         over_annotation: false,
+        over_place: false,
         pointer: None,
         tool: Tool::Select,
         space_held: false,
@@ -362,6 +369,7 @@ pub(crate) fn new_state(headless: bool) -> State {
         attached_files: AttachedFiles::default(),
         comment_list: CommentList::default(),
         signature_list: SignatureList::default(),
+        placing: None,
         signing: None,
         overlays: Overlays::default(),
         form_effects: FormEffects::default(),
@@ -486,6 +494,7 @@ impl State {
         self.comment_list = comment_list;
         self.check_signatures(bytes_for_check, true);
         self.signature_list.set_fields(signature_fields);
+        self.placing = None;
         self.signing = None;
         if asks_for_files {
             self.sidebar_open = true;
