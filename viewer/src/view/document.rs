@@ -34,7 +34,7 @@ pub(super) fn document(s: &State, doc: &Doc, k: &Kit, layer: &mut Vec<El>) -> El
     let sel = s.sel.filter(|x| !x.is_empty()).map(|x| x.ordered());
     let cursor = if s.panning() {
         Cursor::Grabbing
-    } else if s.drags_box() {
+    } else if s.presses_place() {
         Cursor::Crosshair
     } else if s.over_annotation && s.drag == DragMode::None {
         Cursor::Pointer
@@ -272,7 +272,8 @@ fn annotation_el(s: &State, id: AnnotationId, area: Rect) -> El {
         .on_drag(move |s: &mut State, d: &mut Drag, tx: &mut Tx| {
             let inside = (0.0..=d.w).contains(&d.x) && (0.0..=d.h).contains(&d.y);
             // From the element's points to the doc element's.
-            if let Some(page) = s.layout().map(|lay| lay.rects[id.page()]) {
+            // None once an edit during the drag took the page.
+            if let Some(page) = s.layout().and_then(|lay| lay.rects.get(id.page()).copied()) {
                 let [x, y] = start(s.zoom);
                 let [x, y] = [page[0] + x, page[1] + y];
                 (d.x, d.y, d.start_x, d.start_y) = (d.x + x, d.y + y, d.start_x + x, d.start_y + y);

@@ -15,6 +15,8 @@
 //! The box is the two corners' rectangle on the page it started on, as the reader sees the page,
 //! at least [`MIN_BOX`] big. It shows while it's dragged, as it would be on release.
 
+use std::time::Duration;
+
 use pdfcore::{Point, Rect, SignaturePlace};
 use rune::drag_out::DRAG_THRESHOLD;
 use rune::{Drag, Key, KeyEvent, Phase, Tx};
@@ -30,13 +32,16 @@ const MIN_BOX: [f64; 2] = [72.0, 24.0];
 const HINT: &str = "Drag a box for your signature, click an empty signature field, or click anywhere to sign without \
                     a visible one · Esc cancels";
 
+/// How often a held box's drag comes again.
+const REPEAT: Duration = Duration::from_millis(16);
+
 /// Placing mode.
 #[derive(Default)]
 pub(crate) struct Placing {
     /// The press under way that chooses a place on a page; None without one, or with one that
     /// chooses nothing (beside the pages, or anywhere where only empty fields can be signed).
     press: Option<Press>,
-    /// A drag on the pages was just canceled (see [`State::poll_placing`]).
+    /// The last drag on the pages was canceled, maybe by an Esc still held.
     canceled: bool,
 }
 
@@ -49,8 +54,6 @@ struct Press {
     /// Where it was pressed and where the pointer is, in page points.
     from: Point,
     to: Point,
-    /// Where the pointer is, in viewport points: the pages can move under it.
-    pointer: [f32; 2],
     /// It moved past the drag threshold: it draws a box.
     dragged: bool,
 }
@@ -123,7 +126,7 @@ impl State {
         self.commit_and_close_card(tx);
         if self.has_place_on_pages() {
             self.placing = Some(Placing::default());
-            // The keys go to the pages: Space pans instead of pressing the button again.
+            // The keys go to the pages, from a list in the sidebar, say: Space pans.
             tx.blur();
         } else {
             self.open_signatures(tx);
@@ -153,12 +156,18 @@ impl State {
         leaves
     }
 
-    /// Notes that `d`, a drag on the pages, was canceled, if it was: by Esc, which goes no
-    /// further, or by something [`State::poll_placing`] tells from it.
+    /// Notes that `d`, a drag on the pages, was canceled, if it was, and drops its box. Esc may
+    /// have done it, which Rune gives to nothing else: [`State::placing_key_up`] tells.
     pub(crate) fn note_canceled_drag(&mut self, d: &Drag) {
         if let Some(placing) = self.placing.as_mut().filter(|_| d.cancelled()) {
             *placing = Placing { press: None, canceled: true };
         }
+    }
+
+    /// A key release: that of the Esc that canceled a drag on the pages leaves placing mode. True
+    /// if it did.
+    pub(crate) fn placing_key_up(&mut self, e: &KeyEvent) -> bool {
+        e.key == Key::Escape && self.placing.take_if(|p| p.canceled).is_some()
     }
 
     /// The window lost the focus: that canceled the drag, not Esc.
@@ -168,36 +177,18 @@ impl State {
         }
     }
 
-    /// From `poll`: ends placing mode once Esc canceled a drag on the pages (a dialog opening
-    /// cancels it too, and leaves placing mode on), or once an edit leaves no place to choose on
-    /// them. Else has the box under way follow the pages as they move under the resting pointer.
-    /// True when the view must re-run.
+    /// From `poll`: ends placing mode once an edit leaves no place to choose on the pages. While
+    /// a dialog or menu shows, which cancels a drag as it opens, the next Esc released is its
+    /// own. True when the view must re-run.
     pub(crate) fn poll_placing(&mut self) -> bool {
+        let over = self.dialog_open() || self.overlays.has_menu();
         let Some(placing) = &mut self.placing else { return false };
-        let by_esc = std::mem::take(&mut placing.canceled) && !self.dialog_open();
-        if by_esc || !self.has_place_on_pages() {
-            self.placing = None;
-            self.placing_escaped = by_esc;
-            return true;
+        placing.canceled &= !over;
+        if self.has_place_on_pages() {
+            return false;
         }
-        let Some(before) = self.placing.as_ref().and_then(|p| p.press) else { return false };
-        let [sx, sy] = self.scroll.get();
-        let after = self.moved_press(before, [before.pointer[0] + sx, before.pointer[1] + sy]);
-        self.placing = Some(Placing { press: after, canceled: false });
-        before.dragged && after.is_none_or(|after| after.to != before.to)
-    }
-
-    /// `press` with the pointer at doc point `at` now; None once the document changed or its page
-    /// no longer shows (a key can do either during a drag).
-    fn moved_press(&self, press: Press, at: [f32; 2]) -> Option<Press> {
-        let lay = self.layout().filter(|lay| lay.shown.contains(&press.page))?;
-        let [sx, sy] = self.scroll.get();
-        let same = self.doc.as_ref().is_some_and(|doc| doc.id == press.doc);
-        same.then(|| Press {
-            to: lay.page_point(press.page, at, self.zoom),
-            pointer: [at[0] - sx, at[1] - sy],
-            ..press
-        })
+        self.placing = None;
+        true
     }
 
     /// Does a press at doc point (x, y) choose a place: is placing mode on and allows a new
@@ -206,9 +197,9 @@ impl State {
         self.is_placing() && self.can_sign_in_new_field() && self.page_under(x, y).is_some()
     }
 
-    /// Is a box being dragged?
-    pub(crate) fn drags_box(&self) -> bool {
-        self.placing.as_ref().and_then(|p| p.press).is_some_and(|p| p.dragged)
+    /// Is a press under way that chooses a place on a page?
+    pub(crate) fn presses_place(&self) -> bool {
+        self.placing.as_ref().is_some_and(|p| p.press.is_some())
     }
 
     /// The page and the box being dragged on it, in page points.
@@ -218,25 +209,28 @@ impl State {
     }
 
     /// A drag on the document in placing mode (a pan apart): its press chooses the page, its
-    /// release the place, with a box if it moved past the drag threshold between.
+    /// release the place, with a box if it moved past the drag threshold between. The box's
+    /// moves come again as long as it's held, so that it follows the pages as they scroll, zoom
+    /// or make room under the resting pointer.
     pub(crate) fn place_drag(&mut self, d: &Drag, tx: &mut Tx) {
         if d.phase == Phase::Down {
-            let [sx, sy] = self.scroll.get();
             let on = self.page_under(d.x, d.y).filter(|_| self.can_sign_in_new_field());
-            let press = on.zip(self.doc.as_ref()).map(|((page, at), doc)| Press {
-                doc: doc.id,
-                page,
-                from: at,
-                to: at,
-                pointer: [d.x - sx, d.y - sy],
-                dragged: false,
-            });
+            let press = on.zip(self.doc.as_ref());
+            let press = press.map(|((page, at), doc)| Press { doc: doc.id, page, from: at, to: at, dragged: false });
             self.placing = Some(Placing { press, canceled: false });
             return;
         }
-        let Some(press) = self.placing.as_mut().and_then(|p| p.press.take()) else { return };
-        let Some(mut press) = self.moved_press(press, [d.x, d.y]) else { return };
-        press.dragged |= d.dx.hypot(d.dy) >= DRAG_THRESHOLD;
+        let Some(before) = self.placing.as_mut().and_then(|p| p.press.take()) else { return };
+        // A key can change the document or turn the page during a drag: that drops it.
+        let Some(lay) = self.layout().filter(|lay| lay.shown.contains(&before.page)) else { return };
+        if self.doc.as_ref().is_none_or(|doc| doc.id != before.doc) {
+            return;
+        }
+        let press = Press {
+            to: lay.page_point(before.page, [d.x, d.y], self.zoom),
+            dragged: before.dragged || d.dx.hypot(d.dy) >= DRAG_THRESHOLD,
+            ..before
+        };
         if d.phase == Phase::Up {
             return self.sign_at(if press.dragged {
                 let rect = page_box(press.from, press.to, self.page_size(press.page));
@@ -245,12 +239,16 @@ impl State {
                 SignaturePlace::Invisible { page: press.page }
             });
         }
-        if let (true, Some(lay)) = (press.dragged, self.layout()) {
+        self.placing = Some(Placing { press: Some(press), canceled: false });
+        if press.dragged {
+            if tx.drag_repeat() && press.to == before.to {
+                tx.live_only();
+            }
+            tx.drag_repeat_after(REPEAT);
             // As far as the page goes.
             let [x, y, w, h] = lay.rects[press.page];
             self.scroll_towards(d.x.clamp(x, x + w), d.y.clamp(y, y + h), tx);
         }
-        self.placing = Some(Placing { press: Some(press), canceled: false });
     }
 }
 
