@@ -103,6 +103,15 @@ fn hold_drag(rt: &mut Runtime<State>, from: (f32, f32), to: (f32, f32)) -> (f32,
     b
 }
 
+/// Presses Esc and lets go of it.
+fn esc(rt: &mut Runtime<State>) {
+    let esc = KeyEvent { key: Key::Escape, mods: Mods::default() };
+    rt.key(esc.clone());
+    rt.frame(1.0 / 60.0);
+    rt.key_up(esc);
+    settle(rt);
+}
+
 /// The box being dragged as it's drawn over page 1, in page points: left, top, right, bottom.
 fn box_drawn(rt: &Runtime<State>) -> [i32; 4] {
     let [x, y, w, h] = rt.presented("placing-box").expect("the box").0;
@@ -142,10 +151,21 @@ fn the_more_menu_turns_on_placing_mode_and_the_keys_go_to_the_pages() {
     assert!(rt.state.is_placing());
     space_down(&mut rt);
     settle(&mut rt);
-    assert!(rt.state.space_held && !rt.state.overlays.more_menu, "Space doesn't press the button again");
+    assert!(rt.state.space_held && !rt.state.overlays.more_menu);
     space_up(&mut rt);
     press_key(&mut rt, Key::Escape);
     assert!(!rt.state.is_placing());
+}
+
+#[test]
+fn sign_takes_the_keys_from_a_list() {
+    let mut rt = on_signatures(FIELDS);
+    super::signatures::click_row(&mut rt, RowId::EmptyField(0), 1);
+    assert!(list_has_keys(&rt));
+    // Pressed by assistive technology, which leaves the focus where it is.
+    rt.accessibility_action("sign", rune::accesskit::Action::Click, None);
+    settle(&mut rt);
+    assert!(rt.state.is_placing() && !list_has_keys(&rt));
 }
 
 #[test]
@@ -419,8 +439,17 @@ fn esc_closes_a_menu_or_dialog_over_placing_mode_first() {
     press(&mut rt, "more");
     let entry = menu_entries(&rt).into_iter().find(|(label, _, _)| label == "Sign…");
     assert_eq!(entry, Some(("Sign…".to_string(), None, false)));
-    press_key(&mut rt, Key::Escape);
+    assert_eq!(super::toolbar_overflow::entry(&rt, "Sign…").and_then(|e| e.1), Some(true), "checked");
+    esc(&mut rt);
     assert!(!rt.state.overlays.more_menu && rt.state.is_placing());
+    rt.update(|s, tx| s.rotate_pages(vec![1], crate::edit::Rotation::Right, tx));
+    command(&mut rt, 'w');
+    settle(&mut rt);
+    assert!(rt.state.dialog_open());
+    esc(&mut rt);
+    assert!(!rt.state.dialog_open() && rt.state.is_placing());
+    esc(&mut rt);
+    assert!(!rt.state.is_placing());
 }
 
 #[test]
@@ -434,7 +463,7 @@ fn esc_during_a_drag_drops_the_box_and_leaves_placing_mode() {
         rt.pointer_move(from.0 + 100.0, from.1 + 100.0);
         settle(&mut rt);
         assert!(shown(&rt, "placing-box"));
-        press_key(&mut rt, Key::Escape);
+        esc(&mut rt);
         rt.pointer_move(from.0 + 120.0, from.1 + 100.0);
         rt.pointer_up(from.0 + 120.0, from.1 + 100.0);
         settle(&mut rt);
@@ -515,9 +544,9 @@ fn another_document_ends_placing_mode() {
 }
 
 #[test]
-fn switching_windows_or_a_dialog_during_a_drag_drops_the_box_and_placing_goes_on() {
+fn switching_windows_a_dialog_or_a_menu_during_a_drag_drops_the_box_and_placing_goes_on() {
     type Interrupt = fn(&mut Runtime<State>);
-    let interrupts: [(&str, Interrupt); 2] = [
+    let interrupts: [(&str, Interrupt); 3] = [
         ("another window", |rt| {
             rt.window_focus(false);
             rt.frame(1.0 / 60.0);
@@ -527,20 +556,27 @@ fn switching_windows_or_a_dialog_during_a_drag_drops_the_box_and_placing_goes_on
             command(rt, 'w');
             settle(rt);
             assert!(rt.state.dialog_open());
-            key(rt, Key::Escape);
+            esc(rt);
+        }),
+        ("a menu", |rt| {
+            let at = over_glyph(rt, 0, 2, 0.5);
+            right_click(rt, at);
+            assert!(rt.state.overlays.has_menu());
+            esc(rt);
         }),
     ];
     for (what, interrupt) in interrupts {
         let mut rt = app_on(SAMPLE);
         rt.update(|s, tx| s.rotate_pages(vec![1], crate::edit::Rotation::Right, tx));
         settle(&mut rt);
+        rt.update(|s, _| s.select_all());
         press(&mut rt, "sign");
         let (x, y) = hold_drag(&mut rt, (100.0, 300.0), (300.0, 400.0));
         interrupt(&mut rt);
         settle(&mut rt);
         rt.pointer_up(x, y);
         settle(&mut rt);
-        assert!(!rt.state.dialog_open());
+        assert!(!rt.state.dialog_open() && !rt.state.overlays.has_menu());
         assert!(still_placing(&rt), "{what}");
         assert!(overlay(&rt, "placing-box").is_none(), "{what}");
     }
@@ -553,29 +589,33 @@ fn esc_on_a_pressed_field_leaves_placing_mode_and_signs_nothing() {
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
     rt.frame(1.0 / 60.0);
-    press_key(&mut rt, Key::Escape);
+    esc(&mut rt);
     rt.pointer_up(x, y);
     settle(&mut rt);
     assert!(!rt.state.is_placing() && rt.state.signing.is_none());
 }
 
 #[test]
-fn the_box_follows_the_pages_as_they_scroll_or_zoom_under_the_resting_pointer() {
-    for ctrl in [false, true] {
-        let mut rt = placing_on(SAMPLE);
+fn the_box_follows_the_pages_as_they_move_under_the_resting_pointer() {
+    type Move = fn(&mut Runtime<State>, (f32, f32));
+    let moves: [(&str, &str, Move); 4] = [
+        ("the wheel", SAMPLE, |rt, (x, y)| rt.wheel_event(WheelEvent::new(0.0, -150.0).at(x, y))),
+        ("a zoom", SAMPLE, |rt, (x, y)| ctrl_wheel(rt, x - 100.0, y + 50.0, -120.0)),
+        ("the sidebar", SAMPLE, |rt, _| key(rt, Key::Function(9))),
+        ("the signature bar", TWICE, |rt, _| rt.update(|s, tx| s.close_signature_bar(tx))),
+    ];
+    for (what, path, move_pages) in moves {
+        let mut rt = placing_on(path);
         let (x, y) = hold_drag(&mut rt, (100.0, 300.0), (300.0, 400.0));
         assert_eq!(box_drawn(&rt), [100, 300, 300, 400]);
-        if ctrl {
-            ctrl_wheel(&mut rt, x - 100.0, y + 50.0, -120.0);
-        } else {
-            rt.wheel_event(WheelEvent::new(0.0, -150.0).at(x, y));
-        }
+        move_pages(&mut rt, (x, y));
         settle(&mut rt);
+        assert!(rt.wake_deadline().is_some(), "{what}: the window goes on drawing while it's held");
         let shown = box_drawn(&rt);
-        assert_ne!(shown, [100, 300, 300, 400], "ctrl {ctrl}: to where the pointer is now");
+        assert_ne!(shown, [100, 300, 300, 400], "{what}: to where the pointer is now");
         rt.pointer_up(x, y);
         settle(&mut rt);
-        assert_eq!(visible(&rt), (0, shown), "ctrl {ctrl}");
+        assert_eq!(visible(&rt), (0, shown), "{what}");
     }
 }
 
@@ -622,4 +662,55 @@ fn placing_mode_ends_once_no_place_is_left() {
     assert!(!rt.state.is_placing());
     assert_eq!(hint(&rt), None);
     assert_eq!(description(&rt, "sign").as_deref(), Some(ONLY_FIELDS));
+}
+
+#[test]
+fn the_page_of_a_pressed_field_can_go_during_the_drag_and_placing_goes_on() {
+    type Go = fn(&mut Runtime<State>);
+    let gos: [(&str, Go); 3] = [
+        ("a page turn", |rt| press_key(rt, Key::Left)),
+        ("an undo", undo_key),
+        ("a delete", |rt| rt.update(|s, tx| s.delete_pages(vec![1], tx))),
+    ];
+    for (what, go) in gos {
+        let mut rt = app_on(FIELDS);
+        // Page 1's field goes to page 2, in front of one that's undone.
+        rt.update(|s, tx| {
+            s.reorder_pages(vec![1, 0], tx);
+        });
+        settle(&mut rt);
+        press(&mut rt, "singlepage");
+        press_key(&mut rt, Key::Right);
+        press(&mut rt, "sign");
+        let (x, y) = over_spot(&rt, RowId::EmptyField(0));
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.frame(1.0 / 60.0);
+        rt.pointer_move(x + 50.0, y + 60.0);
+        settle(&mut rt);
+        assert!(shown(&rt, "placing-box"), "{what}");
+        go(&mut rt);
+        settle(&mut rt);
+        rt.pointer_up(x + 50.0, y + 60.0);
+        settle(&mut rt);
+        assert!(still_placing(&rt), "{what}");
+        assert!(overlay(&rt, "placing-box").is_none(), "{what}");
+    }
+}
+
+#[test]
+fn the_crosshair_stays_from_the_press_to_the_release() {
+    let mut rt = placing_on(SAMPLE);
+    let (x, y) = over_page(&rt, 0, 611.0, 300.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_move(x + 4.0, y);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.cursor(), Cursor::Crosshair, "just beside the page, still its click");
+    space_down(&mut rt);
+    assert_eq!(rt.cursor(), Cursor::Crosshair);
+    rt.pointer_up(x + 4.0, y);
+    space_up(&mut rt);
+    assert_eq!(rt.state.signing, Some(SignaturePlace::Invisible { page: 0 }));
 }

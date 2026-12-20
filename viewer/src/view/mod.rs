@@ -135,7 +135,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
             }
         })
         .on_key_preview(|s: &mut State, e, tx| s.placing_key(e, tx))
-        .on_key_up(|s: &mut State, e, _| s.space_up(e))
+        .on_key_up(|s: &mut State, e, _| s.space_up(e) || s.placing_key_up(e))
         .on_window_focus(|s: &mut State, focused, _| s.window_focus(focused))
 }
 

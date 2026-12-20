@@ -49,7 +49,7 @@ fn toolbar_right(rt: &Runtime<State>) -> f32 {
 
 /// The open menu's entry `label`, as assistive technology reads it: its role and whether it's
 /// checked.
-fn entry(rt: &Runtime<State>, label: &str) -> Option<(Role, Option<bool>)> {
+pub(super) fn entry(rt: &Runtime<State>, label: &str) -> Option<(Role, Option<bool>)> {
     let tree = rt.accessibility_tree();
     tree.nodes
         .iter()
