@@ -20,8 +20,9 @@ sha2 = "0.11"
 # (pure Rust; already in the tree through winit's wayland-scanner).
 quick-xml = { version = "0.41", default-features = false }
 # Check signatures (ADR 0009, pure Rust, RustCrypto): CMS and certificates, RSA and ECDSA keys,
-# SHA-1 and SHA-2 digests; `der`'s `pem` reads the reader's trusted certificates. `cms` is pinned at the release candidate built on the `der` 0.8 /
-# `digest` 0.11 that hayro already brings; move to 0.3.0 once it's out.
+# SHA-1 and SHA-2 digests; `der`'s `pem` reads the reader's trusted certificates. `cms` is pinned
+# at the release candidate built on the `der` 0.8 / `digest` 0.11 that hayro already brings; move to
+# 0.3.0 once it's out.
 cms = { version = "=0.3.0-rc.2", default-features = false }
 der = { version = "0.8", features = ["alloc", "ber", "oid", "pem"] }
 x509-cert = { version = "0.3", default-features = false }

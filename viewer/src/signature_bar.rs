@@ -16,7 +16,7 @@ use rune::Tx;
 
 use crate::sidebar::SidebarTab;
 use crate::signature_list::{
-    CheckState, LIST, Statement, Symbol, holds_up, in_one_line, is_verified, not_verified, signed_by, unchanged,
+    CheckState, LIST, Statement, Symbol, holds_up, in_one_line, is_verified, not_verified, signed_by,
 };
 use crate::state::State;
 
@@ -139,34 +139,22 @@ pub(crate) fn summary(signatures: &[&Signature]) -> Bar {
         _ => Statement::new("Not all signers verified", Some(Symbol::Caution)),
     };
     let content = if signatures.last().is_some_and(|newest| newest.changed_after) {
-        Statement::new(changed_after(signatures), Some(Symbol::Caution))
+        Statement::new(format!("The document was changed after {}", newest_name(signatures)), Some(Symbol::Caution))
     } else {
-        Statement::new(unchanged_since(signatures), Some(check))
+        Statement::new(format!("Unchanged since {}", newest_name(signatures)), Some(check))
     };
     Bar { text, look: if good { BarLook::Good } else { BarLook::Intact }, statements: vec![content, signers] }
 }
 
-/// What the bar says when nothing follows the newest of `signatures`: with several, that it's
-/// about the last one, as the document may well have changed after an earlier one.
-fn unchanged_since(signatures: &[&Signature]) -> &'static str {
-    match signatures {
-        [.., _, last] => match last.kind {
-            SignatureKind::Signature => "Unchanged since the last signature",
-            SignatureKind::DocumentTimestamp => "Unchanged since the last timestamp",
-        },
-        [only] => unchanged(only.kind),
-        [] => unchanged(SignatureKind::Signature),
-    }
-}
-
-/// What it says when the document changed after the newest of `signatures`.
-fn changed_after(signatures: &[&Signature]) -> &'static str {
-    let several = signatures.len() > 1;
-    match signatures.last().map(|last| last.kind) {
-        Some(SignatureKind::DocumentTimestamp) if several => "The document was changed after the last timestamp",
-        Some(SignatureKind::DocumentTimestamp) => "The document was changed after timestamping",
-        _ if several => "The document was changed after the last signature",
-        _ => "The document was changed after signing",
+/// What the bar calls the newest of `signatures`, since which the document is unchanged or not:
+/// with several "the last signature", as it may well have changed after an earlier one.
+fn newest_name(signatures: &[&Signature]) -> &'static str {
+    let timestamp = signatures.last().is_some_and(|s| s.kind == SignatureKind::DocumentTimestamp);
+    match (signatures.len() > 1, timestamp) {
+        (false, false) => "signing",
+        (false, true) => "timestamping",
+        (true, false) => "the last signature",
+        (true, true) => "the last timestamp",
     }
 }
 

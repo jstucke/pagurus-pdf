@@ -216,6 +216,9 @@ pub struct Cms {
     pub carried: Vec<Certificate>,
     /// Leave the signing time out of the signed attributes.
     pub without_signing_time: bool,
+    /// Name this certificate as the signer's in the signed attributes, by its SHA-256 digest, or
+    /// (true) the older way by its SHA-1 digest.
+    pub names_certificate: Option<(Certificate, bool)>,
 }
 
 /// 2026-12-14 09:30:00 UTC.
@@ -241,6 +244,7 @@ impl Cms {
             certificate: None,
             carried: Vec::new(),
             without_signing_time: false,
+            names_certificate: None,
         }
     }
 
@@ -263,6 +267,16 @@ impl Cms {
         if self.content != Content::Timestamp && !self.without_signing_time {
             let time = UtcTime::from_unix_duration(Duration::from_secs(self.time)).unwrap();
             attrs.push(attribute("1.2.840.113549.1.9.5", Any::encode_from(&time).unwrap()));
+        }
+        if let Some((named, sha1)) = &self.names_certificate {
+            // SigningCertificate(V2) { certs { ESSCertID(v2) { certHash } } }
+            let (oid, digest) = match sha1 {
+                true => ("1.2.840.113549.1.9.16.2.12", Digest::Sha1),
+                false => ("1.2.840.113549.1.9.16.2.47", Digest::Sha256),
+            };
+            let hash = octets(digest.hash(&named.to_der().unwrap())).to_der().unwrap();
+            let value = sequence(&[sequence(&[sequence(&[hash])])]);
+            attrs.push(attribute(oid, Any::from_der(&value).unwrap()));
         }
         let attrs: SetOfVec<Attribute> = SetOfVec::try_from(attrs).unwrap();
         // The attributes' content sorted (as the CMS gets encoded) and as written.

@@ -87,7 +87,7 @@ pub(crate) fn in_one_line(first: &str, statements: &[Statement]) -> String {
 }
 
 /// What an intact signature or document timestamp says about the content it signed.
-pub(crate) fn unchanged(kind: SignatureKind) -> &'static str {
+fn unchanged(kind: SignatureKind) -> &'static str {
     match kind {
         SignatureKind::Signature => "Unchanged since signing",
         SignatureKind::DocumentTimestamp => "Unchanged since timestamping",
@@ -449,8 +449,8 @@ pub(crate) struct RowTexts {
     /// That the document changed after it, if it did.
     pub(crate) changed_after: Option<Statement>,
     /// Its details, each a line, as the selected row shows them under its statements: how its
-    /// signer was verified or why not, what the signer entered, its time and whose clock it is, its certificate, its format, its field
-    /// and page.
+    /// signer was verified or why not, what the signer entered, its time and whose clock it is, its
+    /// certificate, its format, its field and page.
     pub(crate) details: Vec<String>,
     /// What assistive technology reads as its name: its title, and a document timestamp's
     /// service.

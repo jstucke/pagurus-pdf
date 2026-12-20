@@ -147,7 +147,9 @@ has the details, the tests, and how the code is laid out.
   document timestamp after its newest signature doesn't show in green.
 - In a document with several signatures or document timestamps, the bar speaks of the last one
   ("Unchanged since the last signature"): that the document was changed after an earlier one, if
-  only by the next signature, shows in the sidebar's list.
+  only by the next signature, shows in the sidebar's list. A green bar means that each signer is
+  verified and that the last one signed the document as it is now, not that the earlier ones saw the
+  same: what was changed in between isn't examined.
 - Documents can be signed only with a .p12 or .pfx file, not with a smart card, a
   token or the system's certificates. Signatures carry the computer's time, without a timestamp from
   a service or data for long-term validation, and can't certify a document (limit what may change

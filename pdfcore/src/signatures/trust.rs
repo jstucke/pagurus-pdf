@@ -14,7 +14,7 @@ use der::asn1::ObjectIdentifier;
 use x509_cert::Certificate;
 use x509_cert::ext::pkix::{BasicConstraints, ExtendedKeyUsage, KeyUsage};
 
-use super::check::{DigestAlg, Key, RawCertificate, plain, signer_name, system_time};
+use super::check::{DigestAlg, Key, RawCertificate, ToVerify, plain, signer_name, system_time};
 
 /// How many certificates may lead from the signer's to a trusted one, both counted.
 const MAX_LENGTH: usize = 8;
@@ -136,6 +136,8 @@ pub enum NotVerifiedReason {
     NoSigningTime,
     /// The signature or the signer's key uses an algorithm that's no longer safe.
     Outdated,
+    /// The signature names another certificate as its signer's than the one it carries for the key.
+    NamesAnotherCertificate,
     /// The signer's certificate can't be used.
     Certificate(CertificateFault),
     /// The signer's certificate is meant for something else.
@@ -175,6 +177,9 @@ impl fmt::Display for NotVerifiedReason {
         match self {
             NotVerifiedReason::NoSigningTime => f.write_str("Without a signing time, the certificate can't be checked"),
             NotVerifiedReason::Outdated => f.write_str("It's signed with an algorithm that's no longer safe"),
+            NotVerifiedReason::NamesAnotherCertificate => {
+                f.write_str("The certificate isn't the one the signature was made with")
+            }
             NotVerifiedReason::Certificate(fault) => f.write_str(match fault {
                 Expired => "The certificate had expired",
                 NotYetValid => "The certificate wasn't valid yet",
@@ -203,18 +208,9 @@ impl fmt::Display for NotVerifiedReason {
     }
 }
 
-/// What [`verify`] needs of a signature that's intact.
-pub(super) struct Signed<'a> {
-    /// The certificate whose key verified the signature.
-    pub(super) signer: &'a RawCertificate,
-    /// The certificates the signature carries, the signer's among them or not.
-    pub(super) carried: &'a [RawCertificate],
-    /// Is the signature itself made with a digest that's no longer safe?
-    pub(super) outdated: bool,
-}
-
-/// Is the signer of `signed`, signed at `time`, verified by one of the `trusted` certificates?
-pub(super) fn verify(signed: &Signed<'_>, time: Option<SystemTime>, trusted: &[TrustedCertificate]) -> Verification {
+/// Is the signer of the intact signature `signed`, signed at `time`, verified by one of the
+/// `trusted` certificates?
+pub(super) fn verify(signed: &ToVerify, time: Option<SystemTime>, trusted: &[TrustedCertificate]) -> Verification {
     match trusted_through(signed, time, trusted) {
         Ok(through) => Verification::Verified { through },
         Err(reason) => Verification::NotVerified { reason },
@@ -222,14 +218,17 @@ pub(super) fn verify(signed: &Signed<'_>, time: Option<SystemTime>, trusted: &[T
 }
 
 fn trusted_through(
-    signed: &Signed<'_>,
+    signed: &ToVerify,
     time: Option<SystemTime>,
     trusted: &[TrustedCertificate],
 ) -> Result<TrustedThrough, NotVerifiedReason> {
-    let signer = signed.signer;
+    let signer = signed.signer();
     let time = time.ok_or(NotVerifiedReason::NoSigningTime)?;
     if signed.outdated {
         return Err(NotVerifiedReason::Outdated);
+    }
+    if signed.names_another {
+        return Err(NotVerifiedReason::NamesAnotherCertificate);
     }
     let limits = usable(&signer.parsed, time).map_err(NotVerifiedReason::Certificate)?;
     if limits.key_usage.is_some_and(|u| !u.digital_signature() && !u.non_repudiation()) || !limits.for_documents() {
@@ -239,7 +238,7 @@ fn trusted_through(
         return Ok(TrustedThrough::Signer);
     }
     let issuers = trusted.iter().filter(|t| t.kind == TrustedKind::Issuer).map(|t| &t.certificate).collect();
-    Search { time, carried: signed.carried, issuers, attempts: 0 }.up_from(&mut vec![signer])
+    Search { time, carried: &signed.certificates, issuers, attempts: 0 }.up_from(&mut vec![signer])
 }
 
 /// Looking for a way from a signer's certificate up to a trusted issuer's.
@@ -431,10 +430,11 @@ mod tests {
     use super::super::test_signing::{
         Cert, CertKey, Cms, Content, DAY, Digest, ROOT, SIGNING_TIME, Signer, pem_file, sign_last, signature_dict,
     };
-    use super::super::tests::unsigned;
+    use super::super::tests::{FIELD, unsigned};
     use super::super::{Signature, SignatureOutcome};
     use super::*;
     use crate::Document;
+    use crate::links::tests::pdf_bytes_with;
 
     fn trust(kind: TrustedKind, cert: &Certificate) -> TrustedCertificate {
         TrustedCertificate::read(&cert.to_der().unwrap(), kind).expect("a certificate")
@@ -574,6 +574,27 @@ mod tests {
         assert_eq!(verification(" /M (D:20261214093000Z)"), verified);
         let reason = NotVerifiedReason::Certificate(CertificateFault::NotYetValid);
         assert_eq!(verification(" /M (D:20201214093000Z)"), Verification::NotVerified { reason });
+        // In an object of its own (8), it could be changed after signing.
+        let sig = signature_dict("adbe.pkcs7.detached", " /M 8 0 R");
+        let objects = [sig.as_str(), "(D:20261214093000Z)"];
+        let form = "/AcroForm << /Fields [9 0 R] /SigFlags 3 >>";
+        let mut bytes = pdf_bytes_with(form, &objects, &[FIELD], 0).to_vec();
+        sign_last(&mut bytes, &cms);
+        let all = Document::open(Arc::new(bytes)).unwrap().signatures(&root);
+        let reason = NotVerifiedReason::NoSigningTime;
+        assert_eq!((all.len(), all[0].time), (1, None));
+        assert_eq!(all[0].verification, Some(Verification::NotVerified { reason }));
+    }
+
+    #[test]
+    fn another_certificate_for_the_same_key_doesnt_take_the_signers_place() {
+        let login = Cert { extended_key_usage: Some("1.3.6.1.5.5.7.3.2"), ..by_root() };
+        let root = [issuer(&Cert::root())];
+        for sha1 in [false, true] {
+            let naming = |named: &Cert| Cms { names_certificate: Some((named.make(), sha1)), ..cms(&by_root(), &[]) };
+            assert_eq!(check(&naming(&by_root()), &root), through("Test Root"));
+            assert_eq!(check(&naming(&login), &root), Err(NotVerifiedReason::NamesAnotherCertificate));
+        }
     }
 
     #[test]
