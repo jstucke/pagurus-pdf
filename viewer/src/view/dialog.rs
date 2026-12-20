@@ -340,14 +340,15 @@ pub(super) fn sign_dialog(dialog: &SignDialog, k: &Kit, layer: &mut Vec<El>) {
             .w_full()
             .gap(8.0)
             .center_y()
-            // The field or button beside it is named the same.
+            // What's beside it is read out with it.
             .child(text(label).font(k.ty.body).color(k.c.text_muted).w(LABELS_W).a11y_hidden())
             .child(content.grow(1.0).min_w(0.0))
     };
     let says = |key: &'static str, what: String| text(what).key(key).font(k.ty.body).wrap_anywhere().w_full();
 
     let name = dialog.file().map_or_else(|| "No file chosen".to_string(), file_name);
-    let mut name = text(name).key("sign-file").font(k.ty.body).truncate().grow(1.0).min_w(0.0);
+    let label = format!("File: {name}");
+    let mut name = text(name).key("sign-file").label(label).font(k.ty.body).truncate().grow(1.0).min_w(0.0);
     name = match dialog.file() {
         Some(path) => name.color(k.c.text_base).help(path.display().to_string()),
         None => name.color(k.c.text_muted),
@@ -357,7 +358,8 @@ pub(super) fn sign_dialog(dialog: &SignDialog, k: &Kit, layer: &mut Vec<El>) {
         .on_press_tx(State::ask_identity_file)
         .build(k)
         .key("sign-choose")
-        .label("Choose the file with the signing identity…");
+        .label("Choose the file with the signing identity…")
+        .press_on_return();
     if dialog.file().is_none() {
         choose = choose.autofocus();
     }
@@ -373,6 +375,8 @@ pub(super) fn sign_dialog(dialog: &SignDialog, k: &Kit, layer: &mut Vec<El>) {
         let mut field = dialog_field(password, dialog.error().is_some(), k)
             .key("sign-password")
             .secure()
+            // What's typed now would be gone if the password being tried is wrong.
+            .read_only(dialog.is_unlocking())
             .label("Password")
             .description(dialog.error().unwrap_or_default().to_string())
             .on_submit(State::unlock_identity)
@@ -382,10 +386,11 @@ pub(super) fn sign_dialog(dialog: &SignDialog, k: &Kit, layer: &mut Vec<El>) {
         }
         let unlock = Button::new(if dialog.is_unlocking() { "Unlocking…" } else { "Unlock" })
             .variant(ButtonVariant::Neutral)
-            .disabled(dialog.file().is_none())
+            .disabled(dialog.file().is_none() || dialog.is_unlocking())
             .on_press_tx(State::unlock_identity)
             .build(k)
-            .key("sign-unlock");
+            .key("sign-unlock")
+            .press_on_return();
         let field = el().grow(1.0).min_w(0.0).child(field);
         body = body.child(line("Password", row().gap(8.0).center_y().child(field).child(unlock)));
     }
@@ -399,7 +404,6 @@ pub(super) fn sign_dialog(dialog: &SignDialog, k: &Kit, layer: &mut Vec<El>) {
             ("Issuer", c.issuer.clone(), "sign-issuer"),
             ("Valid to", utc_date(c.valid_to), "sign-valid"),
         ] {
-            // Read out with its label: nothing beside it is named the same.
             let what = says(key, what.clone()).color(k.c.text_base).label(format!("{label}: {what}"));
             body = body.child(line(label, what).items_start());
         }
@@ -421,12 +425,17 @@ pub(super) fn sign_dialog(dialog: &SignDialog, k: &Kit, layer: &mut Vec<El>) {
         body = body.child(line(label, field));
     }
     let open = dialog.signer().is_some();
-    let mut sign = Button::new(dialog.sign_label())
+    let sign_label = dialog.sign_label();
+    let mut sign = Button::new(sign_label.clone())
+        // Cut where a long name would push Cancel out of the dialog.
+        .label_with(|font, ink| text(sign_label).font(font).color(ink).truncate())
         .variant(ButtonVariant::Submit)
         .disabled(!open)
         .on_press_tx(State::request_signature)
         .build(k)
         .key("sign-submit")
+        .shrink()
+        .min_w(0.0)
         .default_button();
     if open {
         sign = sign.focusable(true).autofocus();

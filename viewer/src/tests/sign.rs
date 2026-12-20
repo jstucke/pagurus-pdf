@@ -179,7 +179,108 @@ fn a_certificate_outside_its_dates_warns_but_signs() {
             format!("This certificate {why}. You can sign with it, but other programs will warn about the signature.")
         );
         assert!(!toolbar_button(&rt, "sign-submit").2);
+        press_key(&mut rt, Key::Enter);
+        let dir = TempDir::new("sign-dates");
+        save_copy_as(&mut rt, Some(dir.path("copy.pdf")));
+        assert_eq!((failure(&rt), bar(&rt).as_deref()), (None, Some(BY_RSA)), "{year}");
     }
+}
+
+#[test]
+fn a_long_signer_name_leaves_the_buttons_in_the_dialog() {
+    for (w, h) in [WINDOW, (480.0, 360.0)] {
+        for name in ["W".repeat(40), "Bundesministerium für Digitales und Verkehr, Referat 12".into(), "印".repeat(300)]
+        {
+            let mut rt = dialog_on(SAMPLE);
+            unlocked(&mut rt);
+            rt.update(|s, _| s.rename_signer(name.clone()));
+            resize(&mut rt, w, h);
+            let drawn = |key: &str| rt.presented(key).unwrap_or_else(|| panic!("{key} drawn")).0;
+            let [left, _, width, _] = drawn("sign-dialog");
+            let [cancel, _, cancel_w, _] = drawn("sign-cancel");
+            let [sign, _, sign_w, _] = drawn("sign-submit");
+            assert!(left + 16.0 <= cancel && cancel + cancel_w < sign, "{name} in {w}: {cancel} {sign}");
+            assert!(sign + sign_w <= left + width - 15.9, "{name} in {w}");
+            assert_eq!(toolbar_button(&rt, "sign-submit").1, format!("Sign as {name}…"), "read out whole");
+        }
+    }
+}
+
+#[test]
+fn enter_presses_choose_and_unlock_where_they_have_the_focus() {
+    let mut rt = dialog_on(SAMPLE);
+    assert_eq!(focused(&rt).as_deref(), Some("sign-choose"));
+    press_key(&mut rt, Key::Enter);
+    answer_file_dialog(&mut rt, ScriptedFileDialog { kind: FileDialogKind::Open, path: Some(RSA.into()) });
+    type_key(&mut rt, "test", Mods::default());
+    press_key(&mut rt, Key::Tab);
+    assert_eq!(focused(&rt).as_deref(), Some("sign-unlock"));
+    press_key(&mut rt, Key::Enter);
+    assert!(line(&rt, "sign-subject").is_some());
+    // Held on, it doesn't go on to sign.
+    rt.repeat_key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+    settle(&mut rt);
+    assert!(rt.file_dialog().is_none());
+}
+
+#[test]
+fn while_the_file_opens_the_password_takes_no_typing_and_unlock_no_press() {
+    let mut rt = dialog_on(SAMPLE);
+    choose_file(&mut rt, RSA);
+    type_key(&mut rt, "nope", Mods::default());
+    rt.poll = None;
+    key(&mut rt, Key::Enter);
+    rt.frame(1.0 / 60.0);
+    assert!(toolbar_button(&rt, "sign-unlock").2);
+    type_key(&mut rt, "test", Mods::default());
+    assert_eq!(typed(&rt).as_deref(), Some(""), "rather than lost once it fails");
+    rt.poll = Some(poll);
+    settle(&mut rt);
+    assert!(line(&rt, "sign-error").is_some() && !toolbar_button(&rt, "sign-unlock").2);
+    unlock(&mut rt, "test");
+    assert!(line(&rt, "sign-subject").is_some());
+}
+
+#[test]
+fn odd_values_in_the_settings_file_dont_reach_the_dialog() {
+    let dir = TempDir::new("sign-odd-settings");
+    for p12 in ["", "signer.p12"] {
+        let file = dir.path("settings.toml");
+        let reason = "I agree\nto it\t".into();
+        let signing = SigningSettings { p12_file: Some(p12.into()), reason, location: "\r\nBonn".into() };
+        Settings { signing }.write(&file).unwrap();
+        let mut rt = app();
+        rt.state.settings_file = Some(file);
+        ask_to_sign(&mut rt);
+        assert_eq!(line(&rt, "sign-file").as_deref(), Some("No file chosen"), "{p12:?}");
+        assert_eq!(focused(&rt).as_deref(), Some("sign-choose"));
+        assert_eq!(line(&rt, "sign-reason").as_deref(), Some("I agree to it"));
+        assert_eq!(line(&rt, "sign-location").as_deref(), Some("Bonn"));
+    }
+}
+
+#[test]
+fn the_file_is_read_out_with_its_label() {
+    let mut rt = dialog_on(SAMPLE);
+    let reads = |rt: &Runtime<State>, what: &str| {
+        let tree = rt.accessibility_tree();
+        tree.nodes.iter().any(|(_, n)| n.label() == Some(what) || n.value() == Some(what))
+    };
+    assert!(reads(&rt, "File: No file chosen"));
+    choose_file(&mut rt, RSA);
+    assert!(reads(&rt, "File: test-signer-rsa.p12"));
+    unlock(&mut rt, "test");
+    assert!(reads(&rt, "Valid to: 10 Dec 2036"));
+}
+
+#[test]
+fn typing_that_outlives_the_password_field_is_wiped_by_the_next_frame() {
+    let mut rt = dialog_on(SAMPLE);
+    choose_file(&mut rt, RSA);
+    unlock(&mut rt, "test");
+    rt.update(|s, _| s.overlays.sign_password_mut().text = "hunter2".into());
+    settle(&mut rt);
+    assert_eq!(rt.state.overlays.sign_password_mut().text, "");
 }
 
 /// The time `secs` after 1970, in UTC.
@@ -612,6 +713,31 @@ fn an_encrypted_document_is_signed_and_shown_without_asking_for_its_password_aga
     assert_eq!((rt.state.page_count(), bar(&rt).as_deref()), (2, Some(BY_RSA)));
     let bytes = Arc::new(fs::read(&copy).unwrap());
     assert_eq!(pdfcore::Document::open(bytes).err(), Some(pdfcore::OpenError::PasswordRequired), "still encrypted");
+}
+
+#[test]
+fn a_certified_document_is_signed_where_it_allows_it_and_a_broken_signature_stays_broken() {
+    let dir = TempDir::new("sign-others");
+    let certified = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signature-field-certified.pdf");
+    let broken = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed-broken.pdf");
+    for (path, field, outcomes) in [(certified, true, &[true, true, true][..]), (broken, false, &[false, true])] {
+        let mut rt = app_on(path);
+        if field {
+            rt.update(|s, tx| s.sign_in_field(0, tx));
+            settle(&mut rt);
+        } else {
+            ask_to_sign(&mut rt);
+        }
+        // The identity in an older program's encryption does as well.
+        choose_file(&mut rt, concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/test-signer-rsa-legacy.p12"));
+        unlock(&mut rt, "test");
+        press_key(&mut rt, Key::Enter);
+        save_copy_as(&mut rt, Some(dir.path("copy.pdf")));
+        assert_eq!(failure(&rt), None, "{path}");
+        let intact = |s: &pdfcore::Signature| s.outcome == pdfcore::SignatureOutcome::Intact;
+        let found: Vec<_> = rt.state.signature_list.rows().iter().map(|r| intact(&r.signature)).collect();
+        assert_eq!(found, outcomes, "{path}");
+    }
 }
 
 #[test]
