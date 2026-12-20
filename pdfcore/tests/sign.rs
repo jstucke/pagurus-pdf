@@ -171,6 +171,25 @@ fn a_certified_document_is_signed_where_its_level_allows_it() {
     assert_eq!(refused, Err(SignError::CantSign(CantSign::Certified)));
 }
 
+/// A form whose fields Acrobat builds from its template takes no new one, encrypted or not, but
+/// is signed in its own.
+#[test]
+fn a_form_acrobat_builds_from_its_template_is_signed_only_in_its_empty_field() {
+    let base = file("viewer-test-signature-field-xfa.pdf");
+    assert_eq!(signed(&base, ""), Err(SignError::CantSign(CantSign::FieldsFromTemplate)));
+    let field = &empty_fields(&base)[0];
+    let copy = sign(&base, "", &rsa(), &place_of(field), &details()).unwrap();
+    assert_intact(&copy, "", &["Form1[0].Approval[0]"]);
+
+    // A dynamic form as its pages, as if it didn't ask to be laid out.
+    let mut encrypted = file("viewer-test-form-encrypted-aes256.pdf").to_vec();
+    let asks = b"/NeedsRendering true";
+    let at = encrypted.windows(asks.len()).position(|w| w == asks).expect("it asks to");
+    encrypted[at..at + asks.len()].copy_from_slice(b"/NeedsRendering null");
+    let refused = signed(&Arc::new(encrypted), "owner");
+    assert_eq!(refused, Err(SignError::CantSign(CantSign::FieldsFromTemplate)), "its owner may sign it otherwise");
+}
+
 #[test]
 fn a_document_with_usage_rights_is_signed_if_they_include_it() {
     let base = file("viewer-test-usage-rights.pdf");

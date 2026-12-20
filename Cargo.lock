@@ -3191,6 +3191,7 @@ dependencies = [
  "rand_core",
  "rc2",
  "rc4",
+ "roxmltree 0.21.2",
  "rsa",
  "sha1",
  "sha2",

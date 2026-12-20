@@ -83,6 +83,10 @@
 //!   password, owner password `owner`) with permission to print and fill in forms only (bits 3 and 9
 //!   of `/P`, but neither 6 nor 4), which allows the same.
 //!
+//! `fixtures/viewer-test-signature-field-xfa.pdf` has one, empty, in a form that shows its page but
+//! whose fields Acrobat builds from its template, so it takes no new ones (see
+//! [`signature_field_from_template`]).
+//!
 //! `fixtures/viewer-test-usage-rights.pdf`, two pages like the read-only ones, carries usage
 //! rights (`/Perms /UR3`, see [`usage_rights`]), so a save appends an incremental update. Its
 //! signature's contents are zeros too.
@@ -535,6 +539,7 @@ fn main() {
         &sign_seller(encrypted_objects(&signature_fields(None), &fill_in)),
         "viewer-test-signature-field-encrypted.pdf",
     );
+    write_pdf(&signature_field_from_template(), "viewer-test-signature-field-xfa.pdf");
     write_pdf(&usage_rights(), "viewer-test-usage-rights.pdf");
     let state = FORM_STATE.replace("{checksum}", &xfa::checksum(FORM_TEMPLATE.as_bytes(), FORM_DATASETS.as_bytes()));
     let packets = [
@@ -1683,6 +1688,64 @@ fn signature_fields(docmdp: Option<u8>) -> Vec<String> {
     objects.push(appearance("100 euros", (200, 20)));
     objects
 }
+
+/// A form as Acrobat leaves a dynamic one it has signed: its page is drawn and the catalog doesn't
+/// ask to lay it out, but `/AcroForm` (6) keeps its packets (10 on), whose config says
+/// `dynamicRender` `required`. Its empty signature field `Approval` (8, its appearance 9) is also
+/// in the template, at the same place, with the name Acrobat gives such a field: below the
+/// template's subform (7).
+fn signature_field_from_template() -> Vec<String> {
+    let packets = [
+        ("preamble", FORM_PREAMBLE),
+        ("config", FORM_CONFIG),
+        ("template", SIGNATURE_TEMPLATE),
+        (
+            "datasets",
+            "<xfa:datasets xmlns:xfa=\"http://www.xfa.org/schema/xfa-data/1.0/\"><xfa:data><Form1/></xfa:data></xfa:datasets>",
+        ),
+        ("postamble", "</xdp:xdp>"),
+    ];
+    let xfa: Vec<String> =
+        packets.iter().enumerate().map(|(i, (name, _))| format!("({name}) {} 0 R", 10 + i)).collect();
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm 6 0 R /Extensions << /ADBE << /BaseVersion /1.7 /ExtensionLevel 3 >> >> >>"
+            .to_string(),
+    ];
+    objects.extend(one_page("Signed as drawn", " /Annots [8 0 R]"));
+    let appearance = "0.9 g 0 0 200 50 re f\n";
+    objects.extend([
+        format!("<< /Fields [7 0 R] /DA (/Helv 0 Tf 0 g) /XFA [{}] >>", xfa.join(" ")),
+        "<< /T (Form1[0]) /Kids [8 0 R] >>".to_string(),
+        "<< /Type /Annot /Subtype /Widget /P 3 0 R /Rect [72 540 272 590] /Parent 7 0 R /FT /Sig /T (Approval[0]) /F 4 /AP << /N 9 0 R >> >>"
+            .to_string(),
+        format!(
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 200 50] /Length {} >>\nstream\n{appearance}endstream",
+            appearance.len()
+        ),
+    ]);
+    objects.extend(packets.map(|(_, xml)| format!("<< /Length {} >>\nstream\n{xml}\nendstream", xml.len())));
+    objects
+}
+
+/// The template of [`signature_field_from_template`]: what its page shows, a heading and the
+/// signature field.
+const SIGNATURE_TEMPLATE: &str = r#"<template xmlns="http://www.xfa.org/schema/xfa-template/2.8/">
+<subform name="Form1" layout="position" locale="en_US" w="612pt" h="792pt">
+  <pageSet>
+    <pageArea name="Page1" id="Page1">
+      <contentArea x="0pt" y="0pt" w="612pt" h="792pt"/>
+      <medium stock="letter" short="612pt" long="792pt"/>
+    </pageArea>
+  </pageSet>
+  <draw name="Heading" x="72pt" y="60pt" w="300pt" h="30pt">
+    <value><text>Signed as drawn</text></value>
+    <font typeface="Arial" size="20pt" weight="bold"/>
+  </draw>
+  <field name="Approval" x="72pt" y="202pt" w="200pt" h="50pt">
+    <ui><signature><border><fill><color value="230,230,230"/></fill></border></signature></ui>
+  </field>
+</subform>
+</template>"#;
 
 /// `pdf`, a document of [`signature_fields`], signed in its field `Seller` by `pdfcore::sign` with
 /// the RSA test identity, an hour after it was certified, if it was.

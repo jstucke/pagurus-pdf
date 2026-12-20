@@ -136,7 +136,9 @@ has the details, the tests, and how the code is laid out.
   token or the system's certificates. Signatures carry the computer's time, without a timestamp from
   a service or data for long-term validation, and can't certify a document (limit what may change
   after). Dynamic forms can't be signed, nor can documents whose permissions or earlier signatures
-  forbid it; "Sign…" says why.
+  forbid it; "Sign…" says why. A dynamic form already signed in Acrobat, which shows as pages from
+  then on, can only be signed in an empty signature field it has: Acrobat wouldn't show a
+  signature anywhere else in it.
 - Scanned pages without OCR text have nothing to select.
 
 ## License

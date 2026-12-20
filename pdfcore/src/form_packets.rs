@@ -1,7 +1,8 @@
 //! A dynamic form's packets: a catalog with `/NeedsRendering true` asks the reader to lay the
 //! form out from the XML packets in `/AcroForm /XFA` (`template`, `datasets`, `form`, …)
 //! instead of drawing the pages it stores (ADR 0008). Only the packets are read here; the
-//! `xfa` crate makes a form of them.
+//! `xfa` crate makes a form of them. Of a form that shows its pages, only what its `config`
+//! packet says about its fields is read ([`fields_from_template`]).
 
 use std::fmt;
 
@@ -99,6 +100,60 @@ fn packets(array: &Array<'_>, xref: &XRef) -> Result<Vec<(String, Vec<u8>)>, For
         })
         .collect::<Result<_, _>>()?;
     Ok(packets)
+}
+
+/// Does Acrobat build the fields of the form with catalog `catalog` from its template, though it
+/// shows its pages? It does where the config packet says `dynamicRender` `required` (so in a
+/// dynamic form it has signed: its pages are drawn then, but its packets stay), and shows no
+/// field that only the document has. True too if there's a config packet that can't be read, as
+/// it may say so.
+pub(crate) fn fields_from_template(catalog: &Dict<'_>, xref: &XRef) -> bool {
+    let Some(acroform) = catalog.get::<Dict<'_>>(b"AcroForm") else { return false };
+    match entry(&acroform, b"XFA", xref) {
+        Entry::Value(Object::Array(array)) => match config_packet(&array, xref) {
+            Ok(None) => false,
+            Ok(Some(config)) => requires_dynamic_render(&config, |root| Some(root)).unwrap_or(true),
+            Err(_) => true,
+        },
+        // The whole form, the config packet being one of its root's elements.
+        Entry::Value(Object::Stream(whole)) => decoded(&whole, xref)
+            .and_then(|whole| {
+                requires_dynamic_render(&whole, |root| root.children().find(|n| n.tag_name().name() == "config"))
+            })
+            .unwrap_or(true),
+        Entry::Absent | Entry::Dangling | Entry::Value(_) => false,
+    }
+}
+
+/// The decoded config packet in `/XFA` array `array`, if it has one; the other packets may be
+/// damaged.
+fn config_packet(array: &Array<'_>, xref: &XRef) -> Result<Option<Vec<u8>>, FormPacketsError> {
+    let mut items = array.raw_iter().map(|item| resolve(item, xref));
+    while let Some(name) = items.next() {
+        let name = name.and_then(|o| PdfString::try_from(o).ok()).ok_or(FormPacketsError::Damaged)?;
+        let stream = items.next().flatten();
+        if text_string(name.as_bytes()) == "config" {
+            let stream = stream.and_then(|o| Stream::try_from(o).ok());
+            return stream.and_then(|s| decoded(&s, xref)).map(Some).ok_or(FormPacketsError::Damaged);
+        }
+    }
+    Ok(None)
+}
+
+/// Does the config element `config` finds from the root of `xml` say `dynamicRender` `required`?
+/// None if `xml` can't be read. Bytes that aren't UTF-8 (in a file's path, say) don't matter.
+fn requires_dynamic_render(
+    xml: &[u8],
+    config: impl for<'a, 'i> Fn(roxmltree::Node<'a, 'i>) -> Option<roxmltree::Node<'a, 'i>>,
+) -> Option<bool> {
+    let xml = String::from_utf8_lossy(xml);
+    let xml = roxmltree::Document::parse(&xml).ok()?;
+    let says_required = |n: roxmltree::Node<'_, '_>| {
+        // Not its `text`, which a comment before the value (Designer writes some) would hide.
+        let text: String = n.children().filter(|c| c.is_text()).filter_map(|c| c.text()).collect();
+        n.tag_name().name() == "dynamicRender" && text.trim() == "required"
+    };
+    Some(config(xml.root_element()).is_some_and(|c| c.descendants().any(says_required)))
 }
 
 /// Writes `packets` (each a name and its new XML) into `update` as the dynamic form's: each

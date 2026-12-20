@@ -86,6 +86,8 @@ const CERTIFIED_SIGN: &str = "The certifying signature doesn't allow more signat
 const ENCRYPTION_SIGN: &str = "Documents with this encryption can't be signed";
 const PERMISSIONS_SIGN: &str = "The document's permissions don't allow signing";
 const USAGE_RIGHTS_SIGN: &str = "The document's usage rights don't allow signing";
+/// Why a form whose fields Acrobat builds from its template can't be signed in a new one.
+const FROM_TEMPLATE_SIGN: &str = "Acrobat wouldn't show a signature in this form outside its own signature fields";
 /// Why a document that can be signed in its empty signature fields can't be in a new one.
 pub(crate) const ONLY_EMPTY_FIELDS_SIGN: &str = "This document only allows signing its empty signature fields";
 
@@ -103,7 +105,10 @@ impl Doc {
                 return self.may_sign.in_empty_field.err().map(cant_sign);
             }
             (DocContent::Pages, Action::SignInNewField) => {
-                let only_empty_fields = self.may_sign.in_new_field.err().map(|_| ONLY_EMPTY_FIELDS_SIGN);
+                let only_empty_fields = self.may_sign.in_new_field.err().map(|reason| match reason {
+                    CantSign::FieldsFromTemplate => cant_sign(reason),
+                    _ => ONLY_EMPTY_FIELDS_SIGN,
+                });
                 return self.block_reason(Action::SignInEmptyField).or(only_empty_fields);
             }
             (DocContent::Form(_), Action::EditPages) => Some(FORM_PAGES),
@@ -141,6 +146,7 @@ fn cant_sign(reason: CantSign) -> &'static str {
         CantSign::Encryption => ENCRYPTION_SIGN,
         CantSign::Permissions => PERMISSIONS_SIGN,
         CantSign::UsageRights => USAGE_RIGHTS_SIGN,
+        CantSign::FieldsFromTemplate => FROM_TEMPLATE_SIGN,
     }
 }
 
@@ -225,6 +231,13 @@ mod tests {
                 Some("This document only allows signing its empty signature fields")
             );
         }
+        let from_template = Err(CantSign::FieldsFromTemplate);
+        pages.may_sign = MaySign { in_empty_field: Ok(()), in_new_field: from_template };
+        assert_eq!(pages.block_reason(Action::SignInEmptyField), None);
+        assert_eq!(
+            pages.block_reason(Action::SignInNewField),
+            Some("Acrobat wouldn't show a signature in this form outside its own signature fields")
+        );
         let (form, unsupported) = (doc("viewer-test-form.pdf"), doc("viewer-test-form-unsupported.pdf"));
         for action in [Action::SignInEmptyField, Action::SignInNewField] {
             assert_eq!(form.block_reason(action), Some("Forms shown in the form view can't be signed yet"));
