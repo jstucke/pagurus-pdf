@@ -74,6 +74,24 @@ fn a_document_changed_after_its_newest_signature_says_so_with_a_caution_sign() {
     );
 }
 
+/// Asserts that the text inside the bar's element keyed `key`, as drawn, is inside the bar and
+/// clear of its buttons.
+#[track_caller]
+fn assert_clear_of_the_buttons(rt: &Runtime<State>, key: &str) {
+    let place = |key: &str| rt.presented(key).unwrap_or_else(|| panic!("no {key}")).0;
+    let (element, inside) = overlay(rt, key).unwrap();
+    let text = inside.into_iter().chain([element]).find(|e| e.text.is_some()).expect("a text");
+    let ([x, y, ..], [w, h]) = (text.rect, text.text_size.unwrap());
+    let [bar_x, bar_y, bar_w, bar_h] = place(BAR);
+    assert!(x >= bar_x && x + w <= bar_x + bar_w, "{key} is as wide as the bar at most: {x} {w}");
+    assert!(y >= bar_y && y + h <= bar_y + bar_h + 0.5, "{key} is inside the bar: {y} {h}");
+    for button in ["signature-bar-open", "signature-bar-close"] {
+        let [bx, by, _, bh] = place(button);
+        assert!(x + w <= bx + 0.5 || y + h <= by + 0.5, "{key} ends before {button}: {x} {y} {w} {h}, {bx} {by}");
+        assert!(by + bh <= bar_y + bar_h + 0.5, "{button} is inside the bar");
+    }
+}
+
 #[test]
 fn a_statement_wraps_with_its_symbol_in_a_narrow_window() {
     let mut rt = app_on(SIGNED);
@@ -83,12 +101,9 @@ fn a_statement_wraps_with_its_symbol_in_a_narrow_window() {
     assert_eq!(row(&rt, 0)[1], row(&rt, 1)[1], "side by side in a wide one");
     for width in [640.0, 480.0, 240.0] {
         resize(&mut rt, width, WINDOW.1);
-        let [_, bar_y, _, bar_h] = place(&rt, BAR);
-        let open = place(&rt, "signature-bar-open");
         for (i, symbol) in [(0, "check"), (1, "warning")] {
+            assert_clear_of_the_buttons(&rt, &format!("signature-bar-statement{i}"));
             let [x, y, w, h] = row(&rt, i);
-            assert!(x >= 0.0 && x + w <= open[0] + 0.5, "{i} ends before the button at {width}: {x} {w} {open:?}");
-            assert!(y >= bar_y && y + h <= bar_y + bar_h + 0.5, "{i} is inside the bar at {width}");
             let [sx, sy, sw, sh] = place(&rt, &format!("signature-bar-statement{i}-phosphor-{symbol}"));
             assert!(sx >= x && sx + sw <= x + w && sy >= y && sy + sh <= y + h, "{i}'s symbol is with it at {width}");
         }
@@ -98,17 +113,25 @@ fn a_statement_wraps_with_its_symbol_in_a_narrow_window() {
 }
 
 #[test]
-fn what_the_bar_says_first_wraps_before_the_button() {
+fn what_the_bar_says_first_wraps_before_the_buttons() {
     for path in [BROKEN, CERTIFIED] {
         let mut rt = app_on(path);
-        let height = rt.presented(BAR).unwrap().0[3];
         for width in [640.0, 480.0, 240.0] {
             resize(&mut rt, width, WINDOW.1);
-            let [x, _, w, _] = rt.presented("signature-bar-text").unwrap().0;
-            let open = rt.presented("signature-bar-open").unwrap().0;
-            assert!(x + w <= open[0] + 0.5, "{path} at {width}: {x} {w} {open:?}");
+            assert_clear_of_the_buttons(&rt, "signature-bar-text");
         }
-        assert!(rt.presented(BAR).unwrap().0[3] > height, "the bar grew: {path}");
+    }
+}
+
+#[test]
+fn the_bar_leaves_room_for_the_pages_in_the_smallest_window_with_the_sidebar() {
+    for path in [TWICE, BROKEN] {
+        let mut rt = app_on(path);
+        open_sidebar(&mut rt);
+        resize(&mut rt, 480.0, 360.0);
+        assert_clear_of_the_buttons(&rt, "signature-bar-text");
+        let [.., height] = rt.presented("viewport").unwrap().0;
+        assert!(height >= 160.0, "the pages have {height} pt: {path}");
     }
 }
 
@@ -117,13 +140,14 @@ fn a_broken_signature_shows_the_bar_in_the_danger_look_with_an_icon_of_its_own()
     for path in [BROKEN, BYTE_RANGE] {
         let rt = app_on(path);
         assert_eq!(bar_text(&rt).as_deref(), Some(crate::signature_bar::BROKEN), "{path}");
-        assert!(showing(&rt, "signature-bar-phosphor-x-circle"), "not the caution sign: {path}");
         assert!(!showing(&rt, "signature-bar-phosphor-seal"));
         assert_eq!(statements(&rt, BAR), [], "{path}");
         // The tests run with the dark theme.
-        let kit = crate::view::app_kit(true);
-        let (bar, _) = overlay(&rt, BAR).unwrap();
-        assert_eq!(bar.fill, kit.c.danger.bg, "{path}");
+        let danger = crate::view::app_kit(true).c.danger;
+        assert_eq!(overlay(&rt, BAR).unwrap().0.fill, danger.bg, "{path}");
+        assert_eq!(overlay(&rt, "signature-bar-text").unwrap().0.text_color, Some(danger.fg), "{path}");
+        let (icon, _) = overlay(&rt, "signature-bar-phosphor-x-circle").expect("not the caution sign");
+        assert_eq!(icon.text_color, Some(danger.icon), "{path}");
     }
 }
 

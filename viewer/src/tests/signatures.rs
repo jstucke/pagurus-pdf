@@ -47,31 +47,31 @@ pub(super) fn shown(rt: &Runtime<State>, key: &str) -> bool {
 }
 
 /// The statements under `key`, a selected row's or the signature bar's, each with the name of its
-/// symbol's icon, which is in its own color.
+/// symbol's icon. Asserts that both have the colors of that symbol, none of them green.
 pub(super) fn statements(rt: &Runtime<State>, key: &str) -> Vec<(String, &'static str)> {
     // The tests run with the dark theme.
     let c = crate::view::app_kit(true).c;
-    let colors = [
-        ("check", None),
-        ("warning", Some(c.warning.icon)),
-        ("x-circle", Some(c.danger.icon)),
-        ("question", Some(c.text_muted)),
+    let ink = rune::tok::theme(true).text;
+    // Each icon, its color and its text's.
+    let looks = [
+        ("check", ink, ink),
+        ("warning", c.warning.icon, ink),
+        ("x-circle", c.danger.icon, c.danger.fg),
+        ("question", c.text_muted, c.text_muted),
     ];
     (0..)
         .map(|i| format!("{key}-statement{i}"))
         .take_while(|key| overlay(rt, key).is_some())
         .map(|key| {
             let icon = |name: &str| overlay(rt, &format!("{key}-phosphor-{name}")).map(|(icon, _)| icon.text_color);
-            let shown = colors.into_iter().find_map(|(name, color)| Some((name, color, icon(name)?)));
+            let shown = looks.into_iter().find_map(|(name, color, text)| Some((name, color, text, icon(name)?)));
             let (_, inside) = overlay(rt, &key).unwrap();
             let said = inside.into_iter().find(|e| e.text.is_some()).expect("a text");
-            let name = shown.map_or("none", |(name, color, drawn)| {
-                assert_eq!(drawn, color.or(said.text_color), "{name}'s color");
-                name
+            let (name, text_color) = shown.map_or(("none", ink), |(name, color, text, drawn)| {
+                assert_eq!(drawn, Some(color), "{name}'s color");
+                (name, text)
             });
-            if name == "x-circle" {
-                assert_eq!(said.text_color, Some(c.danger.fg), "its text is red too");
-            }
+            assert_eq!(said.text_color, Some(text_color), "the color of the text beside {name}");
             (said.text.unwrap(), name)
         })
         .collect()
