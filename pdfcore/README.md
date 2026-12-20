@@ -59,9 +59,10 @@ must report no errors and no warnings (requires `qpdf` on `PATH`). With file pat
 cargo run -p pdfcore --example signatures -- fixtures/viewer-test-signed*.pdf sample-PDFs/crypto/*.pdf
 ```
 
-Prints what `Document::signatures` finds in each file: outcome, changed after, signer, time,
-certificate, format, page and spot, then its empty signature fields (`PDF_PASSWORD` opens
-encrypted ones). Compare with
+Prints what `Document::signatures` finds in each file: outcome, changed after, signer, whether
+the signer is verified, time, certificate, format, page and spot, then its empty signature fields
+(`PDF_PASSWORD` opens encrypted ones). `TRUSTED_ISSUERS` and `TRUSTED_SIGNERS` name the files of
+trusted certificates, separated by colons. Compare with
 `pdfsig FILE` (poppler): "Signature is Valid" is intact, "Digest Mismatch" broken, and "Total
 document signed" no change after. pdfsig doesn't check `ETSI.RFC3161` document timestamps, and
 accepts a byte range whose gap is wider than `/Contents` (`viewer-test-signed-byterange.pdf`),

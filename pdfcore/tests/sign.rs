@@ -11,7 +11,8 @@ use common::{qpdf_check, qpdf_check_but_with_password, qpdf_check_with_password,
 use pdfcore::{
     Bytes, CantSign, Document, Edit, EmptySignatureField, LocalTime, P12Identity, Rect, SaveOutcome, SignError,
     Signature, SignatureKind, SignatureOutcome, SignaturePlace, SigningAlgorithm, SigningDetails, SigningError,
-    SigningIdentity, SigningTime, TimeSource, apply_edits, save_and_sign, sign,
+    SigningIdentity, SigningTime, TimeSource, TrustedCertificate, TrustedKind, TrustedThrough, Verification,
+    apply_edits, save_and_sign, sign,
 };
 
 fn file(name: &str) -> Bytes {
@@ -71,6 +72,14 @@ fn a_document_signed_on_a_page_reads_as_intact_with_its_details() {
     assert_eq!(s.format.sub_filter, "ETSI.CAdES.detached");
     assert_eq!((s.format.digest, s.format.key.as_deref()), (Some("SHA-256"), Some("RSA 2048")));
     assert_eq!((s.field.as_str(), s.page, s.rect), ("Signature1", Some(1), None));
+}
+
+#[test]
+fn a_signature_made_here_is_verified_by_its_signers_certificate() {
+    let signed = signed(&file("viewer-test.pdf"), "").unwrap();
+    let trusted = TrustedCertificate::read(&file("test-signer-rsa.pem"), TrustedKind::Signer).unwrap();
+    let all = Document::open(signed).unwrap().signatures(&[trusted]);
+    assert_eq!(all[0].verification, Some(Verification::Verified { through: TrustedThrough::Signer }));
 }
 
 /// Asserts that `signed` has signatures in fields `fields`, oldest first, all intact, and only the

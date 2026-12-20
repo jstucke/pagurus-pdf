@@ -19,11 +19,9 @@ use super::document::SignError;
 use super::{SigningAlgorithm, SigningIdentity};
 use crate::oids::{
     CONTENT_TYPE, DATA, EC_PUBLIC_KEY, ECDSA_WITH_SHA256, ECDSA_WITH_SHA384, MESSAGE_DIGEST, P256, P384, RSA,
-    SIGNED_DATA,
+    SIGNED_DATA, SIGNING_CERTIFICATE_V2,
 };
 use crate::signatures::{self, DigestAlg};
-
-const SIGNING_CERTIFICATE_V2: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.16.2.47");
 
 /// What the CMS of each signature by one identity has in common.
 pub(super) struct CmsBuilder<'a> {

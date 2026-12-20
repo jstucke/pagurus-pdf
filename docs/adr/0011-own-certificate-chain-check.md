@@ -31,6 +31,11 @@ stays small, name constraints aren't evaluated but count as unknown.
 - Stricter than Acrobat in places: SHA-1 and RSA keys under 2048 bits never verify a signer, a
   trusted issuer's own certificate must be valid and allow issuing too, and issuers with name
   constraints verify nobody.
+- An issuer's certificate with extended key usages must allow signing documents too, as Microsoft's
+  and web browsers' checks have it; RFC 5280 leaves that open.
+- The certificates a signature carries aren't signed. Where what's signed names the signer's
+  certificate (RFC 5035, as PAdES requires), it must be that one; older signatures that don't name
+  it can be given another certificate issued for the same key.
 - Names are compared byte by byte, as RFC 5280 has issuers write them the same; one that doesn't
   verifies nobody.
 - The signing time is the signer's computer's, which can be set back. Proven times (signature

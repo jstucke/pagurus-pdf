@@ -13,6 +13,7 @@ use rsa::{Pkcs1v15Sign, Pss};
 use sha1::Sha1;
 use sha2::{Sha256, Sha384, Sha512};
 use x509_cert::Certificate;
+use x509_cert::attr::Attribute;
 use x509_cert::ext::pkix::SubjectKeyIdentifier;
 use x509_cert::name::Name;
 use x509_cert::spki::AlgorithmIdentifierOwned;
@@ -21,12 +22,14 @@ use x509_cert::time::Time;
 use super::{BrokenReason, CantCheckReason, SignatureOutcome, SignerCertificate};
 use crate::oids::{
     CONTENT_TYPE, DATA, EC_PUBLIC_KEY, ECDSA_WITH_SHA256, ECDSA_WITH_SHA384, MESSAGE_DIGEST, P256, P384, RSA, SHA1,
-    SHA256, SHA384, SHA512, SIGNED_DATA,
+    SHA256, SHA384, SHA512, SIGNED_DATA, SIGNING_CERTIFICATE_V2,
 };
 use crate::text_string::one_line;
 
 const TST_INFO: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.16.1.4");
 const SIGNING_TIME: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.5");
+/// The older `signingCertificate`, with SHA-1.
+const SIGNING_CERTIFICATE: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.16.2.12");
 const RSA_PSS: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.10");
 const MGF1: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.8");
 /// `sha1WithRSAEncryption` and the SHA-2 ones: PKCS#1 v1.5 too.
@@ -78,9 +81,19 @@ pub(super) struct Checked {
 pub(super) struct ToVerify {
     /// Those it carries, and which of them is its signer's: the one whose key it matches.
     pub(super) certificates: Vec<RawCertificate>,
-    pub(super) signer: usize,
+    signer: usize,
     /// Is it made with a digest or key that's no longer safe?
     pub(super) outdated: bool,
+    /// Does what it signed name another certificate than that one as its signer's? Which
+    /// certificates it carries isn't signed, and there may be several for a key.
+    pub(super) names_another: bool,
+}
+
+impl ToVerify {
+    /// The signer's certificate.
+    pub(super) fn signer(&self) -> &RawCertificate {
+        &self.certificates[self.signer]
+    }
 }
 
 /// A certificate with its bytes as written, which its issuer signed and which tell it from any
@@ -160,7 +173,8 @@ pub(super) fn check(contents: &[u8], signed: Option<[&[u8]; 2]>, content: Conten
             Err(reason) => cant(reason),
         };
     if checked.outcome == SignatureOutcome::Intact {
-        checked.to_verify = Some(ToVerify { certificates, signer, outdated });
+        let names_another = names_another(signer_info, &certificates[signer].der);
+        checked.to_verify = Some(ToVerify { certificates, signer, outdated, names_another });
     }
     checked
 }
@@ -308,6 +322,36 @@ fn signing_time(signer_info: &SignerInfo) -> Option<SystemTime> {
     let attrs = signer_info.signed_attrs.as_ref()?;
     let time = attrs.iter().find(|a| a.oid == SIGNING_TIME)?.values.get(0)?;
     time.decode_as::<Time>().ok().map(system_time)
+}
+
+/// Do `signer_info`'s signed attributes name a signer's certificate, as PAdES signatures must, but
+/// not `certificate`, a DER encoding? One that can't be read is as good as another's.
+fn names_another(signer_info: &SignerInfo, certificate: &[u8]) -> bool {
+    let attrs = signer_info.signed_attrs.iter().flat_map(|a| a.iter());
+    let named = attrs.filter(|a| a.oid == SIGNING_CERTIFICATE || a.oid == SIGNING_CERTIFICATE_V2);
+    let default = |oid| if oid == SIGNING_CERTIFICATE { DigestAlg::Sha1 } else { DigestAlg::Sha256 };
+    let is_named = |a: &Attribute| {
+        a.values.len() == 1 && a.values.get(0).and_then(|v| names(v, default(a.oid), certificate)) == Some(true)
+    };
+    !named.into_iter().all(is_named)
+}
+
+/// Is the first certificate that `value` names, the signer's (RFC 5035), the one with the DER
+/// encoding `certificate`? None if it can't be read.
+fn names(value: &Any, default: DigestAlg, certificate: &[u8]) -> Option<bool> {
+    // SigningCertificate(V2) ::= SEQUENCE { certs SEQUENCE OF ESSCertID(v2), ... }
+    let certs = items(value.value())?.into_iter().next()?;
+    let first = items(items(certs.value())?.first()?.value())?;
+    // ESSCertIDv2 ::= SEQUENCE { hashAlgorithm DEFAULT SHA-256, certHash OCTET STRING, ... }; the
+    // older ESSCertID has no algorithm, as it's always SHA-1.
+    let (digest, hash) = match &first[..] {
+        [algorithm, hash, ..] if algorithm.tag() == Tag::Sequence => {
+            (DigestAlg::from_oid(items(algorithm.value())?.first()?.decode_as().ok()?)?, hash)
+        }
+        [hash, ..] => (default, hash),
+        [] => return None,
+    };
+    Some(hash.tag() == Tag::OctetString && hash.value() == digest.hash(&[certificate]))
 }
 
 /// The items of a constructed value's `contents`, DER or BER.

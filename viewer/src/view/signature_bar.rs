@@ -1,11 +1,11 @@
 //! The signature bar (see `crate::signature_bar`): above the document, below the toolbar
 //! (and placing mode's hint), the check's summary beside a "Signatures" button and a close
 //! button. An intact summary is a seal and who signed, then two statements, each with its symbol;
-//! they wrap in a narrow window, symbol
-//! and text together, and in a narrower one the buttons go below them. A broken one has a cross
-//! and the danger colors, one that can't be checked a question mark, nothing while it checks.
-//! One where everything is good is green, its seal with a check mark. Assistive technology hears all of it as one status,
-//! without the symbols, so a summary replacing "Checking signatures…" is read out.
+//! they wrap in a narrow window, symbol and text together, and in a narrower one the buttons go
+//! below them. One where everything is good is green, its seal with a check mark. A broken one has
+//! a cross and the danger colors, one that can't be checked a question mark, nothing while it
+//! checks. Assistive technology hears all of it as one status, without the symbols, so a summary
+//! replacing "Checking signatures…" is read out.
 
 use rune::tok::{self, space};
 use rune::{Color, El, Icon, icon, row, text};

@@ -30,7 +30,7 @@ use crate::objects::dicts;
 use crate::pdf_date::parse_moment;
 use crate::text_string::{one_line, text_string};
 
-use check::{Content, ToVerify};
+use check::Content;
 pub(crate) use check::{DigestAlg, certificate_details, signer_name};
 pub use trust::{
     CertificateFault, CertificateFileError, NotVerifiedReason, TrustedCertificate, TrustedKind, TrustedThrough,
@@ -825,21 +825,20 @@ fn signature(
                 TimeSource::SignerComputer
             },
         }),
-        None if !is_timestamp => {
+        // Only in the dictionary itself, which the signature signs: an object of its own could
+        // be replaced later, and with it the time the signer's certificate must be valid at.
+        None if !is_timestamp && sig.get_ref(b"M").is_none() => {
             text(b"M").and_then(|m| parse_moment(&m)).map(|at| SigningTime { at, source: TimeSource::SignerComputer })
         }
         None => None,
     };
     let Place { page, rect, .. } = Place::shown(pages.places(&f.widgets));
     let to_verify = checked.as_ref().and_then(|c| c.to_verify.as_ref()).filter(|_| !is_timestamp);
-    let verification = to_verify.map(|ToVerify { certificates, signer, outdated }| {
-        let signed = trust::Signed { signer: &certificates[*signer], carried: certificates, outdated: *outdated };
-        trust::verify(&signed, time.map(|t| t.at.time), trusted)
-    });
+    let verification = to_verify.map(|signed| trust::verify(signed, time.map(|t| t.at.time), trusted));
     let checked_signer = checked.as_ref().and_then(|c| c.signer.clone());
     // What a verified signer is called is what was verified, not what the dictionary claims.
     let signer = checked_signer.or_else(|| match (&verification, to_verify) {
-        (Some(Verification::Verified { .. }), Some(v)) => Some(trust::subject_name(&v.certificates[v.signer].parsed)),
+        (Some(Verification::Verified { .. }), Some(v)) => Some(trust::subject_name(&v.signer().parsed)),
         _ => text(b"Name"),
     });
     Signature {
@@ -877,7 +876,7 @@ mod tests {
     use crate::links::tests::pdf_bytes_with;
 
     /// Signature field `S1`, a widget on page 1 whose value is object 7.
-    const FIELD: &str = "/Subtype /Widget /FT /Sig /T (S1) /V 7 0 R /Rect [72 700 200 715]";
+    pub(super) const FIELD: &str = "/Subtype /Widget /FT /Sig /T (S1) /V 7 0 R /Rect [72 700 200 715]";
 
     /// A two-page document whose first page has signature field `S1` (a widget at
     /// [72 700 200 715]) signed with signature dictionary 7, `sig`; its bytes before signing.

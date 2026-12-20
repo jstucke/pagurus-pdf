@@ -4,10 +4,11 @@
 //!
 //! A row shows the signature as a whole as an icon (a seal for intact, with a check mark and green
 //! only if its signer is verified and nothing changed after it, a cross in the danger color for
-//! broken, a question mark for can't be checked) beside its signer, or "Document timestamp" and its service, its signing time
-//! and a "Certifying" tag on a certifying signature. The selected row is filled and shows its
-//! statements, each with its symbol, and its details under that, each line wrapping. Assistive
-//! technology reads its name (signer), then the rest; the selected row is expanded to it.
+//! broken, a question mark for can't be checked) beside its signer, or "Document timestamp" and its
+//! service, its signing time and a "Certifying" tag on a certifying signature. The selected row is
+//! filled and shows its statements, each with its symbol, and its details under that, each line
+//! wrapping. Assistive technology reads its name (signer), then the rest; the selected row is
+//! expanded to it.
 //!
 //! An empty signature field's row says so beside its own icon, with its name and page under it.
 //! The selected one shows a "Sign…" button under that, which assistive technology finds in the

@@ -126,6 +126,7 @@ cargo run --release -p pagurus-pdf              # then Open… or drop a file on
 | `src/failure_toast.rs` | The toast about a web address that didn't open: the last failure, its 10 s, Copy link |
 | `src/position.rs` | Positions as page points: reading the one under a point, scrolling to one |
 | `src/schedule.rs` | Which pages to render and extract; releasing far pages |
+| `src/trusted.rs` | The reader's trusted certificates: read from their folder beside the settings file at each signature check |
 | `src/worker.rs` | Render/text threads; the UI replaces the queue as the view moves |
 | `src/form.rs` | The form view of a dynamic form (ADR 0008): reading it from the document, its elements' keys and images, its inputs and the form edits they commit (undone by the form state each edit leaves), what it blocks (page, comment and file edits, printing, view modes, tools, page navigation), its zoom and keys |
 | `src/view/` | Toolbar, document (pages, highlights, scrolling viewport, cursor), the Mark buttons and menu (`marks.rs`), empty state, the form view (`form.rs`: the template's layouts as Rune's), the sidebar with its grip (`sidebar.rs`) and the outline's tree (`outline.rs`), the "Open link?" dialog and the toast about a link that didn't open (rune-kit, themed in `kit.rs`); the toolbar's icons (Phosphor) and its More menu for narrow windows; the file's name is in the window's title, not the toolbar |

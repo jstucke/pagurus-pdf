@@ -13,8 +13,8 @@
     </p>
     <p>
       Signed documents show who signed them, whether each signature still matches the document,
-      and whether anything was changed after signing. Signers' certificates aren't checked for
-      trust yet. Sign documents yourself with a .p12 file, in a box you drag on the page, in an
+      whether anything was changed after signing, and whether a certificate you trust verifies the
+      signer. Sign documents yourself with a .p12 file, in a box you drag on the page, in an
       empty signature field or without showing it.
     </p>
     <p>
