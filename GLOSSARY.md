@@ -155,6 +155,11 @@ for a visible signature, an empty signature field, or a click for an invisible o
 of the tool, which stays chosen, and ends with the choice, Esc or "Sign…" again.
 _Avoid_: Sign tool, signing mode
 
+**Signed copy**:
+The new file signing makes: the document with every change made so far and the new signature. It
+takes the document's place in the window; the original file stays as it was.
+_Avoid_: Signed version, export
+
 ### Comments
 
 **Comment**:
@@ -257,7 +262,7 @@ The other password of an encrypted document, kept by whoever encrypted it: it op
 _Avoid_: Permissions password, master password
 
 **Unlock**:
-To lift an open document's ban on printing by entering its owner password; it lasts until the document is closed, and lifts its ban on signing too, but the document stays read-only.
+To lift an open document's ban on printing by entering its owner password; it lasts until the document is closed, and lifts its ban on signing too, but the document stays read-only. Also to open the file that holds a signing identity with its password, in the Sign dialog.
 
 ### Editing
 

@@ -16,8 +16,8 @@
 //! dialog that asked, on the document as it was. Then signing, checking the signature and writing
 //! the copy run in one go, so nothing comes in between: only a copy whose signature reads as
 //! intact is written. The window then shows the copy, opened with the document's password, a toast
-//! naming it. If anything fails, a toast says what, nothing is written and the document stays as
-//! it was, its changes unsaved.
+//! naming it. If signing, the check or writing fails, a toast says why, no copy is left and the
+//! document stays as it was, its changes unsaved.
 //!
 //! An edit landing behind the dialog (an Insert pages dialog answered late, say) may move or take
 //! the place chosen, so it closes the dialog, a toast saying so.
@@ -77,6 +77,11 @@ pub(crate) enum SignText {
     Reason,
     Location,
     Contact,
+}
+
+impl SignText {
+    /// All of them, as the dialog shows them.
+    pub(crate) const ALL: [SignText; 3] = [SignText::Reason, SignText::Location, SignText::Contact];
 }
 
 /// The signing identity, before and after its file is opened.
@@ -161,7 +166,7 @@ fn signed_copy(
 
 /// The signing identity in the .p12 file at `path`, opened with `password`, or why not, in a
 /// sentence.
-pub(crate) fn open_identity(path: &Path, password: &Password) -> Result<Box<pdfcore::P12Identity>, String> {
+pub(crate) fn read_identity(path: &Path, password: &Password) -> Result<Box<pdfcore::P12Identity>, String> {
     let read = || {
         // Only a file: reading a pipe could wait forever.
         if !fs::metadata(path)?.is_file() {
@@ -364,6 +369,8 @@ impl State {
                 continue;
             }
             changed = true;
+            // Typing that went on in another field meanwhile keeps the keys there.
+            let typing = SignText::ALL.into_iter().any(|t| dialog.text(t).focused);
             let opened = identity.and_then(|identity| {
                 let signer = pdfcore::identity_signer(&*identity);
                 Ok((identity, signer.ok_or_else(|| format!("{}.", P12Error::NoCertificate))?))
@@ -377,8 +384,7 @@ impl State {
                     }
                     dialog.identity = Identity::Open { identity, signer, warning };
                     // What had the focus, the password field or "Unlock", goes.
-                    let typing = [SignText::Reason, SignText::Location, SignText::Contact];
-                    if !typing.into_iter().any(|t| dialog.text(t).focused) {
+                    if !typing {
                         tx.focus("sign-submit", true);
                     }
                 }
@@ -386,7 +392,7 @@ impl State {
                     // Said each time: the line in the dialog stays the same on a second miss.
                     tx.announce(why.clone(), LiveRegion::Assertive);
                     dialog.error = Some(why);
-                    dialog.identity = Identity::locked(true);
+                    dialog.identity = Identity::locked(!typing);
                 }
             }
         }
@@ -553,7 +559,7 @@ mod tests {
 
     #[test]
     fn a_signature_that_doesnt_read_as_intact_makes_no_copy_whatever_earlier_ones_do() {
-        let identity = open_identity(&Path::new(DIR).join("test-signer-rsa.p12"), &Password::new("test")).unwrap();
+        let identity = read_identity(&Path::new(DIR).join("test-signer-rsa.p12"), &Password::new("test")).unwrap();
         let identity = Faulty(identity);
         let time = LocalTime { time: UNIX_EPOCH + Duration::from_secs(1_800_000_000), utc_offset_minutes: 60 };
         let details = SigningDetails { time, reason: None, location: None, contact: None };

@@ -12,6 +12,8 @@ use super::comments::click_comment;
 use super::edits::{press, toolbar_button};
 use super::save::{TempDir, answer_file_dialog};
 use super::*;
+use crate::overlays::Modal;
+use crate::save::SavePrompt;
 use crate::settings::{Settings, SigningSettings};
 
 const FIELDS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signature-field.pdf");
@@ -233,19 +235,72 @@ fn an_answer_for_a_dialog_closed_meanwhile_does_nothing() {
 
 #[test]
 fn typing_a_reason_while_the_file_opens_keeps_the_keys_there() {
+    for (password, opens) in [("test", true), ("nope", false)] {
+        let mut rt = dialog_on(SAMPLE);
+        choose_file(&mut rt, RSA);
+        type_key(&mut rt, password, Mods::default());
+        rt.poll = None;
+        key(&mut rt, Key::Enter);
+        rt.frame(1.0 / 60.0);
+        click_on(&mut rt, "sign-reason");
+        type_key(&mut rt, "I ", Mods::default());
+        rt.poll = Some(poll);
+        settle(&mut rt);
+        assert_eq!((line(&rt, "sign-subject").is_some(), line(&rt, "sign-error").is_some()), (opens, !opens));
+        type_key(&mut rt, "agree", Mods::default());
+        let reason = crate::sign::SignText::Reason;
+        assert_eq!(rt.state.overlays.sign().unwrap().text(reason).text, "I agree", "{password}");
+        assert_eq!(typed(&rt).unwrap_or_default(), "", "{password}");
+    }
+}
+
+#[test]
+fn the_password_and_the_opened_identity_go_with_the_dialog() {
     let mut rt = dialog_on(SAMPLE);
-    choose_file(&mut rt, RSA);
-    type_key(&mut rt, "test", Mods::default());
-    rt.poll = None;
-    key(&mut rt, Key::Enter);
-    rt.frame(1.0 / 60.0);
-    click_on(&mut rt, "sign-reason");
-    rt.poll = Some(poll);
-    settle(&mut rt);
-    assert!(line(&rt, "sign-subject").is_some());
-    type_key(&mut rt, "I agree", Mods::default());
-    let reason = crate::sign::SignText::Reason;
-    assert_eq!(rt.state.overlays.sign().unwrap().text(reason).text, "I agree");
+    // Canceled with a password typed, then unlocked; replaced by another dialog the same.
+    for step in 0..4 {
+        choose_file(&mut rt, RSA);
+        type_key(&mut rt, "test", Mods::default());
+        if step % 2 == 1 {
+            press_key(&mut rt, Key::Enter);
+            assert!(line(&rt, "sign-subject").is_some());
+        }
+        if step < 2 {
+            press(&mut rt, "sign-cancel");
+        } else {
+            rt.update(|s, _| {
+                s.overlays.show(Modal::Save(SavePrompt::Overwrite { overwrite_note: true, signed_note: false }))
+            });
+            settle(&mut rt);
+            press_key(&mut rt, Key::Escape);
+        }
+        assert!(rt.state.overlays.sign().is_none() && rt.state.overlays.sign_password_mut().text.is_empty());
+        ask_to_sign(&mut rt);
+        assert_eq!((line(&rt, "sign-subject"), typed(&rt).as_deref()), (None, Some("")), "step {step}");
+    }
+}
+
+#[test]
+fn the_signed_copy_may_replace_the_open_document_through_a_link_too() {
+    let dir = TempDir::new("sign-over");
+    let original = dir.copy_fixture(SAMPLE, "contract.pdf");
+    let link = dir.path("link.pdf");
+    std::os::unix::fs::symlink(&original, &link).unwrap();
+    for target in [&original, &link] {
+        let mut rt = app_on(original.to_str().unwrap());
+        rt.update(|s, tx| s.rotate_pages(vec![0], crate::edit::Rotation::Right, tx));
+        ask_to_sign(&mut rt);
+        unlocked(&mut rt);
+        press_key(&mut rt, Key::Enter);
+        save_copy_as(&mut rt, Some(target.clone()));
+        assert_eq!(failure(&rt), None);
+        assert_eq!(bar(&rt).as_deref(), Some(BY_RSA));
+        assert!(!rt.state.dirty());
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink(), "still a link");
+        let signed = pdfcore::Document::open(Arc::new(fs::read(&original).unwrap())).unwrap();
+        assert!(!signed.signatures().last().expect("signed").changed_after);
+        fs::copy(SAMPLE, &original).unwrap();
+    }
 }
 
 #[test]

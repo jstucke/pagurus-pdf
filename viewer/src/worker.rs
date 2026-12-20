@@ -374,7 +374,7 @@ fn check_signatures(check: u64, bytes: Bytes, password: Password) -> SignaturesD
 /// Attempt `number` to open the .p12 file `file` with `password`, which goes before the result is
 /// handed over. One that makes the reader panic is as good as damaged.
 fn open_identity(number: u64, file: &Path, password: Password) -> IdentityDone {
-    let opened = catch_unwind(AssertUnwindSafe(|| sign::open_identity(file, &password)));
+    let opened = catch_unwind(AssertUnwindSafe(|| sign::read_identity(file, &password)));
     drop(password);
     IdentityDone { number, identity: opened.unwrap_or_else(|_| Err(format!("{}.", P12Error::Malformed))) }
 }

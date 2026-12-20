@@ -27,7 +27,7 @@ A fast, native PDF viewer for Linux, written purely in Rust: view, comment on an
   the page. A signature's spot on the page shows its signer and result on hover and opens its
   details on a click. Empty signature fields are listed after the signatures, and show on hover
   over their spots on the page, with the reason where the document doesn't allow signing in them.
-- **Signing** with a certificate file (.p12 or .pfx): "Sign…" in the toolbar lets you choose where the
+- **Signing** with a signing identity from a .p12 or .pfx file (a certificate with its key): "Sign…" in the toolbar lets you choose where the
   signature goes (a box you drag on a page, an empty signature field, or a click for one that
   doesn't show), then asks for the file and its password, shows the certificate, with a warning if it
   isn't valid today, and takes a reason, location and contact. The signed copy is saved as a new file, with
@@ -132,7 +132,7 @@ has the details, the tests, and how the code is laid out.
   filled.
 - Signatures are checked for changes, but their signers aren't verified yet (no trust check):
   a signature can be intact whoever made it.
-- Documents can be signed only with a certificate file (.p12 or .pfx), not with a smart card, a
+- Documents can be signed only with a .p12 or .pfx file, not with a smart card, a
   token or the system's certificates. Signatures carry the computer's time, without a timestamp from
   a service or data for long-term validation, and can't certify a document (limit what may change
   after). Dynamic forms can't be signed, nor can documents whose permissions or earlier signatures

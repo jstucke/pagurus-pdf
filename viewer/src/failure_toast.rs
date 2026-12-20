@@ -1,8 +1,9 @@
-//! Error toasts at the bottom right of the window: a web address that didn't open (with Copy
-//! link), a document that couldn't be saved or was saved without compacting it (or a form saved
-//! with fields flagged), pages that couldn't be inserted, a file that couldn't be attached, a
-//! copy of an attached file that couldn't be saved, a print: sent, or why not, a form that
-//! couldn't be mailed, or a document signed, or why not. Each stays for [`TOAST_SECS`] unless closed first. Drawn by `view::failure_toast`.
+//! Toasts at the bottom right of the window, mostly about what failed: a web address that didn't
+//! open (with Copy link), a document that couldn't be saved or was saved without compacting it (or
+//! a form saved with fields flagged), pages that couldn't be inserted, a file that couldn't be
+//! attached, a copy of an attached file that couldn't be saved, a print: sent, or why not, a form
+//! that couldn't be mailed, or a document signed, or why not. Each stays for [`TOAST_SECS`] unless
+//! closed first. Drawn by `view::failure_toast`.
 
 use std::time::Duration;
 
