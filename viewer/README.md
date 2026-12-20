@@ -80,8 +80,10 @@ cargo run --release -p pagurus-pdf              # then Open… or drop a file on
   Esc or Sign… again leaves it. Where the document can't be signed the button is disabled and says
   why; where it allows signing only its empty fields, the pages take clicks only on those, and if
   none shows, Sign… opens the Signatures tab at the first. Once the place is chosen, the Sign dialog
-  asks for the .p12 file and its password (Unlock or Enter), shows the certificate and takes a
-  reason, location and contact; "Sign as NAME…" asks where to save the signed copy, which then
+  asks for the .p12 file, unless there is one from the last signature. If the file doesn't open
+  without a password, "Unlock NAME.p12" asks for it in place of the Sign dialog (Unlock or Enter);
+  Cancel leads back, where "Unlock…" asks again and "Choose…" takes another file. The Sign dialog
+  then shows the certificate and takes a reason, location and contact; "Sign as NAME…" asks where to save the signed copy, which then
   replaces the document in the window. A failure says why in a toast, writes nothing and leaves the
   document with its unsaved changes. `$XDG_CONFIG_HOME/pagurus-pdf/settings.toml`
   (`~/.config/pagurus-pdf/settings.toml`) keeps the file's path, the reason and the location.
@@ -112,7 +114,7 @@ cargo run --release -p pagurus-pdf              # then Open… or drop a file on
 | `src/navigation.rs` | Zoom (Fit width, Fit height, Fit page, steps, Ctrl+wheel), jumps, moving through pages, page turns |
 | `src/wheel.rs` | The viewport's wheel handler: Ctrl+wheel zoom; in Single page, scrolling within the page and the page turn past its edge |
 | `src/tool.rs` | The Hand and Select tools: choosing one, holding Space, the drag's tool |
-| `src/password.rs` | Password-protected documents: the one waiting behind the password dialog, trying a password, keeping it in memory; the same dialog asking for the owner password before printing |
+| `src/password.rs` | Password-protected documents: the one waiting behind the password dialog, trying a password, keeping it in memory; the same dialog asking for the owner password before printing, and for the password of a .p12 file |
 | `src/pan.rs` | Panning, and the document's drag handler that picks a pan, a select drag or a place for a signature |
 | `src/placing.rs` | Sign… and placing mode: choosing where the signature goes with a box, a click or an empty signature field |
 | `src/sign.rs` | The Sign dialog's state and the signed copy: opening the .p12 file, the question about deleted content, Save As, signing, checking and writing the copy, and opening it |

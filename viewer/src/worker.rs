@@ -20,12 +20,13 @@ use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::Duration;
 
 use pdfcore::{Bytes, Comment, Document, Link, P12Error, P12Identity, Renderer, Signature, TextPage};
 use rune::{Pixels, Waker};
 
 use crate::password::Password;
-use crate::sign;
+use crate::sign::{self, NotOpened};
 
 pub enum Job {
     Render {
@@ -79,8 +80,8 @@ pub struct TextDone {
 pub struct IdentityDone {
     /// The attempt's number, as [`Workers::open_identity`] was given it.
     pub number: u64,
-    /// The signing identity, or why the file doesn't open, in a sentence.
-    pub identity: Result<Box<P12Identity>, String>,
+    /// The signing identity, or why the file doesn't open.
+    pub identity: Result<Box<P12Identity>, NotOpened>,
 }
 
 /// A finished signature check.
@@ -103,8 +104,8 @@ struct Queue {
     check: Option<(u64, Bytes, Password)>,
     /// Finished signature checks.
     checked: Vec<SignaturesDone>,
-    /// Headless: the .p12 file to open, which [`Workers::run_pending`] opens.
-    identity: Option<(u64, PathBuf, Password)>,
+    /// Headless: the .p12 files to open, which [`Workers::run_pending`] opens.
+    identity_files: Vec<(u64, PathBuf, Password)>,
     /// The .p12 files opened, or not.
     identities: Vec<IdentityDone>,
 }
@@ -112,7 +113,15 @@ struct Queue {
 struct Shared {
     queue: Mutex<Queue>,
     ready: Condvar,
+    /// A .p12 file was opened, or not.
+    identity_ready: Condvar,
     waker: Waker,
+}
+
+impl Shared {
+    fn new(waker: Waker) -> Arc<Shared> {
+        Arc::new(Shared { queue: Mutex::default(), ready: Condvar::new(), identity_ready: Condvar::new(), waker })
+    }
 }
 
 impl Shared {
@@ -130,7 +139,7 @@ pub struct Workers {
 impl Workers {
     /// `threads` background threads.
     pub fn spawn(waker: Waker, threads: usize) -> Workers {
-        let shared = Arc::new(Shared { queue: Mutex::default(), ready: Condvar::new(), waker });
+        let shared = Shared::new(waker);
         for i in 0..threads.max(1) {
             let shared = shared.clone();
             std::thread::Builder::new()
@@ -143,7 +152,7 @@ impl Workers {
 
     /// No threads: jobs run when [`Workers::run_pending`] is called.
     pub fn sync(waker: Waker) -> Workers {
-        Workers { shared: Arc::new(Shared { queue: Mutex::default(), ready: Condvar::new(), waker }), threaded: false }
+        Workers { shared: Shared::new(waker), threaded: false }
     }
 
     /// Switch to another document, which opens with `password`; drops the old one's pending
@@ -221,19 +230,28 @@ impl Workers {
     /// window.
     pub fn open_identity(&self, number: u64, file: PathBuf, password: Password) {
         if !self.threaded {
-            self.shared.lock().identity = Some((number, file, password));
+            self.shared.lock().identity_files.push((number, file, password));
             return;
         }
         let shared = self.shared.clone();
         let spawned = std::thread::Builder::new().name("p12-open".into()).spawn(move || {
             let done = open_identity(number, &file, password);
             shared.lock().identities.push(done);
+            shared.identity_ready.notify_all();
             (shared.waker)();
         });
         if let Err(e) = spawned {
-            let identity = Err(format!("Couldn't open the file: {e}"));
+            let identity = Err(NotOpened::Other(format!("Couldn't open the file: {e}")));
             self.shared.lock().identities.push(IdentityDone { number, identity });
             (self.shared.waker)();
+        }
+    }
+
+    /// Waits up to `most` for a .p12 file to be opened, or not; not at all headless.
+    pub fn wait_for_identity(&self, most: Duration) {
+        if self.threaded {
+            let waits = |q: &mut Queue| q.identities.is_empty();
+            drop(self.shared.identity_ready.wait_timeout_while(self.shared.lock(), most, waits));
         }
     }
 
@@ -246,11 +264,11 @@ impl Workers {
         if self.threaded {
             return;
         }
-        let (doc, jobs, check, identity) = {
+        let (doc, jobs, check, identity_files) = {
             let mut q = self.shared.lock();
-            (q.doc.clone(), std::mem::take(&mut q.jobs), q.check.take(), q.identity.take())
+            (q.doc.clone(), std::mem::take(&mut q.jobs), q.check.take(), std::mem::take(&mut q.identity_files))
         };
-        if let Some((number, file, password)) = identity {
+        for (number, file, password) in identity_files {
             let done = open_identity(number, &file, password);
             self.shared.lock().identities.push(done);
         }
@@ -280,7 +298,7 @@ impl Drop for Workers {
         q.doc = None;
         q.jobs.clear();
         q.check = None;
-        q.identity = None;
+        q.identity_files.clear();
         q.identities.clear();
     }
 }
@@ -376,7 +394,7 @@ fn check_signatures(check: u64, bytes: Bytes, password: Password) -> SignaturesD
 fn open_identity(number: u64, file: &Path, password: Password) -> IdentityDone {
     let opened = catch_unwind(AssertUnwindSafe(|| sign::read_identity(file, &password)));
     drop(password);
-    IdentityDone { number, identity: opened.unwrap_or_else(|_| Err(format!("{}.", P12Error::Malformed))) }
+    IdentityDone { number, identity: opened.unwrap_or_else(|_| Err(P12Error::Malformed.into())) }
 }
 
 /// Keys of the current document's jobs that are running.
@@ -442,7 +460,7 @@ mod tests {
             1,
         );
         w.check_signatures(7, Arc::new(std::fs::read(path).unwrap()), Password::default());
-        finished.recv_timeout(std::time::Duration::from_secs(30)).expect("the check finishes");
+        finished.recv_timeout(Duration::from_secs(30)).expect("the check finishes");
         let checked = w.take_signatures();
         assert_eq!(checked.len(), 1);
         assert_eq!(checked[0].check, 7);
@@ -463,7 +481,7 @@ mod tests {
         let file = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/test-signer-ec.p12"));
         let password = Password::new("test");
         w.open_identity(3, file, password.clone());
-        finished.recv_timeout(std::time::Duration::from_secs(30)).expect("it opens");
+        finished.recv_timeout(Duration::from_secs(30)).expect("it opens");
         let opened = w.take_identities();
         assert_eq!((opened.len(), opened[0].number, opened[0].identity.is_ok()), (1, 3, true));
         assert_eq!(password.copies(), 1, "the thread kept no password");
@@ -492,7 +510,7 @@ mod tests {
         let password = Password::new("user");
         w.set_document(1, Arc::new(std::fs::read(path).unwrap()), password.clone());
         w.submit(vec![Job::Text { page: 0 }]);
-        finished.recv_timeout(std::time::Duration::from_secs(30)).expect("the job finishes");
+        finished.recv_timeout(Duration::from_secs(30)).expect("the job finishes");
         let texts = w.take_texts();
         let text = texts[0].text.as_ref().expect("extracted").text();
         assert!(text.contains("The first of two pages."), "{text}");

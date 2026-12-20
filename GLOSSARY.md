@@ -263,7 +263,7 @@ The other password of an encrypted document, kept by whoever encrypted it: it op
 _Avoid_: Permissions password, master password
 
 **Unlock**:
-To lift an open document's ban on printing by entering its owner password; it lasts until the document is closed, and lifts its ban on signing too, but the document stays read-only. Also to open the file that holds a signing identity with its password, in the Sign dialog.
+To lift an open document's ban on printing by entering its owner password; it lasts until the document is closed, and lifts its ban on signing too, but the document stays read-only. Also to open the file that holds a signing identity with its password.
 
 ### Editing
 
