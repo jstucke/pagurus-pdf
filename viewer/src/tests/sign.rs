@@ -844,7 +844,7 @@ fn save_copy_as(rt: &mut Runtime<State>, path: Option<PathBuf>) -> FileDialogOpt
 
 /// What the signature bar says.
 fn bar(rt: &Runtime<State>) -> Option<String> {
-    rt.state.signature_bar().map(|b| b.text)
+    rt.state.signature_bar().map(|b| b.said())
 }
 
 const BY_RSA: &str = "Signed by Test Signer RSA · unchanged since signing · signer not verified";

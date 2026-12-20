@@ -2,11 +2,11 @@
 //! `crate::signature_list`): its signatures, or a line saying the check is under way or failed,
 //! then its empty signature fields; or a line saying there are neither.
 //!
-//! A row shows its result as an icon (a seal for intact, a warning in the warning color for
-//! broken, a question mark for can't be checked: never green, never a check mark) beside its
-//! signer, or "Document timestamp" and its service, its signing time and a "Certifying" tag on
-//! a certifying signature. The selected row is filled and shows its result and details under
-//! that, each line wrapping. Assistive technology reads its name (signer), then the rest; the
+//! A row shows the signature as a whole as an icon (a seal for intact, a cross in the danger
+//! color for broken, a question mark for can't be checked: never a check mark, as its signer
+//! isn't verified) beside its signer, or "Document timestamp" and its service, its signing time
+//! and a "Certifying" tag on a certifying signature. The selected row is filled and shows its
+//! statements, each with its sign, and its details under that, each line wrapping. Assistive technology reads its name (signer), then the rest; the
 //! selected row is expanded to it.
 //!
 //! An empty signature field's row says so beside its own icon, with its name and page under it.
@@ -20,13 +20,13 @@ use rune::{Color, El, Icon, ScrollSpec, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
 use super::SELECTED;
-use super::icons::{QUESTION, SEAL, SIGNATURE, WARNING};
+use super::icons::{CHECK, QUESTION, SEAL, SIGNATURE, WARNING, X_CIRCLE};
 use crate::empty_fields;
-use crate::signature_list::{CheckState, LIST, Row, RowId, SCROLL, row_key};
+use crate::signature_list::{CheckState, LIST, Row, RowId, SCROLL, Sign, Statement, row_key};
 use crate::state::State;
 
-/// The result icon's size.
-const ICON: f32 = 16.0;
+/// The size of a row's icon and of a statement's sign.
+pub(super) const ICON: f32 = 16.0;
 
 /// The Signatures tab.
 pub(super) fn signatures_tab(s: &State, k: &Kit, t: &tok::Theme) -> El {
@@ -123,7 +123,7 @@ fn signature_row(r: &Row, i: usize, selected: bool, k: &Kit, ink: Color) -> El {
                 .border(1.0, k.c.text_muted),
         );
     }
-    let (color, glyph) = result_look(&r.signature, k, ink);
+    let (glyph, color) = signature_look(&r.signature, k, ink);
     let mut lines = col().w_full().grow(1.0).min_w(0.0).child(title);
     if let Some(service) = &texts.service {
         lines = lines.child(muted(service));
@@ -132,9 +132,15 @@ fn signature_row(r: &Row, i: usize, selected: bool, k: &Kit, ink: Color) -> El {
         lines = lines.child(muted(time));
     }
     if selected {
-        let mut details = col().key(format!("{key}-details")).w_full().gap(2.0).pt(space::S1).child(
-            text(texts.result.clone()).key(format!("{key}-result")).font(k.ty.body).color(color).wrap().w_full(),
-        );
+        let mut details = col().key(format!("{key}-details")).w_full().gap(2.0).pt(space::S1);
+        for (i, s) in texts.statements().enumerate() {
+            let ink = match s.sign {
+                Some(Sign::Broken) => k.c.danger.fg,
+                Some(Sign::Question) => k.c.text_muted,
+                _ => ink,
+            };
+            details = details.child(statement(s, format!("{key}-statement{i}"), k, ink).w_full());
+        }
         for line in &texts.details {
             details = details.child(muted(line));
         }
@@ -212,13 +218,35 @@ fn list_row(id: RowId, selected: bool, k: &Kit, parts: impl IntoIterator<Item = 
         .child(fill.children(parts))
 }
 
-/// The color of `s`'s result and its icon: the warning color and icon for a broken one, `ink`
-/// and a seal for an intact one, the muted color and a question mark for one that can't be
+/// The icon standing for `s` as a whole, and its color: a seal in `ink` for an intact one, a
+/// cross in the danger color for a broken one, a muted question mark for one that can't be
 /// checked.
-fn result_look(s: &Signature, k: &Kit, ink: Color) -> (Color, &'static Icon) {
+fn signature_look(s: &Signature, k: &Kit, ink: Color) -> (&'static Icon, Color) {
     match s.outcome {
-        SignatureOutcome::Intact => (ink, &SEAL),
-        SignatureOutcome::Broken { .. } => (k.c.warning.icon, &WARNING),
-        SignatureOutcome::CantCheck { .. } => (k.c.text_muted, &QUESTION),
+        SignatureOutcome::Intact => (&SEAL, ink),
+        SignatureOutcome::Broken { .. } => sign_look(Sign::Broken, k, ink),
+        SignatureOutcome::CantCheck { .. } => sign_look(Sign::Question, k, k.c.text_muted),
     }
+}
+
+/// `sign`'s icon, and its color: yellow for caution, red for broken, else `ink`.
+pub(super) fn sign_look(sign: Sign, k: &Kit, ink: Color) -> (&'static Icon, Color) {
+    match sign {
+        Sign::Check => (&CHECK, ink),
+        Sign::Caution => (&WARNING, k.c.warning.icon),
+        Sign::Broken => (&X_CIRCLE, k.c.danger.icon),
+        Sign::Question => (&QUESTION, ink),
+    }
+}
+
+/// `s` in `ink`, its sign before it at the first of its lines; without a sign, its text starts
+/// where the others' do. Keyed `key`, its sign with the icon's name after that. For the tab and
+/// the signature bar.
+pub(super) fn statement(s: &Statement, key: String, k: &Kit, ink: Color) -> El {
+    let sign = match s.sign.map(|sign| sign_look(sign, k, ink)) {
+        Some((glyph, color)) => icon(glyph, ICON).key(format!("{key}-{}", glyph.name)).color(color).mt(2.0),
+        None => row().w(ICON),
+    };
+    let said = text(s.text.clone()).font(k.ty.body).color(ink).wrap().shrink().min_w(0.0);
+    row().key(key).gap(space::S1).items_start().shrink().min_w(0.0).child(sign).child(said)
 }

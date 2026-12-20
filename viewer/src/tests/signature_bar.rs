@@ -1,6 +1,6 @@
 //! App tests for the signature bar (see the glossary: Signature): above a signed document,
-//! below the toolbar, saying the check is under way, then summing it up, in the warning look
-//! only for a broken signature; its Signatures button; closing it until the document is opened
+//! below the toolbar, saying the check is under way, then summing it up: who signed and two
+//! statements with a sign each, in the danger look only for a broken signature; its Signatures button; closing it until the document is opened
 //! again; and no bar without a signature or document timestamp, usage rights alone among them.
 
 use rune::accesskit::{Live, Role};
@@ -20,11 +20,28 @@ const USAGE_RIGHTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/vie
 /// The bar's key.
 const BAR: &str = "signature-bar";
 
-/// What the bar says, if it shows; its button's label isn't part of it.
+/// What the bar says first, if it shows: who signed, or all there is to say.
 fn bar_text(rt: &Runtime<State>) -> Option<String> {
     overlay(rt, BAR)?;
     let (text, _) = overlay(rt, "signature-bar-text")?;
     text.text
+}
+
+/// The bar's statements, each with the name of its sign.
+fn statements(rt: &Runtime<State>) -> Vec<(String, &'static str)> {
+    (0..)
+        .map(|i| format!("signature-bar-statement{i}"))
+        .take_while(|key| showing(rt, key))
+        .map(|key| {
+            let sign = ["check", "warning"].into_iter().find(|sign| showing(rt, &format!("{key}-phosphor-{sign}")));
+            (overlay_texts(rt, &key).concat(), sign.unwrap_or("none"))
+        })
+        .collect()
+}
+
+/// The statements of a document with nothing after its newest signature.
+fn unchanged() -> Vec<(String, &'static str)> {
+    vec![("Unchanged since signing".into(), "check"), ("Signer not verified".into(), "warning")]
 }
 
 /// Is the element keyed `key` drawn, and not on its way out (as the bar is once closed)?
@@ -33,38 +50,89 @@ fn showing(rt: &Runtime<State>, key: &str) -> bool {
 }
 
 #[test]
-fn all_intact_names_who_signed_or_certified_and_that_the_signer_isnt_verified() {
-    let rt = app_on(SIGNED);
+fn all_intact_names_who_signed_then_says_its_unchanged_and_the_signer_not_verified_each_with_its_sign() {
+    for (path, who) in [
+        (SIGNED, "Signed by Test Signer RSA"),
+        (CERTIFIED, "Certified by Test Signer RSA"),
+        // The document timestamp isn't a signer.
+        (TWICE, "Signed by Test Signer EC and 1 other"),
+        (ENCRYPTED, "Signed by Test Signer RSA"),
+    ] {
+        let rt = app_on(path);
+        assert_eq!(bar_text(&rt).as_deref(), Some(who), "{path}");
+        assert!(showing(&rt, "signature-bar-phosphor-seal"), "no check mark beside who signed: {path}");
+        assert_eq!(statements(&rt), unchanged(), "{path}");
+    }
+}
+
+#[test]
+fn a_document_changed_after_its_newest_signature_says_so_with_a_caution_sign() {
+    let dir = TempDir::new("signature-bar-changed");
+    let path = dir.copy_fixture(TWICE, "signed.pdf");
+    let mut rt = app_on(path.to_str().unwrap());
+    rt.update(|s, tx| s.rotate_pages(vec![0], crate::edit::Rotation::Right, tx));
+    settle(&mut rt);
+    assert_eq!(statements(&rt), unchanged(), "not saved yet: the file hasn't changed");
+    ctrl_s(&mut rt);
+    press(&mut rt, "saveprompt-save");
+    settle(&mut rt);
+    assert_eq!(bar_text(&rt).as_deref(), Some("Signed by Test Signer EC and 1 other"));
     assert_eq!(
-        bar_text(&rt).as_deref(),
-        Some("Signed by Test Signer RSA · unchanged since signing · signer not verified")
-    );
-    assert!(showing(&rt, "signature-bar-phosphor-seal"));
-    let rt = app_on(CERTIFIED);
-    assert_eq!(
-        bar_text(&rt).as_deref(),
-        Some("Certified by Test Signer RSA · unchanged since signing · signer not verified")
-    );
-    let rt = app_on(TWICE);
-    assert_eq!(
-        bar_text(&rt).as_deref(),
-        Some("Signed by Test Signer EC and 1 other · unchanged since signing · signer not verified"),
-        "the document timestamp isn't a signer"
-    );
-    let rt = app_on(ENCRYPTED);
-    assert_eq!(
-        bar_text(&rt).as_deref(),
-        Some("Signed by Test Signer RSA · unchanged since signing · signer not verified")
+        statements(&rt),
+        [("The document was changed after signing".into(), "warning"), ("Signer not verified".into(), "warning")]
     );
 }
 
 #[test]
-fn a_broken_signature_turns_the_bar_into_a_warning() {
+fn a_statement_wraps_with_its_sign_in_a_narrow_window() {
+    let mut rt = app_on(SIGNED);
+    let place = |rt: &Runtime<State>, key: &str| rt.presented(key).unwrap_or_else(|| panic!("no {key}")).0;
+    let row = |rt: &Runtime<State>, i| place(rt, &format!("signature-bar-statement{i}"));
+    let height = place(&rt, BAR)[3];
+    assert_eq!(row(&rt, 0)[1], row(&rt, 1)[1], "side by side in a wide one");
+    for width in [640.0, 480.0, 240.0] {
+        resize(&mut rt, width, WINDOW.1);
+        let [_, bar_y, _, bar_h] = place(&rt, BAR);
+        let open = place(&rt, "signature-bar-open");
+        for (i, sign) in [(0, "check"), (1, "warning")] {
+            let [x, y, w, h] = row(&rt, i);
+            assert!(x >= 0.0 && x + w <= open[0] + 0.5, "{i} ends before the button at {width}: {x} {w} {open:?}");
+            assert!(y >= bar_y && y + h <= bar_y + bar_h + 0.5, "{i} is inside the bar at {width}");
+            let [sx, sy, sw, sh] = place(&rt, &format!("signature-bar-statement{i}-phosphor-{sign}"));
+            assert!(sx >= x && sx + sw <= x + w && sy >= y && sy + sh <= y + h, "{i}'s sign is with it at {width}");
+        }
+    }
+    assert!(place(&rt, BAR)[3] > height, "the bar grew");
+    assert!(row(&rt, 1)[1] > row(&rt, 0)[1], "the second went below the first");
+}
+
+#[test]
+fn what_the_bar_says_first_wraps_before_the_button() {
+    for path in [BROKEN, CERTIFIED] {
+        let mut rt = app_on(path);
+        let height = rt.presented(BAR).unwrap().0[3];
+        for width in [640.0, 480.0, 240.0] {
+            resize(&mut rt, width, WINDOW.1);
+            let [x, _, w, _] = rt.presented("signature-bar-text").unwrap().0;
+            let open = rt.presented("signature-bar-open").unwrap().0;
+            assert!(x + w <= open[0] + 0.5, "{path} at {width}: {x} {w} {open:?}");
+        }
+        assert!(rt.presented(BAR).unwrap().0[3] > height, "the bar grew: {path}");
+    }
+}
+
+#[test]
+fn a_broken_signature_shows_the_bar_in_the_danger_look_with_an_icon_of_its_own() {
     for path in [BROKEN, BYTE_RANGE] {
         let rt = app_on(path);
         assert_eq!(bar_text(&rt).as_deref(), Some(crate::signature_bar::BROKEN), "{path}");
-        assert!(showing(&rt, "signature-bar-phosphor-warning"), "{path}");
+        assert!(showing(&rt, "signature-bar-phosphor-x-circle"), "not the caution sign: {path}");
         assert!(!showing(&rt, "signature-bar-phosphor-seal"));
+        assert_eq!(statements(&rt), [], "{path}");
+        // The tests run with the dark theme.
+        let kit = crate::view::kit(true);
+        let (bar, _) = overlay(&rt, BAR).unwrap();
+        assert_eq!(bar.fill, kit.c.danger.bg, "{path}");
     }
 }
 
@@ -73,7 +141,7 @@ fn a_signature_that_cant_be_checked_is_counted() {
     let rt = app_on(UNSUPPORTED);
     assert_eq!(bar_text(&rt).as_deref(), Some("Signed · 1 signature can't be checked"));
     assert!(showing(&rt, "signature-bar-phosphor-question"));
-    assert!(!showing(&rt, "signature-bar-phosphor-warning"), "the warning look is for broken ones only");
+    assert_eq!(statements(&rt), []);
 }
 
 #[test]
@@ -202,7 +270,8 @@ fn assistive_technology_hears_the_summary_as_a_status_and_not_the_buttons() {
         for (_, n) in &tree.nodes {
             // Rune's own announcer, always there, has no key.
             if n.author_id().is_some() && n.live().is_some_and(|l| l != Live::Off) {
-                let said = n.label().or(n.value()).unwrap_or_default().to_string();
+                // A label: assistive technology on Linux announces names, not values.
+                let said = n.label().unwrap_or_default().to_string();
                 assert!(n.children().is_empty(), "nothing inside the live region: {said}");
                 live.push((n.role(), said));
             }
@@ -214,7 +283,7 @@ fn assistive_technology_hears_the_summary_as_a_status_and_not_the_buttons() {
     settle(&mut rt);
     let said = live(&rt);
     assert_eq!(said.len(), 1);
-    assert!(said[0].1.starts_with("Signed by Test Signer RSA"), "{said:?}");
+    assert_eq!(said[0].1, "Signed by Test Signer RSA · unchanged since signing · signer not verified");
     assert_ne!(said[0].0, Role::Button);
 }
 

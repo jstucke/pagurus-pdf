@@ -20,13 +20,14 @@ A fast, native PDF viewer for Linux, written purely in Rust: view, comment on an
 - **Attached files**: list, save a copy, add and remove.
 - **Signatures**: each signature and document timestamp is checked in the background as a document
   opens and after each save: whether it's unchanged since signing (intact), broken, or why it can't
-  be checked, and whether the document was changed after it. A bar above a signed document sums
-  it up (who signed, or that a signature is broken) and opens the sidebar's list of them, oldest
-  first, with the signer or timestamp service and the time; one opens to its details (what the
-  signer entered, whose clock the time is, the certificate, the format) and jumps to its spot on
-  the page. A signature's spot on the page shows its signer and result on hover and opens its
-  details on a click. Empty signature fields are listed after the signatures, and show on hover
-  over their spots on the page, with the reason where the document doesn't allow signing in them.
+  be checked, and whether the document was changed after it. A bar above a signed document sums it
+  up (who signed, whether the document is unchanged since, and that the signer isn't verified; or
+  that a signature is broken) and opens the sidebar's list of them, oldest first, with the signer or
+  timestamp service and the time; one opens to its details (what the signer entered, whose clock the
+  time is, the certificate, the format) and jumps to its spot on the page. A signature's spot on the
+  page shows its signer and result on hover and opens its details on a click. Empty signature fields
+  are listed after the signatures, and show on hover over their spots on the page, with the reason
+  where the document doesn't allow signing in them.
 - **Signing** with a signing identity from a .p12 or .pfx file (a certificate with its key): "Sign…" in the toolbar lets you choose where the
   signature goes (a box you drag on a page, an empty signature field, or a click for one that
   doesn't show), then asks for the file and, in a dialog of its own, its password, if it has one,

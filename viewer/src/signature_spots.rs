@@ -10,12 +10,13 @@
 //! [`SignatureList::spot`]). Signatures' react once the check is done: until then there's
 //! nothing to say about them.
 //!
-//! Nothing here shows green or a check mark: an intact signature's signer isn't verified.
+//! What a spot shows is text, without the signs the tab shows beside it (see
+//! `signature_list::Sign`).
 
 use pdfcore::Rect;
 use rune::Tx;
 
-use crate::signature_list::{CHANGED_AFTER, Row, RowId, SignatureList, lowercase_first, row_key, signed_by};
+use crate::signature_list::{Row, RowId, SignatureList, in_one_line, row_key, signed_by};
 use crate::state::State;
 
 /// A signature field's spot on its page, as an annotation that reacts to the pointer.
@@ -43,22 +44,17 @@ pub(crate) fn element_key(id: SpotId) -> String {
     format!("spot{}-{}", id.page, row_key(id.row))
 }
 
-/// The rows of `row`'s tooltip: who made it and its result, as its row in the tab says it;
-/// then, if the document changed after it, that.
+/// The rows of `row`'s tooltip: who made it and its results, as its row in the tab says them;
+/// then, if the document changed after it, that. Text alone, without the signs the tab shows.
 pub(crate) fn tooltip_rows(row: &Row) -> Vec<String> {
-    let first = format!("{} · {}", signed_by(&row.signature), lowercase_first(&row.texts.result));
-    [first].into_iter().chain(changed_after(row)).collect()
+    let first = in_one_line(&signed_by(&row.signature), &row.texts.results);
+    [first].into_iter().chain(row.texts.changed_after.iter().map(|s| s.text.clone())).collect()
 }
 
-/// What assistive technology reads after `row`'s spot's name: its result and, if the document
+/// What assistive technology reads after `row`'s spot's name: its results and, if the document
 /// changed after it, that, each on a line.
 pub(crate) fn description(row: &Row) -> String {
-    [row.texts.result.clone()].into_iter().chain(changed_after(row)).collect::<Vec<_>>().join("\n")
-}
-
-/// That the document changed after `row`'s signature, if it did.
-fn changed_after(row: &Row) -> Option<String> {
-    row.signature.changed_after.then(|| CHANGED_AFTER.to_string())
+    row.texts.statements().map(|s| s.text.as_str()).collect::<Vec<_>>().join("\n")
 }
 
 impl SignatureList {

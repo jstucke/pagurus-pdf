@@ -26,7 +26,8 @@
 //! Down choose the previous or next row (from nothing, the first), Home and End the first and
 //! last; Esc closes a comment card, else goes back to the document.
 //!
-//! Nothing here shows green or a check mark: an intact signature's signer isn't verified.
+//! A check mark stands beside "Unchanged since signing" alone, and nothing is green: an intact
+//! signature's signer isn't verified (see [`Sign`]).
 
 use std::time::SystemTime;
 
@@ -45,12 +46,58 @@ pub(crate) const LIST: &str = "signatures";
 /// The key of the list's scroll viewport.
 pub(crate) const SCROLL: &str = "signatures-scroll";
 
-/// What an intact signature says: its signer isn't verified.
-pub(crate) const INTACT: &str = "Unchanged since signing · signer not verified";
-/// What an intact document timestamp says: its service isn't verified.
-pub(crate) const INTACT_TIMESTAMP: &str = "Unchanged since timestamping · service not verified";
-/// What a signature after which the document changed says, besides its result.
+/// What a signature after which the document changed says, besides its results.
 pub(crate) const CHANGED_AFTER: &str = "The document was changed after this signature.";
+
+/// The sign beside a statement about a signature: its icon, with its color (see
+/// `view::statement`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Sign {
+    /// A check mark: the signed content is unchanged, and nothing came after it. Never for the
+    /// signer or the signature as a whole, and not green: nobody verified who signed.
+    Check,
+    /// A caution sign: the reader should know, though nothing is broken.
+    Caution,
+    /// The signature is broken.
+    Broken,
+    /// A question mark: the signature can't be checked.
+    Question,
+}
+
+/// One thing the app says about a signature, with the sign beside it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Statement {
+    pub(crate) text: String,
+    pub(crate) sign: Option<Sign>,
+}
+
+impl Statement {
+    pub(crate) fn new(text: impl Into<String>, sign: Option<Sign>) -> Statement {
+        Statement { text: text.into(), sign }
+    }
+}
+
+/// `first`, then each of `statements`, in one line of text, for where no signs show.
+pub(crate) fn in_one_line(first: &str, statements: &[Statement]) -> String {
+    statements.iter().fold(first.to_string(), |line, s| format!("{line} · {}", lowercase_first(&s.text)))
+}
+
+/// What an intact signature or document timestamp says about the content it signed.
+pub(crate) fn unchanged(kind: SignatureKind) -> &'static str {
+    match kind {
+        SignatureKind::Signature => "Unchanged since signing",
+        SignatureKind::DocumentTimestamp => "Unchanged since timestamping",
+    }
+}
+
+/// What an intact signature says about its signer, a document timestamp about its service.
+pub(crate) fn not_verified(kind: SignatureKind) -> Statement {
+    let text = match kind {
+        SignatureKind::Signature => "Signer not verified",
+        SignatureKind::DocumentTimestamp => "Service not verified",
+    };
+    Statement::new(text, Some(Sign::Caution))
+}
 
 /// A row of the list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -370,7 +417,7 @@ impl State {
     }
 }
 
-/// What a signature's row says, besides its result's icon.
+/// What a signature's row says.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct RowTexts {
     /// Its signer ("Unknown signer" without one), or for a document timestamp "Document
@@ -380,17 +427,27 @@ pub(crate) struct RowTexts {
     pub(crate) service: Option<String>,
     /// When it was signed, as its clock says ("16 Jul 2009 16:47").
     pub(crate) time: Option<String>,
-    /// Its result, in a sentence.
-    pub(crate) result: String,
-    /// Its details, each a line, as the selected row shows them under its result: whether the
-    /// document changed after it, what the signer entered, its time and whose clock it is, its
-    /// certificate, its format, its field and page.
+    /// Its result: for an intact one that its content is unchanged, and that its signer isn't
+    /// verified; else the one that says what's wrong.
+    pub(crate) results: Vec<Statement>,
+    /// That the document changed after it, if it did.
+    pub(crate) changed_after: Option<Statement>,
+    /// Its details, each a line, as the selected row shows them under its statements: what the
+    /// signer entered, its time and whose clock it is, its certificate, its format, its field
+    /// and page.
     pub(crate) details: Vec<String>,
     /// What assistive technology reads as its name: its title, and a document timestamp's
     /// service.
     pub(crate) name: String,
-    /// And then: whether it certifies, its time, its result and its details, each on a line.
+    /// And then: whether it certifies, its time, its statements and its details, each on a line.
     pub(crate) description: String,
+}
+
+impl RowTexts {
+    /// What it says about the signature: its results, then whether the document changed after it.
+    pub(crate) fn statements(&self) -> impl Iterator<Item = &Statement> {
+        self.results.iter().chain(&self.changed_after)
+    }
 }
 
 /// What the row of `s` says.
@@ -400,11 +457,9 @@ pub(crate) fn row_texts(s: &Signature) -> RowTexts {
         SignatureKind::DocumentTimestamp => ("Document timestamp".into(), s.signer.clone()),
     };
     let time = s.time.map(|t| date_time(t.at));
-    let result = result(s);
+    let results = results(s);
+    let changed_after = s.changed_after.then(|| Statement::new(CHANGED_AFTER, Some(Sign::Caution)));
     let mut details = Vec::new();
-    if s.changed_after {
-        details.push(CHANGED_AFTER.to_string());
-    }
     for (label, entered) in [("Reason", &s.reason), ("Location", &s.location), ("Contact", &s.contact)] {
         if let Some(entered) = entered {
             details.push(format!("{label}: {entered}"));
@@ -434,28 +489,36 @@ pub(crate) fn row_texts(s: &Signature) -> RowTexts {
         Some(service) => format!("{title}, {service}"),
         None => title.clone(),
     };
-    let description: Vec<&str> = [s.certifying.then_some("Certifying"), time.as_deref(), Some(result.as_str())]
+    let description: Vec<&str> = [s.certifying.then_some("Certifying"), time.as_deref()]
         .into_iter()
         .flatten()
+        .chain(results.iter().chain(&changed_after).map(|s| s.text.as_str()))
         .chain(details.iter().map(String::as_str))
         .collect();
     let description = description.join("\n");
-    RowTexts { title, service, time, result, details, name, description }
+    RowTexts { title, service, time, results, changed_after, details, name, description }
 }
 
-/// The result of `s`, a signature or document timestamp, in a sentence; a document timestamp's
-/// speaks of timestamping, not of signing.
-fn result(s: &Signature) -> String {
+/// The results of `s`, a signature or document timestamp; a document timestamp's speak of
+/// timestamping, not of signing. "Unchanged since signing" gets no check mark if the document
+/// changed after it, so as not to suggest that it is as it was signed.
+fn results(s: &Signature) -> Vec<Statement> {
     let timestamp = s.kind == SignatureKind::DocumentTimestamp;
+    let broken = |text: String| vec![Statement::new(text, Some(Sign::Broken))];
     match &s.outcome {
-        SignatureOutcome::Intact if timestamp => INTACT_TIMESTAMP.to_string(),
-        SignatureOutcome::Intact => INTACT.to_string(),
-        SignatureOutcome::Broken { reason: BrokenReason::ByteRange } if timestamp => {
-            "The timestamp doesn't cover its whole revision".to_string()
+        SignatureOutcome::Intact => {
+            let check = (!s.changed_after).then_some(Sign::Check);
+            vec![Statement::new(unchanged(s.kind), check), not_verified(s.kind)]
         }
-        SignatureOutcome::Broken { .. } if timestamp => "Changed or damaged since timestamping".to_string(),
-        SignatureOutcome::Broken { reason } => reason.to_string(),
-        SignatureOutcome::CantCheck { reason } => format!("Can't be checked: {}", lowercase_first(&reason.to_string())),
+        SignatureOutcome::Broken { reason: BrokenReason::ByteRange } if timestamp => {
+            broken("The timestamp doesn't cover its whole revision".into())
+        }
+        SignatureOutcome::Broken { .. } if timestamp => broken("Changed or damaged since timestamping".into()),
+        SignatureOutcome::Broken { reason } => broken(reason.to_string()),
+        SignatureOutcome::CantCheck { reason } => {
+            let text = format!("Can't be checked: {}", lowercase_first(&reason.to_string()));
+            vec![Statement::new(text, Some(Sign::Question))]
+        }
     }
 }
 
@@ -600,9 +663,15 @@ pub(crate) mod tests {
                 title: "Anna".into(),
                 service: None,
                 time: Some("16 Jul 2009 16:47 UTC+02:00".into()),
-                result: INTACT.into(),
+                results: vec![
+                    Statement::new("Unchanged since signing", None),
+                    Statement::new("Signer not verified", Some(Sign::Caution)),
+                ],
+                changed_after: Some(Statement::new(
+                    "The document was changed after this signature.",
+                    Some(Sign::Caution)
+                )),
                 details: vec![
-                    CHANGED_AFTER.into(),
                     "Reason: I agree".into(),
                     "Location: Bonn".into(),
                     "Contact: anna@example.com".into(),
@@ -618,8 +687,9 @@ pub(crate) mod tests {
                 description: [
                     "Certifying",
                     "16 Jul 2009 16:47 UTC+02:00",
-                    INTACT,
-                    CHANGED_AFTER,
+                    "Unchanged since signing",
+                    "Signer not verified",
+                    "The document was changed after this signature.",
                     "Reason: I agree",
                     "Location: Bonn",
                     "Contact: anna@example.com",
@@ -637,6 +707,14 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn unchanged_since_signing_gets_its_check_mark_only_if_nothing_came_after() {
+        let unchanged = |changed_after| row_texts(&Signature { changed_after, ..bare() });
+        assert_eq!(unchanged(false).results[0], Statement::new("Unchanged since signing", Some(Sign::Check)));
+        assert_eq!(unchanged(false).changed_after, None);
+        assert_eq!(unchanged(true).results[0], Statement::new("Unchanged since signing", None));
+    }
+
+    #[test]
     fn a_document_timestamps_row_names_its_service_and_its_clock() {
         let s = Signature {
             kind: SignatureKind::DocumentTimestamp,
@@ -647,18 +725,26 @@ pub(crate) mod tests {
         let texts = row_texts(&s);
         assert_eq!((texts.title.as_str(), texts.service.as_deref()), ("Document timestamp", Some("Example TSA")));
         assert_eq!(texts.name, "Document timestamp, Example TSA");
-        assert_eq!(texts.result, "Unchanged since timestamping · service not verified", "no signer to verify");
+        assert_eq!(
+            texts.results,
+            [
+                Statement::new("Unchanged since timestamping", Some(Sign::Check)),
+                Statement::new("Service not verified", Some(Sign::Caution)),
+            ],
+            "no signer to verify"
+        );
         let broken = |reason| {
             let s = Signature {
                 outcome: SignatureOutcome::Broken { reason },
                 kind: SignatureKind::DocumentTimestamp,
                 ..bare()
             };
-            row_texts(&s).result
+            row_texts(&s).results
         };
-        assert_eq!(broken(BrokenReason::Changed), "Changed or damaged since timestamping");
-        assert_eq!(broken(BrokenReason::SignatureMismatch), "Changed or damaged since timestamping");
-        assert_eq!(broken(BrokenReason::ByteRange), "The timestamp doesn't cover its whole revision");
+        let says = |text| [Statement::new(text, Some(Sign::Broken))];
+        assert_eq!(broken(BrokenReason::Changed), says("Changed or damaged since timestamping"));
+        assert_eq!(broken(BrokenReason::SignatureMismatch), says("Changed or damaged since timestamping"));
+        assert_eq!(broken(BrokenReason::ByteRange), says("The timestamp doesn't cover its whole revision"));
         assert_eq!(texts.details[0], "Timestamped 16 Jul 2009 14:47 UTC, by the timestamp service's clock");
     }
 
@@ -671,15 +757,18 @@ pub(crate) mod tests {
 
     #[test]
     fn a_broken_signature_or_one_that_cant_be_checked_says_why() {
-        let broken = |reason| row_texts(&Signature { outcome: SignatureOutcome::Broken { reason }, ..bare() }).result;
-        assert_eq!(broken(BrokenReason::Changed), "Changed or damaged since signing");
-        assert_eq!(broken(BrokenReason::ByteRange), "The signature doesn't cover its whole revision");
-        let cant = |reason| row_texts(&Signature { outcome: SignatureOutcome::CantCheck { reason }, ..bare() }).result;
+        let results = |outcome| row_texts(&Signature { outcome, ..bare() }).results;
+        let broken = |reason| results(SignatureOutcome::Broken { reason });
+        let says = |text| [Statement::new(text, Some(Sign::Broken))];
+        assert_eq!(broken(BrokenReason::Changed), says("Changed or damaged since signing"));
+        assert_eq!(broken(BrokenReason::ByteRange), says("The signature doesn't cover its whole revision"));
+        let cant = |reason| results(SignatureOutcome::CantCheck { reason });
+        let says = |text| [Statement::new(text, Some(Sign::Question))];
         assert_eq!(
             cant(CantCheckReason::UnsupportedFormat("adbe.x509.rsa_sha1".into())),
-            "Can't be checked: its format (adbe.x509.rsa_sha1) isn't supported"
+            says("Can't be checked: its format (adbe.x509.rsa_sha1) isn't supported")
         );
-        assert_eq!(cant(CantCheckReason::Malformed), "Can't be checked: its signature data is damaged");
+        assert_eq!(cant(CantCheckReason::Malformed), says("Can't be checked: its signature data is damaged"));
     }
 
     #[test]

@@ -13,8 +13,11 @@ use super::signatures::{TWICE, list_has_keys, spot_in_view};
 use super::*;
 use crate::annotations::AnnotationId;
 use crate::sidebar::SidebarTab;
-use crate::signature_list::{CHANGED_AFTER, INTACT, RowId};
+use crate::signature_list::{CHANGED_AFTER, RowId};
 use crate::signature_spots::SpotId;
+
+/// What the tooltip says of an intact signature after who made it.
+const INTACT: &str = "unchanged since signing · signer not verified";
 
 /// Window point in the middle of row `id`'s spot, where its field is now.
 pub(super) fn over_spot(rt: &Runtime<State>, id: RowId) -> (f32, f32) {
@@ -27,10 +30,9 @@ pub(super) fn over_spot(rt: &Runtime<State>, id: RowId) -> (f32, f32) {
 fn resting_on_a_signature_shows_its_signer_and_result() {
     let mut rt = app_on(TWICE);
     let at = over_spot(&rt, RowId::Signature(0));
-    let intact = INTACT.to_lowercase();
     assert_eq!(
         tooltip_at(&mut rt, at).as_deref(),
-        Some(format!("Signed by Test Signer EC · {intact}\n{CHANGED_AFTER}").as_str()),
+        Some(format!("Signed by Test Signer EC · {INTACT}\n{CHANGED_AFTER}").as_str()),
         "signed again after it"
     );
 }
@@ -90,10 +92,9 @@ fn a_signature_reacts_where_unsaved_page_edits_put_it() {
     rt.update(|s, tx| s.go_to_page(0, tx));
     settle(&mut rt);
     let at = over_spot(&rt, RowId::Signature(1));
-    let intact = INTACT.to_lowercase();
     assert_eq!(
         tooltip_at(&mut rt, at).as_deref(),
-        Some(format!("Signed by Test Signer RSA · {intact}\n{CHANGED_AFTER}").as_str()),
+        Some(format!("Signed by Test Signer RSA · {INTACT}\n{CHANGED_AFTER}").as_str()),
         "the document timestamp came after it"
     );
 }
@@ -107,7 +108,11 @@ fn assistive_technology_reads_a_visible_signature_as_a_button_named_by_who_signe
         .iter()
         .find(|(_, n)| n.role() == Role::Button && n.label() == Some("Signed by Test Signer EC"))
         .expect("the first signature's spot");
-    assert_eq!(node.description(), Some(format!("{INTACT}\n{CHANGED_AFTER}").as_str()), "the name not again");
+    assert_eq!(
+        node.description(),
+        Some(format!("Unchanged since signing\nSigner not verified\n{CHANGED_AFTER}").as_str()),
+        "the name not again"
+    );
     // The document timestamp has no visible spot: only the tab shows it.
     let spots: Vec<&str> = tree
         .nodes
