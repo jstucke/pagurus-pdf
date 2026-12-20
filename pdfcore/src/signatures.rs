@@ -227,12 +227,21 @@ pub(crate) fn read(pdf: &Pdf, bytes: &[u8], trusted: &[TrustedCertificate]) -> V
     let certifying = catalog.get::<Dict<'_>>(b"Perms").and_then(|p| p.get_ref(b"DocMDP")).map(ObjectIdentifier::from);
     let found = signed_fields(&catalog, xref);
     let pages = Pages::of(pdf);
+    let mut checked: HashMap<ObjectIdentifier, (Option<usize>, Signature)> = HashMap::new();
     let mut signatures: Vec<(Option<usize>, Signature)> = found
         .iter()
         .enumerate()
         .map(|(order, f)| {
+            // Checked once, however many fields have it as their value.
+            if let Some((end, same)) = f.value_id.and_then(|id| checked.get(&id)) {
+                let Place { page, rect, .. } = Place::shown(pages.places(&f.widgets));
+                return (*end, Signature { field: f.name.clone(), field_order: order, page, rect, ..same.clone() });
+            }
             let range = ByteRange::read(&f.value, bytes);
-            (ByteRange::end_of(&range), signature(f, order, range, bytes, certifying, &pages, trusted))
+            let end = ByteRange::end_of(&range);
+            let signature = signature(f, order, range, bytes, certifying, &pages, trusted);
+            checked.extend(f.value_id.map(|id| (id, (end, signature.clone()))));
+            (end, signature)
         })
         .collect();
     signatures.sort_by_key(|(end, _)| end.unwrap_or(usize::MAX));
@@ -812,7 +821,12 @@ fn signature(
         (_, _, Some(c)) => c.outcome.clone(),
         (_, _, None) => unreachable!("a byte range and a format are checked"),
     };
+    // Only what's in the dictionary itself, which the signature signs: an object of its own could
+    // be replaced later, and with `/M` the time the signer's certificate must be valid at.
     let text = |key: &[u8]| {
+        if sig.get_ref(key).is_some() {
+            return None;
+        }
         let s = one_line(&text_string(sig.get::<PdfString<'_>>(key)?.as_bytes()));
         (!s.is_empty()).then_some(s)
     };
@@ -825,9 +839,7 @@ fn signature(
                 TimeSource::SignerComputer
             },
         }),
-        // Only in the dictionary itself, which the signature signs: an object of its own could
-        // be replaced later, and with it the time the signer's certificate must be valid at.
-        None if !is_timestamp && sig.get_ref(b"M").is_none() => {
+        None if !is_timestamp => {
             text(b"M").and_then(|m| parse_moment(&m)).map(|at| SigningTime { at, source: TimeSource::SignerComputer })
         }
         None => None,
@@ -896,6 +908,20 @@ mod tests {
         let mut all = signatures(bytes);
         assert_eq!(all.len(), 1);
         all.remove(0)
+    }
+
+    #[test]
+    fn fields_with_the_same_signature_each_show_it_in_their_own_place() {
+        let sig = signature_dict("adbe.pkcs7.detached", "");
+        let second = "/Subtype /Widget /FT /Sig /T (S2) /V 7 0 R /Rect [72 600 200 615]";
+        let form = "/AcroForm << /Fields [8 0 R 9 0 R] /SigFlags 3 >>";
+        let mut bytes = pdf_bytes_with(form, &[sig.as_str()], &[FIELD, second], 0).to_vec();
+        sign_last(&mut bytes, &Cms::new(Signer::Rsa, Digest::Sha256));
+        let all = signatures(bytes);
+        let fields: Vec<_> = all.iter().map(|s| (s.field.as_str(), s.field_order, s.page)).collect();
+        assert_eq!(fields, [("S1", 0, Some(0)), ("S2", 1, Some(0))]);
+        assert!(all.iter().all(|s| s.outcome == SignatureOutcome::Intact));
+        assert_ne!(all[0].rect, all[1].rect);
     }
 
     #[test]

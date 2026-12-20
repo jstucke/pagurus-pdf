@@ -103,18 +103,13 @@ pub(crate) fn summary(signatures: &[&Signature]) -> Bar {
         Some(first) => {
             // Other signers, each once: a signer who signed twice is one. One without a name
             // may be anyone, so each counts.
-            let mut named: Vec<&str> = first.signer.as_deref().into_iter().collect();
-            let mut others = 0;
+            let mut signers = vec![*first];
             for s in &signed[1..] {
-                match s.signer.as_deref() {
-                    Some(signer) if named.contains(&signer) => {}
-                    Some(signer) => {
-                        named.push(signer);
-                        others += 1;
-                    }
-                    None => others += 1,
+                if !signers.iter().any(|other| is_same_signer(s, other)) {
+                    signers.push(s);
                 }
             }
+            let others = signers.len() - 1;
             let more = match others {
                 0 => String::new(),
                 1 => " and 1 other".into(),
@@ -144,6 +139,14 @@ pub(crate) fn summary(signatures: &[&Signature]) -> Bar {
         Statement::new(format!("Unchanged since {}", newest_name(signatures)), Some(check))
     };
     Bar { text, look: if good { BarLook::Good } else { BarLook::Intact }, statements: vec![content, signers] }
+}
+
+/// Are `a` and `b` by the same signer, as far as can be told: of the same name, and with
+/// certificates (maybe renewed) that name the same subject and issuer? Never one who's verified and
+/// one who isn't, whom that name may not belong to.
+fn is_same_signer(a: &Signature, b: &Signature) -> bool {
+    let names = |s: &Signature| s.certificate.as_ref().map(|c| (c.subject.clone(), c.issuer.clone()));
+    a.signer.is_some() && a.signer == b.signer && names(a) == names(b) && is_verified(a) == is_verified(b)
 }
 
 /// What the bar calls the newest of `signatures`, since which the document is unchanged or not:
@@ -203,7 +206,10 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use pdfcore::{BrokenReason, CantCheckReason, NotVerifiedReason, SignatureFormat, TrustedThrough, Verification};
+    use pdfcore::{
+        BrokenReason, CantCheckReason, NotVerifiedReason, SignatureFormat, SignerCertificate, TrustedThrough,
+        Verification,
+    };
 
     use super::*;
 
@@ -293,6 +299,23 @@ mod tests {
     }
 
     #[test]
+    fn signers_of_the_same_name_are_told_apart_by_their_certificates() {
+        let with = |organization: &str, serial_number: &str| {
+            let certificate = SignerCertificate {
+                subject: format!("CN=Anna,O={organization}"),
+                issuer: "CN=Example CA".into(),
+                valid_from: std::time::UNIX_EPOCH,
+                valid_to: std::time::UNIX_EPOCH,
+                serial_number: serial_number.into(),
+            };
+            Signature { certificate: Some(certificate), ..verified("Anna") }
+        };
+        let text = |second| summary(vec![changed_after(with("Example", "01")), second]).text;
+        assert_eq!(text(with("Example", "02")), "Signed by Anna", "renewed");
+        assert_eq!(text(with("Other", "01")), "Signed by Anna and 1 other");
+    }
+
+    #[test]
     fn a_certifying_first_signature_certifies() {
         let certifying = Signature { certifying: true, ..by("Anna") };
         assert_eq!(
@@ -363,8 +386,9 @@ mod tests {
         for mixed in [vec![anna(), by("Ben")], vec![changed_after(by("Ben")), verified("Anna")]] {
             assert_eq!(signers(mixed), not("Not all signers verified", Symbol::Caution));
         }
-        let same_name = vec![anna(), by("Anna")];
-        assert_eq!(signers(same_name), not("Not all signers verified", Symbol::Caution), "another of that name");
+        // Someone else who calls themselves Anna.
+        let claims = ("Not all signers verified", Symbol::Caution);
+        assert_eq!(summary(vec![anna(), by("Anna")]), intact("Signed by Anna and 1 other", SINCE_LAST, claims));
         let broken = Signature { outcome: SignatureOutcome::Broken { reason: BrokenReason::Changed }, ..by("Ben") };
         assert_eq!(summary(vec![anna(), broken]).look, BarLook::Broken);
         assert_eq!(summary(vec![anna(), cant_check(by("Ben"))]).look, BarLook::CantCheck);

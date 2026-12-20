@@ -31,7 +31,7 @@ A fast, native PDF viewer for Linux, written purely in Rust: view, comment on an
   are listed after the signatures, and show on hover over their spots on the page, with the reason
   where the document doesn't allow signing in them.
 - **Trusted certificates**: put the certificate file (PEM or DER, one certificate each) of an issuer
-  you trust, such as your organization's root, in `~/.config/pagurus-pdf/trusted-certificates/issuers`,
+  you trust, such as your organization's root, in `~/.config/pagurus-pdf/trusted-certificates/issuers` (or under `$XDG_CONFIG_HOME`),
   and everyone with a certificate issued under it is a verified signer; or a single signer's in
   `…/trusted-certificates/signers`. They're read as a document opens and after each save. The check
   is offline, and asks whether the certificates were valid when the document was signed.

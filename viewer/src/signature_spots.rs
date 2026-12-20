@@ -102,7 +102,9 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use pdfcore::{BrokenReason, CantCheckReason, Signature, SignatureKind, SignatureOutcome};
+    use pdfcore::{
+        BrokenReason, CantCheckReason, Signature, SignatureKind, SignatureOutcome, TrustedThrough, Verification,
+    };
 
     use super::*;
     use crate::signature_list::row_texts;
@@ -120,6 +122,12 @@ mod tests {
             tooltip(Signature { certifying: true, signer: None, ..anna() }),
             ["Certified by an unknown signer · unchanged since signing · signer not verified"]
         );
+        let verified = |changed_after| {
+            let verification = Some(Verification::Verified { through: TrustedThrough::Signer });
+            tooltip(Signature { verification, changed_after, ..anna() })
+        };
+        assert_eq!(verified(false), ["Signed by Anna · unchanged since signing · signer verified"]);
+        assert_eq!(verified(true)[1], crate::signature_list::CHANGED_AFTER);
         let broken = |reason| Signature { outcome: SignatureOutcome::Broken { reason }, ..anna() };
         assert_eq!(tooltip(broken(BrokenReason::Changed)), ["Signed by Anna · changed or damaged since signing"]);
         assert_eq!(
