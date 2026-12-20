@@ -29,8 +29,9 @@ A fast, native PDF viewer for Linux, written purely in Rust: view, comment on an
   over their spots on the page, with the reason where the document doesn't allow signing in them.
 - **Signing** with a signing identity from a .p12 or .pfx file (a certificate with its key): "Sign…" in the toolbar lets you choose where the
   signature goes (a box you drag on a page, an empty signature field, or a click for one that
-  doesn't show), then asks for the file and its password, shows the certificate, with a warning if it
-  isn't valid today, and takes a reason, location and contact. The signed copy is saved as a new file, with
+  doesn't show), then asks for the file and, in a dialog of its own, its password, if it has one,
+  shows the certificate, with a warning if it isn't valid today, and takes a reason, location and
+  contact. The signed copy is saved as a new file, with
   every change made so far, checked before it's written, and opens in the window; the original stays
   as it was. If content you deleted could still be recovered from the signed copy, it asks first.
   The file's path, the reason and the location are remembered for the next signature, the password

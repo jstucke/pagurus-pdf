@@ -1,11 +1,11 @@
-//! App tests for signing: the Sign dialog a chosen place opens, opening the signing identity in
-//! it, and the signed copy it makes.
+//! App tests for signing: the Sign dialog a chosen place opens, the password dialog for its .p12
+//! file, and the signed copy it makes.
 
 use std::fs;
 use std::path::PathBuf;
 
 use pdfcore::SignaturePlace;
-use rune::accesskit::Role;
+use rune::accesskit::{Live, Role};
 use rune::{FileDialogKind, FileDialogOptions, ScriptedFileDialog};
 
 use super::comments::click_comment;
@@ -22,9 +22,14 @@ const COMMENTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-
 const RSA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/test-signer-rsa.p12");
 const EC: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/test-signer-ec.p12");
 
-/// Is the Sign dialog showing?
+/// Is the Sign dialog showing, and nothing in its place?
 fn asking(rt: &Runtime<State>) -> bool {
     overlay(rt, "sign-dialog").is_some()
+}
+
+/// Is the password dialog showing?
+fn asks_password(rt: &Runtime<State>) -> bool {
+    overlay(rt, "password-dialog").is_some()
 }
 
 /// The Sign dialog on the document at `path`, its invisible signature going on page 1.
@@ -37,9 +42,7 @@ fn dialog_on(path: &str) -> Runtime<State> {
 /// Opens the Sign dialog for an invisible signature on page 1, by "Sign…" and a click on the
 /// page.
 fn ask_to_sign(rt: &mut Runtime<State>) {
-    press(rt, "sign");
-    let at = over_page(rt, 0, 300.0, 400.0);
-    click(rt, at, 1);
+    choose_place(rt);
     settle(rt);
     assert!(asking(rt));
 }
@@ -60,17 +63,86 @@ fn choose_file(rt: &mut Runtime<State>, file: &str) -> FileDialogOptions {
     answer_file_dialog(rt, ScriptedFileDialog { kind: FileDialogKind::Open, path: Some(file.into()) })
 }
 
-/// Types `password` into the password field, which has the focus, and presses Enter.
+/// Types `password` into the password dialog's field, which has the focus, and presses Enter.
 fn unlock(rt: &mut Runtime<State>, password: &str) {
-    if !password.is_empty() {
-        type_key(rt, password, Mods::default());
-    }
-    press_key(rt, Key::Enter);
+    assert!(asks_password(rt));
+    assert_eq!(focused(rt).as_deref(), Some("password-field"));
+    super::password::enter(rt, password);
+}
+
+/// Like [`unlock`], but leaves the attempt under way until [`finish_opening`].
+fn start_unlocking(rt: &mut Runtime<State>, password: &str) {
+    assert!(asks_password(rt));
+    type_key(rt, password, Mods::default());
+    rt.poll = None;
+    key(rt, Key::Enter);
+    rt.frame(1.0 / 60.0);
+}
+
+/// Lets the attempt to open the .p12 file come to its end.
+fn finish_opening(rt: &mut Runtime<State>) {
+    rt.poll = Some(poll);
+    settle(rt);
 }
 
 /// What the password field holds; None while it doesn't show.
 fn typed(rt: &Runtime<State>) -> Option<String> {
-    rt.state.overlays.sign()?.password().map(|p| p.text.clone())
+    rt.state.overlays.password().map(|(_, text)| text.text.clone())
+}
+
+/// What the password dialog says is wrong, if anything.
+fn wrong(rt: &Runtime<State>) -> Option<String> {
+    overlay(rt, "password-dialog")?.1.into_iter().find(|e| e.key.as_deref() == Some("password-wrong"))?.text
+}
+
+/// What assistive technology was last told (`Tx::announce`), in Rune's own live region, which
+/// has no key and changes each time, so that the same words are heard again.
+fn announced(rt: &Runtime<State>) -> String {
+    let tree = rt.accessibility_tree();
+    let own = |n: &&rune::accesskit::Node| n.author_id().is_none() && n.live().is_some_and(|l| l != Live::Off);
+    let said = tree.nodes.iter().map(|(_, n)| n).find(own).and_then(|n| n.label().or(n.value()));
+    said.unwrap_or_default().to_string()
+}
+
+/// What was entered as the reason.
+fn reason(rt: &Runtime<State>) -> String {
+    rt.state.overlays.sign().expect("signing").text(crate::sign::SignText::Reason).text.clone()
+}
+
+/// `rt` remembering `p12` as the last file signed with, in `dir`.
+fn remembering(dir: &TempDir, p12: &str) -> Runtime<State> {
+    let file = dir.path("settings.toml");
+    let signing = SigningSettings { p12_file: Some(p12.into()), reason: "I agree".into(), location: "Bonn".into() };
+    Settings { signing }.write(&file).unwrap();
+    let mut rt = app();
+    rt.state.settings_file = Some(file);
+    rt
+}
+
+/// Chooses a place on page 1 of the document `rt` shows; the Sign dialog needn't show yet.
+fn choose_place(rt: &mut Runtime<State>) {
+    press(rt, "sign");
+    let at = over_page(rt, 0, 300.0, 400.0);
+    click(rt, at, 1);
+}
+
+/// A .p12 file in `dir` with the test identity `Test Signer EC` and no password, so made with an
+/// empty one; None, with a note, if `openssl` isn't installed.
+fn without_password(dir: &TempDir) -> Option<String> {
+    let pem = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/test-signer-ec.pem");
+    let path = dir.path("no-password.p12").to_str().unwrap().to_string();
+    let made = std::process::Command::new("openssl")
+        .args(["pkcs12", "-export", "-passout", "pass:", "-in", pem, "-inkey", pem, "-out", &path])
+        .output();
+    match made {
+        Ok(out) => assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("openssl isn't installed: skipping the .p12 file without a password");
+            return None;
+        }
+        Err(e) => panic!("running openssl: {e}"),
+    }
+    Some(path)
 }
 
 /// The key of what has the focus, as assistive technology has it.
@@ -84,21 +156,21 @@ fn a_chosen_place_opens_the_dialog_which_asks_for_a_file_first() {
     let mut rt = dialog_on(SAMPLE);
     assert_eq!(rt.state.signing_place(), Some(&SignaturePlace::Invisible { page: 0 }));
     let shown = texts(&rt);
-    for text in ["Sign document", "No file chosen", "Choose…", "Password", "Unlock", "Reason", "Location", "Contact"]
-    {
+    for text in ["Sign document", "No file chosen", "Choose…", "Reason", "Location", "Contact"] {
         assert!(shown.iter().any(|t| t == text), "{text}: {shown:?}");
     }
+    assert!(!shown.iter().any(|t| t.contains("Password") || t.contains("nlock")), "nothing to unlock: {shown:?}");
     assert_eq!(focused(&rt).as_deref(), Some("sign-choose"));
-    assert!(toolbar_button(&rt, "sign-unlock").2, "nothing to unlock");
     assert_eq!(toolbar_button(&rt, "sign-submit"), (Role::DefaultButton, "Sign…".into(), true));
     let asked = choose_file(&mut rt, RSA);
     assert_eq!(asked.title, "Choose a signing identity");
     assert!(asked.filters[0].1.starts_with(&["p12".to_string(), "pfx".to_string()]), "{:?}", asked.filters);
-    assert_eq!(line(&rt, "sign-file").as_deref(), Some("test-signer-rsa.p12"));
-    assert_eq!(focused(&rt).as_deref(), Some("sign-password"), "the keys go on to the password");
-    assert!(!toolbar_button(&rt, "sign-unlock").2);
-    press_key(&mut rt, Key::Escape);
-    assert!(!asking(&rt));
+    assert!(asks_password(&rt) && !asking(&rt), "one dialog at a time");
+    let shown = overlay_texts(&rt, "password-dialog");
+    assert_eq!(shown[0], "Unlock test-signer-rsa.p12");
+    assert_eq!(focused(&rt).as_deref(), Some("password-field"));
+    assert_eq!(wrong(&rt), None, "that the empty password isn't it is nothing to tell");
+    assert_eq!(toolbar_button(&rt, "password-submit"), (Role::DefaultButton, "Unlock".into(), true));
 }
 
 #[test]
@@ -111,14 +183,16 @@ fn the_password_opens_the_file_and_the_dialog_shows_its_certificate() {
                 unlock(&mut rt, "test");
             } else {
                 type_key(&mut rt, "test", Mods::default());
-                press(&mut rt, "sign-unlock");
+                press(&mut rt, "password-submit");
             }
+            assert!(asking(&rt) && !asks_password(&rt));
+            assert_eq!(line(&rt, "sign-file").as_deref(), Path::new(file).file_name().unwrap().to_str());
             let subject = format!("CN={name},O=Pagurus PDF tests");
             assert_eq!(line(&rt, "sign-subject"), Some(subject.to_string()));
             assert_eq!(line(&rt, "sign-issuer"), Some(subject.to_string()));
             assert_eq!(line(&rt, "sign-valid").as_deref(), Some("10 Dec 2036"));
             assert_eq!((line(&rt, "sign-warning"), line(&rt, "sign-error")), (None, None));
-            assert_eq!(typed(&rt), None, "no password field any more");
+            assert!(rt.presented("sign-unlock").is_none());
             let button = toolbar_button(&rt, "sign-submit");
             assert_eq!(button, (Role::DefaultButton, format!("Sign as {name}…"), false));
             assert_eq!(focused(&rt).as_deref(), Some("sign-submit"));
@@ -127,28 +201,170 @@ fn the_password_opens_the_file_and_the_dialog_shows_its_certificate() {
 }
 
 #[test]
-fn a_wrong_password_or_a_file_that_doesnt_open_is_said_in_the_dialog_and_can_be_retried() {
+fn a_wrong_password_is_said_in_the_password_dialog_each_time_and_can_be_retried() {
     let mut rt = dialog_on(SAMPLE);
     choose_file(&mut rt, RSA);
-    for wrong in ["nope", "", "Test"] {
-        unlock(&mut rt, wrong);
-        assert_eq!(line(&rt, "sign-error").as_deref(), Some("Wrong password, or the file is damaged."), "{wrong:?}");
+    let mut said = announced(&rt);
+    assert!(!said.contains("Wrong"), "{said}");
+    for (password, button) in [("nope", false), ("Test", true), ("Test", false)] {
+        if button {
+            type_key(&mut rt, password, Mods::default());
+            press(&mut rt, "password-submit");
+        } else {
+            unlock(&mut rt, password);
+        }
+        assert!(asks_password(&rt) && !asking(&rt));
+        assert_eq!(wrong(&rt).as_deref(), Some("Wrong password, or the file is damaged."), "{password:?}");
         assert_eq!(typed(&rt).as_deref(), Some(""), "wiped");
-        assert_eq!(focused(&rt).as_deref(), Some("sign-password"));
+        assert_eq!(focused(&rt).as_deref(), Some("password-field"));
+        let before = std::mem::replace(&mut said, announced(&rt));
+        assert!(said.contains("Wrong password, or the file is damaged.") && said != before, "{said:?}");
     }
+    // Enter with nothing typed tries nothing.
+    press_key(&mut rt, Key::Enter);
+    assert!(asks_password(&rt));
+    unlock(&mut rt, "test");
+    assert!(line(&rt, "sign-subject").is_some() && line(&rt, "sign-error").is_none());
+}
+
+#[test]
+fn what_is_wrong_with_the_file_is_said_in_the_sign_dialog_where_another_can_be_chosen() {
     for (file, why) in [
         (SAMPLE, "This isn't a .p12 file, or it's damaged."),
         ("/nowhere/anna.p12", "Couldn't read anna.p12: No such file or directory (os error 2)"),
         (env!("CARGO_MANIFEST_DIR"), "Couldn't read viewer: it isn't a file"),
     ] {
-        choose_file(&mut rt, file);
-        assert_eq!(line(&rt, "sign-error"), None, "{file}: nothing tried yet");
-        unlock(&mut rt, "test");
-        assert_eq!(line(&rt, "sign-error").as_deref(), Some(why), "{file}");
+        let dir = TempDir::new("sign-bad-file");
+        for remembered in [true, false] {
+            let mut rt = remembering(&dir, if remembered { file } else { RSA });
+            choose_place(&mut rt);
+            settle(&mut rt);
+            if !remembered {
+                press(&mut rt, "password-cancel");
+                choose_file(&mut rt, file);
+            }
+            assert!(asking(&rt) && !asks_password(&rt), "{file}: no password helps");
+            assert_eq!(line(&rt, "sign-error").as_deref(), Some(why), "{file}");
+            assert!(announced(&rt).contains(why), "{file}");
+            assert!(rt.presented("sign-unlock").is_none(), "{file}");
+            assert!(toolbar_button(&rt, "sign-submit").2);
+            assert_eq!(focused(&rt).as_deref(), Some("sign-choose"));
+            choose_file(&mut rt, RSA);
+            unlock(&mut rt, "test");
+            assert!(line(&rt, "sign-subject").is_some() && line(&rt, "sign-error").is_none());
+        }
     }
-    choose_file(&mut rt, RSA);
+}
+
+#[test]
+fn what_the_right_password_shows_to_be_wrong_is_said_in_the_sign_dialog_too() {
+    // Replaced on disk while its password is typed.
+    let dir = TempDir::new("sign-replaced");
+    let file = dir.copy_fixture(RSA, "anna.p12");
+    let mut rt = dialog_on(SAMPLE);
+    choose_file(&mut rt, file.to_str().unwrap());
+    fs::copy(SAMPLE, &file).unwrap();
     unlock(&mut rt, "test");
-    assert!(line(&rt, "sign-subject").is_some());
+    assert!(asking(&rt) && !asks_password(&rt));
+    assert_eq!(line(&rt, "sign-error").as_deref(), Some("This isn't a .p12 file, or it's damaged."));
+    assert_eq!(focused(&rt).as_deref(), Some("sign-choose"));
+}
+
+#[test]
+fn a_file_without_a_password_opens_without_asking_for_one() {
+    let dir = TempDir::new("sign-no-password");
+    let Some(file) = without_password(&dir) else { return };
+    for remembered in [true, false] {
+        let mut rt = remembering(&dir, if remembered { &file } else { RSA });
+        choose_place(&mut rt);
+        if !remembered {
+            settle(&mut rt);
+            press(&mut rt, "password-cancel");
+            press(&mut rt, "sign-choose");
+            rt.resolve_file_dialog(Some(file.clone().into())).unwrap();
+        }
+        for _ in 0..120 {
+            rt.frame(1.0 / 60.0);
+            assert!(!asks_password(&rt));
+        }
+        assert_eq!(toolbar_button(&rt, "sign-submit").1, "Sign as Test Signer EC…");
+        assert_eq!(focused(&rt).as_deref(), Some("sign-submit"));
+    }
+}
+
+#[test]
+fn cancel_or_esc_in_the_password_dialog_leads_to_the_sign_dialog_with_the_file_locked() {
+    let mut rt = dialog_on(SAMPLE);
+    choose_file(&mut rt, RSA);
+    for way in ["password-cancel", "Esc", "close"] {
+        type_key(&mut rt, "hunter2", Mods::default());
+        match way {
+            "Esc" => press_key(&mut rt, Key::Escape),
+            key => press(&mut rt, key),
+        }
+        assert!(asking(&rt) && !asks_password(&rt), "{way}");
+        assert_eq!(line(&rt, "sign-file").as_deref(), Some("test-signer-rsa.p12"));
+        assert_eq!(line(&rt, "sign-locked").as_deref(), Some("Locked with a password"));
+        assert_eq!(line(&rt, "sign-error"), None);
+        assert!(toolbar_button(&rt, "sign-submit").2, "{way}: nobody to sign as");
+        assert_eq!(toolbar_button(&rt, "sign-unlock"), (Role::Button, "Unlock…".into(), false));
+        assert_eq!(focused(&rt).as_deref(), Some("sign-unlock"));
+        // By the button or Enter on it, the dialog is back, empty.
+        if way == "Esc" {
+            press_key(&mut rt, Key::Enter);
+        } else {
+            press(&mut rt, "sign-unlock");
+        }
+        assert!(asks_password(&rt) && !asking(&rt), "{way}");
+        assert_eq!(typed(&rt).as_deref(), Some(""), "{way}: what was typed is gone");
+    }
+    press(&mut rt, "password-cancel");
+    choose_file(&mut rt, EC);
+    assert_eq!(overlay_texts(&rt, "password-dialog")[0], "Unlock test-signer-ec.p12");
+    unlock(&mut rt, "test");
+    assert_eq!(toolbar_button(&rt, "sign-submit").1, "Sign as Test Signer EC…");
+}
+
+#[test]
+fn a_double_click_on_unlock_or_the_page_leaves_the_password_dialog_open() {
+    let dir = TempDir::new("sign-double-click");
+    let mut rt = remembering(&dir, RSA);
+    press(&mut rt, "sign");
+    let at = over_page(&rt, 0, 100.0, 100.0);
+    click(&mut rt, at, 1);
+    rt.frame(1.0 / 60.0);
+    click(&mut rt, at, 1);
+    settle(&mut rt);
+    assert!(asks_password(&rt));
+    press(&mut rt, "password-cancel");
+    let [x, y, w, h] = rt.presented("sign-unlock").unwrap().0;
+    click(&mut rt, (x + w / 2.0, y + h / 2.0), 1);
+    rt.frame(1.0 / 60.0);
+    click(&mut rt, (x + w / 2.0, y + h / 2.0), 1);
+    settle(&mut rt);
+    assert!(asks_password(&rt));
+}
+
+#[test]
+fn what_was_entered_and_the_place_outlast_the_password_dialog() {
+    let mut rt = dialog_on(SAMPLE);
+    for (key, text) in [("sign-reason", "I agree"), ("sign-location", "Bonn"), ("sign-contact", "anna@example.com")] {
+        click_on(&mut rt, key);
+        type_key(&mut rt, text, Mods::default());
+    }
+    let entered = |rt: &Runtime<State>| ["sign-reason", "sign-location", "sign-contact"].map(|key| line(rt, key));
+    let before = entered(&rt);
+    assert_eq!(before[2].as_deref(), Some("anna@example.com"));
+    choose_file(&mut rt, RSA);
+    press(&mut rt, "password-cancel");
+    assert_eq!(entered(&rt), before);
+    press(&mut rt, "sign-unlock");
+    assert_eq!(rt.state.signing_place(), Some(&SignaturePlace::Invisible { page: 0 }));
+    unlock(&mut rt, "test");
+    assert_eq!(entered(&rt), before);
+    assert_eq!(focused(&rt).as_deref(), Some("sign-submit"), "not the field typed in before");
+    type_key(&mut rt, "x", Mods::default());
+    assert_eq!(entered(&rt), before);
 }
 
 #[test]
@@ -157,8 +373,8 @@ fn the_password_field_is_secure() {
     choose_file(&mut rt, RSA);
     type_key(&mut rt, "hunter2", Mods::default());
     assert_eq!(typed(&rt).as_deref(), Some("hunter2"));
-    let (_, inside) = overlay(&rt, "sign-dialog").unwrap();
-    let field = inside.iter().find(|e| e.key.as_deref() == Some("sign-password")).expect("the field");
+    let (_, inside) = overlay(&rt, "password-dialog").unwrap();
+    let field = inside.iter().find(|e| e.key.as_deref() == Some("password-field")).expect("the field");
     assert!(rt.element_is_secure(&field.path));
     let tree = rt.accessibility_tree();
     let found = tree.nodes.iter().find(|(_, n)| n.role() == Role::PasswordInput).expect("a password field");
@@ -178,6 +394,7 @@ fn a_certificate_outside_its_dates_warns_but_signs() {
             warning,
             format!("This certificate {why}. You can sign with it, but other programs will warn about the signature.")
         );
+        assert!(announced(&rt).contains(&warning));
         assert!(!toolbar_button(&rt, "sign-submit").2);
         press_key(&mut rt, Key::Enter);
         let dir = TempDir::new("sign-dates");
@@ -207,38 +424,129 @@ fn a_long_signer_name_leaves_the_buttons_in_the_dialog() {
 }
 
 #[test]
-fn enter_presses_choose_and_unlock_where_they_have_the_focus() {
+fn a_long_file_name_leaves_the_password_dialog_in_the_window() {
+    let dir = TempDir::new("sign-long-name");
+    for (w, h) in [WINDOW, (480.0, 360.0)] {
+        for (name, whole) in [
+            ("W".repeat(200), None),
+            ("印".repeat(80), None),
+            ("i".repeat(200), None),
+            // What fits stays whole.
+            ("anna.mueller-signature-key-2026".into(), Some("Unlock anna.mueller-signature-key-2026.p12")),
+        ] {
+            let file = dir.copy_fixture(RSA, &format!("{name}.p12"));
+            let mut rt = dialog_on(SAMPLE);
+            choose_file(&mut rt, file.to_str().unwrap());
+            resize(&mut rt, w, h);
+            let [left, top, width, height] = rt.presented("password-dialog").expect("drawn").0;
+            assert!(left >= 0.0 && top >= 0.0 && left + width <= w && top + height <= h, "{name} in {w}");
+            let (_, inside) = overlay(&rt, "password-dialog").unwrap();
+            let title = inside.iter().find(|e| e.text.is_some()).expect("a title");
+            let close = inside.iter().find(|e| e.key.as_deref() == Some("close")).expect("the close button");
+            let drawn = title.text_size.expect("its size")[0];
+            assert!(title.rect[0] + drawn < close.rect[0], "{:?}, {drawn} wide, in {w}", title.text);
+            let shown = title.text.clone().unwrap_or_default();
+            assert!(shown.starts_with("Unlock ") && shown.ends_with(".p12"), "{shown}");
+            if let Some(whole) = whole {
+                assert_eq!(shown, whole);
+            }
+        }
+    }
+}
+
+#[test]
+fn enter_presses_choose_and_once_held_neither_unlocks_nor_signs() {
     let mut rt = dialog_on(SAMPLE);
     assert_eq!(focused(&rt).as_deref(), Some("sign-choose"));
     press_key(&mut rt, Key::Enter);
     answer_file_dialog(&mut rt, ScriptedFileDialog { kind: FileDialogKind::Open, path: Some(RSA.into()) });
-    type_key(&mut rt, "test", Mods::default());
-    press_key(&mut rt, Key::Tab);
-    assert_eq!(focused(&rt).as_deref(), Some("sign-unlock"));
+    press_key(&mut rt, Key::Escape);
+    let held = |rt: &mut Runtime<State>| {
+        rt.repeat_key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+        settle(rt);
+    };
     press_key(&mut rt, Key::Enter);
+    assert!(asks_password(&rt));
+    held(&mut rt);
+    assert!(asks_password(&rt) && wrong(&rt).is_none());
+    // Nor what was typed since.
+    type_key(&mut rt, "nope", Mods::default());
+    held(&mut rt);
+    assert_eq!((wrong(&rt), typed(&rt).as_deref()), (None, Some("nope")));
+    press_key(&mut rt, Key::Enter);
+    assert!(wrong(&rt).is_some());
+    unlock(&mut rt, "test");
     assert!(line(&rt, "sign-subject").is_some());
-    // Held on, it doesn't go on to sign.
-    rt.repeat_key(KeyEvent { key: Key::Enter, mods: Mods::default() });
-    settle(&mut rt);
+    held(&mut rt);
     assert!(rt.file_dialog().is_none());
 }
 
 #[test]
-fn while_the_file_opens_the_password_takes_no_typing_and_unlock_no_press() {
+fn while_a_password_is_tried_the_field_takes_no_typing_and_cancel_works() {
     let mut rt = dialog_on(SAMPLE);
     choose_file(&mut rt, RSA);
-    type_key(&mut rt, "nope", Mods::default());
-    rt.poll = None;
-    key(&mut rt, Key::Enter);
-    rt.frame(1.0 / 60.0);
-    assert!(toolbar_button(&rt, "sign-unlock").2);
+    start_unlocking(&mut rt, "nope");
+    assert_eq!(toolbar_button(&rt, "password-submit"), (Role::DefaultButton, "Unlocking…".into(), true));
+    assert_eq!(typed(&rt).as_deref(), Some(""), "wiped as it's tried");
     type_key(&mut rt, "test", Mods::default());
     assert_eq!(typed(&rt).as_deref(), Some(""), "rather than lost once it fails");
-    rt.poll = Some(poll);
-    settle(&mut rt);
-    assert!(line(&rt, "sign-error").is_some() && !toolbar_button(&rt, "sign-unlock").2);
+    finish_opening(&mut rt);
+    assert!(wrong(&rt).is_some());
+    start_unlocking(&mut rt, "test");
+    assert_eq!(wrong(&rt), None, "not while the next is tried");
+    press(&mut rt, "password-cancel");
+    assert!(asking(&rt) && !asks_password(&rt));
+    finish_opening(&mut rt);
+    assert_eq!((line(&rt, "sign-subject"), line(&rt, "sign-error")), (None, None), "canceled");
+    assert!(line(&rt, "sign-locked").is_some());
+    press(&mut rt, "sign-unlock");
     unlock(&mut rt, "test");
     assert!(line(&rt, "sign-subject").is_some());
+}
+
+#[test]
+fn while_the_empty_password_is_tried_the_sign_dialog_shows_and_can_be_canceled() {
+    let dir = TempDir::new("sign-trying");
+    for cancel in [true, false] {
+        let mut rt = remembering(&dir, RSA);
+        press(&mut rt, "sign");
+        rt.poll = None;
+        let at = over_page(&rt, 0, 300.0, 400.0);
+        click(&mut rt, at, 1);
+        settle(&mut rt);
+        assert!(asking(&rt) && !asks_password(&rt));
+        assert_eq!(line(&rt, "sign-locked").as_deref(), Some("Opening the file…"));
+        assert!(rt.presented("sign-unlock").is_none());
+        assert_eq!(focused(&rt).as_deref(), Some("sign-choose"), "a password typed early shows in no field");
+        if cancel {
+            press(&mut rt, "sign-cancel");
+            finish_opening(&mut rt);
+            assert!(!asking(&rt) && !asks_password(&rt));
+            assert!(rt.state.overlays.modal().is_none());
+        } else {
+            click_on(&mut rt, "sign-reason");
+            type_key(&mut rt, " again", Mods::default());
+            finish_opening(&mut rt);
+            assert_eq!(reason(&rt), "I agree again");
+            press(&mut rt, "password-cancel");
+            assert_eq!(focused(&rt).as_deref(), Some("sign-unlock"));
+            press(&mut rt, "sign-unlock");
+            unlock(&mut rt, "test");
+            assert_eq!(reason(&rt), "I agree again");
+            assert_eq!(focused(&rt).as_deref(), Some("sign-submit"));
+        }
+    }
+}
+
+#[test]
+fn a_quick_file_never_shows_the_sign_dialog_before_its_password_is_asked_for() {
+    let dir = TempDir::new("sign-quick");
+    let mut rt = remembering(&dir, RSA);
+    press(&mut rt, "sign");
+    rt.state.workers = Some(Workers::spawn(std::sync::Arc::new(|| {}), 1));
+    let at = over_page(&rt, 0, 300.0, 400.0);
+    click(&mut rt, at, 1);
+    assert!(asks_password(&rt) && !asking(&rt));
 }
 
 #[test]
@@ -268,7 +576,9 @@ fn the_file_is_read_out_with_its_label() {
     };
     assert!(reads(&rt, "File: No file chosen"));
     choose_file(&mut rt, RSA);
+    press(&mut rt, "password-cancel");
     assert!(reads(&rt, "File: test-signer-rsa.p12"));
+    press(&mut rt, "sign-unlock");
     unlock(&mut rt, "test");
     assert!(reads(&rt, "Valid to: 10 Dec 2036"));
 }
@@ -278,9 +588,9 @@ fn typing_that_outlives_the_password_field_is_wiped_by_the_next_frame() {
     let mut rt = dialog_on(SAMPLE);
     choose_file(&mut rt, RSA);
     unlock(&mut rt, "test");
-    rt.update(|s, _| s.overlays.sign_password_mut().text = "hunter2".into());
+    rt.update(|s, _| s.overlays.password_text_mut().text = "hunter2".into());
     settle(&mut rt);
-    assert_eq!(rt.state.overlays.sign_password_mut().text, "");
+    assert_eq!(rt.state.overlays.password_text_mut().text, "");
 }
 
 /// The time `secs` after 1970, in UTC.
@@ -299,9 +609,10 @@ fn choosing_another_file_drops_the_opened_identity_and_canceling_the_choice_keep
     assert_eq!(asked.directory.as_deref(), Path::new(RSA).parent(), "starts where the file is");
     assert!(line(&rt, "sign-subject").is_some());
     choose_file(&mut rt, EC);
+    press(&mut rt, "password-cancel");
     assert_eq!(line(&rt, "sign-subject"), None);
-    assert_eq!(typed(&rt).as_deref(), Some(""));
     assert!(toolbar_button(&rt, "sign-submit").2, "locked again");
+    press(&mut rt, "sign-unlock");
     unlock(&mut rt, "test");
     assert_eq!(toolbar_button(&rt, "sign-submit").1, "Sign as Test Signer EC…");
 }
@@ -318,55 +629,64 @@ fn an_answer_for_a_dialog_closed_meanwhile_does_nothing() {
 
     // The opened file's, for a dialog that had another one chosen since.
     choose_file(&mut rt, RSA);
-    type_key(&mut rt, "test", Mods::default());
-    rt.poll = None;
-    key(&mut rt, Key::Enter);
-    rt.frame(1.0 / 60.0);
-    assert!(texts(&rt).iter().any(|t| t == "Unlocking…"), "{:?}", texts(&rt));
-    assert_eq!(typed(&rt).as_deref(), Some(""), "wiped as it's tried");
-    choose_file(&mut rt, EC);
-    rt.poll = Some(poll);
-    settle(&mut rt);
-    assert_eq!(line(&rt, "sign-subject"), None, "not the first file's");
-    assert_eq!(line(&rt, "sign-error"), None);
+    start_unlocking(&mut rt, "test");
+    press(&mut rt, "password-cancel");
+    press(&mut rt, "sign-choose");
+    answer_file_dialog(&mut rt, ScriptedFileDialog { kind: FileDialogKind::Open, path: Some(EC.into()) });
+    finish_opening(&mut rt);
+    assert_eq!(overlay_texts(&rt, "password-dialog")[0], "Unlock test-signer-ec.p12");
+    assert_eq!((wrong(&rt), typed(&rt).as_deref()), (None, Some("")), "not the first file's");
     // That one opens all the same.
     unlock(&mut rt, "test");
     assert_eq!(toolbar_button(&rt, "sign-submit").1, "Sign as Test Signer EC…");
 }
 
 #[test]
-fn typing_a_reason_while_the_file_opens_keeps_the_keys_there() {
-    for (password, opens) in [("test", true), ("nope", false)] {
-        let mut rt = dialog_on(SAMPLE);
-        choose_file(&mut rt, RSA);
-        type_key(&mut rt, password, Mods::default());
-        rt.poll = None;
-        key(&mut rt, Key::Enter);
-        rt.frame(1.0 / 60.0);
-        click_on(&mut rt, "sign-reason");
-        type_key(&mut rt, "I ", Mods::default());
-        rt.poll = Some(poll);
-        settle(&mut rt);
-        assert_eq!((line(&rt, "sign-subject").is_some(), line(&rt, "sign-error").is_some()), (opens, !opens));
-        type_key(&mut rt, "agree", Mods::default());
-        let reason = crate::sign::SignText::Reason;
-        assert_eq!(rt.state.overlays.sign().unwrap().text(reason).text, "I agree", "{password}");
-        assert_eq!(typed(&rt).unwrap_or_default(), "", "{password}");
-    }
+fn the_password_dialog_waits_while_another_file_is_being_chosen() {
+    let mut rt = dialog_on(SAMPLE);
+    press(&mut rt, "sign-choose");
+    rt.poll = None;
+    answer_file_dialog(&mut rt, ScriptedFileDialog { kind: FileDialogKind::Open, path: Some(RSA.into()) });
+    press(&mut rt, "sign-choose");
+    finish_opening(&mut rt);
+    assert!(asking(&rt) && !asks_password(&rt), "not behind the Open dialog");
+    answer_file_dialog(&mut rt, ScriptedFileDialog { kind: FileDialogKind::Open, path: None });
+    assert!(asks_password(&rt), "still the one to sign with");
+    unlock(&mut rt, "test");
+    assert!(line(&rt, "sign-subject").is_some());
+}
+
+#[test]
+fn typing_a_reason_while_a_file_without_a_password_opens_keeps_the_keys_there() {
+    let dir = TempDir::new("sign-typing");
+    let Some(file) = without_password(&dir) else { return };
+    let mut rt = dialog_on(SAMPLE);
+    press(&mut rt, "sign-choose");
+    rt.poll = None;
+    answer_file_dialog(&mut rt, ScriptedFileDialog { kind: FileDialogKind::Open, path: Some(file.into()) });
+    click_on(&mut rt, "sign-reason");
+    type_key(&mut rt, "I ", Mods::default());
+    finish_opening(&mut rt);
+    assert!(line(&rt, "sign-subject").is_some());
+    type_key(&mut rt, "agree", Mods::default());
+    assert_eq!(reason(&rt), "I agree");
 }
 
 #[test]
 fn the_password_and_the_opened_identity_go_with_the_dialog() {
     let mut rt = dialog_on(SAMPLE);
-    // Canceled with a password typed, then unlocked; replaced by another dialog the same.
-    for step in 0..4 {
+    // With a password typed, then unlocked; closed, then replaced by another dialog.
+    for (unlocks, closes) in [(false, true), (true, true), (false, false), (true, false)] {
         choose_file(&mut rt, RSA);
         type_key(&mut rt, "test", Mods::default());
-        if step % 2 == 1 {
+        if unlocks {
             press_key(&mut rt, Key::Enter);
             assert!(line(&rt, "sign-subject").is_some());
         }
-        if step < 2 {
+        if closes {
+            if !unlocks {
+                press(&mut rt, "password-cancel");
+            }
             press(&mut rt, "sign-cancel");
         } else {
             rt.update(|s, _| {
@@ -375,9 +695,9 @@ fn the_password_and_the_opened_identity_go_with_the_dialog() {
             settle(&mut rt);
             press_key(&mut rt, Key::Escape);
         }
-        assert!(rt.state.overlays.sign().is_none() && rt.state.overlays.sign_password_mut().text.is_empty());
+        assert!(rt.state.overlays.sign().is_none() && rt.state.overlays.password_text_mut().text.is_empty());
         ask_to_sign(&mut rt);
-        assert_eq!((line(&rt, "sign-subject"), typed(&rt).as_deref()), (None, Some("")), "step {step}");
+        assert_eq!((line(&rt, "sign-subject"), typed(&rt)), (None, None), "{unlocks} {closes}");
     }
 }
 
@@ -405,35 +725,41 @@ fn the_signed_copy_may_replace_the_open_document_through_a_link_too() {
 }
 
 #[test]
-fn the_dialog_starts_with_the_file_reason_and_location_of_the_last_signature() {
+fn the_remembered_files_password_is_asked_for_as_soon_as_the_place_is_chosen() {
     let dir = TempDir::new("sign-settings");
-    let file = dir.path("settings.toml");
-    let signing = SigningSettings { p12_file: Some(RSA.into()), reason: "I agree".into(), location: "Bonn".into() };
-    Settings { signing }.write(&file).unwrap();
-    let mut rt = app();
-    rt.state.settings_file = Some(file.clone());
-    ask_to_sign(&mut rt);
+    let mut rt = remembering(&dir, RSA);
+    let before = fs::read(dir.path("settings.toml")).unwrap();
+    choose_place(&mut rt);
+    settle(&mut rt);
+    assert!(asks_password(&rt) && !asking(&rt));
+    assert_eq!(overlay_texts(&rt, "password-dialog")[0], "Unlock test-signer-rsa.p12");
+    // Place, password, Enter, and Enter signs.
+    unlock(&mut rt, "test");
     assert_eq!(line(&rt, "sign-file").as_deref(), Some("test-signer-rsa.p12"));
     assert_eq!(line(&rt, "sign-reason").as_deref(), Some("I agree"));
     assert_eq!(line(&rt, "sign-location").as_deref(), Some("Bonn"));
-    assert_eq!(focused(&rt).as_deref(), Some("sign-password"));
-    unlock(&mut rt, "test");
-    assert!(line(&rt, "sign-subject").is_some());
-    let before = fs::read(&file).unwrap();
+    press_key(&mut rt, Key::Enter);
+    save_copy_as(&mut rt, None);
     press(&mut rt, "sign-cancel");
-    assert_eq!(fs::read(&file).unwrap(), before, "only a signature changes them");
+    assert_eq!(fs::read(dir.path("settings.toml")).unwrap(), before, "only a signature changes them");
 }
 
 #[test]
 fn an_edit_behind_the_dialog_closes_it_as_the_place_may_have_moved() {
-    let mut rt = dialog_on(FIELDS);
-    rt.update(|s, tx| s.delete_pages(vec![1], tx));
-    settle(&mut rt);
-    assert!(!asking(&rt));
-    assert_eq!(
-        overlay_texts(&rt, "signfailed"),
-        ["Couldn't sign the document", "It was changed meanwhile. Choose the place for your signature again."]
-    );
+    for password in [false, true] {
+        let mut rt = dialog_on(FIELDS);
+        if password {
+            choose_file(&mut rt, RSA);
+            type_key(&mut rt, "test", Mods::default());
+        }
+        rt.update(|s, tx| s.delete_pages(vec![1], tx));
+        settle(&mut rt);
+        assert!(!asking(&rt) && !asks_password(&rt));
+        assert_eq!(
+            overlay_texts(&rt, "signfailed"),
+            ["Couldn't sign the document", "It was changed meanwhile. Choose the place for your signature again."]
+        );
+    }
 }
 
 #[test]
@@ -519,9 +845,10 @@ fn signing_saves_a_signed_copy_and_shows_it_leaving_the_original_as_it_was() {
     let settings = fs::read_to_string(dir.path("config/settings.toml")).unwrap();
     assert_eq!(settings, format!("[signing]\np12_file = {RSA:?}\nreason = \"I agree\"\nlocation = \"Bonn\"\n"));
     // Signing the copy suggests its own name, not "-signed-signed".
-    ask_to_sign(&mut rt);
-    assert_eq!(line(&rt, "sign-reason").as_deref(), Some("I agree"));
+    choose_place(&mut rt);
+    settle(&mut rt);
     unlock(&mut rt, "test");
+    assert_eq!(line(&rt, "sign-reason").as_deref(), Some("I agree"));
     press_key(&mut rt, Key::Enter);
     assert_eq!(save_copy_as(&mut rt, None).file_name.as_deref(), Some("contract-signed.pdf"));
 }

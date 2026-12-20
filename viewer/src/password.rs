@@ -6,6 +6,9 @@
 //! The same dialog asks for the owner password before printing an open document whose
 //! permissions forbid it; the right one unlocks printing until the document is closed.
 //!
+//! Signing shows it too, in place of the Sign dialog it then leads to, for the .p12 file with the
+//! signing identity; what it does there is in `sign`.
+//!
 //! The password is kept in memory only, while the document is open, for the workers and the
 //! other places that open its bytes again, and wiped with its last copy.
 
@@ -47,6 +50,8 @@ pub(crate) struct PasswordPrompt {
     purpose: Purpose,
     /// Was the last password tried wrong?
     pub(crate) wrong: bool,
+    /// Is a password being tried in the background? Nothing can be typed or tried meanwhile.
+    pub(crate) trying: bool,
 }
 
 /// What the password is for.
@@ -61,13 +66,43 @@ enum Purpose {
     },
     /// Printing the open document, whose permissions forbid it, with its owner password.
     Print,
+    /// Opening the .p12 file the Sign dialog has chosen.
+    Identity,
+}
+
+/// `name` as a dialog's title shows it after a word: the title is one line that isn't cut, so a
+/// long name loses its middle. How wide it gets is estimated, on the safe side.
+fn title_name(name: &str) -> String {
+    /// In fifths of the font's size; the dialog of the smallest window has room for more.
+    const ROOM: usize = 120;
+    let width =
+        |c: char| if matches!(c, 'a'..='l' | 'n'..='v' | 'x'..='z' | '0'..='9' | ' '..='/' | '_') { 3 } else { 5 };
+    if name.chars().map(width).sum::<usize>() <= ROOM {
+        return name.to_string();
+    }
+    let fits = |chars: &mut dyn Iterator<Item = char>| -> Vec<char> {
+        let mut left = ROOM / 2 - 5;
+        chars.map_while(|c| left.checked_sub(width(c)).map(|rest| (left = rest, c).1)).collect()
+    };
+    let (start, end) = (fits(&mut name.chars()), fits(&mut name.chars().rev()));
+    start.into_iter().chain(['…']).chain(end.into_iter().rev()).collect()
 }
 
 impl PasswordPrompt {
-    pub(crate) fn title(&self) -> &'static str {
+    /// Asks for the password of the .p12 file named `name`.
+    pub(crate) fn identity(name: String) -> PasswordPrompt {
+        PasswordPrompt::new(name, Purpose::Identity)
+    }
+
+    fn new(name: String, purpose: Purpose) -> PasswordPrompt {
+        PasswordPrompt { name, purpose, wrong: false, trying: false }
+    }
+
+    pub(crate) fn title(&self) -> String {
         match self.purpose {
-            Purpose::Open { .. } => "Password required",
-            Purpose::Print => "Owner password required",
+            Purpose::Open { .. } => "Password required".into(),
+            Purpose::Print => "Owner password required".into(),
+            Purpose::Identity => format!("Unlock {}", title_name(&self.name)),
         }
     }
 
@@ -76,15 +111,23 @@ impl PasswordPrompt {
         match self.purpose {
             Purpose::Open { .. } => format!("“{name}” is password-protected. Enter its password to open it."),
             Purpose::Print => format!("“{name}” doesn't allow printing. Enter its owner password to print it."),
+            Purpose::Identity => "Enter the file's password to sign with the signing identity in it.".into(),
         }
     }
 
     /// The default button's label.
     pub(crate) fn submit_label(&self) -> &'static str {
         match self.purpose {
+            _ if self.trying => "Unlocking…",
             Purpose::Open { .. } => "Open",
-            Purpose::Print => "Unlock",
+            Purpose::Print | Purpose::Identity => "Unlock",
         }
+    }
+
+    /// Does a click beside the dialog close it? Not where the second click of a double-click on
+    /// what opened it may land there.
+    pub(crate) fn click_outside_closes(&self) -> bool {
+        !matches!(self.purpose, Purpose::Identity)
     }
 
     /// What the dialog says after a wrong password.
@@ -92,6 +135,8 @@ impl PasswordPrompt {
         match self.purpose {
             Purpose::Open { .. } => "Wrong password. Try again.",
             Purpose::Print => "That isn't the owner password. Try again.",
+            // As the file's reader says it (`P12Error::WrongPassword`).
+            Purpose::Identity => "Wrong password, or the file is damaged.",
         }
     }
 }
@@ -99,6 +144,13 @@ impl PasswordPrompt {
 /// An empty password field.
 pub(crate) fn password_field() -> TextEdit {
     TextEdit::default().secure()
+}
+
+/// An empty password field with the focus.
+pub(crate) fn focused_password_field() -> TextEdit {
+    let mut text = password_field();
+    text.focused = true;
+    text
 }
 
 impl State {
@@ -116,7 +168,7 @@ impl State {
     }
 
     fn show_password_prompt(&mut self, name: String, purpose: Purpose) {
-        self.overlays.show_password(PasswordPrompt { name, purpose, wrong: false });
+        self.overlays.show_password(PasswordPrompt::new(name, purpose));
     }
 
     /// The password dialog's default button: tries the field's password. Nothing while the field
@@ -132,6 +184,7 @@ impl State {
                 self.open_with_typed_password(path, bytes, over, tx);
             }
             Purpose::Print => self.unlock_printing(tx),
+            Purpose::Identity => self.unlock_identity(),
         }
     }
 
@@ -173,24 +226,42 @@ impl State {
     }
 
     /// Clears the field and says that its password was wrong.
-    fn reject_password(&mut self, tx: &mut Tx) {
+    pub(crate) fn reject_password(&mut self, tx: &mut Tx) {
         if let Some((prompt, text)) = self.overlays.password_mut() {
             text.clear();
             // Back from the default button, if that was pressed.
             text.focused = true;
-            prompt.wrong = true;
+            (prompt.wrong, prompt.trying) = (true, false);
             // Said each time: the line under the field stays the same on a second miss.
             tx.announce(prompt.wrong_text(), LiveRegion::Assertive);
         }
     }
 
-    /// Closes the password dialog, wiping what was typed (Cancel, Esc, or the right password).
+    /// Closes the password dialog, wiping what was typed (Cancel, Esc, or the right password); the
+    /// one for a .p12 file leads to the Sign dialog.
     pub(crate) fn close_password_prompt(&mut self) {
         self.overlays.close_password();
     }
 
     /// The password typed in the dialog's field (empty while it's closed).
-    fn typed_password(&self) -> Password {
+    pub(crate) fn typed_password(&self) -> Password {
         Password::new(self.overlays.password().map_or("", |(_, text)| text.text.as_str()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_name_in_a_title_loses_its_middle() {
+        assert_eq!(title_name("test-signer-rsa.p12"), "test-signer-rsa.p12");
+        assert_eq!(title_name(&"a".repeat(40)), "a".repeat(40));
+        assert_eq!(
+            title_name(&format!("{}.p12", "a".repeat(37))),
+            format!("{}…{}.p12", "a".repeat(18), "a".repeat(14))
+        );
+        assert_eq!(title_name(&"印".repeat(25)), format!("{0}…{0}", "印".repeat(11)));
+        assert_eq!(PasswordPrompt::identity("a".into()).wrong_text(), format!("{}.", pdfcore::P12Error::WrongPassword));
     }
 }

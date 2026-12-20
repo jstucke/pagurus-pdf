@@ -12,10 +12,12 @@
 //!   folding any unacknowledged overwrite or signed-document note into the same modal.
 //! - "Password required": asks for a password-protected document's password in a secure field,
 //!   with Cancel and Open (default, disabled while the field is empty). "Owner password required"
-//!   is the same with Unlock, before printing a document whose permissions forbid it.
-//! - "Sign document": asks for the .p12 file with the signing identity, its password, and an
-//!   optional reason, location and contact; once unlocked, it shows the certificate and its
-//!   default button says "Sign as NAME…" (see `sign`). Taller than the window, its middle scrolls.
+//!   is the same with Unlock, before printing a document whose permissions forbid it, and "Unlock
+//!   NAME.p12" for the file with the signing identity, in place of the Sign dialog.
+//! - "Sign document": asks for the .p12 file with the signing identity, and an optional reason,
+//!   location and contact; while the file needs its password, "Unlock…" asks for that; once it's
+//!   open, it shows the certificate and its default button says "Sign as NAME…" (see `sign`).
+//!   Taller than the window, its middle scrolls.
 //! - "Sign with deleted content?": asks in its place before signing a file that deleted content
 //!   stays in, with Cancel (back to it) and Sign anyway (default).
 
@@ -26,7 +28,7 @@ use rune_kit::{Button, ButtonVariant, Dialog, Kit, popover};
 use crate::attach::AttachPrompt;
 use crate::password::PasswordPrompt;
 use crate::save::{SavePrompt, file_name, signed_save_note};
-use crate::sign::{SignDialog, SignText};
+use crate::sign::{IdentityState, SignDialog, SignText};
 use crate::signature_list::utc_date;
 use crate::state::State;
 
@@ -180,6 +182,8 @@ pub(super) fn password_dialog(prompt: &PasswordPrompt, typed: &TextEdit, k: &Kit
                 .key("password-field")
                 .secure()
                 .autofocus()
+                // What's typed now would be gone if the password being tried is wrong.
+                .read_only(prompt.trying)
                 .label("Password")
                 .description(if prompt.wrong { prompt.wrong_text() } else { "" })
                 .on_edit(|s: &mut State| s.overlays.password_text_mut()),
@@ -208,6 +212,7 @@ pub(super) fn password_dialog(prompt: &PasswordPrompt, typed: &TextEdit, k: &Kit
     Dialog::new("password", prompt.title())
         .fit()
         .open(true)
+        .click_outside(prompt.click_outside_closes())
         .on_close(State::close_password_prompt)
         .child(body)
         .child(actions)
@@ -329,10 +334,14 @@ fn sign_deleted_dialog(k: &Kit, layer: &mut Vec<El>) {
         .build(k, layer);
 }
 
-/// Adds the Sign dialog `dialog` to `layer`, or the question it asks before signing.
+/// Adds the Sign dialog `dialog` to `layer`, or what shows in its place: the password dialog for
+/// its file, or the question it asks before signing.
 pub(super) fn sign_dialog(dialog: &SignDialog, k: &Kit, layer: &mut Vec<El>) {
     if dialog.asks_about_deleted() {
         return sign_deleted_dialog(k, layer);
+    }
+    if let Some((prompt, typed)) = dialog.password() {
+        return password_dialog(prompt, typed, k, layer);
     }
     // A line of the dialog: its label, and what it shows beside it.
     let line = |label: &'static str, content: El| {
@@ -360,7 +369,8 @@ pub(super) fn sign_dialog(dialog: &SignDialog, k: &Kit, layer: &mut Vec<El>) {
         .key("sign-choose")
         .label("Choose the file with the signing identity…")
         .press_on_return();
-    if dialog.file().is_none() {
+    // Also while the file is opened: a password typed too early mustn't land in a field that shows it.
+    if matches!(dialog.identity_state(), IdentityState::None | IdentityState::Opening) {
         choose = choose.autofocus();
     }
     let mut body = col()
@@ -371,28 +381,24 @@ pub(super) fn sign_dialog(dialog: &SignDialog, k: &Kit, layer: &mut Vec<El>) {
         .py(2.0)
         .gap(8.0)
         .child(line("File", row().gap(8.0).center_y().child(name).child(choose)));
-    if let Some(password) = dialog.password() {
-        let mut field = dialog_field(password, dialog.error().is_some(), k)
-            .key("sign-password")
-            .secure()
-            // What's typed now would be gone if the password being tried is wrong.
-            .read_only(dialog.is_unlocking())
-            .label("Password")
-            .description(dialog.error().unwrap_or_default().to_string())
-            .on_submit(State::unlock_identity)
-            .on_edit(|s: &mut State| s.overlays.sign_password_mut());
-        if dialog.file().is_some() {
-            field = field.autofocus();
+    let state = dialog.identity_state();
+    if let IdentityState::Opening | IdentityState::Locked = state {
+        let locked = state == IdentityState::Locked;
+        let says = if locked { "Locked with a password" } else { "Opening the file…" };
+        let says = text(says).key("sign-locked").label(format!("Certificate: {says}")).font(k.ty.body);
+        let mut content = row().gap(8.0).center_y().child(says.color(k.c.text_muted).grow(1.0).min_w(0.0));
+        if locked {
+            content = content.child(
+                Button::new("Unlock…")
+                    .variant(ButtonVariant::Neutral)
+                    .on_press(State::ask_identity_password)
+                    .build(k)
+                    .key("sign-unlock")
+                    .press_on_return()
+                    .autofocus(),
+            );
         }
-        let unlock = Button::new(if dialog.is_unlocking() { "Unlocking…" } else { "Unlock" })
-            .variant(ButtonVariant::Neutral)
-            .disabled(dialog.file().is_none() || dialog.is_unlocking())
-            .on_press_tx(State::unlock_identity)
-            .build(k)
-            .key("sign-unlock")
-            .press_on_return();
-        let field = el().grow(1.0).min_w(0.0).child(field);
-        body = body.child(line("Password", row().gap(8.0).center_y().child(field).child(unlock)));
+        body = body.child(line("Certificate", content));
     }
     if let Some(error) = dialog.error() {
         body = body.child(says("sign-error", error.to_string()).color(k.c.danger.fg));

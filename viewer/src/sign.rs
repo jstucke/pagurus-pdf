@@ -2,12 +2,16 @@
 //! the reader chose a place for the signature (see `placing` and `empty_fields`).
 //!
 //! The Sign dialog ([`SignDialog`], drawn by `view::dialog`) asks for the .p12 file that holds the
-//! signing identity, its password, and an optional reason, location and contact. "Unlock" opens
-//! the file in the background (see `worker`), as its password may take seconds to try; the
-//! dialog then shows its certificate and can sign as who that names. The password is wiped as
-//! soon as it's tried, and the opened identity, its key with it, when the dialog goes or another
-//! file is chosen. The file, reason and location start as they were for the last signature (see
-//! `settings`).
+//! signing identity, and an optional reason, location and contact. The file, reason and location
+//! start as they were for the last signature (see `settings`).
+//!
+//! As soon as there's a file, it's opened with an empty password. If it needs another, the
+//! password dialog (see `password`) shows in the Sign dialog's place, until the file opens or the
+//! reader cancels; the Sign dialog's "Unlock…" brings it back. What else is wrong with the file
+//! shows in the Sign dialog, where another can be chosen. Files are opened in the background (see
+//! `worker`), as trying a password may take seconds. Once open, the Sign dialog shows the
+//! certificate and can sign as who that names. The password is wiped as soon as it's tried, and
+//! the opened identity, its key with it, when the dialog goes or another file is chosen.
 //!
 //! "Sign as NAME…" takes the bytes a save would write (see `save`). If they still hold pages,
 //! comments or files the reader deleted, it asks first, as a signed file can't be cleaned up
@@ -25,7 +29,7 @@
 use std::fs;
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use pdfcore::{
     Bytes, Document, IdentitySigner, LocalTime, P12Error, SaveBytes, SaveOutcome, SignatureOutcome, SignaturePlace,
@@ -34,7 +38,7 @@ use pdfcore::{
 use rune::{FileDialogOptions, FileDialogResult, LiveRegion, TextEdit, Tx};
 
 use crate::overlays::Modal;
-use crate::password::{Password, password_field};
+use crate::password::{Password, PasswordPrompt, focused_password_field};
 use crate::save::{file_name, write_atomic};
 use crate::settings::{Settings, SigningSettings};
 use crate::signature_list::utc_date;
@@ -43,6 +47,11 @@ use crate::worker::IdentityDone;
 
 /// The longest .p12 file read, in bytes: real ones have a few kilobytes.
 const MAX_FILE_LEN: u64 = 16 * 1024 * 1024;
+
+/// How long the window waits for a file to be opened with the empty password, which most answer
+/// in a few milliseconds: else the Sign dialog would flash up before the password dialog. Tests,
+/// unoptimized, wait for as long as it takes.
+const QUICK: Duration = if cfg!(test) { Duration::from_secs(30) } else { Duration::from_millis(100) };
 
 /// The Sign dialog: where the signature goes, and what it's made with.
 pub(crate) struct SignDialog {
@@ -54,7 +63,7 @@ pub(crate) struct SignDialog {
     /// The .p12 file; None until one is chosen.
     file: Option<PathBuf>,
     identity: Identity,
-    /// Why the file couldn't be chosen or opened.
+    /// Why the file couldn't be chosen or opened, other than for a wrong password.
     error: Option<String>,
     texts: SignTexts,
     step: Step,
@@ -83,12 +92,13 @@ impl SignText {
 
 /// The signing identity, before and after its file is opened.
 enum Identity {
-    Locked {
-        /// What was typed.
-        password: Box<TextEdit>,
-        /// The number of the attempt to open it that's under way.
-        unlocking: Option<u64>,
-    },
+    /// There's no file, or one that no password opens.
+    None,
+    /// The file is being opened, this being the attempt's number: with the password typed while
+    /// the password dialog shows, else with the empty one.
+    Opening(u64),
+    /// The file needs its password.
+    Locked,
     Open {
         identity: Box<dyn SigningIdentity>,
         signer: IdentitySigner,
@@ -97,12 +107,32 @@ enum Identity {
     },
 }
 
-impl Identity {
-    /// One not opened, its password field with the focus if `focused`.
-    fn locked(focused: bool) -> Identity {
-        let mut password = password_field();
-        password.focused = focused;
-        Identity::Locked { password: Box::new(password), unlocking: None }
+/// How far the signing identity is, as the Sign dialog shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum IdentityState {
+    /// There's none: no file, or one that doesn't open.
+    None,
+    /// Its file is being opened.
+    Opening,
+    /// Its file needs a password.
+    Locked,
+    Open,
+}
+
+/// Why a .p12 file wasn't opened.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum NotOpened {
+    WrongPassword,
+    /// Something no password helps with, in a sentence.
+    Other(String),
+}
+
+impl From<P12Error> for NotOpened {
+    fn from(e: P12Error) -> NotOpened {
+        match e {
+            P12Error::WrongPassword => NotOpened::WrongPassword,
+            e => NotOpened::Other(format!("{e}.")),
+        }
     }
 }
 
@@ -110,8 +140,13 @@ impl Identity {
 enum Step {
     /// The reader, in the dialog.
     Details,
+    /// The reader, in the password dialog, which shows in the Sign dialog's place; its field.
+    AskingPassword { prompt: PasswordPrompt, text: Box<TextEdit> },
     /// The Open dialog for the .p12 file.
-    ChoosingIdentity,
+    ChoosingIdentity {
+        /// Did the file so far turn out to need a password meanwhile?
+        ask_password: bool,
+    },
     /// The reader, asked whether to sign these bytes though deleted content stays in them.
     AskingAboutDeleted(Bytes),
     /// The Save As dialog for the signed copy of these bytes.
@@ -167,9 +202,8 @@ fn signed_copy(
     Ok(signed)
 }
 
-/// The signing identity in the .p12 file at `path`, opened with `password`, or why not, in a
-/// sentence.
-pub(crate) fn read_identity(path: &Path, password: &Password) -> Result<Box<pdfcore::P12Identity>, String> {
+/// The signing identity in the .p12 file at `path`, opened with `password`, or why not.
+pub(crate) fn read_identity(path: &Path, password: &Password) -> Result<Box<pdfcore::P12Identity>, NotOpened> {
     let read = || {
         // Only a file: reading a pipe could wait forever.
         if !fs::metadata(path)?.is_file() {
@@ -179,12 +213,11 @@ pub(crate) fn read_identity(path: &Path, password: &Password) -> Result<Box<pdfc
         fs::File::open(path)?.take(MAX_FILE_LEN + 1).read_to_end(&mut bytes)?;
         Ok(bytes)
     };
-    let bytes = read().map_err(|e| format!("Couldn't read {}: {e}", file_name(path)))?;
+    let bytes = read().map_err(|e| NotOpened::Other(format!("Couldn't read {}: {e}", file_name(path))))?;
     if bytes.len() as u64 > MAX_FILE_LEN {
-        return Err(format!("{}.", P12Error::Malformed));
+        return Err(P12Error::Malformed.into());
     }
-    let identity = pdfcore::signing::p12::open(&bytes, password.as_str()).map_err(|e| format!("{e}."))?;
-    Ok(Box::new(identity))
+    Ok(Box::new(pdfcore::signing::p12::open(&bytes, password.as_str())?))
 }
 
 impl SignDialog {
@@ -193,32 +226,56 @@ impl SignDialog {
         self.file.as_deref()
     }
 
-    /// What the password field holds; None once the file is open.
-    pub(crate) fn password(&self) -> Option<&TextEdit> {
-        match &self.identity {
-            Identity::Locked { password, .. } => Some(password),
-            Identity::Open { .. } => None,
+    /// The password dialog showing in its place, if it does, and its field.
+    pub(crate) fn password(&self) -> Option<(&PasswordPrompt, &TextEdit)> {
+        match &self.step {
+            Step::AskingPassword { prompt, text } => Some((prompt, text)),
+            _ => None,
         }
     }
 
     /// [`SignDialog::password`], to change.
-    pub(crate) fn password_mut(&mut self) -> Option<&mut TextEdit> {
-        match &mut self.identity {
-            Identity::Locked { password, .. } => Some(password),
-            Identity::Open { .. } => None,
+    pub(crate) fn password_mut(&mut self) -> Option<(&mut PasswordPrompt, &mut TextEdit)> {
+        match &mut self.step {
+            Step::AskingPassword { prompt, text } => Some((prompt, text)),
+            _ => None,
         }
     }
 
-    /// Is the file being opened?
-    pub(crate) fn is_unlocking(&self) -> bool {
-        matches!(self.identity, Identity::Locked { unlocking: Some(_), .. })
+    /// Shows the password dialog in its place, the field empty and focused.
+    fn ask_password(&mut self) {
+        let Some(file) = &self.file else { return };
+        let prompt = PasswordPrompt::identity(file_name(file));
+        self.step = Step::AskingPassword { prompt, text: Box::new(focused_password_field()) };
+        // A field typed in so far doesn't take the keys back once the Sign dialog shows again.
+        for which in SignText::ALL {
+            self.text_mut(which).focused = false;
+        }
+    }
+
+    /// Back from the password dialog, if that shows, the file still locked; what was typed is
+    /// wiped, and the attempt under way counts no more.
+    pub(crate) fn close_password(&mut self) {
+        if matches!(self.step, Step::AskingPassword { .. }) {
+            self.step = Step::Details;
+            self.identity = Identity::Locked;
+        }
+    }
+
+    pub(crate) fn identity_state(&self) -> IdentityState {
+        match self.identity {
+            Identity::None => IdentityState::None,
+            Identity::Opening(_) => IdentityState::Opening,
+            Identity::Locked => IdentityState::Locked,
+            Identity::Open { .. } => IdentityState::Open,
+        }
     }
 
     /// Who signs, once the file is open, and what's wrong with their certificate's dates.
     pub(crate) fn signer(&self) -> Option<(&IdentitySigner, Option<&str>)> {
         match &self.identity {
             Identity::Open { signer, warning, .. } => Some((signer, warning.as_deref())),
-            Identity::Locked { .. } => None,
+            _ => None,
         }
     }
 
@@ -254,18 +311,11 @@ impl SignDialog {
             None => "Sign…".to_string(),
         }
     }
-
-    /// Takes the .p12 file at `path` in place of the one so far, whose opened identity goes.
-    fn set_file(&mut self, path: PathBuf) {
-        self.file = Some(path);
-        self.identity = Identity::locked(true);
-        self.error = None;
-    }
 }
 
 impl State {
-    /// Starts signing at `place`, which ends placing mode: shows the Sign dialog, any typing in
-    /// the comment card committed first.
+    /// Starts signing at `place`, which ends placing mode: shows the Sign dialog, or the password
+    /// dialog for the file last signed with, any typing in the comment card committed first.
     pub(crate) fn sign_at(&mut self, place: SignaturePlace, tx: &mut Tx) {
         self.placing = None;
         self.commit_and_close_card(tx);
@@ -280,13 +330,14 @@ impl State {
             number: self.next_sign_number(),
             doc,
             place,
-            identity: Identity::locked(file.is_some()),
+            identity: Identity::None,
             file,
             error: None,
             texts,
             step: Step::Details,
         };
         self.overlays.show(Modal::Sign(Box::new(dialog)));
+        self.open_chosen_identity(tx);
     }
 
     /// A number no Sign dialog, nor an attempt to open its file, had yet.
@@ -328,7 +379,7 @@ impl State {
     /// The dialog's "Choose…": asks for the .p12 file.
     pub(crate) fn ask_identity_file(&mut self, tx: &mut Tx) {
         let Some(dialog) = self.overlays.sign_mut().filter(|d| matches!(d.step, Step::Details)) else { return };
-        dialog.step = Step::ChoosingIdentity;
+        dialog.step = Step::ChoosingIdentity { ask_password: false };
         let number = dialog.number;
         let options = FileDialogOptions {
             title: "Choose a signing identity".into(),
@@ -336,34 +387,63 @@ impl State {
             ..Default::default()
         }
         .filter("Signing identities (.p12, .pfx)", &["p12", "pfx", "P12", "PFX"]);
-        tx.open_file(options, move |s: &mut State, result, _| {
+        tx.open_file(options, move |s: &mut State, result, tx| {
             let Some(dialog) = s.overlays.sign_mut().filter(|d| d.number == number) else { return };
+            let ask_password = matches!(dialog.step, Step::ChoosingIdentity { ask_password: true });
             dialog.step = Step::Details;
             match result {
-                Ok(Some(path)) => dialog.set_file(path),
+                Ok(Some(path)) => {
+                    dialog.file = Some(path);
+                    s.open_chosen_identity(tx);
+                }
+                Ok(None) if ask_password => dialog.ask_password(),
                 Ok(None) => {}
                 Err(e) => dialog.error = Some(format!("Couldn't show the Open dialog: {e}")),
             }
         });
     }
 
-    /// The dialog's "Unlock", or Enter in the password field: opens the .p12 file with the
-    /// password typed, an empty one too, in the background; the field is wiped at once.
-    pub(crate) fn unlock_identity(&mut self, tx: &mut Tx) {
-        // A held Enter that opened the dialog tries nothing.
-        if tx.key_repeat() {
+    /// Opens the Sign dialog's .p12 file, if it has one, with the empty password, in place of the
+    /// identity opened so far; the password dialog follows if it needs another.
+    fn open_chosen_identity(&mut self, tx: &mut Tx) {
+        self.open_identity(Password::default());
+        if let Some(w) = &self.workers {
+            w.wait_for_identity(QUICK);
+        }
+        self.apply_identities(tx);
+    }
+
+    /// The Sign dialog's "Unlock…": shows the password dialog again.
+    pub(crate) fn ask_identity_password(&mut self) {
+        let dialog = self.overlays.sign_mut();
+        if let Some(dialog) = dialog.filter(|d| matches!((&d.step, &d.identity), (Step::Details, Identity::Locked))) {
+            dialog.error = None;
+            dialog.ask_password();
+        }
+    }
+
+    /// The password dialog's "Unlock" for a .p12 file: tries the password typed; the field is
+    /// wiped at once.
+    pub(crate) fn unlock_identity(&mut self) {
+        let password = self.typed_password();
+        let Some((prompt, text)) = self.overlays.password_mut() else { return };
+        if prompt.trying {
             return;
         }
+        (prompt.trying, prompt.wrong) = (true, false);
+        text.clear();
+        self.open_identity(password);
+    }
+
+    /// Opens the Sign dialog's .p12 file, if it has one, with `password`, in the background.
+    fn open_identity(&mut self, password: Password) {
         let number = self.next_sign_number();
         let Some(dialog) = self.overlays.sign_mut() else { return };
         let Some(file) = dialog.file.clone() else { return };
-        let Identity::Locked { password, unlocking: unlocking @ None } = &mut dialog.identity else { return };
-        *unlocking = Some(number);
-        let typed = Password::new(&password.text);
-        password.clear();
+        dialog.identity = Identity::Opening(number);
         dialog.error = None;
         if let Some(w) = &self.workers {
-            w.open_identity(number, file, typed);
+            w.open_identity(number, file, password);
         }
     }
 
@@ -374,36 +454,45 @@ impl State {
         let mut changed = false;
         for IdentityDone { number, identity } in w.take_identities() {
             let Some(dialog) = self.overlays.sign_mut() else { continue };
-            if !matches!(dialog.identity, Identity::Locked { unlocking: Some(n), .. } if n == number) {
+            if !matches!(dialog.identity, Identity::Opening(n) if n == number) {
                 continue;
             }
             changed = true;
-            // Typing that went on in another field meanwhile keeps the keys there.
-            let typing = SignText::ALL.into_iter().any(|t| dialog.text(t).focused);
-            let opened = identity.and_then(|identity| {
-                let signer = pdfcore::identity_signer(&*identity);
-                Ok((identity, signer.ok_or_else(|| format!("{}.", P12Error::NoCertificate))?))
+            let opened = identity.and_then(|identity| match pdfcore::identity_signer(&*identity) {
+                Some(signer) => Ok((identity, signer)),
+                None => Err(P12Error::NoCertificate.into()),
             });
-            match opened {
-                Ok((identity, signer)) => {
-                    let dates = (signer.certificate.valid_from, signer.certificate.valid_to);
-                    let warning = validity_warning(dates.0, dates.1, (self.clock)().time);
-                    if let Some(warning) = &warning {
-                        tx.announce(warning.clone(), LiveRegion::Polite);
+            let (identity, signer) = match opened {
+                Ok(opened) => opened,
+                Err(NotOpened::WrongPassword) => {
+                    dialog.identity = Identity::Locked;
+                    match &mut dialog.step {
+                        Step::AskingPassword { .. } => self.reject_password(tx),
+                        Step::ChoosingIdentity { ask_password } => *ask_password = true,
+                        _ => dialog.ask_password(),
                     }
-                    dialog.identity = Identity::Open { identity, signer, warning };
-                    // What had the focus, the password field or "Unlock", goes.
-                    if !typing {
-                        tx.focus("sign-submit", true);
-                    }
+                    continue;
                 }
-                Err(why) => {
-                    // Said each time: the line in the dialog stays the same on a second miss.
+                Err(NotOpened::Other(why)) => {
+                    dialog.close_password();
+                    dialog.identity = Identity::None;
                     tx.announce(why.clone(), LiveRegion::Assertive);
                     dialog.error = Some(why);
-                    dialog.identity = Identity::locked(!typing);
+                    continue;
                 }
+            };
+            let dates = (signer.certificate.valid_from, signer.certificate.valid_to);
+            let warning = validity_warning(dates.0, dates.1, (self.clock)().time);
+            if let Some(warning) = &warning {
+                tx.announce(warning.clone(), LiveRegion::Polite);
             }
+            // Typing that went on in the Sign dialog meanwhile keeps the keys there.
+            let typing = SignText::ALL.into_iter().any(|t| dialog.text(t).focused);
+            if !typing {
+                tx.focus("sign-submit", true);
+            }
+            dialog.close_password();
+            dialog.identity = Identity::Open { identity, signer, warning };
         }
         changed
     }

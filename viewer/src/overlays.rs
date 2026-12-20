@@ -11,7 +11,7 @@ use crate::attach::AttachPrompt;
 use crate::comments::CommentMenu;
 use crate::marks::MarkMenu;
 use crate::pages::ThumbMenu;
-use crate::password::{PasswordPrompt, password_field};
+use crate::password::{PasswordPrompt, focused_password_field, password_field};
 use crate::save::SavePrompt;
 use crate::sign::SignDialog;
 
@@ -26,8 +26,9 @@ pub(crate) enum Modal {
     /// The password dialog (see `password`), with its field: closing the dialog wipes what was
     /// typed.
     Password { prompt: PasswordPrompt, text: Box<TextEdit> },
-    /// The Sign dialog (see `sign`): closing it wipes the password typed and the key of the
-    /// signing identity opened.
+    /// The Sign dialog (see `sign`), or what shows in its place: the password dialog for its .p12
+    /// file, the question about deleted content. Closing it wipes the password typed and the key
+    /// of the signing identity opened.
     Sign(Box<SignDialog>),
 }
 
@@ -48,7 +49,7 @@ pub(crate) struct Overlays {
     /// Is the sidebar's dropdown open, the switcher where its tabs don't fit (see
     /// `view::sidebar`)?
     pub(crate) sidebar_menu: bool,
-    /// What the password fields edit while their dialog is closed; never shown, and wiped each
+    /// What the password field edits while its dialog is closed; never shown, and wiped each
     /// frame (see [`Overlays::forget_late_typing`]).
     spare: TextEdit,
 }
@@ -83,9 +84,7 @@ impl Overlays {
     /// Shows the password dialog asking `prompt`, its field empty and focused (the dialog's
     /// autofocus doesn't move a focus already inside the one it replaces).
     pub(crate) fn show_password(&mut self, prompt: PasswordPrompt) {
-        let mut text = password_field();
-        text.focused = true;
-        self.show(Modal::Password { prompt, text: Box::new(text) });
+        self.show(Modal::Password { prompt, text: Box::new(focused_password_field()) });
     }
 
     /// Is a dialog showing?
@@ -143,15 +142,20 @@ impl Overlays {
         }
     }
 
-    /// Closes the password dialog, if it shows, wiping what was typed.
+    /// Closes the password dialog, if it shows, wiping what was typed; one in the Sign dialog's
+    /// place leads to that.
     pub(crate) fn close_password(&mut self) {
         self.modal.take_if(|m| matches!(m, Modal::Password { .. }));
+        if let Some(dialog) = self.sign_mut() {
+            dialog.close_password();
+        }
     }
 
     /// The password dialog, if it shows, and its field.
     pub(crate) fn password(&self) -> Option<(&PasswordPrompt, &TextEdit)> {
         match &self.modal {
             Some(Modal::Password { prompt, text }) => Some((prompt, &**text)),
+            Some(Modal::Sign(dialog)) => dialog.password(),
             _ => None,
         }
     }
@@ -160,6 +164,7 @@ impl Overlays {
     pub(crate) fn password_mut(&mut self) -> Option<(&mut PasswordPrompt, &mut TextEdit)> {
         match &mut self.modal {
             Some(Modal::Password { prompt, text }) => Some((prompt, &mut **text)),
+            Some(Modal::Sign(dialog)) => dialog.password_mut(),
             _ => None,
         }
     }
@@ -172,7 +177,7 @@ impl Overlays {
         }
     }
 
-    /// The Sign dialog, if it shows.
+    /// The Sign dialog, if it or what shows in its place does.
     pub(crate) fn sign(&self) -> Option<&SignDialog> {
         match &self.modal {
             Some(Modal::Sign(dialog)) => Some(dialog),
@@ -188,20 +193,12 @@ impl Overlays {
         }
     }
 
-    /// What the Sign dialog's password field edits: its own, or once its file is open or the
-    /// dialog closed (an edit arriving late) the one nothing reads.
-    pub(crate) fn sign_password_mut(&mut self) -> &mut TextEdit {
-        match &mut self.modal {
-            Some(Modal::Sign(dialog)) => dialog.password_mut().unwrap_or(&mut self.spare),
-            _ => &mut self.spare,
-        }
-    }
-
     /// What the password field edits: its dialog's field, or while that's closed (an edit
     /// arriving late) an empty one nothing reads.
     pub(crate) fn password_text_mut(&mut self) -> &mut TextEdit {
         match &mut self.modal {
             Some(Modal::Password { text, .. }) => text,
+            Some(Modal::Sign(dialog)) => dialog.password_mut().map_or(&mut self.spare, |(_, text)| text),
             _ => &mut self.spare,
         }
     }
@@ -223,9 +220,6 @@ mod tests {
     fn typing_that_arrives_after_the_password_dialog_closed_is_forgotten() {
         let mut overlays = Overlays::default();
         overlays.password_text_mut().text = "hunter2".into();
-        overlays.forget_late_typing();
-        assert_eq!(overlays.spare.text, "");
-        overlays.sign_password_mut().text = "hunter2".into();
         overlays.forget_late_typing();
         assert_eq!(overlays.spare.text, "");
     }
