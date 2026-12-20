@@ -40,7 +40,7 @@ use comment_card::comment_card;
 use dialog::{attach_dialog, form_message_dialog, link_dialog, password_dialog, save_dialog, sign_dialog};
 use document::document;
 use failure_toast::failure_toast;
-use kit::kit;
+pub(crate) use kit::kit;
 use logo::logo;
 #[cfg(test)]
 pub(crate) use logo::pixels as logo_pixels;

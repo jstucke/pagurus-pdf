@@ -1,6 +1,6 @@
 //! App tests for the sidebar's Signatures tab (see the glossary: Signature): its rows, oldest
-//! first, with their result's icon, signer or service, time and "Certifying" tag; the selected
-//! row's details; Enter and a double-click jumping to a signature's spot; the list's keys; the
+//! first, with their icon, signer or service, time and "Certifying" tag; the selected
+//! row's statements, each with its sign, and details; Enter and a double-click jumping to a signature's spot; the list's keys; the
 //! check under way, repeated after a save; and documents without signatures, the form view's
 //! among them.
 
@@ -9,7 +9,7 @@ use rune::accesskit::Role;
 use super::edits::press;
 use super::save::{TempDir, ctrl_s};
 use super::*;
-use crate::signature_list::{CHANGED_AFTER, INTACT, LIST, RowId, row_key};
+use crate::signature_list::{CHANGED_AFTER, LIST, RowId, row_key};
 
 pub(super) const SIGNED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed.pdf");
 pub(super) const CERTIFIED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-certified.pdf");
@@ -44,6 +44,19 @@ pub(super) fn row_texts(rt: &Runtime<State>, id: RowId) -> Vec<String> {
 /// Is the element keyed `key` drawn?
 pub(super) fn shown(rt: &Runtime<State>, key: &str) -> bool {
     rt.presented(key).is_some()
+}
+
+/// The statements row `id` shows, selected, each with the name of its sign.
+fn statements(rt: &Runtime<State>, id: RowId) -> Vec<(String, &'static str)> {
+    (0..)
+        .map(|i| format!("{}-statement{i}", row_key(id)))
+        .take_while(|key| overlay(rt, key).is_some())
+        .map(|key| {
+            let mut signs = ["check", "warning", "x-circle", "question"].into_iter();
+            let sign = signs.find(|sign| shown(rt, &format!("{key}-phosphor-{sign}")));
+            (overlay_texts(rt, &key).concat(), sign.unwrap_or("none"))
+        })
+        .collect()
 }
 
 /// Clicks row `id`'s title `times` times, scrolled into view first.
@@ -100,7 +113,8 @@ fn the_rows_go_oldest_first_naming_the_signer_or_the_timestamp_service_and_the_t
         .collect();
     assert_eq!(rows.len(), 3);
     assert_eq!(rows[2].0, "Document timestamp, Test Timestamp Service");
-    assert!(rows[0].1.starts_with(&format!("14 Dec 2026 09:30 UTC\n{INTACT}\n{CHANGED_AFTER}")), "{:?}", rows[0].1);
+    let said = format!("14 Dec 2026 09:30 UTC\nUnchanged since signing\nSigner not verified\n{CHANGED_AFTER}\n");
+    assert!(rows[0].1.starts_with(&said), "{:?}", rows[0].1);
 }
 
 #[test]
@@ -126,7 +140,8 @@ fn a_click_expands_a_row_to_its_details_one_at_a_time_and_gives_the_list_the_key
         [
             "Test Signer EC",
             "14 Dec 2026 09:30 UTC",
-            INTACT,
+            "Unchanged since signing",
+            "Signer not verified",
             CHANGED_AFTER,
             "Signed 14 Dec 2026 09:30 UTC, by the signer's computer's clock",
             "Subject: CN=Test Signer EC,O=Pagurus PDF tests",
@@ -149,6 +164,36 @@ fn a_click_expands_a_row_to_its_details_one_at_a_time_and_gives_the_list_the_key
     let expanded: Vec<Option<bool>> =
         tree.nodes.iter().filter(|(_, n)| n.role() == Role::ListBoxOption).map(|(_, n)| n.is_expanded()).collect();
     assert_eq!(expanded, [Some(false), Some(false), Some(true)]);
+}
+
+#[test]
+fn an_intact_signature_says_its_unchanged_and_its_signer_not_verified_each_with_its_sign() {
+    let mut rt = on_signatures(SIGNED);
+    assert!(shown(&rt, "signature0-phosphor-seal"), "the signature as a whole gets no check mark");
+    assert_eq!(statements(&rt, RowId::Signature(0)), [], "none on a row not selected");
+    click_row(&mut rt, RowId::Signature(0), 1);
+    assert_eq!(
+        statements(&rt, RowId::Signature(0)),
+        [("Unchanged since signing".into(), "check"), ("Signer not verified".into(), "warning")]
+    );
+    assert!(shown(&rt, "signature0-phosphor-seal"), "nor does it when selected");
+    // Followed by another signature and a document timestamp.
+    let mut rt = on_signatures(TWICE);
+    click_row(&mut rt, RowId::Signature(0), 1);
+    assert_eq!(
+        statements(&rt, RowId::Signature(0)),
+        [
+            ("Unchanged since signing".into(), "none"),
+            ("Signer not verified".into(), "warning"),
+            (CHANGED_AFTER.into(), "warning"),
+        ],
+        "no check mark: the document isn't as it was signed"
+    );
+    click_row(&mut rt, RowId::Signature(2), 1);
+    assert_eq!(
+        statements(&rt, RowId::Signature(2)),
+        [("Unchanged since timestamping".into(), "check"), ("Service not verified".into(), "warning")]
+    );
 }
 
 #[test]
@@ -231,23 +276,19 @@ fn the_jump_finds_the_spot_where_unsaved_page_edits_put_it() {
 }
 
 #[test]
-fn a_broken_signature_shows_a_warning_and_one_that_cant_be_checked_a_question_mark_saying_why() {
-    let mut rt = on_signatures(BROKEN);
-    assert!(shown(&rt, "signature0-phosphor-warning"));
-    click_row(&mut rt, RowId::Signature(0), 1);
-    assert_eq!(row_texts(&rt, RowId::Signature(0))[2], "Changed or damaged since signing");
-    let mut rt = on_signatures(BYTE_RANGE);
-    assert!(shown(&rt, "signature0-phosphor-warning"));
-    click_row(&mut rt, RowId::Signature(0), 1);
-    assert_eq!(row_texts(&rt, RowId::Signature(0))[2], "The signature doesn't cover its whole revision");
-    let mut rt = on_signatures(UNSUPPORTED);
-    assert!(shown(&rt, "signature0-phosphor-question"));
+fn a_broken_signature_shows_a_cross_and_one_that_cant_be_checked_a_question_mark_saying_why() {
+    for (path, icon, why) in [
+        (BROKEN, "x-circle", "Changed or damaged since signing"),
+        (BYTE_RANGE, "x-circle", "The signature doesn't cover its whole revision"),
+        (UNSUPPORTED, "question", "Can't be checked: its format (adbe.x509.rsa_sha1) isn't supported"),
+    ] {
+        let mut rt = on_signatures(path);
+        assert!(shown(&rt, &format!("signature0-phosphor-{icon}")), "{path}");
+        click_row(&mut rt, RowId::Signature(0), 1);
+        assert_eq!(statements(&rt, RowId::Signature(0)), [(why.to_string(), icon)], "{path}");
+    }
+    let rt = on_signatures(UNSUPPORTED);
     assert_eq!(row_texts(&rt, RowId::Signature(0))[0], "Unknown signer");
-    click_row(&mut rt, RowId::Signature(0), 1);
-    assert_eq!(
-        row_texts(&rt, RowId::Signature(0))[2],
-        "Can't be checked: its format (adbe.x509.rsa_sha1) isn't supported"
-    );
 }
 
 #[test]
@@ -313,7 +354,7 @@ fn the_check_runs_again_after_a_save_and_not_for_edits_not_saved() {
     settle(&mut rt);
     assert!(!rt.state.dirty());
     let texts = row_texts(&rt, RowId::Signature(0));
-    assert_eq!(texts[2], INTACT, "the signed bytes stay as they were");
+    assert_eq!(texts[2], "Unchanged since signing", "the signed bytes stay as they were");
     assert!(texts.contains(&CHANGED_AFTER.to_string()), "the saved file has more after them: {texts:?}");
 }
 
