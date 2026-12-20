@@ -44,9 +44,6 @@ use crate::worker::IdentityDone;
 /// The longest .p12 file read, in bytes: real ones have a few kilobytes.
 const MAX_FILE_LEN: u64 = 16 * 1024 * 1024;
 
-/// How much of a signer's name the dialog's button says, in characters.
-const MAX_NAME_LEN: usize = 40;
-
 /// The Sign dialog: where the signature goes, and what it's made with.
 pub(crate) struct SignDialog {
     /// Its number, by which the answers of the dialogs it opens find it.
@@ -143,6 +140,12 @@ fn signed_name(name: &str) -> String {
     };
     let stem = stem.strip_suffix("-signed").unwrap_or(stem);
     format!("{}-signed.pdf", if stem.is_empty() { "document" } else { stem })
+}
+
+/// `text` as one line, for the dialog's fields, which take no line breaks.
+fn one_line(text: &str) -> String {
+    let words: Vec<_> = text.split(char::is_control).filter(|part| !part.is_empty()).collect();
+    words.join(" ")
 }
 
 /// `bytes`, which open with `password`, signed by `identity` at `place`, if the signature then
@@ -247,10 +250,6 @@ impl SignDialog {
     /// The main button's label: "Sign as NAME…" once the file is open.
     pub(crate) fn sign_label(&self) -> String {
         match self.signer().and_then(|(signer, _)| signer.name.as_deref()) {
-            Some(name) if name.chars().count() > MAX_NAME_LEN => {
-                let start: String = name.chars().take(MAX_NAME_LEN).collect();
-                format!("Sign as {}…", start.trim_end())
-            }
             Some(name) => format!("Sign as {name}…"),
             None => "Sign…".to_string(),
         }
@@ -272,10 +271,11 @@ impl State {
         self.commit_and_close_card(tx);
         let Some(doc) = self.doc.as_ref().map(|d| d.id) else { return };
         let last = self.settings_file.as_deref().map(Settings::read).unwrap_or_default().signing;
-        let file = last.p12_file.map(PathBuf::from);
+        // As the Open dialog gives it; whatever else is there counts as none.
+        let file = last.p12_file.map(PathBuf::from).filter(|f| f.is_absolute());
         let mut texts = SignTexts::default();
-        texts.reason.replace_text(last.reason);
-        texts.location.replace_text(last.location);
+        texts.reason.replace_text(one_line(&last.reason));
+        texts.location.replace_text(one_line(&last.location));
         let dialog = SignDialog {
             number: self.next_sign_number(),
             doc,
@@ -299,6 +299,15 @@ impl State {
     #[cfg(test)]
     pub(crate) fn signing_place(&self) -> Option<&SignaturePlace> {
         self.overlays.sign().map(|d| &d.place)
+    }
+
+    /// Tests: names the signer of the opened identity `name`.
+    #[cfg(test)]
+    pub(crate) fn rename_signer(&mut self, name: String) {
+        let Some(Identity::Open { signer, .. }) = self.overlays.sign_mut().map(|d| &mut d.identity) else {
+            panic!("no identity open")
+        };
+        signer.name = Some(name);
     }
 
     /// Closes the Sign dialog without signing (Cancel, Esc): what was typed and the opened
