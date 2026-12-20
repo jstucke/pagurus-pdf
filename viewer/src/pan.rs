@@ -3,23 +3,34 @@
 
 use rune::{Drag, Phase, PointerButton, Tx};
 
+use crate::selection::DragMode;
 use crate::state::State;
 use crate::tool::Tool;
 
 impl State {
     /// A drag on the document: a middle-button drag or one with the Hand tool pans, any other
-    /// selects. The gesture takes its tool at the press and keeps it until the release, so
-    /// Space pressed or released mid-drag only affects the next drag.
+    /// selects; in placing mode, only the middle button and Space pan, and any other drag chooses
+    /// a place for the signature (see `placing`). The gesture takes its tool at the press and keeps
+    /// it until the release, so Space pressed or released mid-drag only affects the next drag.
     pub(crate) fn on_doc_drag(&mut self, d: &mut Drag, tx: &mut Tx) {
+        self.leave_placing_if_cancelled(d);
         if d.phase == Phase::Down {
             // A press on the document closes the comment card (one on the card stays there).
             self.commit_and_close_card(tx);
             self.pan_from = None;
-            if self.current_tool() == Tool::Hand || tx.button() == PointerButton::Middle {
+            self.drag = DragMode::None;
+            let hand = if self.is_placing() { self.space_held } else { self.current_tool() == Tool::Hand };
+            if hand || tx.button() == PointerButton::Middle {
                 self.start_pan();
             }
         }
-        if self.panning() { self.pan(d, tx) } else { self.on_drag(d, tx) }
+        if self.panning() {
+            self.pan(d, tx);
+        } else if self.drag != DragMode::None || (d.phase == Phase::Down && !self.is_placing()) {
+            self.on_drag(d, tx);
+        } else if self.is_placing() {
+            self.place_drag(d, tx);
+        }
     }
 
     /// Makes the drag now starting a pan, from the current scroll offset.

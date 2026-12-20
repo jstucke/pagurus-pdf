@@ -1,6 +1,6 @@
 //! The window's content: toolbar, then the sidebar (while it shows) beside the document (the
 //! form view, or the message of a dynamic form that isn't supported, in place of the pages) with
-//! the signature bar above it, or the empty state; over them, the open comment card, the failure
+//! the signature bar and placing mode's hint above it, or the empty state; over them, the open comment card, the failure
 //! toast, and modal dialogs ("Open link?", save confirmation / unsaved changes, the password).
 
 mod comment_card;
@@ -17,6 +17,7 @@ mod logo;
 mod marks;
 mod outline;
 mod pages;
+mod placing;
 mod sidebar;
 mod signature_bar;
 mod signatures;
@@ -42,6 +43,7 @@ use kit::kit;
 use logo::logo;
 #[cfg(test)]
 pub(crate) use logo::pixels as logo_pixels;
+use placing::placing_bar;
 use sidebar::sidebar;
 use signature_bar::signature_bar;
 use toolbar::toolbar;
@@ -74,7 +76,8 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
             };
             // The signature bar, while it shows, above the document, below the toolbar.
             let bar = s.signature_bar().map(|b| signature_bar(b, &k, &t));
-            main.child(col().key("docarea").grow(1.0).min_w(0.0).h_full().children(bar).child(document))
+            let hint = s.placing_hint().map(|hint| placing_bar(hint, &k, &t));
+            main.child(col().key("docarea").grow(1.0).min_w(0.0).h_full().children(hint).children(bar).child(document))
         }
         None => empty(s, k.dark, &t),
     };
@@ -129,6 +132,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
                 s.request_open_path(f.clone(), tx);
             }
         })
+        .on_key_preview(|s: &mut State, e, tx| s.placing_key(e, tx))
         .on_key_up(|s: &mut State, e, _| s.space_up(e))
         .on_window_focus(|s: &mut State, focused, _| s.window_focus(focused))
 }

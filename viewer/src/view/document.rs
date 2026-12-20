@@ -22,6 +22,9 @@ use crate::state::{Doc, State};
 use crate::tool::Tool;
 
 const HIGHLIGHT: Color = Color { r: 0.22, g: 0.47, b: 1.0, a: 0.32 };
+/// The box dragged for a signature: the highlight's blue, fainter, and its border.
+const BOX_FILL: Color = Color { a: 0.14, ..HIGHLIGHT };
+const BOX_BORDER: Color = Color { a: 1.0, ..HIGHLIGHT };
 
 /// The document's viewport and pages; the Mark menu, while open on the selection, and a
 /// comment's menu go into `layer`.
@@ -31,8 +34,16 @@ pub(super) fn document(s: &State, doc: &Doc, k: &Kit, layer: &mut Vec<El>) -> El
     let sel = s.sel.filter(|x| !x.is_empty()).map(|x| x.ordered());
     let cursor = if s.panning() {
         Cursor::Grabbing
+    } else if s.drags_box() {
+        Cursor::Crosshair
     } else if s.over_annotation && s.drag == DragMode::None {
         Cursor::Pointer
+    } else if s.is_placing() && s.drag == DragMode::None {
+        match (s.space_held, s.over_place) {
+            (true, _) => Cursor::Grab,
+            (false, true) => Cursor::Crosshair,
+            (false, false) => Cursor::Default,
+        }
     } else {
         match s.gesture_tool() {
             Tool::Hand => Cursor::Grab,
@@ -83,31 +94,30 @@ pub(super) fn document(s: &State, doc: &Doc, k: &Kit, layer: &mut Vec<El>) -> El
         // them, as the card shows only while it's in view), and the one a gesture under way
         // started on wherever it is, so that the gesture's events keep coming. In the page's
         // annotation order: the element on top, whose tooltip shows, is the annotation drawn on
-        // top; a spot the page doesn't list goes under them all.
+        // top; a spot the page doesn't list goes under them all. In placing mode, only empty
+        // signature fields react.
+        let reacts = |id: AnnotationId| (near && (!s.is_placing() || id.is_empty_field())) || pressed == Some(id);
         let mut annots: Vec<(Option<usize>, Vec<El>)> = Vec::new();
         for (index, link) in slot.links.iter().enumerate() {
             let id = LinkId { page: i, index };
-            if near || pressed == Some(AnnotationId::Link(id)) {
+            if reacts(AnnotationId::Link(id)) {
                 annots.push((Some(link.order), (0..link.quads.len()).map(|q| link_el(s, id, link, q)).collect()));
             }
         }
         for comment in &slot.comments {
             let id = CommentId { page: i, order: comment.order };
-            if near || pressed == Some(AnnotationId::Comment(id)) {
-                let mut els: Vec<El> = s
-                    .comment_boxes(comment)
-                    .into_iter()
-                    .enumerate()
-                    .map(|(k, bounds)| comment_el(s, id, comment, k, bounds))
-                    .collect();
-                if let (true, Some(anchor)) = (s.card == Some(id), comments::card_anchor(comment)) {
-                    els.insert(0, card_anchor_el(s, id, anchor));
-                }
-                annots.push((Some(comment.order), els));
+            let mut els = Vec::new();
+            if let (true, Some(anchor)) = (near && s.card == Some(id), comments::card_anchor(comment)) {
+                els.push(card_anchor_el(s, id, anchor));
             }
+            if reacts(AnnotationId::Comment(id)) {
+                let boxes = s.comment_boxes(comment).into_iter().enumerate();
+                els.extend(boxes.map(|(k, bounds)| comment_el(s, id, comment, k, bounds)));
+            }
+            annots.push((Some(comment.order), els));
         }
         for spot in s.signature_list.spots_on(i) {
-            if near || pressed == Some(AnnotationId::SignatureField(spot.id)) {
+            if reacts(AnnotationId::SignatureField(spot.id)) {
                 annots.push((spot.order, vec![signature_field_el(s, spot)]));
             }
         }
@@ -117,6 +127,9 @@ pub(super) fn document(s: &State, doc: &Doc, k: &Kit, layer: &mut Vec<El>) -> El
             for e in els {
                 page = page.child(e);
             }
+        }
+        if let Some((_, area)) = s.dragged_box().filter(|(on, _)| *on == i) {
+            page = page.child(box_el(s, area));
         }
         content = content.child(page);
     }
@@ -233,6 +246,16 @@ fn card_anchor_el(s: &State, id: CommentId, area: Rect) -> El {
     el().key(comments::card_anchor_key(id))
         .absolute(x, y)
         .size(area.width() as f32 * s.zoom, area.height() as f32 * s.zoom)
+        .a11y_hidden()
+}
+
+/// The box being dragged for a visible signature, over `area` of its page (page points).
+fn box_el(s: &State, area: Rect) -> El {
+    el().key("signature-box")
+        .absolute(area.x0 as f32 * s.zoom, area.y0 as f32 * s.zoom)
+        .size(area.width() as f32 * s.zoom, area.height() as f32 * s.zoom)
+        .fill(BOX_FILL)
+        .border(1.0, BOX_BORDER)
         .a11y_hidden()
 }
 

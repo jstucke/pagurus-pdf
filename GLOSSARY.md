@@ -149,6 +149,12 @@ A place in a document reserved for a signature, visible on a page or not; it is 
 someone signs in it, and holds one signature at most.
 _Avoid_: Signature box, signature slot, unsigned signature
 
+**Placing mode**:
+What "Sign…" turns on for the reader to choose where their signature goes: a box dragged on a page
+for a visible signature, an empty signature field, or a click for an invisible one. It lies on top
+of the tool, which stays chosen, and ends with the choice or Esc.
+_Avoid_: Sign tool, signing mode
+
 ### Comments
 
 **Comment**:
