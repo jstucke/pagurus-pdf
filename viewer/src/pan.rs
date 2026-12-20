@@ -1,11 +1,11 @@
 //! Panning: a drag that moves the view along with the pointer (see the glossary), and the
-//! document's drag handler that picks a pan or a select drag.
+//! document's drag handler that picks a pan, a select drag or, in placing mode, a place for the
+//! signature (see `placing`).
 
 use rune::{Drag, Phase, PointerButton, Tx};
 
 use crate::selection::DragMode;
 use crate::state::State;
-use crate::tool::Tool;
 
 impl State {
     /// A drag on the document: a middle-button drag or one with the Hand tool pans, any other
@@ -13,14 +13,13 @@ impl State {
     /// a place for the signature (see `placing`). The gesture takes its tool at the press and keeps
     /// it until the release, so Space pressed or released mid-drag only affects the next drag.
     pub(crate) fn on_doc_drag(&mut self, d: &mut Drag, tx: &mut Tx) {
-        self.leave_placing_if_cancelled(d);
+        self.note_canceled_drag(d);
         if d.phase == Phase::Down {
             // A press on the document closes the comment card (one on the card stays there).
             self.commit_and_close_card(tx);
             self.pan_from = None;
             self.drag = DragMode::None;
-            let hand = if self.is_placing() { self.space_held } else { self.current_tool() == Tool::Hand };
-            if hand || tx.button() == PointerButton::Middle {
+            if self.hand_drags() || tx.button() == PointerButton::Middle {
                 self.start_pan();
             }
         }

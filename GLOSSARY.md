@@ -152,7 +152,7 @@ _Avoid_: Signature box, signature slot, unsigned signature
 **Placing mode**:
 What "Sign…" turns on for the reader to choose where their signature goes: a box dragged on a page
 for a visible signature, an empty signature field, or a click for an invisible one. It lies on top
-of the tool, which stays chosen, and ends with the choice or Esc.
+of the tool, which stays chosen, and ends with the choice, Esc or "Sign…" again.
 _Avoid_: Sign tool, signing mode
 
 ### Comments

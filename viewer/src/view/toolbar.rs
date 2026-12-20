@@ -408,6 +408,14 @@ fn more_item(label: &str, key: &str, f: impl Fn(&mut State, &mut Tx) + 'static) 
     })
 }
 
+/// `item`, disabled and saying `why` if it's blocked for a reason.
+fn blocked_item(item: MenuItem, why: Option<&'static str>) -> MenuItem {
+    match why {
+        Some(why) => item.disabled(true).description(why),
+        None => item,
+    }
+}
+
 /// The More button and its menu, which offers what the buttons of the `moved` groups do, in
 /// the toolbar's order, a separator between groups.
 fn more_menu(s: &State, moved: &[Group], pages: usize, t: &tok::Theme, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -435,21 +443,13 @@ fn more_menu(s: &State, moved: &[Group], pages: usize, t: &tok::Theme, k: &Kit, 
         }
         menu = match g {
             Group::SaveAsPrint => {
-                let blocked = s.print_blocked();
                 let print = more_item("Print…", "print", |s, tx| s.request_print(tx)).shortcut("Ctrl+P");
-                let print = match blocked {
-                    Some(why) => print.disabled(true).description(why),
-                    None => print,
-                };
                 let sign = more_item("Sign…", "sign", State::press_sign);
-                let sign = match s.sign_blocked() {
-                    Some(why) => sign.disabled(true).description(why),
-                    None if s.is_placing() => sign.checked(true),
-                    None => sign,
-                };
+                // Checked in placing mode, and else a plain entry.
+                let sign = if s.is_placing() { sign.checked(true) } else { sign };
                 menu.item(more_item("Save As…", "save-as", |s, tx| s.ask_save_as(tx)).shortcut("Ctrl+Shift+S"))
-                    .item(print)
-                    .item(sign)
+                    .item(blocked_item(print, s.print_blocked()))
+                    .item(blocked_item(sign, s.sign_blocked()))
             }
             Group::UndoRedo => menu
                 .item(more_item("Undo", "undo", |s, tx| s.undo(tx)).shortcut("Ctrl+Z").disabled(!s.can_undo()))

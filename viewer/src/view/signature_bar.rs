@@ -1,5 +1,5 @@
-//! The signature bar (see `crate::signature_bar`): above the document, below the toolbar, the
-//! check's summary beside a "Signatures" button and a close button. A seal before an intact
+//! The signature bar (see `crate::signature_bar`): above the document, below the toolbar
+//! (and placing mode's hint), the check's summary beside a "Signatures" button and a close button. A seal before an intact
 //! summary, the warning icon and colors for a broken one, a question mark for one that can't be
 //! checked, nothing while it checks: never green, never a check mark. Assistive technology
 //! hears its text as a status, so a summary replacing "Checking signatures…" is read out.

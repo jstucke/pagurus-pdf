@@ -16,8 +16,8 @@ cargo run --release -p pagurus-pdf              # then Open… or drop a file on
   password first; Cancel leaves what was open as it was. The password is kept in memory only
   while the document is open.
 - **Narrow windows**: groups of toolbar buttons that don't fit move into the More menu (⋯) at
-  the toolbar's end, the least needed first (view modes, fits, Back/Forward, tools, Save As and
-  Print, Undo/Redo, page buttons, zoom); Sidebar, Open, Save and Mark always stay.
+  the toolbar's end, the least needed first (view modes, fits, Back/Forward, tools, Save As, Print
+  and Sign…, Undo/Redo, page buttons, zoom); Sidebar, Open, Save and Mark always stay.
 - **Read**: pages one under the other, centered; rendered on background threads at the screen's
   resolution, only around the visible pages (images far away are released).
 - **View modes**: the toolbar's Continuous and Single page icon buttons (after the tool buttons;
@@ -73,6 +73,13 @@ cargo run --release -p pagurus-pdf              # then Open… or drop a file on
   the Select tool selects text. Choose with the toolbar's icon buttons or H / V; hold Space for
   the Hand tool until it's released. A middle-button drag pans with either tool. The Select
   tool shows the I-beam only over text lines.
+- **Sign…** (nothing is signed yet): after Print in the toolbar, it lets you choose where the signature
+  goes, a bar under the toolbar saying how: drag a box on a page, click an empty signature field, or
+  click anywhere else on a page for a signature that doesn't show. Meanwhile links, comments and
+  signatures take no clicks; scrolling, zooming and panning with Space or the middle button work.
+  Esc or Sign… again leaves it. Where the document can't be signed the button is disabled and says
+  why; where it allows signing only its empty fields, the pages take clicks only on those, and if
+  none shows, Sign… opens the Signatures tab at the first.
 - **Select text** (Select tool): drag (across columns and pages, auto-scrolling past the edge), double-click a
   word, triple-click a line, Shift+click to extend, Ctrl+A for everything, Esc to clear.
 - **Copy**: Ctrl+C, in reading order; lines end with a newline, blocks and pages with a blank line.
@@ -101,7 +108,8 @@ cargo run --release -p pagurus-pdf              # then Open… or drop a file on
 | `src/wheel.rs` | The viewport's wheel handler: Ctrl+wheel zoom; in Single page, scrolling within the page and the page turn past its edge |
 | `src/tool.rs` | The Hand and Select tools: choosing one, holding Space, the drag's tool |
 | `src/password.rs` | Password-protected documents: the one waiting behind the password dialog, trying a password, keeping it in memory; the same dialog asking for the owner password before printing |
-| `src/pan.rs` | Panning, and the document's drag handler that picks a pan or a select drag |
+| `src/pan.rs` | Panning, and the document's drag handler that picks a pan, a select drag or a place for a signature |
+| `src/placing.rs` | Sign… and placing mode: choosing where the signature goes with a box, a click or an empty signature field |
 | `src/selection.rs` | Carets, the select drag, select all, copy, the Select tool's cursor |
 | `src/marks.rs` | Text marks from the selection: the palette, the last kind and color, the Mark menu's state, Ctrl+H, the author and the local time |
 | `src/links.rs` | Links: the one under a point, click vs drag on one, following one (a web link asks first) |

@@ -114,7 +114,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= s.poll_mark(tx);
     // After it, as a mark clears the selection the Mark menu was for.
     changed |= s.close_stale_mark_menu();
-    changed |= s.drop_stale_placing();
+    changed |= s.poll_placing();
     // The More menu goes with its button, once the window is wide enough for every button.
     if s.overlays.more_menu && !s.more_shown.get() {
         s.overlays.more_menu = false;

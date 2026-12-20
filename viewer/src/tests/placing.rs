@@ -91,6 +91,25 @@ fn still_placing(rt: &Runtime<State>) -> bool {
     rt.state.is_placing() && rt.state.signing.is_none()
 }
 
+/// Presses at page point `from` of page 1 and moves to `to`, without a release; returns where the
+/// pointer is, in window points.
+fn hold_drag(rt: &mut Runtime<State>, from: (f32, f32), to: (f32, f32)) -> (f32, f32) {
+    let (a, b) = (over_page(rt, 0, from.0, from.1), over_page(rt, 0, to.0, to.1));
+    rt.pointer_move(a.0, a.1);
+    rt.pointer_down(a.0, a.1);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_move(b.0, b.1);
+    settle(rt);
+    b
+}
+
+/// The box being dragged as it's drawn over page 1, in page points: left, top, right, bottom.
+fn box_drawn(rt: &Runtime<State>) -> [i32; 4] {
+    let [x, y, w, h] = rt.presented("placing-box").expect("the box").0;
+    let ([px, py, ..], zoom) = (drawn(rt, 0), rt.state.zoom);
+    [x - px, y - py, x + w - px, y + h - py].map(|v| (v / zoom).round() as i32)
+}
+
 /// A drag between page points `from` and `to` of `page`.
 fn drag_on(rt: &mut Runtime<State>, page: usize, from: (f32, f32), to: (f32, f32)) {
     let (a, b) = (over_page(rt, page, from.0, from.1), over_page(rt, page, to.0, to.1));
@@ -167,10 +186,10 @@ fn the_box_shows_while_its_dragged() {
     rt.frame(1.0 / 60.0);
     rt.pointer_move(from.0 + 2.0, from.1);
     settle(&mut rt);
-    assert!(!shown(&rt, "signature-box"), "still a click");
+    assert!(!shown(&rt, "placing-box"), "still a click");
     rt.pointer_move(to.0, to.1);
     settle(&mut rt);
-    let [x, y, w, h] = rt.presented("signature-box").expect("the box").0;
+    let [x, y, w, h] = rt.presented("placing-box").expect("the box").0;
     for (is, want) in [(x, from.0), (y, from.1), (x + w, to.0), (y + h, to.1)] {
         assert!((is - want).abs() < 1.0, "{:?}", [x, y, w, h]);
     }
@@ -178,7 +197,7 @@ fn the_box_shows_while_its_dragged() {
     assert_eq!(rt.cursor(), Cursor::Crosshair);
     rt.pointer_up(to.0, to.1);
     settle(&mut rt);
-    assert!(overlay(&rt, "signature-box").is_none());
+    assert!(overlay(&rt, "placing-box").is_none());
     assert_eq!(visible(&rt), (0, [100, 300, 300, 400]));
 }
 
@@ -279,7 +298,7 @@ fn a_press_beside_the_pages_does_nothing() {
     click(&mut rt, gap, 1);
     settle(&mut rt);
     assert!(still_placing(&rt));
-    assert!(rt.state.sel.is_none() && !shown(&rt, "signature-box"));
+    assert!(rt.state.sel.is_none() && !shown(&rt, "placing-box"));
     assert_eq!(cursor_at(&mut rt, to), Cursor::Crosshair, "over a page");
 }
 
@@ -371,6 +390,11 @@ fn esc_leaves_placing_mode_before_it_does_anything_else() {
     assert!(rt.state.sel.is_some(), "also while it's held");
     press_key(&mut rt, Key::Escape);
     assert!(rt.state.sel.is_none(), "the next one clears it");
+    // Placing mode aside, a held Esc is as before.
+    select_on(&mut rt, 0, "Signature fields");
+    rt.repeat_key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+    settle(&mut rt);
+    assert!(rt.state.sel.is_none());
 }
 
 #[test]
@@ -409,13 +433,13 @@ fn esc_during_a_drag_drops_the_box_and_leaves_placing_mode() {
         rt.frame(1.0 / 60.0);
         rt.pointer_move(from.0 + 100.0, from.1 + 100.0);
         settle(&mut rt);
-        assert!(shown(&rt, "signature-box"));
+        assert!(shown(&rt, "placing-box"));
         press_key(&mut rt, Key::Escape);
         rt.pointer_move(from.0 + 120.0, from.1 + 100.0);
         rt.pointer_up(from.0 + 120.0, from.1 + 100.0);
         settle(&mut rt);
         assert!(!rt.state.is_placing() && rt.state.signing.is_none());
-        assert!(overlay(&rt, "signature-box").is_none());
+        assert!(overlay(&rt, "placing-box").is_none());
         assert!(rt.state.sel.is_none());
     }
 }
@@ -479,7 +503,7 @@ fn an_edit_during_a_drag_drops_the_box_and_placing_goes_on() {
     rt.pointer_up(from.0 + 120.0, from.1 + 100.0);
     settle(&mut rt);
     assert!(still_placing(&rt));
-    assert!(overlay(&rt, "signature-box").is_none());
+    assert!(overlay(&rt, "placing-box").is_none());
 }
 
 #[test]
@@ -488,4 +512,114 @@ fn another_document_ends_placing_mode() {
     open_document(&mut rt, Path::new(FIELDS));
     assert!(!rt.state.is_placing());
     assert_eq!(hint(&rt), None);
+}
+
+#[test]
+fn switching_windows_or_a_dialog_during_a_drag_drops_the_box_and_placing_goes_on() {
+    type Interrupt = fn(&mut Runtime<State>);
+    let interrupts: [(&str, Interrupt); 2] = [
+        ("another window", |rt| {
+            rt.window_focus(false);
+            rt.frame(1.0 / 60.0);
+            rt.window_focus(true);
+        }),
+        ("a dialog", |rt| {
+            command(rt, 'w');
+            settle(rt);
+            assert!(rt.state.dialog_open());
+            key(rt, Key::Escape);
+        }),
+    ];
+    for (what, interrupt) in interrupts {
+        let mut rt = app_on(SAMPLE);
+        rt.update(|s, tx| s.rotate_pages(vec![1], crate::edit::Rotation::Right, tx));
+        settle(&mut rt);
+        press(&mut rt, "sign");
+        let (x, y) = hold_drag(&mut rt, (100.0, 300.0), (300.0, 400.0));
+        interrupt(&mut rt);
+        settle(&mut rt);
+        rt.pointer_up(x, y);
+        settle(&mut rt);
+        assert!(!rt.state.dialog_open());
+        assert!(still_placing(&rt), "{what}");
+        assert!(overlay(&rt, "placing-box").is_none(), "{what}");
+    }
+}
+
+#[test]
+fn esc_on_a_pressed_field_leaves_placing_mode_and_signs_nothing() {
+    let mut rt = placing_on(FIELDS);
+    let (x, y) = over_spot(&rt, RowId::EmptyField(0));
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.frame(1.0 / 60.0);
+    press_key(&mut rt, Key::Escape);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    assert!(!rt.state.is_placing() && rt.state.signing.is_none());
+}
+
+#[test]
+fn the_box_follows_the_pages_as_they_scroll_or_zoom_under_the_resting_pointer() {
+    for ctrl in [false, true] {
+        let mut rt = placing_on(SAMPLE);
+        let (x, y) = hold_drag(&mut rt, (100.0, 300.0), (300.0, 400.0));
+        assert_eq!(box_drawn(&rt), [100, 300, 300, 400]);
+        if ctrl {
+            ctrl_wheel(&mut rt, x - 100.0, y + 50.0, -120.0);
+        } else {
+            rt.wheel_event(WheelEvent::new(0.0, -150.0).at(x, y));
+        }
+        settle(&mut rt);
+        let shown = box_drawn(&rt);
+        assert_ne!(shown, [100, 300, 300, 400], "ctrl {ctrl}: to where the pointer is now");
+        rt.pointer_up(x, y);
+        settle(&mut rt);
+        assert_eq!(visible(&rt), (0, shown), "ctrl {ctrl}");
+    }
+}
+
+#[test]
+fn in_single_page_a_box_works_and_a_page_turn_during_a_drag_drops_it() {
+    let mut rt = single_page();
+    press(&mut rt, "sign");
+    let (x, y) = hold_drag(&mut rt, (100.0, 300.0), (300.0, 400.0));
+    press_key(&mut rt, Key::Right);
+    assert_eq!(rt.state.page, 1);
+    assert!(overlay(&rt, "placing-box").is_none());
+    press_key(&mut rt, Key::Left);
+    assert!(overlay(&rt, "placing-box").is_none(), "for good");
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    assert!(still_placing(&rt));
+    press_key(&mut rt, Key::Right);
+    drag_on(&mut rt, 1, (100.0, 300.0), (300.0, 400.0));
+    assert_eq!(visible(&rt), (1, [100, 300, 300, 400]));
+}
+
+#[test]
+fn a_drag_from_a_comment_or_signature_draws_a_box() {
+    let mut rt = comments_doc();
+    press(&mut rt, "sign");
+    let at = over_comment(&rt, 1, 0, 0);
+    drag(&mut rt, at, &[(at.0 + 50.0, at.1 + 50.0), (at.0 + 150.0, at.1 + 100.0)]);
+    settle(&mut rt);
+    assert_eq!(visible(&rt).0, 1);
+    let mut rt = placing_on(FIELDS);
+    drag_on(&mut rt, 0, (100.0, 210.0), (250.0, 300.0));
+    assert_eq!(visible(&rt), (0, [100, 210, 250, 300]));
+}
+
+#[test]
+fn placing_mode_ends_once_no_place_is_left() {
+    let mut rt = placing_on(FIELDS_ONLY);
+    // As if an edit took the page with the last field in view.
+    let fields = crate::signature_list::SignatureFields::read(
+        &pdfcore::Document::open(Arc::new(std::fs::read(SAMPLE).unwrap())).unwrap(),
+    );
+    rt.update(|s, _| s.signature_list.set_fields(fields));
+    settle(&mut rt);
+    assert!(!rt.state.is_placing());
+    assert_eq!(hint(&rt), None);
+    assert_eq!(description(&rt, "sign").as_deref(), Some(ONLY_FIELDS));
 }
