@@ -107,15 +107,20 @@ pub(super) struct RawCertificate {
 }
 
 impl RawCertificate {
-    pub(super) fn from_der(der: &[u8]) -> Option<RawCertificate> {
-        let parsed = Certificate::from_der(der).ok()?;
-        RawCertificate::of(parsed, &Any::from_der(der).ok()?)
+    /// The certificate that `bytes` are, all of them, DER or (as some old ones are) BER.
+    pub(super) fn read(bytes: &[u8]) -> Option<RawCertificate> {
+        let mut reader = SliceReader::new_with_encoding_rules(bytes, EncodingRules::Ber).ok()?;
+        let raw = Any::decode(&mut reader).ok()?;
+        if reader.is_finished() { RawCertificate::of(&raw) } else { None }
     }
 
-    /// Certificate `parsed`, read from `raw`.
-    fn of(parsed: Certificate, raw: &Any) -> Option<RawCertificate> {
+    /// The certificate `raw`, DER or BER.
+    fn of(raw: &Any) -> Option<RawCertificate> {
+        let der = raw.to_der().ok()?;
+        let mut reader = SliceReader::new_with_encoding_rules(&der, EncodingRules::Ber).ok()?;
+        let parsed = Certificate::decode(&mut reader).ok()?;
         let tbs = items(raw.value())?.first()?.to_der().ok()?;
-        Some(RawCertificate { parsed, der: raw.to_der().ok()?, tbs })
+        Some(RawCertificate { parsed, der, tbs })
     }
 }
 
@@ -279,9 +284,9 @@ struct Parsed {
     certificates: Vec<RawCertificate>,
 }
 
-/// The `SignedData` in `contents` (whatever follows its encoding), DER or BER. Its revocation
-/// data (`crls`) is left out: it's not needed, and `cms` 0.3.0-rc.2 misreads OCSP responses
-/// there.
+/// The `SignedData` in `contents` (whatever follows its encoding), DER or BER. Its certificates
+/// are read here, with their bytes; one that can't be is passed over. Its revocation data (`crls`)
+/// is left out: it's not needed, and `cms` 0.3.0-rc.2 misreads OCSP responses there.
 fn parse(contents: &[u8]) -> Option<Parsed> {
     let mut reader = SliceReader::new_with_encoding_rules(contents, EncodingRules::Ber).ok()?;
     // ContentInfo ::= SEQUENCE { contentType, [0] EXPLICIT SignedData }
@@ -293,8 +298,12 @@ fn parse(contents: &[u8]) -> Option<Parsed> {
     let [signed_data] = &items(explicit.value())?[..] else { return None };
     let fields: Vec<Any> = items(signed_data.value())?;
     let is_numbered = |f: &Any, n| f.tag().is_context_specific() && f.tag().number().0 == n;
-    let kept: Vec<u8> =
-        fields.iter().filter(|f| !is_numbered(f, 1)).map(|f| f.to_der().ok()).collect::<Option<Vec<_>>>()?.concat();
+    let kept: Vec<u8> = fields
+        .iter()
+        .filter(|f| !is_numbered(f, 0) && !is_numbered(f, 1))
+        .map(|f| f.to_der().ok())
+        .collect::<Option<Vec<_>>>()?
+        .concat();
     let rebuilt = Any::new(Tag::Sequence, kept).ok()?.to_der().ok()?;
     let mut reader = SliceReader::new_with_encoding_rules(&rebuilt, EncodingRules::Ber).ok()?;
     let signed_data = SignedData::decode(&mut reader).ok()?;
@@ -308,12 +317,8 @@ fn parse(contents: &[u8]) -> Option<Parsed> {
     };
     // certificates [0] IMPLICIT: each a Certificate, a SEQUENCE, or of another kind, tagged.
     let raw_certificates = fields.iter().find(|f| is_numbered(f, 0)).and_then(|f| items(f.value())).unwrap_or_default();
-    let certificate = |raw: &Any| {
-        let der = raw.to_der().ok()?;
-        let mut reader = SliceReader::new_with_encoding_rules(&der, EncodingRules::Ber).ok()?;
-        RawCertificate::of(Certificate::decode(&mut reader).ok()?, raw)
-    };
-    let certificates = raw_certificates.iter().filter(|c| c.tag() == Tag::Sequence).filter_map(certificate).collect();
+    let certificates =
+        raw_certificates.iter().filter(|c| c.tag() == Tag::Sequence).filter_map(RawCertificate::of).collect();
     Some(Parsed { raw_attrs: raw_attrs(), certificates, signed_data })
 }
 
@@ -511,10 +516,18 @@ impl Key {
             let key = rsa::PublicKey::from_pkcs1_der(key_bytes).map_err(|_| CantCheckReason::Malformed)?;
             if algorithm.oid == RSA_PSS {
                 let params = PssParams::of(algorithm).ok_or(CantCheckReason::Malformed)?;
+                // A key for RSA-PSS alone may say with what (RFC 4055, 3.1): that digest, and at least
+                // that much salt.
+                let allowed = spki.algorithm.oid == RSA
+                    || spki.algorithm.parameters.is_none()
+                    || PssParams::of(&spki.algorithm).is_some_and(|key| {
+                        (key.hash, key.mgf, key.mgf_hash) == (params.hash, params.mgf, params.mgf_hash)
+                            && params.salt_len >= key.salt_len
+                    });
                 let same_hash = DigestAlg::from_oid(params.hash) == digest
                     && params.mgf == MGF1
                     && DigestAlg::from_oid(params.mgf_hash) == digest;
-                return if same_hash { Ok(Key::RsaPss(key, params.salt_len)) } else { Err(unsupported()) };
+                return if same_hash && allowed { Ok(Key::RsaPss(key, params.salt_len)) } else { Err(unsupported()) };
             }
             if spki.algorithm.oid == RSA_PSS {
                 return Err(unsupported());
@@ -548,11 +561,17 @@ impl Key {
         Err(CantCheckReason::UnsupportedAlgorithm(spki.algorithm.oid.to_string()))
     }
 
+    /// Is `cert`'s key of the kind that signs with `algorithm`, RSA or ECDSA?
+    pub(super) fn is_kind_for(cert: &Certificate, algorithm: &AlgorithmIdentifierOwned) -> bool {
+        let key = cert.tbs_certificate().subject_public_key_info().algorithm.oid;
+        if ECDSA_WITH.contains(&algorithm.oid) { key == EC_PUBLIC_KEY } else { key == RSA || key == RSA_PSS }
+    }
+
     /// Its algorithm and size: "RSA 2048", "RSA-PSS 2048", "ECDSA P-256".
     fn name(&self) -> String {
         match self {
-            Key::Rsa(k) => format!("RSA {}", rsa::traits::PublicKeyParts::size(k) * 8),
-            Key::RsaPss(k, _) => format!("RSA-PSS {}", rsa::traits::PublicKeyParts::size(k) * 8),
+            Key::Rsa(k) => format!("RSA {}", rsa_bits(k)),
+            Key::RsaPss(k, _) => format!("RSA-PSS {}", rsa_bits(k)),
             Key::P256(_) => "ECDSA P-256".to_string(),
             Key::P384(_) => "ECDSA P-384".to_string(),
         }
@@ -561,7 +580,7 @@ impl Key {
     /// Is it too short to be safe? RSA keys of less than 2048 bits are.
     pub(super) fn is_outdated(&self) -> bool {
         match self {
-            Key::Rsa(k) | Key::RsaPss(k, _) => rsa::traits::PublicKeyParts::size(k) < 2048 / 8,
+            Key::Rsa(k) | Key::RsaPss(k, _) => rsa_bits(k) < 2048,
             Key::P256(_) | Key::P384(_) => false,
         }
     }
@@ -593,6 +612,11 @@ impl Key {
             }
         }
     }
+}
+
+/// The size of `key` in bits.
+fn rsa_bits(key: &rsa::PublicKey) -> u32 {
+    rsa::traits::PublicKeyParts::n(key).bit_width_vartime()
 }
 
 /// RSASSA-PSS parameters (RFC 8017, A.2.3).

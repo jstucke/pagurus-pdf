@@ -441,6 +441,8 @@ impl Cms {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CertKey {
     Signer(Signer),
+    /// The RSA signer's, for RSA-PSS with this digest (and a salt as long) alone.
+    PssOnly(Digest),
     /// On P-256; not 0.
     Number(u8),
 }
@@ -449,6 +451,10 @@ impl CertKey {
     fn public(self) -> SubjectPublicKeyInfoOwned {
         match self {
             CertKey::Signer(signer) => signer.certificate().tbs_certificate().subject_public_key_info().clone(),
+            CertKey::PssOnly(digest) => SubjectPublicKeyInfoOwned {
+                algorithm: self.sign(digest, b"").0,
+                ..CertKey::Signer(Signer::Rsa).public()
+            },
             CertKey::Number(n) => {
                 let key = p256::ecdsa::SigningKey::from_slice(&[n; 32]).unwrap();
                 let curve = ObjectIdentifier::new_unwrap("1.2.840.10045.3.1.7");
@@ -480,6 +486,7 @@ impl CertKey {
                 }
                 (algorithm, signature)
             }
+            CertKey::PssOnly(_) => Cms { pss: true, ..Cms::new(Signer::Rsa, digest) }.sign(&digest.hash(message)),
             CertKey::Number(n) => {
                 let key = p256::ecdsa::SigningKey::from_slice(&[n; 32]).unwrap();
                 let signature: p256::ecdsa::Signature = key.sign_prehash(&digest.hash(message)).unwrap();
@@ -508,6 +515,8 @@ pub struct Cert {
     pub extended_key_usage: Option<&'static str>,
     /// Another extension: its OID, and whether it's critical. Its value is an empty SEQUENCE.
     pub extension: Option<(&'static str, bool)>,
+    /// Say it's of version 2, which has no extensions, rather than 3.
+    pub version_2: bool,
 }
 
 /// Key number 1, the test root's.
@@ -530,6 +539,7 @@ impl Cert {
             key_usage: Some(KeyUsages::KeyCertSign),
             extended_key_usage: None,
             extension: None,
+            version_2: false,
         }
     }
 
@@ -584,7 +594,7 @@ impl Cert {
         let mut serial = Digest::Sha256.hash(format!("{} {:?}", self.subject, self.key).as_bytes())[..8].to_vec();
         serial[0] = serial[0] & 0x7f | 0x40;
         let mut fields = vec![
-            explicit(0, &2u8.to_der().unwrap()),
+            explicit(0, &if self.version_2 { 1u8 } else { 2 }.to_der().unwrap()),
             Any::new(Tag::Integer, serial).unwrap().to_der().unwrap(),
             algorithm.clone(),
             name(self.issuer),

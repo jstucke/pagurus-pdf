@@ -6,13 +6,14 @@
 //! isn't known here (name constraints, critical extensions, algorithms) makes a signer not
 //! verified rather than being passed over.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::time::SystemTime;
 
 use der::Decode;
 use der::asn1::ObjectIdentifier;
-use x509_cert::Certificate;
 use x509_cert::ext::pkix::{BasicConstraints, ExtendedKeyUsage, KeyUsage};
+use x509_cert::{Certificate, Version};
 
 use super::check::{DigestAlg, Key, RawCertificate, ToVerify, plain, signer_name, system_time};
 
@@ -98,7 +99,7 @@ impl TrustedCertificate {
                 der
             }
         };
-        let certificate = RawCertificate::from_der(&der).ok_or(CertificateFileError::NoCertificate)?;
+        let certificate = RawCertificate::read(&der).ok_or(CertificateFileError::NoCertificate)?;
         Ok(TrustedCertificate { kind, certificate })
     }
 
@@ -234,8 +235,19 @@ fn trusted_through(
     if limits.key_usage.is_some_and(|u| !u.digital_signature() && !u.non_repudiation()) || !limits.for_documents() {
         return Err(NotVerifiedReason::NotForSigning);
     }
-    if trusted.iter().any(|t| t.certificate.der == signer.der) {
+    let is_trusted = |kind| trusted.iter().any(|t| t.kind == kind && t.certificate.der == signer.der);
+    if is_trusted(TrustedKind::Signer) {
         return Ok(TrustedThrough::Signer);
+    }
+    // A trusted issuer that signed itself, rather than with a certificate it issued.
+    if is_trusted(TrustedKind::Issuer) {
+        let name = subject_name(&signer.parsed);
+        if limits.may_issue(0) {
+            return Ok(TrustedThrough::Issuer(name));
+        }
+        if is_self_issued(&signer.parsed) {
+            return Err(NotVerifiedReason::MayNotIssue { issuer: name });
+        }
     }
     let issuers = trusted.iter().filter(|t| t.kind == TrustedKind::Issuer).map(|t| &t.certificate).collect();
     Search { time, carried: &signed.certificates, issuers, attempts: 0 }.up_from(&mut vec![signer])
@@ -262,6 +274,7 @@ impl<'a> Search<'a> {
         } else {
             NotVerifiedReason::IssuerNotTrusted { issuer: issuer_display(&below.parsed) }
         };
+        // Another way may be shorter.
         if path.len() >= MAX_LENGTH {
             return Err(NotVerifiedReason::TooMany);
         }
@@ -288,7 +301,9 @@ impl<'a> Search<'a> {
             };
             match found {
                 Ok(through) => return Ok(through),
-                Err(NotVerifiedReason::TooMany) => return Err(NotVerifiedReason::TooMany),
+                Err(reason) if self.attempts >= MAX_ATTEMPTS && reason == NotVerifiedReason::TooMany => {
+                    return Err(reason);
+                }
                 // As close: the issuer further up is the one to trust.
                 Err(reason) if closeness(&reason) >= closeness(&closest) => closest = reason,
                 Err(_) => {}
@@ -311,13 +326,7 @@ impl<'a> Search<'a> {
         // The issuers between it and the signer; ones that renewed their own certificate don't
         // count (RFC 5280, 4.2.1.9).
         let between = path[1..].iter().filter(|c| !is_self_issued(&c.parsed)).count();
-        let may_issue = limits
-            .basic_constraints
-            .as_ref()
-            .is_some_and(|b| b.ca && b.path_len_constraint.is_none_or(|most| between <= usize::from(most)))
-            && limits.key_usage.as_ref().is_none_or(KeyUsage::key_cert_sign)
-            && limits.for_documents();
-        if may_issue { Ok(()) } else { Err(NotVerifiedReason::MayNotIssue { issuer: name() }) }
+        if limits.may_issue(between) { Ok(()) } else { Err(NotVerifiedReason::MayNotIssue { issuer: name() }) }
     }
 }
 
@@ -327,7 +336,7 @@ fn closeness(reason: &NotVerifiedReason) -> u8 {
     match reason {
         NotVerifiedReason::Issuer { .. } | NotVerifiedReason::MayNotIssue { .. } => 3,
         NotVerifiedReason::OtherIssuer { .. } => 2,
-        NotVerifiedReason::IssuerNotTrusted { .. } => 1,
+        NotVerifiedReason::IssuerNotTrusted { .. } | NotVerifiedReason::TooMany => 1,
         _ => 0,
     }
 }
@@ -340,12 +349,15 @@ impl RawCertificate {
             return Ok(false);
         }
         let digest = DigestAlg::of_signature(algorithm).ok_or(CertificateFault::UnsupportedAlgorithm)?;
-        let key = Key::read(issuer, algorithm, Some(digest)).map_err(|_| CertificateFault::UnsupportedAlgorithm)?;
-        if digest.is_outdated() || key.is_outdated() {
-            return Err(CertificateFault::Outdated);
+        if !Key::is_kind_for(issuer, algorithm) {
+            return Ok(false);
         }
-        let Some(signature) = self.parsed.signature().as_bytes() else { return Ok(false) };
-        Ok(key.verifies(digest, &digest.hash(&[&self.tbs]), signature))
+        let key = Key::read(issuer, algorithm, Some(digest)).map_err(|_| CertificateFault::UnsupportedAlgorithm)?;
+        let signature = self.parsed.signature().as_bytes();
+        if !signature.is_some_and(|s| key.verifies(digest, &digest.hash(&[&self.tbs]), s)) {
+            return Ok(false);
+        }
+        if digest.is_outdated() || key.is_outdated() { Err(CertificateFault::Outdated) } else { Ok(true) }
     }
 }
 
@@ -357,6 +369,14 @@ struct Limits {
 }
 
 impl Limits {
+    /// May it issue certificates, with `between` other issuers between it and the signer?
+    fn may_issue(&self, between: usize) -> bool {
+        let basic = self.basic_constraints.as_ref();
+        basic.is_some_and(|b| b.ca && b.path_len_constraint.is_none_or(|most| between <= usize::from(most)))
+            && self.key_usage.as_ref().is_none_or(KeyUsage::key_cert_sign)
+            && self.for_documents()
+    }
+
     /// Do its extended key usages, if it has any, allow signing documents (or issuing
     /// certificates for that)?
     fn for_documents(&self) -> bool {
@@ -374,14 +394,17 @@ fn usable(cert: &Certificate, time: SystemTime) -> Result<Limits, CertificateFau
         return Err(CertificateFault::Expired);
     }
     let mut limits = Limits { basic_constraints: None, key_usage: None, extended_key_usage: None };
-    let mut seen = Vec::new();
+    // Only version 3 has extensions: what an older one says there can't be relied on.
+    if tbs.extensions().is_some() && tbs.version() != Version::V3 {
+        return Err(CertificateFault::UnknownLimit);
+    }
+    let mut seen = HashSet::new();
     for extension in tbs.extensions().into_iter().flatten() {
         let id = extension.extn_id;
         // Twice the same: which one counts can't be told.
-        if seen.contains(&id) {
+        if !seen.insert(id) {
             return Err(CertificateFault::UnknownLimit);
         }
-        seen.push(id);
         let value = extension.extn_value.as_bytes();
         let unreadable = |_| CertificateFault::UnknownLimit;
         match id {
@@ -537,6 +560,13 @@ mod tests {
         // Not what it issued, though it's a CA's.
         let root = trust(TrustedKind::Signer, &Cert::root().make());
         assert_eq!(check(&cms(&by_root(), &[]), &[root]), not_trusted("Test Root"));
+        // Nor does an issuer's verify its own signature if it may issue nothing.
+        let ca = cms(&Cert { issuer: "Test Signer Issued", issuer_key: CertKey::Signer(Signer::Ec), ..by_root() }, &[]);
+        let own = TrustedCertificate::read(&ca.certificate.as_ref().unwrap().to_der().unwrap(), TrustedKind::Issuer);
+        assert_eq!(check(&ca, &[own.unwrap()]), may_not_issue("Test Signer Issued"));
+        let key = CertKey::Signer(Signer::Ec);
+        let ca = Cert { key, issuer_key: key, key_usage: None, ..Cert::root() };
+        assert_eq!(check(&cms(&ca, &[]), &[issuer(&ca)]), through("Test Root"), "a CA's does");
         // Nor another one of the same name and key.
         let renewed = Cert { valid: (SIGNING_TIME - DAY, SIGNING_TIME + DAY), ..Cert::issued() };
         let renewed = trust(TrustedKind::Signer, &renewed.make());
@@ -604,7 +634,9 @@ mod tests {
         assert_eq!(usage(Some(KeyUsages::DigitalSignature)), through("Test Root"));
         assert_eq!(usage(Some(KeyUsages::KeyEncipherment)), Err(NotVerifiedReason::NotForSigning));
         let extended = |usage| under_root(&Cert { extended_key_usage: Some(usage), ..by_root() }, &[]);
-        for allowed in ["1.3.6.1.5.5.7.3.4", "1.3.6.1.5.5.7.3.36", "2.5.29.37.0"] {
+        let adobe_and_microsoft = ["1.2.840.113583.1.1.5", "1.3.6.1.4.1.311.10.3.12"];
+        for allowed in ["1.3.6.1.5.5.7.3.4", "1.3.6.1.5.5.7.3.36", "2.5.29.37.0"].into_iter().chain(adobe_and_microsoft)
+        {
             assert_eq!(extended(allowed), through("Test Root"), "{allowed}");
         }
         // Logging in, and web servers.
@@ -652,6 +684,11 @@ mod tests {
         let other = Err(NotVerifiedReason::OtherIssuer { issuer: "Test Root".to_string() });
         assert_eq!(under_root(&signer, &[]), other);
         assert_eq!(under_root(&signer, std::slice::from_ref(&forged)), other, "with the forged one carried");
+        // Nor one that says it was signed with another kind of key, or an outdated digest.
+        for (issuer_key, digest) in [(CertKey::Signer(Signer::Rsa), Digest::Sha256), (CertKey::Number(9), Digest::Sha1)]
+        {
+            assert_eq!(under_root(&Cert { issuer_key, digest, ..by_root() }, &[]), other, "{digest:?}");
+        }
         // It doesn't stand in the way of the right one.
         assert_eq!(under_root(&by_root(), &[forged]), through("Test Root"));
         let forged = Cert { key: CertKey::Number(9), issuer_key: CertKey::Number(9), ..Cert::intermediate() };
@@ -684,12 +721,22 @@ mod tests {
         let unknown = bad_signer(CertificateFault::UnknownLimit);
         assert_eq!(under_root(&limit("1.3.6.1.4.1.99999.2", true), &[]), unknown);
         assert_eq!(under_root(&limit("1.3.6.1.4.1.99999.2", false), &[]), through("Test Root"));
+        let old = Cert { version_2: true, ..Cert::intermediate() };
+        let expected = bad_issuer("Test Intermediate", CertificateFault::UnknownLimit);
+        assert_eq!(under_root(&Cert::issued(), &[old]), expected, "a version without extensions");
         // Policies limit nothing; a second key usage leaves open which one counts.
         assert_eq!(under_root(&limit("2.5.29.32", true), &[]), through("Test Root"));
         assert_eq!(under_root(&limit("2.5.29.15", true), &[]), unknown);
         let twice = Cert { extension: Some(("2.5.29.19", true)), ..Cert::intermediate() };
         let expected = bad_issuer("Test Intermediate", CertificateFault::UnknownLimit);
         assert_eq!(under_root(&Cert::issued(), &[twice]), expected, "basic constraints twice");
+        let unreadable = |oid| Cert { extension: Some((oid, false)), key_usage: None, ca: None, ..by_root() };
+        assert_eq!(under_root(&unreadable("2.5.29.15"), &[]), unknown, "a key usage that isn't one");
+        assert_eq!(under_root(&unreadable("2.5.29.37"), &[]), Err(NotVerifiedReason::NotForSigning), "no usage");
+        assert_eq!(under_root(&limit("2.5.29.17", true), &[]), through("Test Root"), "another name of the signer");
+        let limited = issuer(&Cert { extension: Some(("2.5.29.30", true)), ..Cert::root() });
+        let expected = bad_issuer("Test Root", CertificateFault::UnknownLimit);
+        assert_eq!(check(&cms(&by_root(), &[]), &[limited]), expected, "a trusted one's");
         // Name constraints, also where they aren't marked critical.
         for critical in [true, false] {
             let limited = Cert { extension: Some(("2.5.29.30", critical)), ..Cert::intermediate() };
@@ -727,6 +774,13 @@ mod tests {
             let issued = Cert { issuer_key: key, ..by_root() };
             assert_eq!(check(&cms(&issued, &[]), &[root]), through("Test Root"), "{signer:?}");
         }
+        // One for RSA-PSS with one digest alone signs with no other.
+        let key = CertKey::PssOnly(Digest::Sha512);
+        let root = [issuer(&Cert { key, issuer_key: key, digest: Digest::Sha512, ..Cert::root() })];
+        let issued = |digest| cms(&Cert { issuer_key: key, digest, ..by_root() }, &[]);
+        assert_eq!(check(&issued(Digest::Sha512), &root), through("Test Root"));
+        let unsupported = bad_issuer("Test Root", CertificateFault::UnsupportedAlgorithm);
+        assert_eq!(check(&issued(Digest::Sha256), &root), unsupported);
     }
 
     #[test]
@@ -748,6 +802,13 @@ mod tests {
         };
         assert_eq!(way(7), through("CA 0"));
         assert_eq!(way(8), Err(NotVerifiedReason::TooMany));
+        // A way that's too long doesn't keep it from the short one: CA 7 was issued by the root too.
+        let signer = Cert { issuer: NAMES[7], issuer_key: key(7), ..Cert::issued() };
+        let mut carried: Vec<Cert> = (1..8).map(|i| ca(i, i - 1)).collect();
+        carried.push(Cert { issuer: "Test Root", issuer_key: ROOT, ..ca(7, 0) });
+        let untrusted_end = [issuer(&Cert::root())];
+        let signed = cms(&signer, &carried);
+        assert_eq!(check(&signed, &untrusted_end), through("Test Root"));
         let signer = Cert { issuer: NAMES[1], issuer_key: key(1), ..Cert::issued() };
         assert_eq!(under_root(&signer, &[ca(1, 2), ca(2, 1)]), not_trusted("CA 1"));
     }
