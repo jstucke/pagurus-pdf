@@ -1,0 +1,106 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /AcroForm 6 0 R /Extensions << /ADBE << /BaseVersion /1.7 /ExtensionLevel 3 >> >> >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F2 5 0 R >> >> /Contents 4 0 R /Annots [8 0 R] >>
+endobj
+4 0 obj
+<< /Length 55 >>
+stream
+BT /F2 20 Tf 1 0 0 1 72 712 Tm (Signed as drawn) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+6 0 obj
+<< /Fields [7 0 R] /DA (/Helv 0 Tf 0 g) /XFA [(preamble) 10 0 R (config) 11 0 R (template) 12 0 R (datasets) 13 0 R (postamble) 14 0 R] >>
+endobj
+7 0 obj
+<< /T (Form1[0]) /Kids [8 0 R] >>
+endobj
+8 0 obj
+<< /Type /Annot /Subtype /Widget /P 3 0 R /Rect [72 540 272 590] /Parent 7 0 R /FT /Sig /T (Approval[0]) /F 4 /AP << /N 9 0 R >> >>
+endobj
+9 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 200 50] /Length 22 >>
+stream
+0.9 g 0 0 200 50 re f
+endstream
+endobj
+10 0 obj
+<< /Length 123 >>
+stream
+<xdp:xdp xmlns:xdp="http://ns.adobe.com/xdp/" timeStamp="2026-12-04T12:00:00Z" uuid="7a1c0f3e-0000-4000-8000-000000000001">
+endstream
+endobj
+11 0 obj
+<< /Length 504 >>
+stream
+<config xmlns="http://www.xfa.org/schema/xci/3.0/">
+<agent name="designer"><destination>pdf</destination></agent>
+<present><pdf><version>1.7</version><adobeExtensionLevel>3</adobeExtensionLevel><renderPolicy>client</renderPolicy><scriptModel>XFA</scriptModel></pdf><xdp><packets>*</packets></xdp><destination>pdf</destination><script><runScripts>server</runScripts></script></present>
+<acrobat><acrobat7><dynamicRender>required</dynamicRender></acrobat7><validate>preSubmit</validate></acrobat>
+</config>
+endstream
+endobj
+12 0 obj
+<< /Length 700 >>
+stream
+<template xmlns="http://www.xfa.org/schema/xfa-template/2.8/">
+<subform name="Form1" layout="position" locale="en_US" w="612pt" h="792pt">
+  <pageSet>
+    <pageArea name="Page1" id="Page1">
+      <contentArea x="0pt" y="0pt" w="612pt" h="792pt"/>
+      <medium stock="letter" short="612pt" long="792pt"/>
+    </pageArea>
+  </pageSet>
+  <draw name="Heading" x="72pt" y="60pt" w="300pt" h="30pt">
+    <value><text>Signed as drawn</text></value>
+    <font typeface="Arial" size="20pt" weight="bold"/>
+  </draw>
+  <field name="Approval" x="72pt" y="202pt" w="200pt" h="50pt">
+    <ui><signature><border><fill><color value="230,230,230"/></fill></border></signature></ui>
+  </field>
+</subform>
+</template>
+endstream
+endobj
+13 0 obj
+<< /Length 110 >>
+stream
+<xfa:datasets xmlns:xfa="http://www.xfa.org/schema/xfa-data/1.0/"><xfa:data><Form1/></xfa:data></xfa:datasets>
+endstream
+endobj
+14 0 obj
+<< /Length 10 >>
+stream
+</xdp:xdp>
+endstream
+endobj
+xref
+0 15
+0000000000 65535 f 
+0000000009 00000 n 
+0000000140 00000 n 
+0000000197 00000 n 
+0000000339 00000 n 
+0000000443 00000 n 
+0000000545 00000 n 
+0000000699 00000 n 
+0000000748 00000 n 
+0000000895 00000 n 
+0000001015 00000 n 
+0000001190 00000 n 
+0000001746 00000 n 
+0000002498 00000 n 
+0000002660 00000 n 
+trailer
+<< /Size 15 /Root 1 0 R >>
+startxref
+2721
+%%EOF

@@ -20,6 +20,8 @@ use crate::signature_list::RowId;
 const FIELDS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signature-field.pdf");
 /// Certified allowing to fill in forms and sign: only in its empty fields.
 const FIELDS_ONLY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signature-field-certified.pdf");
+/// A form whose fields Acrobat builds from its template: the same, in its one field.
+const FROM_TEMPLATE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signature-field-xfa.pdf");
 const FINAL: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signature-field-certified-final.pdf");
 const UNSUPPORTED_FORM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-form-unsupported.pdf");
 const ENCRYPTED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-encrypted.pdf");
@@ -490,6 +492,40 @@ fn where_only_empty_fields_can_be_signed_the_hint_says_so_and_the_page_takes_not
     settle(&mut rt);
     assert_eq!(rt.state.signing_place(), Some(&SignaturePlace::EmptyField { field: "Buyer".into(), field_order: 0 }));
     assert!(!rt.state.is_placing());
+}
+
+#[test]
+fn a_form_acrobat_builds_from_its_template_is_signed_in_its_own_field_and_then_no_more() {
+    let mut rt = placing_on(FROM_TEMPLATE);
+    assert_eq!(hint(&rt).as_deref(), Some(format!("{ONLY_FIELDS}: click one · Esc cancels").as_str()));
+    let page = over_page(&rt, 0, 300.0, 400.0);
+    click(&mut rt, page, 1);
+    assert!(still_placing(&rt));
+    let at = over_spot(&rt, RowId::EmptyField(0));
+    click(&mut rt, at, 1);
+    settle(&mut rt);
+    let place = SignaturePlace::EmptyField { field: "Form1[0].Approval[0]".into(), field_order: 0 };
+    assert_eq!(rt.state.signing_place(), Some(&place));
+
+    // Signed there, it has no field left, and "Sign…" says why it takes no other.
+    let identity = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/test-signer-ec.p12")).unwrap();
+    let identity = pdfcore::signing::p12::open(&identity, "test").unwrap();
+    let details = pdfcore::SigningDetails {
+        time: pdfcore::LocalTime { time: std::time::SystemTime::now(), utc_offset_minutes: 0 },
+        reason: None,
+        location: None,
+        contact: None,
+    };
+    let base = std::sync::Arc::new(std::fs::read(FROM_TEMPLATE).unwrap());
+    let dir = TempDir::new("placing-from-template");
+    let path = dir.path("signed.pdf");
+    std::fs::write(&path, pdfcore::sign(&base, "", &identity, &place, &details).unwrap().as_ref()).unwrap();
+    let rt = app_on(path.to_str().unwrap());
+    assert!(toolbar_button(&rt, "sign").2, "disabled");
+    assert_eq!(
+        description(&rt, "sign").as_deref(),
+        Some("Acrobat wouldn't show a signature in this form outside its own signature fields")
+    );
 }
 
 #[test]

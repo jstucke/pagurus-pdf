@@ -34,6 +34,8 @@
   `-signature-field-encrypted.pdf` (AES-128, empty user password, `/P` bits 3 and 9).
   With `Seller` empty too: `-signature-field-unsigned.pdf` (the first without its signature) and
   `-signature-field-certified-final.pdf` (P=1), which can't be signed at all.
+  `-signature-field-xfa.pdf`: a form shown as pages whose fields Acrobat builds from its template
+  (`dynamicRender` `required`), so only its one empty field takes a signature.
   Signing identities: `test-signer-rsa.p12`, `-rsa-legacy.p12` (RC2-40, Triple DES) and `-ec.p12`,
   password `test` (made from the `.pem` files as `fixtures/test-signer.md` says).
   Editable but saved incrementally: `viewer-test-usage-rights.pdf` (usage rights, `/Perms /UR3`).

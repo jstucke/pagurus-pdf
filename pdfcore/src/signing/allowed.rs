@@ -1,9 +1,10 @@
 //! Which signatures a document allows ([`MaySign`]): in an empty signature field it has, and in a
 //! new one. Every rule that applies counts, each of which may allow both, empty fields only, or
 //! neither: the document isn't damaged nor a dynamic form (shown in the form view, or not at
-//! all), its certifying signature, its permissions if it's encrypted (see `encrypt.rs`), and its
-//! usage rights. Worked out on its own rather than from `EditRestrictions`, which keeps only the
-//! first restriction that applies, and where usage rights don't restrict anything.
+//! all), its certifying signature, its permissions if it's encrypted (see `encrypt.rs`), its
+//! usage rights, and where its form's fields come from. Worked out on its own rather than from
+//! `EditRestrictions`, which keeps only the first restriction that applies, and where usage
+//! rights don't restrict anything.
 
 use std::fmt;
 
@@ -59,6 +60,9 @@ pub enum CantSign {
     Permissions,
     /// Its usage rights don't include it, so it would end them.
     UsageRights,
+    /// Acrobat builds its fields from its XFA template and ignores one only the document has, so
+    /// it wouldn't show a signature in a new one.
+    FieldsFromTemplate,
 }
 
 impl fmt::Display for CantSign {
@@ -70,6 +74,9 @@ impl fmt::Display for CantSign {
             CantSign::Encryption => "Documents with this encryption can't be signed",
             CantSign::Permissions => "The document's permissions don't allow this signature",
             CantSign::UsageRights => "The document's usage rights don't allow this signature",
+            CantSign::FieldsFromTemplate => {
+                "Acrobat wouldn't show a signature in this form outside its own signature fields"
+            }
         })
     }
 }
@@ -83,7 +90,10 @@ pub(crate) fn may_sign(damaged: bool, by_encryption: MaySign, xref: &XRef) -> Ma
     if form_packets::is_dynamic(&catalog) {
         return MaySign::nowhere(CantSign::DynamicForm);
     }
-    by_certification(&catalog, xref).and(by_encryption).and(by_usage_rights(&catalog, xref))
+    by_certification(&catalog, xref)
+        .and(by_encryption)
+        .and(by_usage_rights(&catalog, xref))
+        .and(by_form(&catalog, xref))
 }
 
 /// Which signatures the certifying signature allows, if there's one.
@@ -110,6 +120,16 @@ fn by_usage_rights(catalog: &Dict<'_>, xref: &XRef) -> MaySign {
         MaySign::nowhere(CantSign::UsageRights)
     } else if !granted(b"Form", b"Add") {
         MaySign::in_empty_fields_only(CantSign::UsageRights)
+    } else {
+        MaySign::ANYWHERE
+    }
+}
+
+/// Which signatures the document's form allows, if it has one: where Acrobat builds its fields
+/// from its template, one in a new field would be valid, but wouldn't show there.
+fn by_form(catalog: &Dict<'_>, xref: &XRef) -> MaySign {
+    if form_packets::fields_from_template(catalog, xref) {
+        MaySign::in_empty_fields_only(CantSign::FieldsFromTemplate)
     } else {
         MaySign::ANYWHERE
     }
@@ -206,5 +226,116 @@ mod tests {
         let doc = pdf_with("", &[], &[] as &[&str], 0);
         assert_eq!(may_sign(true, MaySign::ANYWHERE, doc.pdf.xref()), MaySign::nowhere(CantSign::Damaged));
         assert_eq!(doc.may_sign(), MaySign::ANYWHERE);
+    }
+
+    /// A stream object holding `data`.
+    fn stream(data: &str) -> String {
+        format!("<< /Length {} >>\nstream\n{data}\nendstream", data.len())
+    }
+
+    /// A config packet whose `acrobat7` element holds `acrobat7`.
+    fn config(acrobat7: &str) -> String {
+        format!(
+            "<config xmlns=\"http://www.xfa.org/schema/xci/2.8/\"><present/><acrobat><acrobat7>{acrobat7}</acrobat7></acrobat></config>"
+        )
+    }
+
+    const REQUIRED: &str = "<dynamicRender>required</dynamicRender>";
+    /// `/XFA` as an array of packets, the config packet among them.
+    const PACKETS: &str = "/AcroForm << /XFA [(preamble) 7 0 R (config) 8 0 R (template) 9 0 R (postamble) 10 0 R] >>";
+
+    /// What a document whose config packet is `config` allows.
+    fn with_config(config: &str) -> MaySign {
+        let objects = ["<xdp:xdp xmlns:xdp=\"http://ns.adobe.com/xdp/\">", config, "<template/>", "</xdp:xdp>"];
+        let objects = objects.map(stream);
+        of(PACKETS, &objects.each_ref().map(String::as_str))
+    }
+
+    #[test]
+    fn a_form_acrobat_builds_from_its_template_takes_signatures_only_in_its_empty_fields() {
+        let only_empty = MaySign::in_empty_fields_only(CantSign::FieldsFromTemplate);
+        assert_eq!(with_config(&config(REQUIRED)), only_empty);
+        // As Designer writes it.
+        let designer = "<dynamicRender\n>required</dynamicRender\n>";
+        assert_eq!(with_config(&config(designer)), only_empty);
+        assert_eq!(with_config(&config("<dynamicRender>\n  required\n</dynamicRender>")), only_empty);
+        let commented = "<dynamicRender><!--  [0..n]  -->required</dynamicRender>";
+        assert_eq!(with_config(&config(commented)), only_empty);
+        let prefixed = "<c:config xmlns:c=\"http://www.xfa.org/schema/xci/2.8/\"><c:acrobat><c:acrobat7><c:dynamicRender>required</c:dynamicRender></c:acrobat7></c:acrobat></c:config>";
+        assert_eq!(with_config(prefixed), only_empty);
+    }
+
+    #[test]
+    fn a_form_acrobat_shows_as_its_pages_are_takes_signatures_anywhere() {
+        assert_eq!(with_config(&config("<dynamicRender>forbidden</dynamicRender>")), MaySign::ANYWHERE);
+        assert_eq!(with_config(&config("<dynamicRender/>")), MaySign::ANYWHERE);
+        assert_eq!(with_config(&config("")), MaySign::ANYWHERE);
+        assert_eq!(with_config(&config(&format!("<!-- {REQUIRED} -->"))), MaySign::ANYWHERE);
+    }
+
+    #[test]
+    fn a_document_without_a_config_packet_takes_signatures_anywhere() {
+        let template = stream(&format!("<template><config>{REQUIRED}</config></template>"));
+        for xfa in ["[(template) 7 0 R]", "[]", "null", "99 0 R"] {
+            assert_eq!(of(&format!("/AcroForm << /XFA {xfa} >>"), &[&template]), MaySign::ANYWHERE, "{xfa}");
+        }
+        assert_eq!(of("/AcroForm << /Fields [] >>", &[]), MaySign::ANYWHERE);
+    }
+
+    #[test]
+    fn a_form_stored_as_one_packet_is_read_the_same() {
+        let only_empty = MaySign::in_empty_fields_only(CantSign::FieldsFromTemplate);
+        let whole = |config: &str| {
+            let xdp = format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<xdp:xdp xmlns:xdp=\"http://ns.adobe.com/xdp/\">{config}<template/></xdp:xdp>"
+            );
+            of("/AcroForm << /XFA 7 0 R >>", &[&stream(&xdp)])
+        };
+        assert_eq!(whole(&config(REQUIRED)), only_empty);
+        assert_eq!(whole(&config("<dynamicRender>forbidden</dynamicRender>")), MaySign::ANYWHERE);
+        assert_eq!(whole(""), MaySign::ANYWHERE);
+        // What the form's data calls the same isn't its config.
+        assert_eq!(whole(&format!("<datasets><data>{}</data></datasets>", config(REQUIRED))), MaySign::ANYWHERE);
+        assert_eq!(whole("<unclosed>"), only_empty);
+    }
+
+    #[test]
+    fn the_config_packet_is_found_through_references() {
+        let only_empty = MaySign::in_empty_fields_only(CantSign::FieldsFromTemplate);
+        let config = stream(&config(REQUIRED));
+        let objects = ["<< /XFA 8 0 R >>", "[9 0 R 10 0 R]", "(config)", &config];
+        assert_eq!(of("/AcroForm 7 0 R", &objects), only_empty);
+    }
+
+    #[test]
+    fn a_config_packet_that_cant_be_read_leaves_only_the_empty_fields() {
+        let only_empty = MaySign::in_empty_fields_only(CantSign::FieldsFromTemplate);
+        assert_eq!(with_config("<config><acrobat>"), only_empty);
+        assert_eq!(with_config(""), only_empty);
+        let config = config(REQUIRED);
+        let unknown_filter =
+            format!("<< /Length {} /Filter /NoSuchDecode >>\nstream\n{config}\nendstream", config.len());
+        assert_eq!(of("/AcroForm << /XFA [(config) 7 0 R] >>", &[&unknown_filter]), only_empty);
+        for xfa in ["[(config) 99 0 R]", "[(config)]", "[/config 7 0 R]"] {
+            assert_eq!(of(&format!("/AcroForm << /XFA {xfa} >>"), &[&stream(&config)]), only_empty, "{xfa}");
+        }
+        // Another packet that can't be read doesn't matter.
+        let forbidden = stream("<config/>");
+        assert_eq!(of("/AcroForm << /XFA [(template) 99 0 R (config) 7 0 R] >>", &[&forbidden]), MaySign::ANYWHERE);
+    }
+
+    #[test]
+    fn building_the_fields_from_the_template_counts_next_to_the_other_rules() {
+        let config = stream(&config(REQUIRED));
+        let with = |perms: &str, by_encryption| {
+            with_encryption(by_encryption, &format!("/AcroForm << /XFA [(config) 7 0 R] >>{perms}"), &[&config])
+        };
+        let template = CantSign::FieldsFromTemplate;
+        let perms = |entries: String| format!(" /Perms << {entries} >>");
+        assert_eq!(with(&perms(certified(1)), MaySign::ANYWHERE), MaySign::nowhere(CantSign::Certified));
+        assert_eq!(with(&perms(certified(3)), MaySign::ANYWHERE), MaySign::in_empty_fields_only(template));
+        assert_eq!(with(&perms(usage_rights(SIGN_IN_NEW)), MaySign::ANYWHERE), MaySign::in_empty_fields_only(template));
+        assert_eq!(with("", MaySign::nowhere(CantSign::Permissions)), MaySign::nowhere(CantSign::Permissions));
+        assert_eq!(with(" /NeedsRendering true", MaySign::ANYWHERE), MaySign::nowhere(CantSign::DynamicForm));
     }
 }
