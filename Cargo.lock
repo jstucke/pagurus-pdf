@@ -3065,6 +3065,7 @@ dependencies = [
  "rune-kit",
  "serde",
  "toml",
+ "unicode-segmentation",
  "whoami",
  "xfa",
  "zeroize",

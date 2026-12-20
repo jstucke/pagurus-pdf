@@ -28,7 +28,7 @@ use rune_kit::{Button, ButtonVariant, Dialog, Kit, popover};
 use crate::attach::AttachPrompt;
 use crate::password::PasswordDialog;
 use crate::save::{SavePrompt, file_name, signed_save_note};
-use crate::sign::{IdentityState, SignDialog, SignText};
+use crate::sign::{IdentityState, SignDialog, SignText, one_line};
 use crate::signature_list::utc_date;
 use crate::state::State;
 
@@ -203,7 +203,7 @@ pub(super) fn password_dialog(dialog: &PasswordDialog, k: &Kit, layer: &mut Vec<
         .child(
             Button::new(prompt.submit_label())
                 .variant(ButtonVariant::Submit)
-                .disabled(typed.text.is_empty())
+                .disabled(typed.text.is_empty() || prompt.trying)
                 .on_press_tx(State::submit_password)
                 .build(k)
                 .key("password-submit")
@@ -356,7 +356,7 @@ pub(super) fn sign_dialog(dialog: &SignDialog, k: &Kit, layer: &mut Vec<El>) {
     };
     let says = |key: &'static str, what: String| text(what).key(key).font(k.ty.body).wrap_anywhere().w_full();
 
-    let name = dialog.file().map_or_else(|| "No file chosen".to_string(), file_name);
+    let name = dialog.file().map_or_else(|| "No file chosen".to_string(), |path| one_line(&file_name(path)));
     let label = format!("File: {name}");
     let mut name = text(name).key("sign-file").label(label).font(k.ty.body).truncate().grow(1.0).min_w(0.0);
     name = match dialog.file() {
@@ -395,7 +395,7 @@ pub(super) fn sign_dialog(dialog: &SignDialog, k: &Kit, layer: &mut Vec<El>) {
         if !locked {
             // It has the keys while the file is opened, so that a password typed too early
             // neither lands in a field that shows it nor presses a button.
-            status = status.focusable(true).no_focus_ring();
+            status = status.focusable(true).tab_index(-1).no_focus_ring().autofocus();
         }
         let mut content = row().gap(8.0).center_y().child(status);
         if locked {

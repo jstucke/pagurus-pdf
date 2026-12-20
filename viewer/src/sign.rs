@@ -176,8 +176,8 @@ fn signed_name(name: &str) -> String {
     format!("{}-signed.pdf", if stem.is_empty() { "document" } else { stem })
 }
 
-/// `text` as one line, for the dialog's fields, which take no line breaks.
-fn one_line(text: &str) -> String {
+/// `text` as one line, for the dialog's fields, which take no line breaks, and names shown.
+pub(crate) fn one_line(text: &str) -> String {
     let words: Vec<_> = text.split(char::is_control).filter(|part| !part.is_empty()).collect();
     words.join(" ")
 }
@@ -396,7 +396,7 @@ impl State {
                     s.open_chosen_identity(tx);
                 }
                 Ok(None) if ask_password => dialog.ask_password(),
-                Ok(None) => {}
+                Ok(None) => s.focus_opening(tx),
                 Err(e) => dialog.error = Some(format!("Couldn't show the Open dialog: {e}")),
             }
         });
@@ -410,8 +410,13 @@ impl State {
             w.wait_for_identity(number, QUICK);
         }
         self.apply_identities(tx);
+        self.focus_opening(tx);
+    }
+
+    /// While the Sign dialog's file is being opened, takes the keys from "Choose…", so that a
+    /// password typed too early doesn't press it.
+    fn focus_opening(&self, tx: &mut Tx) {
         if self.overlays.sign().is_some_and(|d| d.identity_state() == IdentityState::Opening) {
-            // From "Choose…", if that was pressed.
             tx.focus("sign-locked", false);
         }
     }
@@ -452,8 +457,9 @@ impl State {
     /// Takes the signing identity the workers opened, or why they couldn't, if the dialog still
     /// waits for it. True when the view must re-run.
     pub(crate) fn apply_identities(&mut self, tx: &mut Tx) -> bool {
-        let Some(w) = &self.workers else { return false };
-        let mut changed = false;
+        // Nothing is said about a dialog that's about to close.
+        let mut changed = self.close_stale_sign_dialog();
+        let Some(w) = &self.workers else { return changed };
         for IdentityDone { number, identity } in w.take_identities() {
             let Some(dialog) = self.overlays.sign_mut() else { continue };
             if !matches!(dialog.identity, Identity::Opening(n) if n == number) {
