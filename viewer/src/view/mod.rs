@@ -1,7 +1,8 @@
 //! The window's content: toolbar, then the sidebar (while it shows) beside the document (the
 //! form view, or the message of a dynamic form that isn't supported, in place of the pages) with
-//! the signature bar and placing mode's hint above it, or the empty state; over them, the open comment card, the failure
-//! toast, and modal dialogs ("Open link?", save confirmation / unsaved changes, the password).
+//! placing mode's hint and the signature bar above it, or the empty state; over them, the open
+//! comment card, the failure toast, and modal dialogs ("Open link?", save confirmation / unsaved
+//! changes, the password).
 
 mod comment_card;
 mod comment_list;
@@ -74,7 +75,8 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
                 DocContent::UnsupportedForm(why) => unsupported_form(why, &t),
                 DocContent::Pages => document(s, doc, &k, &mut mark_layer),
             };
-            // The signature bar, while it shows, above the document, below the toolbar.
+            // Between the toolbar and the document, while they show: placing mode's hint, then the
+            // signature bar.
             let bar = s.signature_bar().map(|b| signature_bar(b, &k, &t));
             let hint = s.placing_hint().map(|hint| placing_bar(hint, &k, &t));
             main.child(col().key("docarea").grow(1.0).min_w(0.0).h_full().children(hint).children(bar).child(document))

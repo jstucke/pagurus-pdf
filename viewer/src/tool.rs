@@ -34,9 +34,16 @@ fn is_space(e: &KeyEvent) -> bool {
 }
 
 impl State {
-    /// The tool a drag uses now: the Hand tool while Space is held, else the chosen one.
+    /// The tool a drag uses now, but in placing mode (see [`State::hand_drags`]): the Hand tool
+    /// while Space is held, else the chosen one.
     pub(crate) fn current_tool(&self) -> Tool {
         if self.space_held { Tool::Hand } else { self.tool }
+    }
+
+    /// Does a drag with the primary button pan now? With the Hand tool; in placing mode (see
+    /// `placing`), which takes the chosen tool's drags, only while Space is held.
+    pub(crate) fn hand_drags(&self) -> bool {
+        if self.is_placing() { self.space_held } else { self.current_tool() == Tool::Hand }
     }
 
     /// The tool of the drag under way, which it took at its press and keeps until its release;
@@ -76,5 +83,8 @@ impl State {
     /// focus ends the hold. A drag under way gets its release from Rune.
     pub(crate) fn window_focus(&mut self, focused: bool) {
         self.space_held &= focused;
+        if !focused {
+            self.placing_survives_window_switch();
+        }
     }
 }

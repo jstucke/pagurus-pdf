@@ -39,7 +39,7 @@ pub(super) fn document(s: &State, doc: &Doc, k: &Kit, layer: &mut Vec<El>) -> El
     } else if s.over_annotation && s.drag == DragMode::None {
         Cursor::Pointer
     } else if s.is_placing() && s.drag == DragMode::None {
-        match (s.space_held, s.over_place) {
+        match (s.hand_drags(), s.over_place) {
             (true, _) => Cursor::Grab,
             (false, true) => Cursor::Crosshair,
             (false, false) => Cursor::Default,
@@ -96,7 +96,7 @@ pub(super) fn document(s: &State, doc: &Doc, k: &Kit, layer: &mut Vec<El>) -> El
         // annotation order: the element on top, whose tooltip shows, is the annotation drawn on
         // top; a spot the page doesn't list goes under them all. In placing mode, only empty
         // signature fields react.
-        let reacts = |id: AnnotationId| (near && (!s.is_placing() || id.is_empty_field())) || pressed == Some(id);
+        let reacts = |id: AnnotationId| (near && s.reacts(id)) || pressed == Some(id);
         let mut annots: Vec<(Option<usize>, Vec<El>)> = Vec::new();
         for (index, link) in slot.links.iter().enumerate() {
             let id = LinkId { page: i, index };
@@ -251,7 +251,7 @@ fn card_anchor_el(s: &State, id: CommentId, area: Rect) -> El {
 
 /// The box being dragged for a visible signature, over `area` of its page (page points).
 fn box_el(s: &State, area: Rect) -> El {
-    el().key("signature-box")
+    el().key("placing-box")
         .absolute(area.x0 as f32 * s.zoom, area.y0 as f32 * s.zoom)
         .size(area.width() as f32 * s.zoom, area.height() as f32 * s.zoom)
         .fill(BOX_FILL)

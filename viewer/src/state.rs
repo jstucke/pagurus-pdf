@@ -257,6 +257,8 @@ pub(crate) struct State {
     pub(crate) signature_list: SignatureList,
     /// Placing mode, while it's on (see `placing`).
     pub(crate) placing: Option<Placing>,
+    /// The last key was the Esc that left placing mode: it may still be held.
+    pub(crate) placing_escaped: bool,
     /// Where the signature the reader asked to make goes (see [`State::sign_at`]).
     pub(crate) signing: Option<SignaturePlace>,
     /// The comment whose card is open (see `comments`); None while none is.
@@ -370,6 +372,7 @@ pub(crate) fn new_state(headless: bool) -> State {
         comment_list: CommentList::default(),
         signature_list: SignatureList::default(),
         placing: None,
+        placing_escaped: false,
         signing: None,
         overlays: Overlays::default(),
         form_effects: FormEffects::default(),

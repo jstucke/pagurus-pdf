@@ -59,7 +59,7 @@ impl AnnotationId {
     }
 
     /// Is it an empty signature field's spot?
-    pub(crate) fn is_empty_field(self) -> bool {
+    fn is_empty_field(self) -> bool {
         matches!(self, AnnotationId::SignatureField(SpotId { row: RowId::EmptyField(_), .. }))
     }
 }
@@ -75,10 +75,15 @@ impl AnnotationGesture {
 }
 
 impl State {
-    /// The annotation under doc point (x, y), if any: of several, the one latest in the page's
+    /// Does annotation `id` react to the pointer now? In placing mode (see `placing`) only empty
+    /// signature fields do.
+    pub(crate) fn reacts(&self, id: AnnotationId) -> bool {
+        !self.is_placing() || id.is_empty_field()
+    }
+
+    /// The annotation that reacts under doc point (x, y), if any: of several, the one latest in the page's
     /// annotation order, which the page draws on top. A drawing is under it near its stroke (see
-    /// [`State::stroke_tolerance`]), and inside only if it's filled. In placing mode (see `placing`)
-    /// only empty signature fields count.
+    /// [`State::stroke_tolerance`]), and inside only if it's filled.
     pub(crate) fn annotation_at(&self, x: f32, y: f32) -> Option<AnnotationId> {
         let (page, p) = self.hit(x, y)?;
         let slot = self.doc.as_ref()?.pages.get(page)?;
@@ -89,11 +94,10 @@ impl State {
         let comments = comments.map(|c| (Some(c.order), AnnotationId::Comment(CommentId { page, order: c.order })));
         let spots = self.signature_list.spots_on(page).into_iter().filter(|spot| spot.rect.contains(p));
         let spots = spots.map(|spot| (spot.order, AnnotationId::SignatureField(spot.id)));
-        let reacts = |id: AnnotationId| !self.is_placing() || id.is_empty_field();
         links
             .chain(comments)
             .chain(spots)
-            .filter(|(_, id)| reacts(*id))
+            .filter(|(_, id)| self.reacts(*id))
             .max_by_key(|(order, _)| *order)
             .map(|(_, id)| id)
     }
@@ -135,7 +139,7 @@ impl State {
             (Phase::Up, gesture) => {
                 // Rune presses the element after a release over it, but not after a cancel.
                 let released = inside && !d.cancelled();
-                self.leave_placing_if_cancelled(d);
+                self.note_canceled_drag(d);
                 self.annotation_gesture = released.then_some(AnnotationGesture::Released);
                 if let Some(AnnotationGesture::Pressed { on, .. }) = gesture {
                     if released {
