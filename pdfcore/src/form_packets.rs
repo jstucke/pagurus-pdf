@@ -8,6 +8,7 @@ use std::fmt;
 
 use hayro::hayro_syntax::object::{Array, Dict, MaybeRef, Object, Stream, String as PdfString};
 use hayro::hayro_syntax::xref::XRef;
+use quick_xml::events::Event;
 
 use crate::EditError;
 use crate::objects::resolve;
@@ -112,15 +113,13 @@ pub(crate) fn fields_from_template(catalog: &Dict<'_>, xref: &XRef) -> bool {
     match entry(&acroform, b"XFA", xref) {
         Entry::Value(Object::Array(array)) => match config_packet(&array, xref) {
             Ok(None) => false,
-            Ok(Some(config)) => requires_dynamic_render(&config, |root| Some(root)).unwrap_or(true),
+            Ok(Some(config)) => requires_dynamic_render(&config, 0).unwrap_or(true),
             Err(_) => true,
         },
         // The whole form, the config packet being one of its root's elements.
-        Entry::Value(Object::Stream(whole)) => decoded(&whole, xref)
-            .and_then(|whole| {
-                requires_dynamic_render(&whole, |root| root.children().find(|n| n.tag_name().name() == "config"))
-            })
-            .unwrap_or(true),
+        Entry::Value(Object::Stream(whole)) => {
+            decoded(&whole, xref).and_then(|whole| requires_dynamic_render(&whole, 1)).unwrap_or(true)
+        }
         Entry::Absent | Entry::Dangling | Entry::Value(_) => false,
     }
 }
@@ -140,22 +139,43 @@ fn config_packet(array: &Array<'_>, xref: &XRef) -> Result<Option<Vec<u8>>, Form
     Ok(None)
 }
 
-/// Does the config element `config` finds from the root of `xml` say `dynamicRender` `required`?
-/// None if `xml` can't be read. Bytes that aren't UTF-8 (in a file's path, say) don't matter, nor
-/// does white space or a zero byte around it.
-fn requires_dynamic_render(
-    xml: &[u8],
-    config: impl for<'a, 'i> Fn(roxmltree::Node<'a, 'i>) -> Option<roxmltree::Node<'a, 'i>>,
-) -> Option<bool> {
-    let xml = String::from_utf8_lossy(xml);
-    let xml = xml.trim_matches(|c: char| c.is_whitespace() || c == '\0');
-    let xml = roxmltree::Document::parse(xml).ok()?;
-    let says_required = |n: roxmltree::Node<'_, '_>| {
-        // Not its `text`, which a comment before the value (Designer writes some) would hide.
-        let text: String = n.children().filter(|c| c.is_text()).filter_map(|c| c.text()).collect();
-        n.tag_name().name() == "dynamicRender" && text.trim() == "required"
-    };
-    Some(config(xml.root_element()).is_some_and(|c| c.descendants().any(says_required)))
+/// Does `xml`, whose config element is its root (`config_depth` 0) or one of the root's elements
+/// (1), say `dynamicRender` `required`? None if it can't be read. Read as a stream, so in linear
+/// time whatever the document holds: this runs on each one as it opens.
+fn requires_dynamic_render(xml: &[u8], config_depth: usize) -> Option<bool> {
+    const PATH: [&[u8]; 4] = [b"config", b"acrobat", b"acrobat7", b"dynamicRender"];
+    let mut reader = quick_xml::Reader::from_reader(xml);
+    reader.config_mut().allow_dangling_amp = true;
+    // The elements open, and how many of `PATH` they are.
+    let (mut depth, mut on_path) = (0, 0);
+    let mut value = Vec::new();
+    let mut has_root = false;
+    loop {
+        match reader.read_event().ok()? {
+            Event::Start(element) => {
+                if depth == config_depth + on_path && PATH.get(on_path) == Some(&element.local_name().as_ref()) {
+                    on_path += 1;
+                }
+                (depth, has_root) = (depth + 1, true);
+            }
+            Event::End(_) => {
+                depth -= 1;
+                if on_path > 0 && depth == config_depth + on_path - 1 {
+                    if on_path == PATH.len() && value.trim_ascii() == b"required" {
+                        return Some(true);
+                    }
+                    (on_path, value) = (on_path - 1, Vec::new());
+                }
+            }
+            Event::Empty(_) => has_root = true,
+            Event::Text(text) if on_path == PATH.len() => value.extend_from_slice(&text),
+            Event::CData(text) if on_path == PATH.len() => value.extend_from_slice(&text),
+            // Nobody writes the value with character references.
+            Event::GeneralRef(_) if on_path == PATH.len() => return None,
+            Event::Eof => return (has_root && depth == 0).then_some(false),
+            _ => {}
+        }
+    }
 }
 
 /// Writes `packets` (each a name and its new XML) into `update` as the dynamic form's: each

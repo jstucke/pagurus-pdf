@@ -181,18 +181,23 @@ fn a_form_acrobat_builds_from_its_template_is_signed_only_in_its_empty_field() {
     let copy = sign(&base, "", &rsa(), &place_of(field), &details()).unwrap();
     assert_intact(&copy, "", &["Form1[0].Approval[0]"]);
 
-    // A dynamic form as its pages, as if it didn't ask to be laid out.
-    let mut encrypted = file("viewer-test-form-encrypted-aes256.pdf").to_vec();
-    let asks = b"/NeedsRendering true";
-    let at = encrypted.windows(asks.len()).position(|w| w == asks).expect("it asks to");
-    encrypted[at..at + asks.len()].copy_from_slice(b"/NeedsRendering null");
-    let refused = signed(&Arc::new(encrypted.clone()), "owner");
-    assert_eq!(refused, Err(SignError::CantSign(CantSign::FieldsFromTemplate)));
-    // With its template (9) for its config packet (8), which then reads but requires nothing.
-    let xfa = encrypted.windows(4).position(|w| w == b"/XFA").expect("its packets");
-    let config = xfa + encrypted[xfa..].windows(7).position(|w| w == b"> 8 0 R").expect("the config packet");
-    encrypted[config + 2] = b'9';
-    assert!(signed(&Arc::new(encrypted), "owner").is_ok(), "its owner may sign it");
+    qpdf_check(&copy, "signed-form-field.pdf");
+
+    // Dynamic forms as their pages, as if they didn't ask to be laid out; their owner may sign them
+    // otherwise. One encrypted with a key for each object, one with the same for all.
+    for name in ["viewer-test-form-encrypted.pdf", "viewer-test-form-encrypted-aes256.pdf"] {
+        let mut encrypted = file(name).to_vec();
+        let asks = b"/NeedsRendering true";
+        let at = encrypted.windows(asks.len()).position(|w| w == asks).expect("it asks to");
+        encrypted[at..at + asks.len()].copy_from_slice(b"/NeedsRendering null");
+        let refused = signed(&Arc::new(encrypted.clone()), "owner");
+        assert_eq!(refused, Err(SignError::CantSign(CantSign::FieldsFromTemplate)), "{name}");
+        // With its template (9) for its config packet (8), which then reads but requires nothing.
+        let xfa = encrypted.windows(4).position(|w| w == b"/XFA").expect("its packets");
+        let config = xfa + encrypted[xfa..].windows(7).position(|w| w == b"> 8 0 R").expect("the config packet");
+        encrypted[config + 2] = b'9';
+        assert!(signed(&Arc::new(encrypted), "owner").is_ok(), "{name}");
+    }
 }
 
 #[test]
