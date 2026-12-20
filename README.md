@@ -134,6 +134,9 @@ has the details, the tests, and how the code is laid out.
   filled.
 - Signatures are checked for changes, but their signers aren't verified yet (no trust check):
   a signature can be intact whoever made it.
+  The bar's "Unchanged since signing" is about the newest signature or document timestamp: that the
+  document was changed after an earlier one, if only by the next signature, shows in the sidebar's
+  list.
 - Documents can be signed only with a .p12 or .pfx file, not with a smart card, a
   token or the system's certificates. Signatures carry the computer's time, without a timestamp from
   a service or data for long-term validation, and can't certify a document (limit what may change

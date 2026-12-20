@@ -23,6 +23,7 @@ use crate::oids::{
     CONTENT_TYPE, DATA, EC_PUBLIC_KEY, ECDSA_WITH_SHA256, ECDSA_WITH_SHA384, MESSAGE_DIGEST, P256, P384, RSA, SHA1,
     SHA256, SHA384, SHA512, SIGNED_DATA,
 };
+use crate::text_string::one_line;
 
 const TST_INFO: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.16.1.4");
 const SIGNING_TIME: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.5");
@@ -297,19 +298,26 @@ fn system_time(time: Time) -> SystemTime {
 pub(crate) fn certificate_details(cert: &Certificate) -> SignerCertificate {
     let tbs = cert.tbs_certificate();
     SignerCertificate {
-        subject: tbs.subject().to_string(),
-        issuer: tbs.issuer().to_string(),
+        subject: plain(&tbs.subject().to_string()),
+        issuer: plain(&tbs.issuer().to_string()),
         valid_from: system_time(tbs.validity().not_before),
         valid_to: system_time(tbs.validity().not_after),
         serial_number: tbs.serial_number().as_bytes().iter().map(|b| format!("{b:02X}")).collect(),
     }
 }
 
+/// `name`, a certificate's, as it's safe to show among other text: on one line, without the marks
+/// that turn the direction of the text around it. Whoever makes a certificate picks its names.
+fn plain(name: &str) -> String {
+    let turns = |c: char| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    one_line(&name.replace(['\u{2028}', '\u{2029}'], " ").replace(turns, ""))
+}
+
 /// The name `cert` gives its subject: its common name, else its organization.
 pub(crate) fn signer_name(cert: &Certificate) -> Option<String> {
     let subject = cert.tbs_certificate().subject();
     let name = subject.common_name().ok().flatten().or_else(|| subject.organization().ok().flatten())?;
-    let name = name.value().trim().to_string();
+    let name = plain(&name.value());
     (!name.is_empty()).then_some(name)
 }
 
@@ -559,5 +567,37 @@ impl<'a> DecodeValue<'a> for TstInfo {
             let _: AnyRef<'a> = reader.decode()?;
         }
         Ok(TstInfo { imprint_alg, imprinted, gen_time })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use der::{Decode, Encode};
+
+    use super::super::test_signing::Signer;
+    use super::*;
+
+    /// The RSA signer's certificate, its subject and issuer (both "Test Signer RSA") renamed
+    /// `name`, which takes as many bytes.
+    fn named(name: &str) -> Certificate {
+        let (old, new) = (b"Test Signer RSA", name.as_bytes());
+        assert_eq!(new.len(), old.len());
+        let mut der = Signer::Rsa.certificate().to_der().unwrap();
+        while let Some(at) = der.windows(old.len()).position(|w| w == old) {
+            der[at..at + old.len()].copy_from_slice(new);
+        }
+        Certificate::from_der(&der).unwrap()
+    }
+
+    #[test]
+    fn a_certificates_names_are_on_one_line_and_turn_no_text_around() {
+        let cert = named("A\n\u{2028}\u{202e}B\0\u{2066}de");
+        assert_eq!(signer_name(&cert).as_deref(), Some("A  B de"));
+        let details = certificate_details(&cert);
+        for name in [details.subject, details.issuer] {
+            assert!(!name.contains(['\n', '\0', '\u{2028}', '\u{202e}', '\u{2066}']), "{name:?}");
+        }
+        let blank = named("\0\n\u{202e}\u{202d}\u{202c}\u{2069}\t");
+        assert_eq!(signer_name(&blank), None, "a name with nothing to see is none");
     }
 }

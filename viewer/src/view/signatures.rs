@@ -97,7 +97,7 @@ fn note(said: &str, k: &Kit) -> El {
 }
 
 /// The row of signature `r`, at `i` in the list; `selected`, it's filled and shows its details.
-/// Its icon is in `ink`, but for a broken signature's.
+/// Its icon is in `ink` if the signature is intact.
 fn signature_row(r: &Row, i: usize, selected: bool, k: &Kit, ink: Color) -> El {
     let id = RowId::Signature(i);
     let key = row_key(id);

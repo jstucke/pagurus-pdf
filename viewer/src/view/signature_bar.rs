@@ -2,10 +2,10 @@
 //! (and placing mode's hint), the check's summary beside a "Signatures" button and a close
 //! button. An intact summary is a seal and who signed, then two statements, each with its symbol
 //! (a check mark beside "Unchanged since signing" alone); they wrap in a narrow window, symbol
-//! and text together. A broken one has a cross and the danger colors, one that can't be checked a
-//! question mark, nothing while it checks. Never green: the signer isn't verified. Assistive
-//! technology hears all of it as one status, without the symbols, so a summary replacing
-//! "Checking signatures…" is read out.
+//! and text together, and in a narrower one the buttons go below them. A broken one has a cross
+//! and the danger colors, one that can't be checked a question mark, nothing while it checks.
+//! Never green: the signer isn't verified. Assistive technology hears all of it as one status,
+//! without the symbols, so a summary replacing "Checking signatures…" is read out.
 
 use rune::tok::{self, space};
 use rune::{Color, El, Icon, icon, row, text};
@@ -16,6 +16,14 @@ use super::signatures::{ICON, beside_icon, statement, symbol_look};
 use crate::signature_bar::{Bar, BarLook};
 use crate::signature_list::Symbol;
 use crate::state::State;
+
+/// How narrow the summary gets beside the buttons, so that no word of ours breaks: in less room
+/// the buttons go below it.
+const MIN_SUMMARY: f32 = 150.0;
+
+/// The most lines a signer's name takes, which may be of any length; the tab's details have all
+/// of it.
+const NAME_LINES: usize = 3;
 
 /// The bar showing `bar`.
 pub(super) fn signature_bar(bar: Bar, k: &Kit, t: &tok::Theme) -> El {
@@ -38,9 +46,12 @@ pub(super) fn signature_bar(bar: Bar, k: &Kit, t: &tok::Theme) -> El {
         .flex_wrap()
         .gaps(0.0, space::S3)
         .grow(1.0)
-        .min_w(0.0);
+        .min_w(MIN_SUMMARY);
     let glyph = glyph.map(|(glyph, color)| icon(glyph, ICON).key(format!("signature-bar-{}", glyph.name)).color(color));
-    let first = text(bar.text).key("signature-bar-text").font(k.ty.body).color(ink);
+    let mut first = text(bar.text).key("signature-bar-text").font(k.ty.body).color(ink);
+    if bar.look == BarLook::Intact {
+        first = first.max_lines(NAME_LINES);
+    }
     summary = summary.child(beside_icon(glyph, first).a11y_hidden());
     for (i, s) in bar.statements.iter().enumerate() {
         summary = summary.child(statement(s, format!("signature-bar-statement{i}"), k, ink).a11y_hidden());
@@ -50,7 +61,8 @@ pub(super) fn signature_bar(bar: Bar, k: &Kit, t: &tok::Theme) -> El {
         .w_full()
         .px(space::S3)
         .py(space::S1)
-        .gap(space::S2)
+        .flex_wrap()
+        .gaps(space::S1, space::S2)
         .center_y()
         .fill(fill)
         .border_sides([0.0, 0.0, 1.0, 0.0], border);
@@ -65,7 +77,7 @@ pub(super) fn signature_bar(bar: Bar, k: &Kit, t: &tok::Theme) -> El {
         .on_press_tx(State::close_signature_bar)
         .build(k)
         .key("signature-bar-close");
-    e.child(summary).child(open).child(close)
+    e.child(summary).child(row().gap(space::S2).center_y().child(open).child(close))
 }
 
 #[cfg(test)]
@@ -76,11 +88,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_signers_name_longer_than_a_line_wraps_before_the_button() {
+    fn a_very_long_signers_name_wraps_before_the_buttons_and_is_cut_after_three_lines() {
         let bar = |_: &State, _: &mut rune::Cx<State>| {
-            let bar =
-                Bar { text: format!("Signed by {}", "x".repeat(200)), look: BarLook::Intact, statements: Vec::new() };
-            signature_bar(bar, &app_kit(false), &tok::theme(false))
+            let text = format!("Signed by {}", "x".repeat(1000));
+            signature_bar(
+                Bar { text, look: BarLook::Intact, statements: Vec::new() },
+                &app_kit(false),
+                &tok::theme(false),
+            )
         };
         let mut rt = Runtime::new(crate::new_state(true), bar, (480.0, 360.0), Env { system_dark: false, scale: 2.0 });
         rt.frame(1.0 / 60.0);
@@ -89,6 +104,7 @@ mod tests {
         let (text, open) = (find("signature-bar-text"), find("signature-bar-open"));
         let [width, height] = text.text_size.expect("a text");
         assert!(text.rect[0] + width <= open.rect[0] + 0.5, "{width} wide, drawn up to the button: {:?}", open.rect);
-        assert!(height > 30.0, "on several lines: {height}");
+        assert!((50.0..70.0).contains(&height), "three lines: {height}");
+        assert!(text.text_cut);
     }
 }
