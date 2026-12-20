@@ -27,7 +27,7 @@
 //! last; Esc closes a comment card, else goes back to the document.
 //!
 //! A check mark stands beside "Unchanged since signing" alone, and nothing is green: an intact
-//! signature's signer isn't verified (see [`Sign`]).
+//! signature's signer isn't verified (see [`Symbol`]).
 
 use std::time::SystemTime;
 
@@ -49,10 +49,10 @@ pub(crate) const SCROLL: &str = "signatures-scroll";
 /// What a signature after which the document changed says, besides its results.
 pub(crate) const CHANGED_AFTER: &str = "The document was changed after this signature.";
 
-/// The sign beside a statement about a signature: its icon, with its color (see
-/// `view::statement`).
+/// The symbol beside a statement about a signature: an icon in a color of its own (see
+/// `view::signatures`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Sign {
+pub(crate) enum Symbol {
     /// A check mark: the signed content is unchanged, and nothing came after it. Never for the
     /// signer or the signature as a whole, and not green: nobody verified who signed.
     Check,
@@ -64,20 +64,20 @@ pub(crate) enum Sign {
     Question,
 }
 
-/// One thing the app says about a signature, with the sign beside it.
+/// One thing the app says about a signature, with the symbol beside it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Statement {
     pub(crate) text: String,
-    pub(crate) sign: Option<Sign>,
+    pub(crate) symbol: Option<Symbol>,
 }
 
 impl Statement {
-    pub(crate) fn new(text: impl Into<String>, sign: Option<Sign>) -> Statement {
-        Statement { text: text.into(), sign }
+    pub(crate) fn new(text: impl Into<String>, symbol: Option<Symbol>) -> Statement {
+        Statement { text: text.into(), symbol }
     }
 }
 
-/// `first`, then each of `statements`, in one line of text, for where no signs show.
+/// `first`, then each of `statements`, in one line of text, for where no symbols show.
 pub(crate) fn in_one_line(first: &str, statements: &[Statement]) -> String {
     statements.iter().fold(first.to_string(), |line, s| format!("{line} · {}", lowercase_first(&s.text)))
 }
@@ -96,7 +96,7 @@ pub(crate) fn not_verified(kind: SignatureKind) -> Statement {
         SignatureKind::Signature => "Signer not verified",
         SignatureKind::DocumentTimestamp => "Service not verified",
     };
-    Statement::new(text, Some(Sign::Caution))
+    Statement::new(text, Some(Symbol::Caution))
 }
 
 /// A row of the list.
@@ -458,7 +458,7 @@ pub(crate) fn row_texts(s: &Signature) -> RowTexts {
     };
     let time = s.time.map(|t| date_time(t.at));
     let results = results(s);
-    let changed_after = s.changed_after.then(|| Statement::new(CHANGED_AFTER, Some(Sign::Caution)));
+    let changed_after = s.changed_after.then(|| Statement::new(CHANGED_AFTER, Some(Symbol::Caution)));
     let mut details = Vec::new();
     for (label, entered) in [("Reason", &s.reason), ("Location", &s.location), ("Contact", &s.contact)] {
         if let Some(entered) = entered {
@@ -504,10 +504,10 @@ pub(crate) fn row_texts(s: &Signature) -> RowTexts {
 /// changed after it, so as not to suggest that it is as it was signed.
 fn results(s: &Signature) -> Vec<Statement> {
     let timestamp = s.kind == SignatureKind::DocumentTimestamp;
-    let broken = |text: String| vec![Statement::new(text, Some(Sign::Broken))];
+    let broken = |text: String| vec![Statement::new(text, Some(Symbol::Broken))];
     match &s.outcome {
         SignatureOutcome::Intact => {
-            let check = (!s.changed_after).then_some(Sign::Check);
+            let check = (!s.changed_after).then_some(Symbol::Check);
             vec![Statement::new(unchanged(s.kind), check), not_verified(s.kind)]
         }
         SignatureOutcome::Broken { reason: BrokenReason::ByteRange } if timestamp => {
@@ -517,7 +517,7 @@ fn results(s: &Signature) -> Vec<Statement> {
         SignatureOutcome::Broken { reason } => broken(reason.to_string()),
         SignatureOutcome::CantCheck { reason } => {
             let text = format!("Can't be checked: {}", lowercase_first(&reason.to_string()));
-            vec![Statement::new(text, Some(Sign::Question))]
+            vec![Statement::new(text, Some(Symbol::Question))]
         }
     }
 }
@@ -665,11 +665,11 @@ pub(crate) mod tests {
                 time: Some("16 Jul 2009 16:47 UTC+02:00".into()),
                 results: vec![
                     Statement::new("Unchanged since signing", None),
-                    Statement::new("Signer not verified", Some(Sign::Caution)),
+                    Statement::new("Signer not verified", Some(Symbol::Caution)),
                 ],
                 changed_after: Some(Statement::new(
                     "The document was changed after this signature.",
-                    Some(Sign::Caution)
+                    Some(Symbol::Caution)
                 )),
                 details: vec![
                     "Reason: I agree".into(),
@@ -709,7 +709,7 @@ pub(crate) mod tests {
     #[test]
     fn unchanged_since_signing_gets_its_check_mark_only_if_nothing_came_after() {
         let unchanged = |changed_after| row_texts(&Signature { changed_after, ..bare() });
-        assert_eq!(unchanged(false).results[0], Statement::new("Unchanged since signing", Some(Sign::Check)));
+        assert_eq!(unchanged(false).results[0], Statement::new("Unchanged since signing", Some(Symbol::Check)));
         assert_eq!(unchanged(false).changed_after, None);
         assert_eq!(unchanged(true).results[0], Statement::new("Unchanged since signing", None));
     }
@@ -728,8 +728,8 @@ pub(crate) mod tests {
         assert_eq!(
             texts.results,
             [
-                Statement::new("Unchanged since timestamping", Some(Sign::Check)),
-                Statement::new("Service not verified", Some(Sign::Caution)),
+                Statement::new("Unchanged since timestamping", Some(Symbol::Check)),
+                Statement::new("Service not verified", Some(Symbol::Caution)),
             ],
             "no signer to verify"
         );
@@ -741,7 +741,7 @@ pub(crate) mod tests {
             };
             row_texts(&s).results
         };
-        let says = |text| [Statement::new(text, Some(Sign::Broken))];
+        let says = |text| [Statement::new(text, Some(Symbol::Broken))];
         assert_eq!(broken(BrokenReason::Changed), says("Changed or damaged since timestamping"));
         assert_eq!(broken(BrokenReason::SignatureMismatch), says("Changed or damaged since timestamping"));
         assert_eq!(broken(BrokenReason::ByteRange), says("The timestamp doesn't cover its whole revision"));
@@ -759,11 +759,11 @@ pub(crate) mod tests {
     fn a_broken_signature_or_one_that_cant_be_checked_says_why() {
         let results = |outcome| row_texts(&Signature { outcome, ..bare() }).results;
         let broken = |reason| results(SignatureOutcome::Broken { reason });
-        let says = |text| [Statement::new(text, Some(Sign::Broken))];
+        let says = |text| [Statement::new(text, Some(Symbol::Broken))];
         assert_eq!(broken(BrokenReason::Changed), says("Changed or damaged since signing"));
         assert_eq!(broken(BrokenReason::ByteRange), says("The signature doesn't cover its whole revision"));
         let cant = |reason| results(SignatureOutcome::CantCheck { reason });
-        let says = |text| [Statement::new(text, Some(Sign::Question))];
+        let says = |text| [Statement::new(text, Some(Symbol::Question))];
         assert_eq!(
             cant(CantCheckReason::UnsupportedFormat("adbe.x509.rsa_sha1".into())),
             says("Can't be checked: its format (adbe.x509.rsa_sha1) isn't supported")
