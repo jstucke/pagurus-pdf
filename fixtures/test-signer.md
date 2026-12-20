@@ -1,7 +1,13 @@
 # The test signers' keys
 
 `test-signer-rsa.pem`, `test-signer-ec.pem` and `test-signer-tsa.pem` hold a private key and its
-self-signed certificate each. They're for tests only: never trust them.
+self-signed certificate each. They're for tests only: never trust them. So does
+`test-signer-rsa-short.pem`, with an RSA key of 1024 bits, which is too short to verify anyone.
+
+`test-root.pem` is the certificate of the test root, under which the certificate in
+`viewer-test-signed-issued.pdf` was issued. `make_fixture` writes it; its key and those of the other
+issuers the tests make are in `pdfcore/src/signatures/test_signing.rs` (`CertKey::Number`). Never
+trust it either.
 
 The `.p12` files hold the same keys as signing identities, password `test` but for the one without. `make_fixture` doesn't
 write them, as each export has a new salt. Made with OpenSSL 3.0.13, in this folder:

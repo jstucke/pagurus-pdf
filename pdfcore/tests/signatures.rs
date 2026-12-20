@@ -14,7 +14,7 @@ fn signatures(name: &str) -> Vec<Signature> {
     let path = format!("{}/../fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
     let bytes = std::fs::read(&path)
         .unwrap_or_else(|e| panic!("{path}: {e} (run `cargo run -p pdfcore --example make_fixture`)"));
-    Document::open(Arc::new(bytes)).expect("opens").signatures()
+    Document::open(Arc::new(bytes)).expect("opens").signatures(&[])
 }
 
 /// 2026-12-14 09:30:00 UTC, when the fixtures' first signatures were made, and `hours` after.
@@ -116,7 +116,7 @@ fn an_encrypted_signed_document_whose_byte_range_is_broken_still_tells_its_signe
     let mut bytes = std::fs::read(path).unwrap();
     let at = bytes.windows(13).position(|w| w == b"/ByteRange [0").unwrap();
     bytes[at + 12] = b'1';
-    let [s] = &Document::open(Arc::new(bytes)).unwrap().signatures()[..] else { panic!("one signature") };
+    let [s] = &Document::open(Arc::new(bytes)).unwrap().signatures(&[])[..] else { panic!("one signature") };
     assert_eq!(s.outcome, SignatureOutcome::Broken { reason: BrokenReason::ByteRange });
     assert_eq!(s.signer.as_deref(), Some("Test Signer RSA"), "its /Contents read as written, not decrypted");
 }
@@ -127,7 +127,7 @@ fn a_signatures_spot_is_read_without_checking_it_where_its_field_is_now() {
     let bytes = Arc::new(std::fs::read(path).unwrap());
     let document = Document::open(bytes.clone()).unwrap();
     let spots = document.signature_spots();
-    let checked = document.signatures();
+    let checked = document.signatures(&[]);
     for s in &checked {
         let spot = spots.iter().find(|p| p.field == s.field).unwrap_or_else(|| panic!("{}", s.field));
         assert_eq!((spot.page, spot.rect), (s.page, s.rect), "{}", s.field);
@@ -145,7 +145,7 @@ fn each_signature_and_spot_knows_its_fields_place_in_the_field_tree() {
     let path = format!("{}/../fixtures/viewer-test-signed-twice.pdf", env!("CARGO_MANIFEST_DIR"));
     let document = Document::open(Arc::new(std::fs::read(path).unwrap())).unwrap();
     let mut checked: Vec<(String, usize)> =
-        document.signatures().into_iter().map(|s| (s.field, s.field_order)).collect();
+        document.signatures(&[]).into_iter().map(|s| (s.field, s.field_order)).collect();
     let mut spots: Vec<(String, usize)> =
         document.signature_spots().into_iter().map(|s| (s.field, s.field_order)).collect();
     checked.sort_by_key(|(_, o)| *o);

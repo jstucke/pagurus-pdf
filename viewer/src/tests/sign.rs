@@ -760,7 +760,7 @@ fn the_signed_copy_may_replace_the_open_document_through_a_link_too() {
         assert!(!rt.state.dirty());
         assert!(fs::symlink_metadata(&link).unwrap().is_symlink(), "still a link");
         let signed = pdfcore::Document::open(Arc::new(fs::read(&original).unwrap())).unwrap();
-        assert!(!signed.signatures().last().expect("signed").changed_after);
+        assert!(!signed.signatures(&[]).last().expect("signed").changed_after);
         fs::copy(SAMPLE, &original).unwrap();
     }
 }
@@ -848,6 +848,8 @@ fn bar(rt: &Runtime<State>) -> Option<String> {
 }
 
 const BY_RSA: &str = "Signed by Test Signer RSA · unchanged since signing · signer not verified";
+/// The same with two of its signatures.
+const BY_RSA_TWICE: &str = "Signed by Test Signer RSA · unchanged since the last signature · signer not verified";
 
 /// What the toast about a failed signing says.
 fn failure(rt: &Runtime<State>) -> Option<String> {
@@ -881,7 +883,7 @@ fn signing_saves_a_signed_copy_and_shows_it_leaving_the_original_as_it_was() {
     assert_eq!(bar(&rt).as_deref(), Some(BY_RSA));
     assert_eq!(fs::read(&original).unwrap(), fs::read(SAMPLE).unwrap(), "the original is as it was");
     let signed = pdfcore::Document::open(Arc::new(fs::read(&copy).unwrap())).unwrap();
-    let [s] = &signed.signatures()[..] else { panic!("one signature") };
+    let [s] = &signed.signatures(&[])[..] else { panic!("one signature") };
     let entered = [&s.reason, &s.location, &s.contact].map(|t| t.as_deref());
     assert_eq!(entered, [Some("I agree"), Some("Bonn"), Some("anna@example.com")]);
     assert_eq!(s.time.map(|t| t.at), Some(at_secs(1_797_676_800)));
@@ -923,7 +925,7 @@ fn a_dragged_box_makes_a_visible_signature_and_an_empty_field_holds_one() {
     let signed: Vec<_> = rt.state.signature_list.rows().iter().map(|r| r.signature.field.clone()).collect();
     assert_eq!(signed, ["Seller", "Buyer"]);
     assert_eq!(rt.state.signature_list.empty_fields().len(), 2);
-    assert_eq!(bar(&rt).as_deref(), Some(BY_RSA), "the earlier signature is intact too");
+    assert_eq!(bar(&rt).as_deref(), Some(BY_RSA_TWICE), "the earlier signature is intact too");
 }
 
 #[test]
@@ -1073,7 +1075,7 @@ fn an_encrypted_document_is_signed_and_shown_without_asking_for_its_password_aga
     unlocked(&mut rt);
     press_key(&mut rt, Key::Enter);
     save_copy_as(&mut rt, Some(dir.path("fields.pdf")));
-    assert_eq!(bar(&rt).as_deref(), Some(BY_RSA));
+    assert_eq!(bar(&rt).as_deref(), Some(BY_RSA_TWICE));
 
     let mut rt = started_with(PASSWORD);
     super::password::enter(&mut rt, "owner");

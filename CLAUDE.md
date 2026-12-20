@@ -28,6 +28,10 @@
   `signatures` example prints what's found): those three intact, `-signed-twice.pdf` (ECDSA,
   RSA-PSS and a document timestamp in three revisions), `-signed-broken.pdf`,
   `-signed-byterange.pdf`, `-signed-unsupported.pdf` (`adbe.x509.rsa_sha1`), `-signed-encrypted.pdf`.
+  Trust (ADR 0011): `-signed-issued.pdf`, by a signer issued under an intermediate, which it
+  carries, under `fixtures/test-root.pem`, and `-signed-issued-twice.pdf` (`test-signer-rsa.pem`
+  signs after that). The other chains are made in the tests (`Cert` in `test_signing.rs`); the
+  `signatures` example takes `TRUSTED_ISSUERS` and `TRUSTED_SIGNERS`.
   Empty signature fields (`Buyer`; `Witness`, invisible; `Approver`, with `/Lock`, on the turned
   page 2) next to one signed by `pdfcore::sign` (`Seller`): `viewer-test-signature-field.pdf`, and
   two that take no new fields: `-signature-field-certified.pdf` (P=2) and

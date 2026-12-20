@@ -102,8 +102,9 @@ pub use pdf_date::ClockTime;
 pub use print::{PrintError, pages_to_print};
 pub use restrictions::EditRestrictions;
 pub use signatures::{
-    BrokenReason, CantCheckReason, EmptySignatureField, Signature, SignatureFormat, SignatureKind, SignatureOutcome,
-    SignatureSpot, SignerCertificate, SigningTime, TimeSource,
+    BrokenReason, CantCheckReason, CertificateFault, CertificateFileError, EmptySignatureField, NotVerifiedReason,
+    Signature, SignatureFormat, SignatureKind, SignatureOutcome, SignatureSpot, SignerCertificate, SigningTime,
+    TimeSource, TrustedCertificate, TrustedKind, TrustedThrough, Verification,
 };
 pub use signing::p12::{P12Error, P12Identity};
 pub use signing::{
@@ -310,9 +311,10 @@ impl Document {
     }
 
     /// The document's signatures and document timestamps, each checked against the bytes it
-    /// was opened from, oldest first. Empty if it has none.
-    pub fn signatures(&self) -> Vec<Signature> {
-        signatures::read(&self.pdf, self.pdf.data().as_ref())
+    /// was opened from, oldest first, and their signers verified by the certificates the reader
+    /// trusts. Empty if it has none.
+    pub fn signatures(&self, trusted: &[TrustedCertificate]) -> Vec<Signature> {
+        signatures::read(&self.pdf, self.pdf.data().as_ref(), trusted)
     }
 
     /// Where its signature fields' widgets are, by field name, without checking anything:

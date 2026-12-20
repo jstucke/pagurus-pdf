@@ -1,17 +1,17 @@
 //! The signature bar (see `crate::signature_bar`): above the document, below the toolbar
 //! (and placing mode's hint), the check's summary beside a "Signatures" button and a close
-//! button. An intact summary is a seal and who signed, then two statements, each with its symbol
-//! (a check mark beside "Unchanged since signing" alone); they wrap in a narrow window, symbol
+//! button. An intact summary is a seal and who signed, then two statements, each with its symbol;
+//! they wrap in a narrow window, symbol
 //! and text together, and in a narrower one the buttons go below them. A broken one has a cross
 //! and the danger colors, one that can't be checked a question mark, nothing while it checks.
-//! Never green: the signer isn't verified. Assistive technology hears all of it as one status,
+//! One where everything is good is green, its seal with a check mark. Assistive technology hears all of it as one status,
 //! without the symbols, so a summary replacing "Checking signatures…" is read out.
 
 use rune::tok::{self, space};
 use rune::{Color, El, Icon, icon, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit};
 
-use super::icons::SEAL;
+use super::icons::{SEAL, SEAL_CHECK};
 use super::signatures::{ICON, beside_icon, statement, symbol_look};
 use crate::signature_bar::{Bar, BarLook};
 use crate::signature_list::Symbol;
@@ -31,6 +31,10 @@ pub(super) fn signature_bar(bar: Bar, k: &Kit, t: &tok::Theme) -> El {
     let (fill, border, ink, glyph): (Color, Color, Color, Option<(&'static Icon, Color)>) = match bar.look {
         BarLook::Checking => (t.card, t.separator, k.c.text_muted, None),
         BarLook::Intact => (t.card, t.separator, t.text, Some((&SEAL, t.text))),
+        BarLook::Good => {
+            let c = k.c.success;
+            (c.bg, c.border, c.fg, Some((&SEAL_CHECK, c.icon)))
+        }
         BarLook::Broken => {
             let c = k.c.danger;
             (c.bg, c.border, c.fg, Some(symbol_look(Symbol::Broken, k, c.fg)))
@@ -49,7 +53,7 @@ pub(super) fn signature_bar(bar: Bar, k: &Kit, t: &tok::Theme) -> El {
         .min_w(MIN_SUMMARY);
     let glyph = glyph.map(|(glyph, color)| icon(glyph, ICON).key(format!("signature-bar-{}", glyph.name)).color(color));
     let mut first = text(bar.text).key("signature-bar-text").font(k.ty.body).color(ink);
-    if bar.look == BarLook::Intact {
+    if matches!(bar.look, BarLook::Intact | BarLook::Good) {
         first = first.max_lines(NAME_LINES);
     }
     summary = summary.child(beside_icon(glyph, first).a11y_hidden());

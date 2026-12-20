@@ -11,7 +11,8 @@ use super::edits::press;
 use super::marks::select_on;
 use super::save::{TempDir, ctrl_s};
 use super::signatures::{
-    BROKEN, BYTE_RANGE, CERTIFIED, ENCRYPTED, FORM, SIGNED, TWICE, UNSUPPORTED, list_has_keys, statements,
+    BROKEN, BYTE_RANGE, CERTIFIED, ENCRYPTED, FORM, ISSUED, ISSUED_TWICE, SIGNED, TWICE, UNSUPPORTED, app_trusting,
+    list_has_keys, statements,
 };
 use super::*;
 use crate::sidebar::SidebarTab;
@@ -30,9 +31,16 @@ fn bar_text(rt: &Runtime<State>) -> Option<String> {
     text.text
 }
 
-/// The statements of a document with nothing after its newest signature.
-fn unchanged() -> Vec<(String, &'static str)> {
-    vec![("Unchanged since signing".into(), "check"), ("Signer not verified".into(), "warning")]
+/// The statements of a document signed once, with nothing after that.
+const UNCHANGED: [(&str, &str); 2] = [("Unchanged since signing", "check"), ("Signer not verified", "warning")];
+/// Those of `TWICE`, whose newest is a document timestamp.
+const TWICE_UNCHANGED: [(&str, &str); 2] =
+    [("Unchanged since the last timestamp", "check"), ("Signers not verified", "warning")];
+
+/// Asserts that the bar's statements are `expected`, each with the name of its symbol.
+#[track_caller]
+fn assert_says(rt: &Runtime<State>, expected: [(&str, &'static str); 2], why: &str) {
+    assert_eq!(statements(rt, BAR), expected.map(|(text, symbol)| (text.to_string(), symbol)), "{why}");
 }
 
 /// Is the element keyed `key` drawn, and not on its way out (as the bar is once closed)?
@@ -42,17 +50,17 @@ fn showing(rt: &Runtime<State>, key: &str) -> bool {
 
 #[test]
 fn all_intact_names_who_signed_then_says_its_unchanged_and_the_signer_not_verified_each_with_its_symbol() {
-    for (path, who) in [
-        (SIGNED, "Signed by Test Signer RSA"),
-        (CERTIFIED, "Certified by Test Signer RSA"),
+    for (path, who, says) in [
+        (SIGNED, "Signed by Test Signer RSA", UNCHANGED),
+        (CERTIFIED, "Certified by Test Signer RSA", UNCHANGED),
         // The document timestamp isn't a signer.
-        (TWICE, "Signed by Test Signer EC and 1 other"),
-        (ENCRYPTED, "Signed by Test Signer RSA"),
+        (TWICE, "Signed by Test Signer EC and 1 other", TWICE_UNCHANGED),
+        (ENCRYPTED, "Signed by Test Signer RSA", UNCHANGED),
     ] {
         let rt = app_on(path);
         assert_eq!(bar_text(&rt).as_deref(), Some(who), "{path}");
         assert!(showing(&rt, "signature-bar-phosphor-seal"), "no check mark beside who signed: {path}");
-        assert_eq!(statements(&rt, BAR), unchanged(), "{path}");
+        assert_says(&rt, says, path);
     }
 }
 
@@ -63,15 +71,72 @@ fn a_document_changed_after_its_newest_signature_says_so_with_a_caution_sign() {
     let mut rt = app_on(path.to_str().unwrap());
     rt.update(|s, tx| s.rotate_pages(vec![0], crate::edit::Rotation::Right, tx));
     settle(&mut rt);
-    assert_eq!(statements(&rt, BAR), unchanged(), "not saved yet: the file hasn't changed");
+    assert_says(&rt, TWICE_UNCHANGED, "not saved yet: the file hasn't changed");
     ctrl_s(&mut rt);
     press(&mut rt, "saveprompt-save");
     settle(&mut rt);
     assert_eq!(bar_text(&rt).as_deref(), Some("Signed by Test Signer EC and 1 other"));
-    assert_eq!(
-        statements(&rt, BAR),
-        [("The document was changed after signing".into(), "warning"), ("Signer not verified".into(), "warning")]
-    );
+    let changed = ("The document was changed after the last timestamp", "warning");
+    assert_says(&rt, [changed, TWICE_UNCHANGED[1]], "saved");
+}
+
+#[test]
+fn the_bar_is_green_if_trusted_certificates_verify_every_signer_and_nothing_came_after() {
+    // The tests run with the dark theme.
+    let green = crate::view::app_kit(true).c.success;
+    let says = |content, signers| [(content, "green check"), (signers, "green check")];
+    let dir = TempDir::new("signature-bar-trusted");
+    for (path, trusted, expected) in [
+        (SIGNED, &["signers/test-signer-rsa.pem"][..], says("Unchanged since signing", "Signer verified")),
+        (ISSUED, &["issuers/test-root.pem"], says("Unchanged since signing", "Signer verified")),
+        (
+            ISSUED_TWICE,
+            &["issuers/test-root.pem", "signers/test-signer-rsa.pem"],
+            says("Unchanged since the last signature", "Signers verified"),
+        ),
+    ] {
+        let rt = app_trusting(path, &dir, trusted);
+        assert_says(&rt, expected, path);
+        assert!(showing(&rt, "signature-bar-phosphor-seal-check"), "{path}");
+        assert_eq!(overlay(&rt, BAR).unwrap().0.fill, green.bg, "{path}");
+        assert_eq!(overlay(&rt, "signature-bar-text").unwrap().0.text_color, Some(green.fg), "{path}");
+        assert_eq!(overlay(&rt, "signature-bar-phosphor-seal-check").unwrap().0.text_color, Some(green.icon));
+    }
+    for (path, trusted, expected) in [
+        (
+            ISSUED_TWICE,
+            &["issuers/test-root.pem"][..],
+            [("Unchanged since the last signature", "check"), ("Not all signers verified", "warning")],
+        ),
+        // A document timestamp came after both signatures.
+        (
+            TWICE,
+            &["signers/test-signer-ec.pem", "signers/test-signer-rsa.pem"],
+            [("Unchanged since the last timestamp", "check"), ("Signers verified", "check")],
+        ),
+        // Trusted as a signer's, the root's certificate verifies nobody it issued.
+        (ISSUED, &["signers/test-root.pem"], UNCHANGED),
+    ] {
+        let rt = app_trusting(path, &dir, trusted);
+        assert_says(&rt, expected, path);
+        assert!(showing(&rt, "signature-bar-phosphor-seal"), "no check mark: {path}");
+        assert_ne!(overlay(&rt, BAR).unwrap().0.fill, green.bg, "{path}");
+    }
+}
+
+#[test]
+fn a_document_changed_after_a_verified_signature_is_no_longer_green() {
+    let dir = TempDir::new("signature-bar-trusted-changed");
+    let path = dir.copy_fixture(SIGNED, "signed.pdf");
+    let mut rt = app_trusting(path.to_str().unwrap(), &dir, &["signers/test-signer-rsa.pem"]);
+    assert!(showing(&rt, "signature-bar-phosphor-seal-check"));
+    rt.update(|s, tx| s.rotate_pages(vec![0], crate::edit::Rotation::Right, tx));
+    settle(&mut rt);
+    ctrl_s(&mut rt);
+    press(&mut rt, "saveprompt-save");
+    settle(&mut rt);
+    assert_says(&rt, [("The document was changed after signing", "warning"), ("Signer verified", "check")], "saved");
+    assert!(!showing(&rt, "signature-bar-phosphor-seal-check"));
 }
 
 /// Asserts that the text inside the bar's element keyed `key`, as drawn, is inside the bar and

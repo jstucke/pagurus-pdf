@@ -7,6 +7,7 @@
 #![allow(dead_code)]
 
 use std::convert::Infallible;
+use std::str::FromStr;
 use std::time::Duration;
 
 use cms::cert::{CertificateChoices, IssuerAndSerialNumber};
@@ -14,7 +15,7 @@ use cms::content_info::{CmsVersion, ContentInfo};
 use cms::signed_data::{
     CertificateSet, EncapsulatedContentInfo, SignedData, SignerIdentifier, SignerInfo, SignerInfos,
 };
-use der::asn1::{Any, GeneralizedTime, ObjectIdentifier, OctetString, SetOfVec, UtcTime};
+use der::asn1::{Any, BitString, GeneralizedTime, ObjectIdentifier, OctetString, SetOfVec, UtcTime};
 use der::{Decode, Encode, Tag, TagNumber};
 use p256::ecdsa::signature::hazmat::PrehashSigner;
 use rsa::pkcs8::DecodePrivateKey;
@@ -23,8 +24,10 @@ use sha1::Sha1;
 use sha2::{Digest as _, Sha256, Sha384, Sha512};
 use x509_cert::Certificate;
 use x509_cert::attr::Attribute;
-use x509_cert::ext::pkix::SubjectKeyIdentifier;
-use x509_cert::spki::AlgorithmIdentifierOwned;
+use x509_cert::ext::Extension;
+use x509_cert::ext::pkix::{BasicConstraints, ExtendedKeyUsage, KeyUsage, KeyUsages, SubjectKeyIdentifier};
+use x509_cert::name::Name;
+use x509_cert::spki::{AlgorithmIdentifierOwned, SubjectPublicKeyInfoOwned};
 
 /// The room a signature's `/Contents` takes, in hex digits.
 pub const CONTENTS_HEX_DIGITS: usize = 8192;
@@ -83,6 +86,8 @@ pub fn x509_rsa_sha1(signed: &[u8]) -> Vec<u8> {
 pub enum Signer {
     /// "Test Signer RSA", RSA 2048.
     Rsa,
+    /// "Test Signer Short", RSA 1024: too short to be safe.
+    ShortRsa,
     /// "Test Signer EC", ECDSA P-256.
     Ec,
     /// "Test Timestamp Service", ECDSA P-384.
@@ -93,6 +98,7 @@ impl Signer {
     fn pem(self) -> &'static str {
         match self {
             Signer::Rsa => include_str!("../../../fixtures/test-signer-rsa.pem"),
+            Signer::ShortRsa => include_str!("../../../fixtures/test-signer-rsa-short.pem"),
             Signer::Ec => include_str!("../../../fixtures/test-signer-ec.pem"),
             Signer::Tsa => include_str!("../../../fixtures/test-signer-tsa.pem"),
         }
@@ -111,7 +117,7 @@ impl Signer {
     fn key(self) -> Key {
         let der = self.key_der();
         match self {
-            Signer::Rsa => Key::Rsa(rsa::PrivateKey::from_pkcs8_der(&der).expect("an RSA key")),
+            Signer::Rsa | Signer::ShortRsa => Key::Rsa(rsa::PrivateKey::from_pkcs8_der(&der).expect("an RSA key")),
             Signer::Ec => Key::P256(p256::ecdsa::SigningKey::from_pkcs8_der(&der).expect("a P-256 key")),
             Signer::Tsa => Key::P384(p384::ecdsa::SigningKey::from_pkcs8_der(&der).expect("a P-384 key")),
         }
@@ -204,6 +210,12 @@ pub struct Cms {
     pub fractional_gen_time: bool,
     /// Carry an OCSP response in `crls` (an `OtherRevocationInfoFormat`, RFC 5940).
     pub ocsp_in_crls: bool,
+    /// The certificate it signs with rather than the signer's own, for the signer's key.
+    pub certificate: Option<Certificate>,
+    /// Certificates it carries besides the signer's.
+    pub carried: Vec<Certificate>,
+    /// Leave the signing time out of the signed attributes.
+    pub without_signing_time: bool,
 }
 
 /// 2026-12-14 09:30:00 UTC.
@@ -226,6 +238,9 @@ impl Cms {
             unsorted_attrs: false,
             fractional_gen_time: false,
             ocsp_in_crls: false,
+            certificate: None,
+            carried: Vec::new(),
+            without_signing_time: false,
         }
     }
 
@@ -239,13 +254,13 @@ impl Cms {
             Content::Timestamp => (tst_info, Some(self.tst_info(signed))),
         };
         let message = econtent.as_deref().unwrap_or(signed);
-        let cert = self.signer.certificate();
+        let cert = self.certificate.clone().unwrap_or_else(|| self.signer.certificate());
         let mut attrs =
             vec![attribute("1.2.840.113549.1.9.4", Any::encode_from(&octets(self.digest.hash(message))).unwrap())];
         if !self.without_content_type {
             attrs.push(attribute("1.2.840.113549.1.9.3", Any::encode_from(&econtent_type).unwrap()));
         }
-        if self.content != Content::Timestamp {
+        if self.content != Content::Timestamp && !self.without_signing_time {
             let time = UtcTime::from_unix_duration(Duration::from_secs(self.time)).unwrap();
             attrs.push(attribute("1.2.840.113549.1.9.5", Any::encode_from(&time).unwrap()));
         }
@@ -294,9 +309,9 @@ impl Cms {
             signature: octets(signature),
             unsigned_attrs: None,
         });
-        let certificates = self
-            .with_certificate
-            .then(|| CertificateSet(SetOfVec::try_from(vec![CertificateChoices::Certificate(cert)]).unwrap()));
+        let carried = [cert].into_iter().chain(self.carried.iter().cloned()).map(CertificateChoices::Certificate);
+        let certificates =
+            self.with_certificate.then(|| CertificateSet(SetOfVec::try_from(carried.collect::<Vec<_>>()).unwrap()));
         let signed_data = SignedData {
             version: if self.by_key_id || self.content == Content::Timestamp { CmsVersion::V3 } else { CmsVersion::V1 },
             digest_algorithms: SetOfVec::try_from(vec![self.digest.algorithm()]).unwrap(),
@@ -405,6 +420,177 @@ impl Cms {
         };
         AlgorithmIdentifierOwned { oid: ObjectIdentifier::new_unwrap(oid), parameters: None }
     }
+}
+
+/// The key of a certificate to make: one of the test signers', or one of no other use, which is
+/// its number 32 times over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CertKey {
+    Signer(Signer),
+    /// On P-256; not 0.
+    Number(u8),
+}
+
+impl CertKey {
+    fn public(self) -> SubjectPublicKeyInfoOwned {
+        match self {
+            CertKey::Signer(signer) => signer.certificate().tbs_certificate().subject_public_key_info().clone(),
+            CertKey::Number(n) => {
+                let key = p256::ecdsa::SigningKey::from_slice(&[n; 32]).unwrap();
+                let curve = ObjectIdentifier::new_unwrap("1.2.840.10045.3.1.7");
+                SubjectPublicKeyInfoOwned {
+                    algorithm: AlgorithmIdentifierOwned {
+                        oid: ObjectIdentifier::new_unwrap("1.2.840.10045.2.1"),
+                        parameters: Some(Any::encode_from(&curve).unwrap()),
+                    },
+                    subject_public_key: BitString::from_bytes(key.verifying_key().to_sec1_point(false).as_bytes())
+                        .unwrap(),
+                }
+            }
+        }
+    }
+
+    /// The signature algorithm, `digest` in its name, and the signature of `message`.
+    fn sign(self, digest: Digest, message: &[u8]) -> (AlgorithmIdentifierOwned, Vec<u8>) {
+        match self {
+            CertKey::Signer(signer) => {
+                let cms = Cms::new(signer, digest);
+                let (mut algorithm, signature) = cms.sign(&digest.hash(message));
+                if matches!(signer, Signer::Rsa | Signer::ShortRsa) {
+                    algorithm.oid = ObjectIdentifier::new_unwrap(match digest {
+                        Digest::Sha1 => "1.2.840.113549.1.1.5",
+                        Digest::Sha256 => "1.2.840.113549.1.1.11",
+                        Digest::Sha384 => "1.2.840.113549.1.1.12",
+                        Digest::Sha512 => "1.2.840.113549.1.1.13",
+                    });
+                }
+                (algorithm, signature)
+            }
+            CertKey::Number(n) => {
+                let key = p256::ecdsa::SigningKey::from_slice(&[n; 32]).unwrap();
+                let signature: p256::ecdsa::Signature = key.sign_prehash(&digest.hash(message)).unwrap();
+                (Cms::new(Signer::Ec, digest).ecdsa_algorithm(), signature.to_der().as_bytes().to_vec())
+            }
+        }
+    }
+}
+
+/// A certificate to make.
+#[derive(Clone, Debug)]
+pub struct Cert {
+    /// The common names of its subject and its issuer, both of the organization "Pagurus PDF
+    /// tests"; an empty one stands for a name with neither (`OU=Nameless`).
+    pub subject: &'static str,
+    pub issuer: &'static str,
+    pub key: CertKey,
+    pub issuer_key: CertKey,
+    /// When it's valid, in seconds since 1970.
+    pub valid: (u64, u64),
+    /// The digest its issuer signs.
+    pub digest: Digest,
+    /// Is it a CA's (with room for this many more below it, if given)? None: no basic constraints.
+    pub ca: Option<(bool, Option<u8>)>,
+    pub key_usage: Option<KeyUsages>,
+    pub extended_key_usage: Option<&'static str>,
+    /// Another extension: its OID, and whether it's critical. Its value is an empty SEQUENCE.
+    pub extension: Option<(&'static str, bool)>,
+}
+
+/// Key number 1, the test root's.
+pub const ROOT: CertKey = CertKey::Number(1);
+/// Key number 2, the test intermediate's.
+pub const INTERMEDIATE: CertKey = CertKey::Number(2);
+pub const DAY: u64 = 24 * 60 * 60;
+
+impl Cert {
+    /// "Test Root", a self-signed CA certificate, valid from 2026 to 2036.
+    pub fn root() -> Cert {
+        Cert {
+            subject: "Test Root",
+            issuer: "Test Root",
+            key: ROOT,
+            issuer_key: ROOT,
+            valid: (SIGNING_TIME - DAY, SIGNING_TIME + 3650 * DAY),
+            digest: Digest::Sha256,
+            ca: Some((true, None)),
+            key_usage: Some(KeyUsages::KeyCertSign),
+            extended_key_usage: None,
+            extension: None,
+        }
+    }
+
+    /// "Test Intermediate", a CA certificate issued under the test root.
+    pub fn intermediate() -> Cert {
+        Cert { subject: "Test Intermediate", key: INTERMEDIATE, ca: Some((true, Some(0))), ..Cert::root() }
+    }
+
+    /// "Test Signer Issued", a certificate for signing issued under the test intermediate, for
+    /// the EC signer's key.
+    pub fn issued() -> Cert {
+        Cert {
+            subject: "Test Signer Issued",
+            issuer: "Test Intermediate",
+            key: CertKey::Signer(Signer::Ec),
+            issuer_key: INTERMEDIATE,
+            ca: None,
+            key_usage: Some(KeyUsages::NonRepudiation),
+            ..Cert::root()
+        }
+    }
+
+    /// The certificate, signed.
+    pub fn make(&self) -> Certificate {
+        let name = |cn: &str| match cn {
+            "" => Name::from_str("OU=Nameless").unwrap().to_der().unwrap(),
+            _ => Name::from_str(&format!("CN={cn},O=Pagurus PDF tests")).unwrap().to_der().unwrap(),
+        };
+        let time = |secs| UtcTime::from_unix_duration(Duration::from_secs(secs)).unwrap().to_der().unwrap();
+        let extension = |oid: &str, critical, value: Vec<u8>| {
+            Extension { extn_id: ObjectIdentifier::new_unwrap(oid), critical, extn_value: octets(value) }
+                .to_der()
+                .unwrap()
+        };
+        let mut extensions = Vec::new();
+        if let Some((ca, path_len_constraint)) = self.ca {
+            let value = BasicConstraints { ca, path_len_constraint }.to_der().unwrap();
+            extensions.push(extension("2.5.29.19", true, value));
+        }
+        if let Some(usage) = self.key_usage {
+            extensions.push(extension("2.5.29.15", true, KeyUsage(usage.into()).to_der().unwrap()));
+        }
+        if let Some(usage) = self.extended_key_usage {
+            let value = ExtendedKeyUsage(vec![ObjectIdentifier::new_unwrap(usage)]).to_der().unwrap();
+            extensions.push(extension("2.5.29.37", false, value));
+        }
+        if let Some((oid, critical)) = self.extension {
+            extensions.push(extension(oid, critical, sequence(&[])));
+        }
+        let algorithm = self.issuer_key.sign(self.digest, b"").0.to_der().unwrap();
+        // Its serial number: the first bytes of its subject's and its key's digest.
+        let mut serial = Digest::Sha256.hash(format!("{} {:?}", self.subject, self.key).as_bytes())[..8].to_vec();
+        serial[0] = serial[0] & 0x7f | 0x40;
+        let mut fields = vec![
+            explicit(0, &2u8.to_der().unwrap()),
+            Any::new(Tag::Integer, serial).unwrap().to_der().unwrap(),
+            algorithm.clone(),
+            name(self.issuer),
+            sequence(&[time(self.valid.0), time(self.valid.1)]),
+            name(self.subject),
+            self.key.public().to_der().unwrap(),
+        ];
+        if !extensions.is_empty() {
+            fields.push(explicit(3, &sequence(&extensions)));
+        }
+        let tbs = sequence(&fields);
+        let signature = self.issuer_key.sign(self.digest, &tbs).1;
+        let signature = BitString::from_bytes(&signature).unwrap().to_der().unwrap();
+        Certificate::from_der(&sequence(&[tbs, algorithm, signature])).expect("a certificate")
+    }
+}
+
+/// `certificate` as a PEM file.
+pub fn pem_file(certificate: &Certificate) -> String {
+    der::pem::encode_string("CERTIFICATE", der::pem::LineEnding::LF, &certificate.to_der().unwrap()).unwrap()
 }
 
 fn attribute(oid: &str, value: Any) -> Attribute {

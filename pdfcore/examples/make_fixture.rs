@@ -61,6 +61,10 @@
 //! `pdfcore/src/signatures/test_signing.rs`, which signs deterministically):
 //! - `fixtures/viewer-test-signed-twice.pdf`, signed with ECDSA P-256, then in an incremental
 //!   update with RSA-PSS / SHA-512, then given a document timestamp (see [`signed_twice`]);
+//! - `fixtures/viewer-test-signed-issued.pdf`, signed with a certificate issued under an
+//!   intermediate, which it carries, under the test root, `fixtures/test-root.pem`; and
+//!   `fixtures/viewer-test-signed-issued-twice.pdf`, the same with the RSA signer's signature added
+//!   in an update (see [`signed_issued`]);
 //! - `fixtures/viewer-test-signed-broken.pdf`, the approval-signed document with a byte of its
 //!   page changed after signing;
 //! - `fixtures/viewer-test-signed-byterange.pdf`, one whose byte range leaves out more than its
@@ -115,7 +119,7 @@ use aes::cipher::{Block, BlockCipherEncrypt, KeyInit};
 use aes::{Aes128, Aes256};
 use pdfcore::{LocalTime, SignaturePlace, SigningDetails};
 use sha2::{Digest, Sha256, Sha384, Sha512};
-use test_signing::{Cms, Content, SIGNING_TIME, Signer, sign_last, sign_last_with_gap, signature_dict};
+use test_signing::{Cert, Cms, Content, SIGNING_TIME, Signer, pem_file, sign_last, sign_last_with_gap, signature_dict};
 
 /// One line of text: font resource, size, x, y (PDF points, origin bottom-left), text.
 type Line = (&'static str, f32, f32, f32, &'static str);
@@ -512,6 +516,11 @@ fn main() {
     let approval = signed_with(&signed(None), &rsa);
     write_file(&approval, "viewer-test-signed.pdf");
     write_file(&signed_twice(), "viewer-test-signed-twice.pdf");
+    let [issued, issued_twice] = signed_issued();
+    write_file(&issued, "viewer-test-signed-issued.pdf");
+    write_file(&issued_twice, "viewer-test-signed-issued-twice.pdf");
+    let root = format!("{}{}", TEST_ROOT_NOTE, pem_file(&Cert::root().make()));
+    write_file(root.as_bytes(), "test-root.pem");
     // One byte of the first page's text, inside the signed range.
     let at = approval.windows(9).position(|w| w == b"The first").expect("the page's text");
     let mut broken = approval.clone();
@@ -1548,6 +1557,51 @@ fn docmdp_reference(p: u8) -> String {
     format!(
         " /Reference [<< /Type /SigRef /TransformMethod /DocMDP /TransformParams << /Type /TransformParams /P {p} /V /1.2 >> >>]"
     )
+}
+
+/// What `fixtures/test-root.pem` says before the certificate.
+const TEST_ROOT_NOTE: &str = "\
+TEST ONLY: the test root's certificate, written by pdfcore/examples/make_fixture.rs.
+Never trust it but in a test: its private key is public.
+
+";
+
+/// A document signed by "Test Signer Issued" in field `First` (10, on page 1), whose certificate an
+/// intermediate under the test root issued; and that one signed by "Test Signer RSA" too, an hour
+/// later, in field `Second` (12, on page 2).
+fn signed_issued() -> [Vec<u8>; 2] {
+    let catalog =
+        |fields: &str| format!("<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [{fields}] /SigFlags 3 >> >>");
+    let mut objects = vec![catalog("10 0 R"), "<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>".to_string()];
+    objects.extend(two_pages("Signed with an issued certificate", " /Annots [10 0 R]"));
+    let page2 = objects[5].strip_suffix(" >>").unwrap().to_string() + " /Annots [12 0 R] >>";
+    objects.push(signature_dict("adbe.pkcs7.detached", ""));
+    objects.push(
+        "<< /FT /Sig /T (First) /V 9 0 R /Type /Annot /Subtype /Widget /Rect [72 560 272 610] /F 4 /P 4 0 R >>"
+            .to_string(),
+    );
+    let mut once = pdf_bytes(&as_bytes(&objects), "");
+    let issued = Cms {
+        certificate: Some(Cert::issued().make()),
+        carried: vec![Cert::intermediate().make()],
+        ..Cms::new(Signer::Ec, test_signing::Digest::Sha256)
+    };
+    sign_last(&mut once, &issued);
+
+    let mut twice = once.clone();
+    append_update(
+        &mut twice,
+        &[
+            (1, catalog("10 0 R 12 0 R")),
+            (6, page2),
+            (11, signature_dict("adbe.pkcs7.detached", "")),
+            (12, "<< /FT /Sig /T (Second) /V 11 0 R /Type /Annot /Subtype /Widget /Rect [100 72 300 122] /F 4 /P 6 0 R >>".to_string()),
+        ],
+        13,
+    );
+    let rsa = Cms { time: SIGNING_TIME + 3600, ..Cms::new(Signer::Rsa, test_signing::Digest::Sha256) };
+    sign_last(&mut twice, &rsa);
+    [once, twice]
 }
 
 /// A document signed three times, each in a revision of its own: field `First` (10, on page 1)

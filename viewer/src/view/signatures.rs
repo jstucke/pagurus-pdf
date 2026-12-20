@@ -2,9 +2,9 @@
 //! `crate::signature_list`): its signatures, or a line saying the check is under way or failed,
 //! then its empty signature fields; or a line saying there are neither.
 //!
-//! A row shows the signature as a whole as an icon (a seal for intact, a cross in the danger
-//! color for broken, a question mark for can't be checked: never a check mark, as its signer
-//! isn't verified) beside its signer, or "Document timestamp" and its service, its signing time
+//! A row shows the signature as a whole as an icon (a seal for intact, with a check mark and green
+//! only if its signer is verified and nothing changed after it, a cross in the danger color for
+//! broken, a question mark for can't be checked) beside its signer, or "Document timestamp" and its service, its signing time
 //! and a "Certifying" tag on a certifying signature. The selected row is filled and shows its
 //! statements, each with its symbol, and its details under that, each line wrapping. Assistive
 //! technology reads its name (signer), then the rest; the selected row is expanded to it.
@@ -20,9 +20,9 @@ use rune::{Color, El, Icon, ScrollSpec, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
 use super::SELECTED;
-use super::icons::{CHECK, QUESTION, SEAL, SIGNATURE, WARNING, X_CIRCLE};
+use super::icons::{CHECK, QUESTION, SEAL, SEAL_CHECK, SIGNATURE, WARNING, X_CIRCLE};
 use crate::empty_fields;
-use crate::signature_list::{CheckState, LIST, Row, RowId, SCROLL, Statement, Symbol, row_key};
+use crate::signature_list::{CheckState, LIST, Row, RowId, SCROLL, Statement, Symbol, holds_up, row_key};
 use crate::state::State;
 
 /// The size of a row's icon and of a statement's symbol.
@@ -213,20 +213,22 @@ fn list_row(id: RowId, selected: bool, k: &Kit, parts: impl IntoIterator<Item = 
         .child(fill.children(parts))
 }
 
-/// The icon standing for `s` as a whole, and its color: a seal in `ink` for an intact one, a
-/// cross in the danger color for a broken one, a muted question mark for one that can't be
-/// checked.
+/// The icon standing for `s` as a whole, and its color: a green seal with a check mark for one
+/// that holds up in every way, a seal in `ink` for another intact one, a cross in the danger color
+/// for a broken one, a muted question mark for one that can't be checked.
 fn signature_look(s: &Signature, k: &Kit, ink: Color) -> (&'static Icon, Color) {
     match s.outcome {
+        SignatureOutcome::Intact if holds_up(s) => (&SEAL_CHECK, k.c.success.icon),
         SignatureOutcome::Intact => (&SEAL, ink),
         SignatureOutcome::Broken { .. } => symbol_look(Symbol::Broken, k, ink),
         SignatureOutcome::CantCheck { .. } => symbol_look(Symbol::Question, k, k.c.text_muted),
     }
 }
 
-/// `symbol`'s icon, and its color: yellow for caution, red for broken, else `ink`.
+/// `symbol`'s icon, and its color: green for good, yellow for caution, red for broken, else `ink`.
 pub(super) fn symbol_look(symbol: Symbol, k: &Kit, ink: Color) -> (&'static Icon, Color) {
     match symbol {
+        Symbol::Good => (&CHECK, k.c.success.icon),
         Symbol::Check => (&CHECK, ink),
         Symbol::Caution => (&WARNING, k.c.warning.icon),
         Symbol::Broken => (&X_CIRCLE, k.c.danger.icon),
@@ -241,7 +243,7 @@ pub(super) fn statement(s: &Statement, key: String, k: &Kit, ink: Color) -> El {
     let ink = match s.symbol {
         Some(Symbol::Broken) => k.c.danger.fg,
         Some(Symbol::Question) => k.c.text_muted,
-        Some(Symbol::Check | Symbol::Caution) | None => ink,
+        Some(Symbol::Good | Symbol::Check | Symbol::Caution) | None => ink,
     };
     let symbol = match s.symbol.map(|symbol| symbol_look(symbol, k, ink)) {
         Some((glyph, color)) => icon(glyph, ICON).key(format!("{key}-{}", glyph.name)).color(color),
