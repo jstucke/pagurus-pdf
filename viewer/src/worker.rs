@@ -122,9 +122,7 @@ impl Shared {
     fn new(waker: Waker) -> Arc<Shared> {
         Arc::new(Shared { queue: Mutex::default(), ready: Condvar::new(), identity_ready: Condvar::new(), waker })
     }
-}
 
-impl Shared {
     fn lock(&self) -> MutexGuard<'_, Queue> {
         // A panicking job is caught before it can poison the lock; recover anyway.
         self.queue.lock().unwrap_or_else(|e| e.into_inner())
@@ -247,10 +245,11 @@ impl Workers {
         }
     }
 
-    /// Waits up to `most` for a .p12 file to be opened, or not; not at all headless.
-    pub fn wait_for_identity(&self, most: Duration) {
+    /// Waits up to `most` for the result of attempt `number` to open a .p12 file; not at all
+    /// headless.
+    pub fn wait_for_identity(&self, number: u64, most: Duration) {
         if self.threaded {
-            let waits = |q: &mut Queue| q.identities.is_empty();
+            let waits = |q: &mut Queue| q.identities.iter().all(|done| done.number != number);
             drop(self.shared.identity_ready.wait_timeout_while(self.shared.lock(), most, waits));
         }
     }

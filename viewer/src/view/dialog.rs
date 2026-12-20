@@ -26,7 +26,7 @@ use rune::{El, TextEdit, Tx, col, el, row, text, text_input};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, popover};
 
 use crate::attach::AttachPrompt;
-use crate::password::PasswordPrompt;
+use crate::password::PasswordDialog;
 use crate::save::{SavePrompt, file_name, signed_save_note};
 use crate::sign::{IdentityState, SignDialog, SignText};
 use crate::signature_list::utc_date;
@@ -168,8 +168,9 @@ pub(super) fn attach_dialog(prompt: &AttachPrompt, k: &Kit, layer: &mut Vec<El>)
         .build(k, layer);
 }
 
-/// Adds the dialog asking for `prompt`'s password to `layer`; `typed` is what its field holds.
-pub(super) fn password_dialog(prompt: &PasswordPrompt, typed: &TextEdit, k: &Kit, layer: &mut Vec<El>) {
+/// Adds the password dialog `dialog` to `layer`.
+pub(super) fn password_dialog(dialog: &PasswordDialog, k: &Kit, layer: &mut Vec<El>) {
+    let PasswordDialog { prompt, text: typed } = dialog;
     let mut body = col()
         .w_full()
         .px(16.0)
@@ -340,8 +341,8 @@ pub(super) fn sign_dialog(dialog: &SignDialog, k: &Kit, layer: &mut Vec<El>) {
     if dialog.asks_about_deleted() {
         return sign_deleted_dialog(k, layer);
     }
-    if let Some((prompt, typed)) = dialog.password() {
-        return password_dialog(prompt, typed, k, layer);
+    if let Some(password) = dialog.password() {
+        return password_dialog(password, k, layer);
     }
     // A line of the dialog: its label, and what it shows beside it.
     let line = |label: &'static str, content: El| {
@@ -369,8 +370,7 @@ pub(super) fn sign_dialog(dialog: &SignDialog, k: &Kit, layer: &mut Vec<El>) {
         .key("sign-choose")
         .label("Choose the file with the signing identity…")
         .press_on_return();
-    // Also while the file is opened: a password typed too early mustn't land in a field that shows it.
-    if matches!(dialog.identity_state(), IdentityState::None | IdentityState::Opening) {
+    if dialog.identity_state() == IdentityState::None {
         choose = choose.autofocus();
     }
     let mut body = col()
@@ -384,9 +384,20 @@ pub(super) fn sign_dialog(dialog: &SignDialog, k: &Kit, layer: &mut Vec<El>) {
     let state = dialog.identity_state();
     if let IdentityState::Opening | IdentityState::Locked = state {
         let locked = state == IdentityState::Locked;
-        let says = if locked { "Locked with a password" } else { "Opening the file…" };
-        let says = text(says).key("sign-locked").label(format!("Certificate: {says}")).font(k.ty.body);
-        let mut content = row().gap(8.0).center_y().child(says.color(k.c.text_muted).grow(1.0).min_w(0.0));
+        let status = if locked { "Locked with a password" } else { "Opening the file…" };
+        let mut status = text(status)
+            .key("sign-locked")
+            .label(format!("Certificate: {status}"))
+            .font(k.ty.body)
+            .color(k.c.text_muted)
+            .grow(1.0)
+            .min_w(0.0);
+        if !locked {
+            // It has the keys while the file is opened, so that a password typed too early
+            // neither lands in a field that shows it nor presses a button.
+            status = status.focusable(true).no_focus_ring();
+        }
+        let mut content = row().gap(8.0).center_y().child(status);
         if locked {
             content = content.child(
                 Button::new("Unlock…")

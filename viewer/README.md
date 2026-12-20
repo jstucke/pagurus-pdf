@@ -82,8 +82,8 @@ cargo run --release -p pagurus-pdf              # then Open… or drop a file on
   none shows, Sign… opens the Signatures tab at the first. Once the place is chosen, the Sign dialog
   asks for the .p12 file, unless there is one from the last signature. If the file doesn't open
   without a password, "Unlock NAME.p12" asks for it in place of the Sign dialog (Unlock or Enter);
-  Cancel leads back, where "Unlock…" asks again and "Choose…" takes another file. The Sign dialog
-  then shows the certificate and takes a reason, location and contact; "Sign as NAME…" asks where to save the signed copy, which then
+  Cancel leads back, where "Unlock…" asks again and "Choose…" takes another file. Once the file is
+  open, the Sign dialog shows the certificate and takes a reason, location and contact; "Sign as NAME…" asks where to save the signed copy, which then
   replaces the document in the window. A failure says why in a toast, writes nothing and leaves the
   document with its unsaved changes. `$XDG_CONFIG_HOME/pagurus-pdf/settings.toml`
   (`~/.config/pagurus-pdf/settings.toml`) keeps the file's path, the reason and the location.

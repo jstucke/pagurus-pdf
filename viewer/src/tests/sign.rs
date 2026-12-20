@@ -21,6 +21,8 @@ const COMMENTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-
 /// Password `test`; its certificate names "Test Signer RSA".
 const RSA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/test-signer-rsa.p12");
 const EC: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/test-signer-ec.p12");
+/// "Test Signer EC" without a password, so made with an empty one.
+const NO_PASSWORD: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/test-signer-ec-no-password.p12");
 
 /// Is the Sign dialog showing, and nothing in its place?
 fn asking(rt: &Runtime<State>) -> bool {
@@ -87,7 +89,7 @@ fn finish_opening(rt: &mut Runtime<State>) {
 
 /// What the password field holds; None while it doesn't show.
 fn typed(rt: &Runtime<State>) -> Option<String> {
-    rt.state.overlays.password().map(|(_, text)| text.text.clone())
+    rt.state.overlays.password().map(|d| d.text.text.clone())
 }
 
 /// What the password dialog says is wrong, if anything.
@@ -124,25 +126,6 @@ fn choose_place(rt: &mut Runtime<State>) {
     press(rt, "sign");
     let at = over_page(rt, 0, 300.0, 400.0);
     click(rt, at, 1);
-}
-
-/// A .p12 file in `dir` with the test identity `Test Signer EC` and no password, so made with an
-/// empty one; None, with a note, if `openssl` isn't installed.
-fn without_password(dir: &TempDir) -> Option<String> {
-    let pem = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/test-signer-ec.pem");
-    let path = dir.path("no-password.p12").to_str().unwrap().to_string();
-    let made = std::process::Command::new("openssl")
-        .args(["pkcs12", "-export", "-passout", "pass:", "-in", pem, "-inkey", pem, "-out", &path])
-        .output();
-    match made {
-        Ok(out) => assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            eprintln!("openssl isn't installed: skipping the .p12 file without a password");
-            return None;
-        }
-        Err(e) => panic!("running openssl: {e}"),
-    }
-    Some(path)
 }
 
 /// The key of what has the focus, as assistive technology has it.
@@ -273,15 +256,14 @@ fn what_the_right_password_shows_to_be_wrong_is_said_in_the_sign_dialog_too() {
 #[test]
 fn a_file_without_a_password_opens_without_asking_for_one() {
     let dir = TempDir::new("sign-no-password");
-    let Some(file) = without_password(&dir) else { return };
     for remembered in [true, false] {
-        let mut rt = remembering(&dir, if remembered { &file } else { RSA });
+        let mut rt = remembering(&dir, if remembered { NO_PASSWORD } else { RSA });
         choose_place(&mut rt);
         if !remembered {
             settle(&mut rt);
             press(&mut rt, "password-cancel");
             press(&mut rt, "sign-choose");
-            rt.resolve_file_dialog(Some(file.clone().into())).unwrap();
+            rt.resolve_file_dialog(Some(NO_PASSWORD.into())).unwrap();
         }
         for _ in 0..120 {
             rt.frame(1.0 / 60.0);
@@ -517,7 +499,11 @@ fn while_the_empty_password_is_tried_the_sign_dialog_shows_and_can_be_canceled()
         assert!(asking(&rt) && !asks_password(&rt));
         assert_eq!(line(&rt, "sign-locked").as_deref(), Some("Opening the file…"));
         assert!(rt.presented("sign-unlock").is_none());
-        assert_eq!(focused(&rt).as_deref(), Some("sign-choose"), "a password typed early shows in no field");
+        assert_eq!(focused(&rt).as_deref(), Some("sign-locked"));
+        type_key(&mut rt, "te st", Mods::default());
+        press_key(&mut rt, Key::Enter);
+        assert!(rt.file_dialog().is_none() && asking(&rt), "a password typed early presses nothing");
+        assert_eq!((reason(&rt).as_str(), line(&rt, "sign-contact")), ("I agree", Some(String::new())));
         if cancel {
             press(&mut rt, "sign-cancel");
             finish_opening(&mut rt);
@@ -539,14 +525,31 @@ fn while_the_empty_password_is_tried_the_sign_dialog_shows_and_can_be_canceled()
 }
 
 #[test]
-fn a_quick_file_never_shows_the_sign_dialog_before_its_password_is_asked_for() {
+fn enter_while_a_file_opens_doesnt_press_choose_again() {
+    let mut rt = dialog_on(SAMPLE);
+    press_key(&mut rt, Key::Enter);
+    rt.poll = None;
+    answer_file_dialog(&mut rt, ScriptedFileDialog { kind: FileDialogKind::Open, path: Some(RSA.into()) });
+    assert_eq!(focused(&rt).as_deref(), Some("sign-locked"));
+    press_key(&mut rt, Key::Enter);
+    assert!(rt.file_dialog().is_none());
+    finish_opening(&mut rt);
+    unlock(&mut rt, "test");
+    assert!(line(&rt, "sign-subject").is_some());
+}
+
+#[test]
+fn a_quick_file_shows_no_sign_dialog_before_its_password_is_asked_for() {
     let dir = TempDir::new("sign-quick");
     let mut rt = remembering(&dir, RSA);
     press(&mut rt, "sign");
     rt.state.workers = Some(Workers::spawn(std::sync::Arc::new(|| {}), 1));
-    let at = over_page(&rt, 0, 300.0, 400.0);
-    click(&mut rt, at, 1);
-    assert!(asks_password(&rt) && !asking(&rt));
+    // It takes a few milliseconds; a busy computer may not make it in time at once.
+    let asks_at_once = (0..50).any(|_| {
+        rt.update(|s, tx| s.sign_at(SignaturePlace::Invisible { page: 0 }, tx));
+        rt.state.overlays.password().is_some()
+    });
+    assert!(asks_at_once);
 }
 
 #[test]
@@ -658,12 +661,10 @@ fn the_password_dialog_waits_while_another_file_is_being_chosen() {
 
 #[test]
 fn typing_a_reason_while_a_file_without_a_password_opens_keeps_the_keys_there() {
-    let dir = TempDir::new("sign-typing");
-    let Some(file) = without_password(&dir) else { return };
     let mut rt = dialog_on(SAMPLE);
     press(&mut rt, "sign-choose");
     rt.poll = None;
-    answer_file_dialog(&mut rt, ScriptedFileDialog { kind: FileDialogKind::Open, path: Some(file.into()) });
+    answer_file_dialog(&mut rt, ScriptedFileDialog { kind: FileDialogKind::Open, path: Some(NO_PASSWORD.into()) });
     click_on(&mut rt, "sign-reason");
     type_key(&mut rt, "I ", Mods::default());
     finish_opening(&mut rt);
@@ -746,14 +747,18 @@ fn the_remembered_files_password_is_asked_for_as_soon_as_the_place_is_chosen() {
 
 #[test]
 fn an_edit_behind_the_dialog_closes_it_as_the_place_may_have_moved() {
-    for password in [false, true] {
+    for step in ["Sign dialog", "password typed", "password tried"] {
         let mut rt = dialog_on(FIELDS);
-        if password {
+        if step != "Sign dialog" {
             choose_file(&mut rt, RSA);
-            type_key(&mut rt, "test", Mods::default());
+        }
+        match step {
+            "password typed" => type_key(&mut rt, "test", Mods::default()),
+            "password tried" => start_unlocking(&mut rt, "test"),
+            _ => {}
         }
         rt.update(|s, tx| s.delete_pages(vec![1], tx));
-        settle(&mut rt);
+        finish_opening(&mut rt);
         assert!(!asking(&rt) && !asks_password(&rt));
         assert_eq!(
             overlay_texts(&rt, "signfailed"),

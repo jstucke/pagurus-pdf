@@ -11,7 +11,7 @@ use crate::attach::AttachPrompt;
 use crate::comments::CommentMenu;
 use crate::marks::MarkMenu;
 use crate::pages::ThumbMenu;
-use crate::password::{PasswordPrompt, focused_password_field, password_field};
+use crate::password::{PasswordDialog, PasswordPrompt, password_field};
 use crate::save::SavePrompt;
 use crate::sign::SignDialog;
 
@@ -23,9 +23,8 @@ pub(crate) enum Modal {
     Save(SavePrompt),
     /// "Attach files?" (see `attach`).
     Attach(AttachPrompt),
-    /// The password dialog (see `password`), with its field: closing the dialog wipes what was
-    /// typed.
-    Password { prompt: PasswordPrompt, text: Box<TextEdit> },
+    /// The password dialog (see `password`): closing it wipes what was typed.
+    Password(Box<PasswordDialog>),
     /// The Sign dialog (see `sign`), or what shows in its place: the password dialog for its .p12
     /// file, the question about deleted content. Closing it wipes the password typed and the key
     /// of the signing identity opened.
@@ -81,10 +80,9 @@ impl Overlays {
         self.modal = Some(modal);
     }
 
-    /// Shows the password dialog asking `prompt`, its field empty and focused (the dialog's
-    /// autofocus doesn't move a focus already inside the one it replaces).
+    /// Shows the password dialog asking `prompt`.
     pub(crate) fn show_password(&mut self, prompt: PasswordPrompt) {
-        self.show(Modal::Password { prompt, text: Box::new(focused_password_field()) });
+        self.show(Modal::Password(Box::new(PasswordDialog::new(prompt))));
     }
 
     /// Is a dialog showing?
@@ -145,25 +143,25 @@ impl Overlays {
     /// Closes the password dialog, if it shows, wiping what was typed; one in the Sign dialog's
     /// place leads to that.
     pub(crate) fn close_password(&mut self) {
-        self.modal.take_if(|m| matches!(m, Modal::Password { .. }));
+        self.modal.take_if(|m| matches!(m, Modal::Password(_)));
         if let Some(dialog) = self.sign_mut() {
             dialog.close_password();
         }
     }
 
-    /// The password dialog, if it shows, and its field.
-    pub(crate) fn password(&self) -> Option<(&PasswordPrompt, &TextEdit)> {
+    /// The password dialog, if it shows.
+    pub(crate) fn password(&self) -> Option<&PasswordDialog> {
         match &self.modal {
-            Some(Modal::Password { prompt, text }) => Some((prompt, &**text)),
+            Some(Modal::Password(dialog)) => Some(dialog),
             Some(Modal::Sign(dialog)) => dialog.password(),
             _ => None,
         }
     }
 
     /// [`Overlays::password`], to change.
-    pub(crate) fn password_mut(&mut self) -> Option<(&mut PasswordPrompt, &mut TextEdit)> {
+    pub(crate) fn password_mut(&mut self) -> Option<&mut PasswordDialog> {
         match &mut self.modal {
-            Some(Modal::Password { prompt, text }) => Some((prompt, &mut **text)),
+            Some(Modal::Password(dialog)) => Some(dialog),
             Some(Modal::Sign(dialog)) => dialog.password_mut(),
             _ => None,
         }
@@ -197,8 +195,8 @@ impl Overlays {
     /// arriving late) an empty one nothing reads.
     pub(crate) fn password_text_mut(&mut self) -> &mut TextEdit {
         match &mut self.modal {
-            Some(Modal::Password { text, .. }) => text,
-            Some(Modal::Sign(dialog)) => dialog.password_mut().map_or(&mut self.spare, |(_, text)| text),
+            Some(Modal::Password(dialog)) => &mut dialog.text,
+            Some(Modal::Sign(dialog)) => dialog.password_mut().map_or(&mut self.spare, |d| &mut d.text),
             _ => &mut self.spare,
         }
     }

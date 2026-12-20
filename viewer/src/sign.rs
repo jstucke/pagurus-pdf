@@ -38,7 +38,7 @@ use pdfcore::{
 use rune::{FileDialogOptions, FileDialogResult, LiveRegion, TextEdit, Tx};
 
 use crate::overlays::Modal;
-use crate::password::{Password, PasswordPrompt, focused_password_field};
+use crate::password::{Password, PasswordDialog, PasswordPrompt};
 use crate::save::{file_name, write_atomic};
 use crate::settings::{Settings, SigningSettings};
 use crate::signature_list::utc_date;
@@ -49,9 +49,8 @@ use crate::worker::IdentityDone;
 const MAX_FILE_LEN: u64 = 16 * 1024 * 1024;
 
 /// How long the window waits for a file to be opened with the empty password, which most answer
-/// in a few milliseconds: else the Sign dialog would flash up before the password dialog. Tests,
-/// unoptimized, wait for as long as it takes.
-const QUICK: Duration = if cfg!(test) { Duration::from_secs(30) } else { Duration::from_millis(100) };
+/// in a few milliseconds: else the Sign dialog would flash up before the password dialog.
+const QUICK: Duration = Duration::from_millis(100);
 
 /// The Sign dialog: where the signature goes, and what it's made with.
 pub(crate) struct SignDialog {
@@ -140,8 +139,8 @@ impl From<P12Error> for NotOpened {
 enum Step {
     /// The reader, in the dialog.
     Details,
-    /// The reader, in the password dialog, which shows in the Sign dialog's place; its field.
-    AskingPassword { prompt: PasswordPrompt, text: Box<TextEdit> },
+    /// The reader, in the password dialog, which shows in the Sign dialog's place.
+    AskingPassword(Box<PasswordDialog>),
     /// The Open dialog for the .p12 file.
     ChoosingIdentity {
         /// Did the file so far turn out to need a password meanwhile?
@@ -226,18 +225,18 @@ impl SignDialog {
         self.file.as_deref()
     }
 
-    /// The password dialog showing in its place, if it does, and its field.
-    pub(crate) fn password(&self) -> Option<(&PasswordPrompt, &TextEdit)> {
+    /// The password dialog showing in its place, if it does.
+    pub(crate) fn password(&self) -> Option<&PasswordDialog> {
         match &self.step {
-            Step::AskingPassword { prompt, text } => Some((prompt, text)),
+            Step::AskingPassword(dialog) => Some(dialog),
             _ => None,
         }
     }
 
     /// [`SignDialog::password`], to change.
-    pub(crate) fn password_mut(&mut self) -> Option<(&mut PasswordPrompt, &mut TextEdit)> {
+    pub(crate) fn password_mut(&mut self) -> Option<&mut PasswordDialog> {
         match &mut self.step {
-            Step::AskingPassword { prompt, text } => Some((prompt, text)),
+            Step::AskingPassword(dialog) => Some(dialog),
             _ => None,
         }
     }
@@ -246,7 +245,7 @@ impl SignDialog {
     fn ask_password(&mut self) {
         let Some(file) = &self.file else { return };
         let prompt = PasswordPrompt::identity(file_name(file));
-        self.step = Step::AskingPassword { prompt, text: Box::new(focused_password_field()) };
+        self.step = Step::AskingPassword(Box::new(PasswordDialog::new(prompt)));
         // A field typed in so far doesn't take the keys back once the Sign dialog shows again.
         for which in SignText::ALL {
             self.text_mut(which).focused = false;
@@ -256,7 +255,7 @@ impl SignDialog {
     /// Back from the password dialog, if that shows, the file still locked; what was typed is
     /// wiped, and the attempt under way counts no more.
     pub(crate) fn close_password(&mut self) {
-        if matches!(self.step, Step::AskingPassword { .. }) {
+        if matches!(self.step, Step::AskingPassword(_)) {
             self.step = Step::Details;
             self.identity = Identity::Locked;
         }
@@ -406,11 +405,15 @@ impl State {
     /// Opens the Sign dialog's .p12 file, if it has one, with the empty password, in place of the
     /// identity opened so far; the password dialog follows if it needs another.
     fn open_chosen_identity(&mut self, tx: &mut Tx) {
-        self.open_identity(Password::default());
+        let Some(number) = self.open_identity(Password::default()) else { return };
         if let Some(w) = &self.workers {
-            w.wait_for_identity(QUICK);
+            w.wait_for_identity(number, QUICK);
         }
         self.apply_identities(tx);
+        if self.overlays.sign().is_some_and(|d| d.identity_state() == IdentityState::Opening) {
+            // From "Choose…", if that was pressed.
+            tx.focus("sign-locked", false);
+        }
     }
 
     /// The Sign dialog's "Unlock…": shows the password dialog again.
@@ -426,25 +429,24 @@ impl State {
     /// wiped at once.
     pub(crate) fn unlock_identity(&mut self) {
         let password = self.typed_password();
-        let Some((prompt, text)) = self.overlays.password_mut() else { return };
-        if prompt.trying {
-            return;
-        }
+        let Some(PasswordDialog { prompt, text }) = self.overlays.password_mut() else { return };
         (prompt.trying, prompt.wrong) = (true, false);
         text.clear();
         self.open_identity(password);
     }
 
-    /// Opens the Sign dialog's .p12 file, if it has one, with `password`, in the background.
-    fn open_identity(&mut self, password: Password) {
+    /// Opens the Sign dialog's .p12 file, if it has one, with `password`, in the background;
+    /// returns the attempt's number.
+    fn open_identity(&mut self, password: Password) -> Option<u64> {
         let number = self.next_sign_number();
-        let Some(dialog) = self.overlays.sign_mut() else { return };
-        let Some(file) = dialog.file.clone() else { return };
+        let dialog = self.overlays.sign_mut()?;
+        let file = dialog.file.clone()?;
         dialog.identity = Identity::Opening(number);
         dialog.error = None;
         if let Some(w) = &self.workers {
             w.open_identity(number, file, password);
         }
+        Some(number)
     }
 
     /// Takes the signing identity the workers opened, or why they couldn't, if the dialog still
@@ -467,7 +469,7 @@ impl State {
                 Err(NotOpened::WrongPassword) => {
                     dialog.identity = Identity::Locked;
                     match &mut dialog.step {
-                        Step::AskingPassword { .. } => self.reject_password(tx),
+                        Step::AskingPassword(_) => self.reject_password(tx),
                         Step::ChoosingIdentity { ask_password } => *ask_password = true,
                         _ => dialog.ask_password(),
                     }
