@@ -37,7 +37,7 @@
   `-signature-field-xfa.pdf`: a form shown as pages whose fields Acrobat builds from its template
   (`dynamicRender` `required`), so only its one empty field takes a signature.
   Signing identities: `test-signer-rsa.p12`, `-rsa-legacy.p12` (RC2-40, Triple DES) and `-ec.p12`,
-  password `test` (made from the `.pem` files as `fixtures/test-signer.md` says).
+  password `test`, and `-ec-no-password.p12` (made from the `.pem` files as `fixtures/test-signer.md` says).
   Editable but saved incrementally: `viewer-test-usage-rights.pdf` (usage rights, `/Perms /UR3`).
   Dynamic forms: `viewer-test-form.pdf` (the form view's subset, data, a form state with a matching
   checksum, usage rights), `viewer-test-form-unsupported.pdf` (a barcode) and

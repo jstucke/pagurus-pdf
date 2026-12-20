@@ -9,7 +9,7 @@
 //! Signing shows it too, in place of the Sign dialog it then leads to, for the .p12 file with the
 //! signing identity; what it does there is in `sign`.
 //!
-//! The password is kept in memory only, while the document is open, for the workers and the
+//! A document's password is kept in memory only, while the document is open, for the workers and the
 //! other places that open its bytes again, and wiped with its last copy.
 
 use std::path::{Path, PathBuf};
@@ -43,7 +43,23 @@ impl Password {
     }
 }
 
-/// The password dialog: what it asks for.
+/// The password dialog: what it asks for, and its field. What was typed is wiped with it.
+pub(crate) struct PasswordDialog {
+    pub(crate) prompt: PasswordPrompt,
+    pub(crate) text: TextEdit,
+}
+
+impl PasswordDialog {
+    /// One asking `prompt`, its field empty and focused (the dialog's autofocus doesn't move a
+    /// focus already inside the one it replaces).
+    pub(crate) fn new(prompt: PasswordPrompt) -> PasswordDialog {
+        let mut text = password_field();
+        text.focused = true;
+        PasswordDialog { prompt, text }
+    }
+}
+
+/// What the password dialog asks for.
 pub(crate) struct PasswordPrompt {
     /// The file's name, as the dialog shows it.
     name: String,
@@ -73,19 +89,28 @@ enum Purpose {
 /// `name` as a dialog's title shows it after a word: the title is one line that isn't cut, so a
 /// long name loses its middle. How wide it gets is estimated, on the safe side.
 fn title_name(name: &str) -> String {
-    /// In fifths of the font's size; the dialog of the smallest window has room for more.
+    /// In fifths of the font's size, as [`width`] has it; the smallest window's dialog has more.
     const ROOM: usize = 120;
-    let width =
-        |c: char| if matches!(c, 'a'..='l' | 'n'..='v' | 'x'..='z' | '0'..='9' | ' '..='/' | '_') { 3 } else { 5 };
+    /// What's left of it at each side of the "…".
+    const END: usize = 55;
+    fn width(c: char) -> usize {
+        if matches!(c, 'a'..='l' | 'n'..='v' | 'x'..='z' | '0'..='9' | ' '..='/' | '_') { 3 } else { 5 }
+    }
     if name.chars().map(width).sum::<usize>() <= ROOM {
         return name.to_string();
     }
-    let fits = |chars: &mut dyn Iterator<Item = char>| -> Vec<char> {
-        let mut left = ROOM / 2 - 5;
-        chars.map_while(|c| left.checked_sub(width(c)).map(|rest| (left = rest, c).1)).collect()
-    };
-    let (start, end) = (fits(&mut name.chars()), fits(&mut name.chars().rev()));
-    start.into_iter().chain(['…']).chain(end.into_iter().rev()).collect()
+    /// How many of `chars`, from the first on, fit at one side.
+    fn fit(chars: impl Iterator<Item = char>) -> usize {
+        let widths = chars.scan(0, |sum, c| {
+            *sum += width(c);
+            Some(*sum)
+        });
+        widths.take_while(|&sum| sum <= END).count()
+    }
+    let chars: Vec<char> = name.chars().collect();
+    let (start, end) = (fit(chars.iter().copied()), fit(chars.iter().rev().copied()));
+    let part = |chars: &[char]| chars.iter().collect::<String>();
+    format!("{}…{}", part(&chars[..start]), part(&chars[chars.len() - end..]))
 }
 
 impl PasswordPrompt {
@@ -146,13 +171,6 @@ pub(crate) fn password_field() -> TextEdit {
     TextEdit::default().secure()
 }
 
-/// An empty password field with the focus.
-pub(crate) fn focused_password_field() -> TextEdit {
-    let mut text = password_field();
-    text.focused = true;
-    text
-}
-
 impl State {
     /// Asks for the password of the file at `path`, whose bytes are `bytes`, in place of any
     /// other dialog or menu. An error line about an earlier file goes.
@@ -174,7 +192,7 @@ impl State {
     /// The password dialog's default button: tries the field's password. Nothing while the field
     /// is empty.
     pub(crate) fn submit_password(&mut self, tx: &mut Tx) {
-        let Some((prompt, text)) = self.overlays.password() else { return };
+        let Some(PasswordDialog { prompt, text }) = self.overlays.password() else { return };
         if text.text.is_empty() {
             return;
         }
@@ -227,7 +245,7 @@ impl State {
 
     /// Clears the field and says that its password was wrong.
     pub(crate) fn reject_password(&mut self, tx: &mut Tx) {
-        if let Some((prompt, text)) = self.overlays.password_mut() {
+        if let Some(PasswordDialog { prompt, text }) = self.overlays.password_mut() {
             text.clear();
             // Back from the default button, if that was pressed.
             text.focused = true;
@@ -245,7 +263,7 @@ impl State {
 
     /// The password typed in the dialog's field (empty while it's closed).
     pub(crate) fn typed_password(&self) -> Password {
-        Password::new(self.overlays.password().map_or("", |(_, text)| text.text.as_str()))
+        Password::new(self.overlays.password().map_or("", |dialog| dialog.text.text.as_str()))
     }
 }
 

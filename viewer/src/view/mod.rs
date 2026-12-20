@@ -102,7 +102,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
                 save_dialog(prompt, &doc.name, doc.edits.removes_content(), &k, &mut layer);
             }
         }
-        Some(Modal::Password { prompt, text }) => password_dialog(prompt, text, &k, &mut layer),
+        Some(Modal::Password(dialog)) => password_dialog(dialog, &k, &mut layer),
         Some(Modal::Sign(dialog)) => sign_dialog(dialog, &k, &mut layer),
         None => {
             if let Some(message) = s.form_effects.current_message() {

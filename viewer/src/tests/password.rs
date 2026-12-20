@@ -30,12 +30,12 @@ fn asking(rt: &Runtime<State>) -> bool {
 
 /// What the password field holds (empty while the dialog is closed).
 fn typed(rt: &Runtime<State>) -> String {
-    rt.state.overlays.password().map_or_else(String::new, |(_, text)| text.text.clone())
+    rt.state.overlays.password().map_or_else(String::new, |d| d.text.text.clone())
 }
 
 /// Has the password field the focus?
 fn field_focused(rt: &Runtime<State>) -> bool {
-    rt.state.overlays.password().is_some_and(|(_, text)| text.focused)
+    rt.state.overlays.password().is_some_and(|d| d.text.focused)
 }
 
 /// Types `password` into what has focus and presses Enter.
