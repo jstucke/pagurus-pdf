@@ -276,7 +276,7 @@ pub(crate) struct State {
     /// from it while there's typing to commit.
     pub(crate) card_text_from: String,
     /// What a form field's text input edits when its field is gone (the document closed under
-    /// it); never shown.
+    /// it), or the Sign dialog's when the dialog is; never shown.
     pub(crate) stray_text: TextEdit,
     /// The dialog and the menus showing (see `overlays`).
     pub(crate) overlays: Overlays,

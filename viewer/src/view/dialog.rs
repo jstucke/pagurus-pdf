@@ -334,7 +334,7 @@ pub(super) fn sign_dialog(dialog: &SignDialog, k: &Kit, layer: &mut Vec<El>) {
     if dialog.asks_about_deleted() {
         return sign_deleted_dialog(k, layer);
     }
-    // What a line says, beside its label.
+    // A line of the dialog: its label, and what it shows beside it.
     let line = |label: &'static str, content: El| {
         row()
             .w_full()
@@ -407,11 +407,12 @@ pub(super) fn sign_dialog(dialog: &SignDialog, k: &Kit, layer: &mut Vec<El>) {
             body = body.child(says("sign-warning", warning.to_string()).color(k.c.warning.fg));
         }
     }
-    for (which, label, key) in [
-        (SignText::Reason, "Reason", "sign-reason"),
-        (SignText::Location, "Location", "sign-location"),
-        (SignText::Contact, "Contact", "sign-contact"),
-    ] {
+    for which in SignText::ALL {
+        let (label, key) = match which {
+            SignText::Reason => ("Reason", "sign-reason"),
+            SignText::Location => ("Location", "sign-location"),
+            SignText::Contact => ("Contact", "sign-contact"),
+        };
         let field = dialog_field(dialog.text(which), false, k)
             .key(key)
             .placeholder("Optional", k.c.text_muted)
