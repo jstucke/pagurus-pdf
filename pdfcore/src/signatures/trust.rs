@@ -8,6 +8,7 @@
 
 use std::collections::HashSet;
 use std::fmt;
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use der::Decode;
@@ -59,7 +60,9 @@ pub enum TrustedKind {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrustedCertificate {
     kind: TrustedKind,
-    certificate: RawCertificate,
+    /// Shared by its copies: a document's can be large, and many signature fields may have the same
+    /// signature.
+    certificate: Arc<RawCertificate>,
 }
 
 /// Why a file holds no certificate to trust.
@@ -90,7 +93,7 @@ impl TrustedCertificate {
             |what: &[u8], from: usize| file[from..].windows(what.len()).position(|w| w == what).map(|i| i + from);
         // First as DER: a name or an extension in it may hold what looks like a PEM file.
         if let Some(certificate) = RawCertificate::read(file) {
-            return Ok(TrustedCertificate { kind, certificate });
+            return Ok(TrustedCertificate { kind, certificate: Arc::new(certificate) });
         }
         let der = match find(BEGIN, 0) {
             None => return Err(CertificateFileError::NoCertificate),
@@ -105,7 +108,7 @@ impl TrustedCertificate {
             }
         };
         let certificate = RawCertificate::read(&der).ok_or(CertificateFileError::NoCertificate)?;
-        Ok(TrustedCertificate { kind, certificate })
+        Ok(TrustedCertificate { kind, certificate: Arc::new(certificate) })
     }
 
     /// The one certificate in `file`, DER or PEM, to be trusted as what it is: an issuer's if it's a
@@ -274,8 +277,22 @@ pub(super) fn verify(signed: &ToVerify, time: Option<SystemTime>, trusted: &[Tru
 /// would verify them. It never is one where something else is wrong, such as a certificate that had
 /// expired.
 pub(super) fn to_trust(signed: &ToVerify, time: Option<SystemTime>) -> Option<TrustedCertificate> {
-    let own = TrustedCertificate { kind: TrustedKind::Signer, certificate: signed.signer().clone() };
-    trusted_through(signed, time, std::slice::from_ref(&own)).is_ok().then_some(own)
+    signer_limits(signed, time).ok()?;
+    Some(TrustedCertificate { kind: TrustedKind::Signer, certificate: Arc::new(signed.signer().clone()) })
+}
+
+/// The limits of the certificate of the signer of `signed`, signed at `time`, which may sign
+/// documents; an error if the signer can't be verified whatever is trusted.
+fn signer_limits(signed: &ToVerify, time: Option<SystemTime>) -> Result<Limits, NotVerifiedReason> {
+    let time = time.ok_or(NotVerifiedReason::NoSigningTime)?;
+    if signed.outdated {
+        return Err(NotVerifiedReason::Outdated);
+    }
+    if signed.names_another {
+        return Err(NotVerifiedReason::NamesAnotherCertificate);
+    }
+    let limits = usable(&signed.signer().parsed, time).map_err(NotVerifiedReason::Certificate)?;
+    if limits.may_sign() { Ok(limits) } else { Err(NotVerifiedReason::NotForSigning) }
 }
 
 fn trusted_through(
@@ -284,17 +301,8 @@ fn trusted_through(
     trusted: &[TrustedCertificate],
 ) -> Result<TrustedThrough, NotVerifiedReason> {
     let signer = signed.signer();
+    let limits = signer_limits(signed, time)?;
     let time = time.ok_or(NotVerifiedReason::NoSigningTime)?;
-    if signed.outdated {
-        return Err(NotVerifiedReason::Outdated);
-    }
-    if signed.names_another {
-        return Err(NotVerifiedReason::NamesAnotherCertificate);
-    }
-    let limits = usable(&signer.parsed, time).map_err(NotVerifiedReason::Certificate)?;
-    if !limits.may_sign() {
-        return Err(NotVerifiedReason::NotForSigning);
-    }
     let is_trusted = |kind| trusted.iter().any(|t| t.kind == kind && t.certificate.der == signer.der);
     if is_trusted(TrustedKind::Signer) {
         return Ok(TrustedThrough::Signer);
@@ -309,7 +317,7 @@ fn trusted_through(
             return Err(NotVerifiedReason::MayNotIssue { issuer: name });
         }
     }
-    let issuers = trusted.iter().filter(|t| t.kind == TrustedKind::Issuer).map(|t| &t.certificate).collect();
+    let issuers = trusted.iter().filter(|t| t.kind == TrustedKind::Issuer).map(|t| &*t.certificate).collect();
     Search { time, carried: &signed.certificates, issuers, attempts: 0 }.up_from(&mut vec![signer])
 }
 
@@ -964,7 +972,7 @@ mod tests {
     fn a_trusted_certificates_file_is_der_or_pem_and_holds_just_one() {
         let root = Cert::root().make();
         let (der, pem) = (root.to_der().unwrap(), pem_file(&root));
-        let read = |file: &[u8]| TrustedCertificate::read(file, TrustedKind::Issuer).map(|c| c.certificate.der);
+        let read = |file: &[u8]| TrustedCertificate::read(file, TrustedKind::Issuer).map(|c| c.certificate.der.clone());
         assert_eq!(read(&der), Ok(der.clone()));
         // As OpenSSL and Windows write it: text before it, CR LF, longer lines.
         let one_line: String = pem.lines().filter(|l| !l.starts_with('-')).collect();

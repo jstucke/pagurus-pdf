@@ -42,7 +42,7 @@ impl State {
         let Some(folder) = self.settings_file.as_deref().map(trusted::folder) else { return };
         match trusted::add(&certificate, &folder) {
             Ok(()) => self.clear_trust_error(),
-            Err(e) => self.show_trust_error(format!("{}: {e}.", certificate.name())),
+            Err(e) => self.show_trust_error(format!("{}: {e}.", trusted::short_name(&certificate))),
         }
         tx.focus(LIST, tx.by_keys());
         // Also after a failure: the folder may have changed since the last check.

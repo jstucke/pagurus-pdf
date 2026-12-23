@@ -24,7 +24,7 @@ use crate::sign::one_line;
 /// The most bytes a certificate's file has: real ones have a few thousand.
 const MAX_BYTES: u64 = 256 << 10;
 
-/// The longest name of a certificate a file is named after, in characters.
+/// The longest name of a certificate a file is named after, or a toast says, in characters.
 const MAX_NAME: usize = 40;
 
 /// The folders for issuers' and for signers' certificates.
@@ -198,12 +198,25 @@ fn free_path(folder: &Path, name: &OsStr) -> io::Result<PathBuf> {
         let mut free = OsString::from(if n == 0 { String::new() } else { format!("{n}-") });
         free.push(name);
         let to = folder.join(&free);
-        let is_kinds = KIND_FOLDERS.iter().any(|kind| free.eq_ignore_ascii_case(kind));
-        if !is_kinds && fs::symlink_metadata(&to).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
-            return Ok(to);
+        if KIND_FOLDERS.iter().any(|kind| free.eq_ignore_ascii_case(kind)) {
+            continue;
+        }
+        match fs::symlink_metadata(&to) {
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(to),
+            Err(e) => return Err(e),
         }
     }
     Err(io::Error::other(format!("there's no free name for it in {}", one_line(&folder.display().to_string()))))
+}
+
+/// `certificate`'s name, cut if it's long: a document's certificate can name anything.
+pub(crate) fn short_name(certificate: &TrustedCertificate) -> String {
+    let name = certificate.name();
+    match name.char_indices().nth(MAX_NAME) {
+        Some((end, _)) => format!("{}…", &name[..end]),
+        None => name,
+    }
 }
 
 /// `what` failed for `file`, and `why`, in a sentence.
@@ -260,6 +273,16 @@ mod tests {
         add(&certificate, &dir).unwrap();
         assert_eq!(list(&dir).files.len(), 1);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn why_a_certificate_cant_be_added_is_the_systems_reason() {
+        // A name in a file, rather than a folder, can't be looked up at all.
+        let file = std::env::temp_dir().join(format!("pagurus-trusted-file-{}", std::process::id()));
+        fs::write(&file, "").unwrap();
+        let why = free_path(&file, OsStr::new("a.pem")).unwrap_err();
+        assert_eq!(why.kind(), io::ErrorKind::NotADirectory, "{why}");
+        fs::remove_file(&file).unwrap();
     }
 
     #[test]

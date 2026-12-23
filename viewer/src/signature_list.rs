@@ -384,6 +384,8 @@ impl State {
         match self.second_click_of(tx) {
             Some(first) => self.jump_to_signature_row(first, tx),
             None => {
+                // As in `choose_signature_row`.
+                self.card_text.focused = false;
                 tx.focus(LIST, false);
                 self.sign_in_field(i, tx);
             }
@@ -396,6 +398,8 @@ impl State {
         if let Some(first) = self.second_click_of(tx) {
             return self.jump_to_signature_row(first, tx);
         }
+        // As in `choose_signature_row`.
+        self.card_text.focused = false;
         tx.focus(LIST, tx.by_keys());
         let certificate = self.signature_list.rows().get(i).and_then(|r| r.signature.to_trust.clone());
         if let Some(certificate) = certificate {
