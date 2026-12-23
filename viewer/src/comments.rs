@@ -408,7 +408,7 @@ impl State {
     /// Esc with the card open: throws its typing away, or with none closes the card.
     pub(crate) fn escape_card(&mut self) {
         if self.card_typing().is_some() {
-            self.card_text.replace_text(self.card_text_from.clone());
+            self.drop_card_typing();
         } else {
             self.close_card();
         }
@@ -420,6 +420,13 @@ impl State {
         let text = self.card.and_then(|id| self.comment(id)).map(|c| c.text.clone().unwrap_or_default());
         if text.is_some_and(|t| t != self.card_text_from) {
             self.take_card_text();
+        }
+    }
+
+    /// Throws the open card's typing away, if there is any; the card stays.
+    pub(crate) fn drop_card_typing(&mut self) {
+        if self.card_typing().is_some() {
+            self.card_text.replace_text(self.card_text_from.clone());
         }
     }
 

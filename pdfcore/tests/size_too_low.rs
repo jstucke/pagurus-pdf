@@ -10,10 +10,10 @@ use std::time::{Duration, UNIX_EPOCH};
 
 mod common;
 
-use common::{after_last, qpdf_check, size_of, with_size};
+use common::{after_last, content, qpdf_check, size_of, with_size};
 use pdfcore::{
-    Bytes, Color, Comment, Document, Edit, EditError, LocalTime, NewFile, PrintError, SaveOutcome, TextMark,
-    TextMarkKind, apply_edits, apply_edits_with_password, pages_to_print, prepare_save,
+    Bytes, Color, Document, Edit, EditError, LocalTime, NewFile, PrintError, SaveOutcome, TextMark, TextMarkKind,
+    apply_edits, apply_edits_with_password, pages_to_print, prepare_save, repair,
 };
 
 fn fixture(name: &str) -> Bytes {
@@ -27,18 +27,6 @@ fn fixture(name: &str) -> Bytes {
 /// An xref table, with comments, and an xref stream with compressed objects.
 const TABLE: &str = "viewer-test-comments.pdf";
 const STREAM: &str = "viewer-test-xref-stream.pdf";
-
-/// What a document shows and holds: each page's size, text, comments and look, and its files.
-type Content = (Vec<([f32; 2], String, Vec<Comment>, Vec<u8>)>, Vec<(String, Option<Vec<u8>>)>);
-
-fn content(pdf: &Bytes) -> Content {
-    let doc = Document::open(pdf.clone()).unwrap();
-    let sizes = doc.page_sizes();
-    let page = |p| (sizes[p], doc.text(p).text().to_string(), doc.comments(p), doc.render(p, 0.5).rgba);
-    let files = doc.attached_files().into_iter().enumerate();
-    let files = files.map(|(i, f)| (f.name, doc.attached_file_data(i))).collect();
-    ((0..sizes.len()).map(page).collect(), files)
-}
 
 fn now() -> LocalTime {
     LocalTime { time: UNIX_EPOCH + Duration::from_secs(1_794_834_180), utc_offset_minutes: 60 }
@@ -154,7 +142,7 @@ fn a_table_that_cant_be_read_still_takes_edits() {
 }
 
 #[test]
-fn edits_that_could_lose_objects_unnoticed_are_refused() {
+fn edits_that_could_lose_objects_unnoticed_need_a_repair() {
     let right = fixture(STREAM);
     let replaced = |from: &str, to: &str| -> Bytes {
         let end = after_last(&right, from.as_bytes());
@@ -168,33 +156,14 @@ fn edits_that_could_lose_objects_unnoticed_are_refused() {
         ("compressed objects, unreadable", replaced("/W [1 4 2]", "/W [1 4 5]")),
     ] {
         assert_eq!(content(&base), content(&right), "{what}: opens whole");
-        assert_eq!(apply_edits(&base, &edits).err(), Some(EditError::Damaged), "{what}");
+        assert_eq!(apply_edits(&base, &edits).err(), Some(EditError::NeedsRepair), "{what}");
+        let repaired = repair(&base).unwrap();
+        assert_eq!(content(&repaired), content(&right), "{what}: repaired");
+        assert!(content(&apply_edits(&repaired, &edits).unwrap()) == content(&apply_edits(&right, &edits).unwrap()));
+        qpdf_check(&repaired, "repaired.pdf");
     }
     // Only the xref stream's own entry is.
     let base = replaced(&format!("/Size {size}"), &format!("/Size {}", size - 1));
-    assert!(content(&apply_edits(&base, &edits).unwrap()) == content(&apply_edits(&right, &edits).unwrap()));
-}
-
-#[test]
-fn objects_without_an_entry_keep_their_numbers() {
-    // hayro finds the objects itself, as the catalog's offset is wrong.
-    let right = fixture("viewer-test.pdf");
-    let (size, _) = size_of(&right);
-    let entries = after_last(&right, b"\nxref\n0 ");
-    let first = entries + right[entries..].iter().position(|&b| b == b'\n').unwrap() + 1;
-    let kept = size as usize - 10;
-    let count = format!("{kept}\n");
-    let base = [
-        &right[..entries],
-        count.as_bytes(),
-        &right[first..first + 20],
-        b"0000000003",
-        &right[first + 30..first + 20 * kept],
-        &right[first + 20 * size as usize..],
-    ];
-    let base = with_size(&base.concat(), kept as u32);
-    assert_eq!(content(&base), content(&right), "opens whole");
-    let edits = [highlight(&right)];
     assert!(content(&apply_edits(&base, &edits).unwrap()) == content(&apply_edits(&right, &edits).unwrap()));
 }
 
@@ -214,7 +183,7 @@ fn an_encrypted_document_keeps_its_objects() {
 fn numbers_near_the_highest_a_reader_takes_are_refused() {
     for name in [TABLE, STREAM] {
         let base = with_size(&fixture(name), i32::MAX as u32 - 2);
-        assert_eq!(apply_edits(&base, &[highlight(&base)]).err(), Some(EditError::Damaged), "{name}");
+        assert_eq!(apply_edits(&base, &[highlight(&base)]).err(), Some(EditError::NeedsRepair), "{name}");
         assert_eq!(pages_to_print(&base, "", &[0..=0]).err(), Some(PrintError::Damaged), "{name}");
     }
 }
@@ -233,6 +202,6 @@ fn the_highest_number_there_is_doesnt_overflow() {
     assert!(pdf[253..].starts_with(b"xref"), "{:?}", pdf.windows(5).position(|w| w == b"\nxref"));
     assert_eq!(Document::open(pdf.clone()).unwrap().page_count(), 2);
     let turn = Edit::RotatePages { pages: vec![1], delta_deg: 90 };
-    assert_eq!(apply_edits(&pdf, &[turn]).err(), Some(EditError::Damaged));
+    assert_eq!(apply_edits(&pdf, &[turn]).err(), Some(EditError::NeedsRepair));
     assert_eq!(pages_to_print(&pdf, "", &[1..=1]).err(), Some(PrintError::Damaged));
 }

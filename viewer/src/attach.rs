@@ -170,6 +170,10 @@ impl State {
     /// can't be read, a toast naming it. Selects the first file added and brings it into view,
     /// opening the Files tab if `show`.
     fn attach(&mut self, paths: &[PathBuf], show: bool, tx: &mut Tx) {
+        let again = paths.to_vec();
+        if self.asks_to_repair(move |s, tx| s.attach(&again, show, tx)) {
+            return;
+        }
         let mut files = Vec::new();
         for path in paths {
             let name = file_name(path);

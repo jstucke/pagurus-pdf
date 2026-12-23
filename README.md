@@ -80,6 +80,8 @@ A fast, native PDF viewer for Linux, written purely in Rust: view, comment on an
   permissions allow filling in can be filled in, files can be attached to and removed from an
   encrypted document whose permissions allow changing it, and either is saved encrypted as it
   was.
+- **Damaged files** whose index leaves out some of their contents are repaired before the first
+  change, if you agree, so that nothing is lost unnoticed; pages that didn't show come back.
 
 ## Install
 
@@ -122,6 +124,8 @@ has the details, the tests, and how the code is laid out.
 - Linux only so far.
 - Encrypted PDFs can't be edited, except for filling in a dynamic form, attaching or removing
   files and signing, where their permissions allow it.
+- A damaged PDF that has to be repaired before it can be changed can't be if it's signed, encrypted
+  or carries usage rights: it opens read-only.
 - A PDF that forbids printing and has an empty owner password can't be unlocked.
 - Only dynamic forms built from common parts show in the form view: text, date, time, number,
   dropdown, checkbox, radio and button fields, sections, tables, text, images and lines, with

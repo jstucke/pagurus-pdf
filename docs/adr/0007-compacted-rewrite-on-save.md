@@ -50,6 +50,12 @@ still be recoverable.
   - 2026-12-23: only those whose last xref section can't be found or read take none, and those whose
     objects an update would lose or replace (`xref_check::next_object_number`). The others do: whoever
     reads the result rebuilds it again, and the rewrite on save repairs it.
+  - 2026-12-23: a compacted rewrite now does repair them (`pdfcore::repair`), of all objects found in
+    the file, once the reader agrees, before the first edit. Asked for where an edit or a save could
+    lose objects: the document uses some that no entry names, or that the data hides, or the data
+    can't be read and there are object streams. Not for wrong offsets alone, which lose nothing. A
+    signed or encrypted document, or one with usage rights, can't be rewritten, so it takes no edits
+    then. Without edits, a file that needs a repair is saved as it is.
 - 2026-12-02: the rewrite also makes the decrypted copy handed to the print service for an
   encrypted document it couldn't print (`compact::decrypt_to_print`). It is never saved; saving an encrypted
   document still writes its own bytes.

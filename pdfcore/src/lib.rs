@@ -91,7 +91,7 @@ pub use area::Area;
 pub use attach::NewFile;
 pub use attached_files::{AttachedFile, FileSize};
 pub use comments::{Attachment, Comment, CommentKind, Date, Reply, ReviewState, Verdict};
-pub use compact::{SaveBytes, SaveOutcome, prepare_save};
+pub use compact::{SaveBytes, SaveOutcome, prepare_save, repair};
 pub use edit::{Edit, EditError, apply_edits, apply_edits_with_password, source_page_count};
 pub use form_packets::{FormPackets, FormPacketsError};
 pub use hayro::kurbo::{Point, Rect};
@@ -167,6 +167,19 @@ pub struct Rendered {
     pub rgba: Vec<u8>,
 }
 
+/// How damaged a document is ([`Document::damage`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Damage {
+    /// Not in a way that keeps it from being changed (wrong offsets, say, which a save mends).
+    None,
+    /// An edit or a save could lose some of its objects, as its cross-reference data has no entry
+    /// for them, hides them or can't be read; [`repair`] writes it anew with all that's found.
+    Repairable,
+    /// Likewise, but it can't be written anew: it's signed, encrypted or carries usage rights, or
+    /// its last cross-reference section can't be found. It takes no edits.
+    Beyond,
+}
+
 pub struct Document {
     pdf: Pdf,
     settings: InterpreterSettings,
@@ -175,6 +188,8 @@ pub struct Document {
     /// Its last xref section, which an update points back to; an error if it's damaged (hayro
     /// may still open it by rebuilding its cross-reference data).
     last_xref: Result<BaseXref, WriteError>,
+    /// [`Document::damage`], once it's been asked for.
+    damage: OnceCell<Damage>,
     /// Its encryption and permissions.
     security: Security,
 }
@@ -198,7 +213,7 @@ impl Document {
             annotation_filter: Some(Arc::new(comments::drawn)),
             ..InterpreterSettings::default()
         };
-        Ok(Document { pdf, settings, page_index: OnceCell::new(), last_xref, security })
+        Ok(Document { pdf, settings, page_index: OnceCell::new(), last_xref, damage: OnceCell::new(), security })
     }
 
     pub fn page_count(&self) -> usize {
@@ -300,8 +315,36 @@ impl Document {
     pub fn may_sign(&self) -> MaySign {
         let readable =
             self.last_xref.as_ref().is_ok_and(|xref| xref_check::leads_to_objects(self.pdf.data().as_ref(), xref));
-        let damaged = !readable || !self.security.trailer_matches_encryption();
+        let damaged = !readable || self.damage() != Damage::None || !self.security.trailer_matches_encryption();
         signing::may_sign(damaged, self.security.may_sign(), self.pdf.xref())
+    }
+
+    /// Whether the document has to be repaired before it takes edits, and whether it can be. Goes
+    /// through all of its cross-reference data the first time, and where that's damaged through
+    /// its objects.
+    pub fn damage(&self) -> Damage {
+        *self.damage.get_or_init(|| self.find_damage())
+    }
+
+    fn find_damage(&self) -> Damage {
+        let Ok(last) = &self.last_xref else { return Damage::Beyond };
+        let loses_objects = last.next_object_number(self.pdf.data().as_ref()).is_err()
+            || xref_check::leaves_out_used_objects(&self.pdf, last);
+        match (loses_objects, self.can_be_rewritten()) {
+            (false, _) => Damage::None,
+            (true, true) => Damage::Repairable,
+            (true, false) => Damage::Beyond,
+        }
+    }
+
+    /// Can it be written anew (see `compact`)? Not if that would lose its encryption or break a
+    /// signature or usage rights.
+    pub(crate) fn can_be_rewritten(&self) -> bool {
+        // Encrypted, also where only its last trailer says so, or only an earlier one that hayro
+        // found when the last one wouldn't do.
+        !self.security.is_encrypted()
+            && self.security.trailer_matches_encryption()
+            && self.restrictions() == EditRestrictions::None
     }
 
     /// The packets of a dynamic form: None unless the document asks to be laid out from them

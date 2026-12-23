@@ -48,6 +48,18 @@ pub(super) fn failure_toast(content: &ToastContent, k: &Kit, layer: &mut Vec<El>
             .description(why.clone())
             .on_close(State::close_failure_toast)
             .build(k),
+        ToastContent::RepairFailed => Toast::new("repairfailed", "Couldn't repair the document")
+            .icon(k, k.glyph.circle_x)
+            .description("It's too damaged to change.")
+            .on_close(State::close_failure_toast)
+            .build(k),
+        ToastContent::RepairedPages(n) => {
+            let pages = if *n == 1 { "1 page that was" } else { &format!("{n} pages that were") };
+            Toast::new("repairedpages", "Document repaired")
+                .description(format!("The repair found {pages} missing. Your change wasn't made: make it again."))
+                .on_close(State::close_failure_toast)
+                .build(k)
+        }
         ToastContent::Copy { title, why } => {
             let toast = Toast::new("copyfailed", title.clone()).icon(k, k.glyph.circle_x);
             match why {

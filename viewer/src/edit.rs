@@ -37,7 +37,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
-use pdfcore::{Document, Edit, Point};
+use pdfcore::{Damage, Document, Edit, Point};
 use rune::Tx;
 use xfa::FormState;
 
@@ -121,6 +121,11 @@ impl EditList {
     /// Marks the current applied prefix as matching what is saved on disk.
     pub(crate) fn mark_saved(&mut self) {
         self.saved_at = Some(self.applied);
+    }
+
+    /// Marks the document without edits as differing from what's on disk (it was repaired).
+    pub(crate) fn mark_changed(&mut self) {
+        self.saved_at = None;
     }
 
     /// Do the applied edits take a page, comment or attached file out of the document?
@@ -288,6 +293,12 @@ impl State {
         if pages.is_empty() || self.delete_blocked(&pages).is_some() {
             return;
         }
+        if self.asks_to_repair({
+            let pages = pages.clone();
+            move |s, tx| s.delete_pages(pages, tx)
+        }) {
+            return;
+        }
         self.edit(Edit::DeletePages { pages }, tx);
         // The thumbnail selected now, in view.
         let cols = self.thumbs_in_view.cols.max(1);
@@ -410,11 +421,20 @@ impl State {
     /// Adds `edit` (bringing in pages `new_ids`, leaving form state `form`) and shows the
     /// result; see [`State::edit`]. Only an edit the document allows is made (see `read_only`);
     /// attached file edits leave the form state as it was.
+    ///
+    /// On a document that has to be repaired first it asks for that (see `repair`) and makes the
+    /// edit after it; a caller with more to do once the edit is made asks itself, before.
     fn push_edit(&mut self, edit: Edit, new_ids: Vec<PageId>, form: Option<Rc<FormState>>, tx: &mut Tx) -> bool {
-        let Some(doc) = self.doc.as_mut() else { return false };
-        if !doc.allows_edit(&edit) {
+        if !self.doc.as_ref().is_some_and(|d| d.allows_edit(&edit)) {
             return false;
         }
+        if self.doc.as_ref().is_some_and(|d| d.damage != Damage::None) {
+            self.asks_to_repair(move |s, tx| {
+                s.push_edit(edit, new_ids, form, tx);
+            });
+            return false;
+        }
+        let Some(doc) = self.doc.as_mut() else { return false };
         let changed = edit.changed_pages();
         let gone = match edit {
             Edit::DeleteComment { page, order } => {
@@ -436,7 +456,7 @@ impl State {
     /// Rebuilds the open document with its first `applied` edits, invalidating only `changed`
     /// pages and keeping the view where it was (see the module's doc for pages that went or came
     /// back). Returns whether the rebuild succeeded.
-    fn rebuild(&mut self, applied: usize, changed: &[usize], tx: &mut Tx) -> bool {
+    pub(crate) fn rebuild(&mut self, applied: usize, changed: &[usize], tx: &mut Tx) -> bool {
         let Some(doc) = &self.doc else { return false };
         let password = doc.password.as_str();
         let rebuilt = pdfcore::apply_edits_with_password(&doc.base_bytes, password, doc.edits.prefix(applied))

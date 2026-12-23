@@ -1,13 +1,15 @@
 //! Whether a file's cross-reference data leads to its objects. hayro opens a file whose data
 //! doesn't, or that it can't read, by looking for the objects itself, and doesn't tell; but an
 //! update appended to such a file points back to the wrong data, so whoever reads the result has
-//! to rebuild it as well. Also which object numbers are free, whatever the trailer's `/Size` says.
+//! to rebuild it as well. Also which object numbers are free, whatever the trailer's `/Size` says,
+//! and whether the document uses objects that have no entry ([`leaves_out_used_objects`]).
 
 use std::collections::{HashMap, HashSet};
 
-use hayro::hayro_syntax::object::{Array, Dict, FromBytes, ObjectIdentifier, Stream};
+use hayro::hayro_syntax::Pdf;
+use hayro::hayro_syntax::object::{Array, Dict, FromBytes, Object, ObjectIdentifier, Stream};
 
-use crate::writer::{BaseXref, skip_ws};
+use crate::writer::{self, BaseXref, Value, skip_ws};
 
 /// The most sections hayro follows back.
 const MAX_SECTIONS: usize = 256;
@@ -36,6 +38,9 @@ enum Entry {
 struct Xref {
     /// Each object's newest entry, by its number.
     entries: HashMap<u32, Entry>,
+    /// The objects with an entry in use, each with its newest one: what hayro goes by, which
+    /// passes over free entries, also where they're newer.
+    in_use: HashMap<ObjectIdentifier, Entry>,
     /// One more than the highest number that any entry is for.
     end: u32,
     /// Does an xref stream have an object's entry that its `/Size` or `/Index` leaves out, so that
@@ -74,6 +79,49 @@ pub(crate) fn leads_to_objects(file: &[u8], last: &BaseXref) -> bool {
         }
     }
     astray.is_empty() || !objects(file).any(|id| astray.contains(&id))
+}
+
+/// Does `pdf`, whose last cross-reference section is `last`, use an object that its
+/// cross-reference data has no entry for? Such an object either doesn't show, and a save would
+/// drop it, or shows only because hayro rebuilt the data over a wrong entry elsewhere: an edit may
+/// mend that one, and then the object is gone from the result. Wrong entries alone lose nothing,
+/// nor does data that can't be read at all: whoever reads the result rebuilds it again.
+pub(crate) fn leaves_out_used_objects(pdf: &Pdf, last: &BaseXref) -> bool {
+    let file = pdf.data().as_ref();
+    let Some(xref) = Xref::read(file, last.offset()) else { return false };
+    // Freed ones were taken out on purpose; what still names one names nothing.
+    let without_entry: HashSet<ObjectIdentifier> = objects(file)
+        .filter(|id| !xref.in_use.contains_key(id) && !xref.entries.contains_key(&id.obj_number))
+        .collect();
+    let rebuilds = xref
+        .in_use
+        .iter()
+        .any(|(&id, entry)| matches!(*entry, Entry::Plain { offset, .. } if object_at(file, offset) != Some(id)));
+    if without_entry.is_empty() && !rebuilds {
+        return false;
+    }
+    let (root, info) = last.root_and_info();
+    let mut todo: Vec<ObjectIdentifier> = [Some(root), info].into_iter().flatten().collect();
+    let mut seen = HashSet::new();
+    let mut missing = Vec::new();
+    while let Some(id) = todo.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        if without_entry.contains(&id) {
+            return true;
+        }
+        match pdf.xref().get::<Object<'_>>(id) {
+            Some(_) if !xref.in_use.contains_key(&id) => return true,
+            Some(Object::Stream(s)) => {
+                writer::Dict::from_hayro(s.dict()).values().for_each(|v| writer::refs(v, &mut todo));
+            }
+            Some(object) => writer::refs(&Value::from_object(&object), &mut todo),
+            None => missing.push(id),
+        }
+    }
+    // hayro rebuilds the data when it comes to a wrong entry, which may have been after these.
+    missing.into_iter().any(|id| !xref.in_use.contains_key(&id) && pdf.xref().get::<Object<'_>>(id).is_some())
 }
 
 /// The first number free for a new object in `file`, whose last cross-reference section is `last`:
@@ -149,6 +197,14 @@ impl Xref {
     /// Adds object `number`'s entry, unless a newer section gave it one.
     fn add(&mut self, number: u32, entry: Entry) {
         self.end = self.end.max(number.saturating_add(1));
+        let generation = match entry {
+            Entry::Free => None,
+            Entry::Plain { generation, .. } => Some(generation),
+            Entry::Packed { .. } => Some(0),
+        };
+        if let Some(generation) = generation {
+            self.in_use.entry(ObjectIdentifier::new(number, generation)).or_insert(entry);
+        }
         self.entries.entry(number).or_insert(entry);
     }
 

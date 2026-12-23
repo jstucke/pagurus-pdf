@@ -40,6 +40,7 @@ mod placing;
 mod print;
 mod read_only;
 mod reorder;
+mod repair;
 mod save;
 mod scroll_bar;
 mod sidebar_switcher;

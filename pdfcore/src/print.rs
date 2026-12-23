@@ -21,7 +21,7 @@ use std::sync::Arc;
 use crate::compact;
 use crate::page_tree;
 use crate::writer::{self, Obj, Update, Value, WriteError};
-use crate::{Bytes, Document, OpenError};
+use crate::{Bytes, Damage, Document, OpenError};
 
 /// Why there are no bytes to print.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,6 +118,10 @@ fn cut(base: &Bytes, doc: &Document, chosen: &BTreeSet<usize>) -> Result<Bytes, 
     // The writer carries over the `/Encrypt` of the trailer it appends to; one that doesn't name
     // the encryption hayro found (a damaged or unusual file) would lose it.
     if !doc.security.trailer_matches_encryption() {
+        return Err(PrintError::Damaged);
+    }
+    // The cut could lose objects that the cross-reference data has no entry for.
+    if doc.damage() != Damage::None {
         return Err(PrintError::Damaged);
     }
     let xref = doc.last_xref.as_ref().map_err(|e| e.clone())?;

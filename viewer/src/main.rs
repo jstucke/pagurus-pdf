@@ -35,6 +35,7 @@ mod placing;
 mod position;
 mod print;
 mod read_only;
+mod repair;
 mod save;
 mod schedule;
 mod selection;

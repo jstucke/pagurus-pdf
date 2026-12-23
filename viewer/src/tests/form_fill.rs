@@ -111,7 +111,7 @@ fn typing_is_committed_before_a_save_or_an_undo() {
     let mut rt = app_on(FORM);
     typing_over(&mut rt, "Form1.Person.Name");
     type_text(&mut rt, "Grace Hopper");
-    rt.update(|s, tx| s.commit_typing(tx));
+    rt.update(|s, tx| assert!(s.commit_typing(tx)));
     assert_eq!(value(&rt, "Form1.Person.Name").as_deref(), Some("Grace Hopper"), "as Save commits it");
     typing_over(&mut rt, "Form1.Person.Name");
     type_text(&mut rt, "Someone else");
@@ -318,7 +318,7 @@ pub(super) fn data_of(bytes: &[u8], password: &str) -> String {
 }
 
 /// Types `name` into the name field and leaves it.
-fn fill_in_name(rt: &mut Runtime<State>, name: &str) {
+pub(super) fn fill_in_name(rt: &mut Runtime<State>, name: &str) {
     typing_over(rt, "Form1.Person.Name");
     type_text(rt, name);
     key(rt, Key::Tab);
