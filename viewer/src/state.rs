@@ -99,7 +99,8 @@ pub(crate) struct Doc {
     pub(crate) opened_id: u64,
     pub(crate) path: PathBuf,
     pub(crate) name: String,
-    /// The file's bytes as opened, which the edits apply to (see `edit`).
+    /// The file's bytes as opened, or as repaired (see `repair`), which the edits apply to (see
+    /// `edit`).
     pub(crate) base_bytes: Bytes,
     /// The edits made since it opened and the undo/redo cursor (see `edit`).
     pub(crate) edits: EditList,

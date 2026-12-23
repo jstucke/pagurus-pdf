@@ -12,7 +12,9 @@ encrypted document, whose update `encrypt.rs` encrypts; structural edits flatten
 tree, `page_tree.rs`; inserted pages' object graphs are copied by `insert.rs`), `prepare_save`
 (what a save writes: the document written anew with only what it still uses, as one revision,
 once it reads back the same, ADR 0007, or as given if signed, certified, encrypted, carrying
-usage rights or damaged; `compact.rs`),
+usage rights or damaged; `compact.rs`), `repair` (a damaged document written anew with the objects
+its cross-reference data doesn't lead to, before it takes edits, where `Document::damage` says so;
+`repair.rs`),
 `sign` and `save_and_sign` (sign a document in a new signature field, visible or not, or in an
 empty one it has, `Document::empty_signature_fields`, with a `SigningIdentity`, such as `signing::p12::open` reads
 from a .p12 file, ADR 0010, as one incremental update; `identity_signer` says who signs with one, `Document::may_sign` says which signatures

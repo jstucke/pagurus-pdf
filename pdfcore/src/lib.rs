@@ -38,7 +38,9 @@
 //!   the document allows ([`signing`]),
 //! - [`prepare_save`] says what a save writes ([`SaveBytes`]): a document written anew with only
 //!   what it still uses, as one revision (ADR 0007), once it reads back as the document did, or
-//!   the bytes as given ([`SaveOutcome`] says why).
+//!   the bytes as given ([`SaveOutcome`] says why),
+//! - [`Document::damage`] says whether a damaged document has to be repaired before it takes edits
+//!   ([`Damage`]), which [`repair()`] does.
 //!
 //! Replies to comments and the document's own popups are never drawn on the page (see
 //! `comments.rs`).
@@ -68,6 +70,7 @@ pub mod outline;
 mod page_tree;
 mod pdf_date;
 mod print;
+mod repair;
 mod restrictions;
 pub mod signatures;
 pub mod signing;
@@ -91,7 +94,7 @@ pub use area::Area;
 pub use attach::NewFile;
 pub use attached_files::{AttachedFile, FileSize};
 pub use comments::{Attachment, Comment, CommentKind, Date, Reply, ReviewState, Verdict};
-pub use compact::{SaveBytes, SaveOutcome, prepare_save, repair};
+pub use compact::{SaveBytes, SaveOutcome, prepare_save};
 pub use edit::{Edit, EditError, apply_edits, apply_edits_with_password, source_page_count};
 pub use form_packets::{FormPackets, FormPacketsError};
 pub use hayro::kurbo::{Point, Rect};
@@ -100,6 +103,7 @@ pub use mark::{Color, LocalTime, TextMark, TextMarkKind};
 pub use outline::OutlineEntry;
 pub use pdf_date::ClockTime;
 pub use print::{PrintError, pages_to_print};
+pub use repair::{Damage, repair};
 pub use restrictions::EditRestrictions;
 pub use signatures::{
     BrokenReason, CantCheckReason, CertificateFault, CertificateFileError, EmptySignatureField, NotVerifiedReason,
@@ -165,19 +169,6 @@ pub struct Rendered {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
-}
-
-/// How damaged a document is ([`Document::damage`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Damage {
-    /// Not in a way that keeps it from being changed (wrong offsets, say, which a save mends).
-    None,
-    /// An edit or a save could lose some of its objects, as its cross-reference data has no entry
-    /// for them, hides them or can't be read; [`repair`] writes it anew with all that's found.
-    Repairable,
-    /// Likewise, but it can't be written anew: it's signed, encrypted or carries usage rights, or
-    /// its last cross-reference section can't be found. It takes no edits.
-    Beyond,
 }
 
 pub struct Document {
@@ -329,7 +320,7 @@ impl Document {
     fn find_damage(&self) -> Damage {
         let Ok(last) = &self.last_xref else { return Damage::Beyond };
         let loses_objects = last.next_object_number(self.pdf.data().as_ref()).is_err()
-            || xref_check::leaves_out_used_objects(&self.pdf, last);
+            || repair::leaves_out_used_objects(&self.pdf, last);
         match (loses_objects, self.can_be_rewritten()) {
             (false, _) => Damage::None,
             (true, true) => Damage::Repairable,

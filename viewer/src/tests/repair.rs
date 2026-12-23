@@ -166,6 +166,7 @@ fn typing_in_the_card_waits_for_the_repair_also_when_the_window_closes() {
 
     let mut rt = typing("Dropped.");
     assert!(!simulate_close_request(&mut rt));
+    assert!(!simulate_close_request(&mut rt) && asks(&rt), "nor at a second try");
     press(&mut rt, "repairprompt-cancel");
     assert_eq!(rt.state.card_text.text, "Please check this sentence.");
     assert!(simulate_close_request(&mut rt), "nothing left to keep");
@@ -189,9 +190,8 @@ fn a_repair_that_finds_more_pages_shows_them_and_doesnt_make_the_change() {
     assert!(!asks(&rt) && rt.state.can_undo());
 }
 
-#[test]
-fn a_form_filled_in_keeps_what_was_typed_after_the_repair() {
-    // Without its usage rights, which a repair would break.
+/// The viewer on `FORM` in need of a repair, without its usage rights, which that would break.
+fn app_on_damaged_form(dir: &TempDir) -> Runtime<State> {
     let form = |missing| {
         let mut pdf = damaged(FORM, missing, true);
         let perms = pdf.windows(6).position(|w| w == b"/Perms").unwrap();
@@ -202,8 +202,13 @@ fn a_form_filled_in_keeps_what_was_typed_after_the_repair() {
         pdfcore::Document::open(pdf.clone().into()).is_ok_and(|d| d.damage() == pdfcore::Damage::Repairable)
     };
     let pdf = (1..20).map(form).find(needs_it).expect("an object it uses");
+    app_with(dir, "form.pdf", &pdf).0
+}
+
+#[test]
+fn a_form_filled_in_keeps_what_was_typed_after_the_repair() {
     let dir = TempDir::new("repair-form");
-    let (mut rt, _) = app_with(&dir, "form.pdf", &pdf);
+    let mut rt = app_on_damaged_form(&dir);
     let name = |rt: &Runtime<State>| value(rt, "Form1.Person.Name").unwrap();
     let before = name(&rt);
     fill_in_name(&mut rt, "Berta");
@@ -214,6 +219,36 @@ fn a_form_filled_in_keeps_what_was_typed_after_the_repair() {
     assert!(rt.state.can_undo());
     undo(&mut rt);
     assert_eq!(name(&rt), before);
+}
+
+#[test]
+fn what_a_forms_script_shows_and_asks_for_waits_for_the_repair() {
+    let dir = TempDir::new("repair-form-script");
+    // As a button whose script changes a value, shows a message and asks for Add file….
+    let press_button = |rt: &mut Runtime<State>| {
+        let id = form_view(rt).at("Form1.Person.Name");
+        rt.update(|s, tx| {
+            let press = move |form: &mut xfa::Form| {
+                let mut outcome = form.commit_text(id, "Berta");
+                outcome.messages.push(xfa::Message { title: String::new(), text: "Filled in.".into() });
+                outcome.requests.push(xfa::Request::AddFileAttachment);
+                outcome
+            };
+            s.fill(press, tx);
+        });
+        settle(rt);
+    };
+    let mut rt = app_on_damaged_form(&dir);
+    press_button(&mut rt);
+    assert!(asks(&rt));
+    press(&mut rt, "repairprompt-cancel");
+    assert!(!rt.state.dialog_open() && rt.file_dialog().is_none(), "canceled, so nothing of it");
+    press_button(&mut rt);
+    press(&mut rt, "repairprompt-repair");
+    assert_eq!(value(&rt, "Form1.Person.Name").as_deref(), Some("Berta"));
+    assert!(overlay_texts(&rt, "formmessage-dialog").iter().any(|t| t == "Filled in."));
+    press(&mut rt, "formmessage-ok");
+    assert_eq!(rt.file_dialog().map(|(_, o)| o.title.clone()).as_deref(), Some("Add file"));
 }
 
 #[test]

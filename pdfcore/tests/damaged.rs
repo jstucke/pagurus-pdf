@@ -194,3 +194,157 @@ fn repairing_what_needs_none_changes_nothing() {
     let right = fixture(PLAIN);
     assert_eq!(repair(&right).unwrap(), right);
 }
+
+/// A PDF put together object by object, whose xref section has the entries it's told to.
+#[derive(Default)]
+struct File {
+    bytes: Vec<u8>,
+    /// Each entry of an xref stream: number, kind, and the other two fields.
+    entries: Vec<(u32, u8, u32, u16)>,
+}
+
+impl File {
+    fn new() -> File {
+        File { bytes: b"%PDF-1.7\n".to_vec(), entries: Vec::new() }
+    }
+
+    /// Adds object `number`, with an entry.
+    fn object(&mut self, number: u32, body: &str) {
+        self.entries.push((number, 1, self.bytes.len() as u32, 0));
+        self.without_entry(number, body);
+    }
+
+    /// Adds object `number`, without one.
+    fn without_entry(&mut self, number: u32, body: &str) {
+        self.bytes.extend_from_slice(format!("{number} 0 obj\n{body}\nendobj\n").as_bytes());
+    }
+
+    /// Adds object stream `number` with `objects`, and an entry for it but not for them.
+    fn object_stream(&mut self, number: u32, objects: &[(u32, &str)]) {
+        let (mut head, mut data) = (String::new(), String::new());
+        for (n, body) in objects {
+            head.push_str(&format!("{n} {} ", data.len()));
+            data.push_str(&format!("{body} "));
+        }
+        let (count, first, length) = (objects.len(), head.len(), head.len() + data.len());
+        let dict = format!("<< /Type /ObjStm /N {count} /First {first} /Length {length} >>");
+        self.object(number, &format!("{dict}\nstream\n{head}{data}\nendstream"));
+    }
+
+    /// The file, object 1 its catalog, with an xref stream.
+    fn finish(mut self) -> Bytes {
+        let at = self.bytes.len();
+        let mut data = Vec::new();
+        let mut index = String::new();
+        for (number, kind, second, third) in &self.entries {
+            index.push_str(&format!("{number} 1 "));
+            data.push(*kind);
+            data.extend_from_slice(&second.to_be_bytes());
+            data.extend_from_slice(&third.to_be_bytes());
+        }
+        let dict = format!("/Type /XRef /Size 99 /Root 1 0 R /W [1 4 2] /Index [{index}] /Length {}", data.len());
+        self.bytes.extend_from_slice(format!("98 0 obj\n<< {dict} >>\nstream\n").as_bytes());
+        self.bytes.extend_from_slice(&data);
+        self.bytes.extend_from_slice(format!("\nendstream\nendobj\nstartxref\n{at}\n%%EOF\n").as_bytes());
+        Arc::new(self.bytes)
+    }
+}
+
+/// A page `width` points wide.
+fn page(width: u32) -> String {
+    format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} 50] >>")
+}
+
+fn pages(kids: &str) -> String {
+    format!("<< /Type /Pages /Count {} /Kids [{kids}] >>", kids.matches('R').count())
+}
+
+fn widths(pdf: &Bytes) -> Vec<f32> {
+    Document::open(pdf.clone()).unwrap().page_sizes().iter().map(|s| s[0]).collect()
+}
+
+/// An attached PDF, uncompressed, with objects numbered as the document's; its `/Length` is another
+/// object if `length` names one.
+fn attached(length: Option<u32>) -> (String, usize) {
+    let mut inner = File::new();
+    inner.object(1, "<< /Type /Catalog /Pages 2 0 R >>");
+    inner.object(2, &pages("3 0 R 4 0 R 20 0 R"));
+    for n in [3, 4, 20] {
+        inner.object(n, &page(7));
+    }
+    inner.without_entry(6, "<< /Length 3 >>\nstream\nabc\nendstream");
+    // As text: the test's files are ASCII but for the xref stream, which it can do without.
+    let inner = String::from_utf8(inner.bytes).unwrap();
+    let says = length.map_or(inner.len().to_string(), |n| format!("{n} 0 R"));
+    (format!("<< /Length {says} >>\nstream\n{inner}\nendstream"), inner.len())
+}
+
+#[test]
+fn a_repair_takes_nothing_from_an_attached_pdf() {
+    for length in [None, Some(9)] {
+        let mut file = File::new();
+        file.object(1, "<< /Type /Catalog /Pages 2 0 R /AF 5 0 R >>");
+        file.object(2, &pages("3 0 R 4 0 R"));
+        file.object(3, &page(100));
+        file.without_entry(4, &page(200));
+        let (body, len) = attached(length);
+        file.object(5, &body);
+        file.object(9, &len.to_string());
+        let base = file.finish();
+        assert_eq!(widths(&base), [100.0], "one doesn't show");
+        assert_eq!(damage(&base), Damage::Repairable);
+        assert_eq!(widths(&repair(&base).unwrap()), [100.0, 200.0], "{length:?}");
+    }
+}
+
+#[test]
+fn what_only_an_attached_pdf_has_needs_no_repair() {
+    let mut file = File::new();
+    file.object(1, "<< /Type /Catalog /Pages 2 0 R /AF 5 0 R /Gone 20 0 R >>");
+    file.object(2, &pages("3 0 R"));
+    file.object(3, &page(100));
+    file.object(5, &attached(None).0);
+    assert_eq!(damage(&file.finish()), Damage::None);
+}
+
+#[test]
+fn a_freed_object_that_something_still_names_needs_no_repair() {
+    let mut file = File::new();
+    file.object(1, "<< /Type /Catalog /Pages 2 0 R /Gone 20 0 R >>");
+    file.object(2, &pages("3 0 R"));
+    file.object(3, &page(100));
+    file.without_entry(20, "(deleted)");
+    file.entries.push((20, 0, 0, 1));
+    assert_eq!(damage(&file.finish()), Damage::None);
+}
+
+#[test]
+fn objects_in_object_streams_without_an_entry_are_found_the_last_version_first() {
+    let mut file = File::new();
+    file.object(1, "<< /Type /Catalog /Pages 2 0 R >>");
+    file.object(2, &pages("3 0 R 4 0 R"));
+    file.object(3, &page(100));
+    file.without_entry(4, &page(7));
+    let (new, unused) = (page(200), page(8));
+    file.object_stream(10, &[(3, &unused), (4, &new)]);
+    let base = file.finish();
+    assert_eq!(widths(&base), [100.0], "one doesn't show");
+    assert_eq!(damage(&base), Damage::Repairable);
+    // The first page as its entry says, though there's another version after it.
+    assert_eq!(widths(&repair(&base).unwrap()), [100.0, 200.0]);
+}
+
+#[test]
+fn the_right_entries_of_an_object_stream_stay() {
+    let mut file = File::new();
+    file.object(1, "<< /Type /Catalog /Pages 2 0 R >>");
+    let (kids, first, last) = (pages("3 0 R 4 0 R 5 0 R"), page(100), page(300));
+    file.object_stream(10, &[(2, &kids), (3, &first), (5, &last)]);
+    file.entries.extend([(2, 2, 10, 0), (3, 2, 10, 1), (5, 2, 10, 2)]);
+    file.without_entry(4, &page(200));
+    let base = file.finish();
+    assert_eq!(widths(&base), [100.0, 300.0]);
+    let repaired = repair(&base).unwrap();
+    assert_eq!(widths(&repaired), [100.0, 200.0, 300.0]);
+    assert_eq!(damage(&repaired), Damage::None);
+}

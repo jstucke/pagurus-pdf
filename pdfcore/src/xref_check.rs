@@ -1,15 +1,13 @@
 //! Whether a file's cross-reference data leads to its objects. hayro opens a file whose data
 //! doesn't, or that it can't read, by looking for the objects itself, and doesn't tell; but an
 //! update appended to such a file points back to the wrong data, so whoever reads the result has
-//! to rebuild it as well. Also which object numbers are free, whatever the trailer's `/Size` says,
-//! and whether the document uses objects that have no entry ([`leaves_out_used_objects`]).
+//! to rebuild it as well. Also which object numbers are free, whatever the trailer's `/Size` says.
 
 use std::collections::{HashMap, HashSet};
 
-use hayro::hayro_syntax::Pdf;
-use hayro::hayro_syntax::object::{Array, Dict, FromBytes, Object, ObjectIdentifier, Stream};
+use hayro::hayro_syntax::object::{Array, Dict, FromBytes, ObjectIdentifier, Stream};
 
-use crate::writer::{self, BaseXref, Value, skip_ws};
+use crate::writer::{BaseXref, skip_ws};
 
 /// The most sections hayro follows back.
 const MAX_SECTIONS: usize = 256;
@@ -20,27 +18,28 @@ const MAX_NEXT: u32 = 1 << 30;
 
 /// Where the cross-reference data says that an object is.
 #[derive(Clone, Copy)]
-enum Entry {
+pub(crate) enum Entry {
     Free,
     /// At `offset`, with this generation.
     Plain {
         generation: i32,
         offset: usize,
     },
-    /// In this object stream.
+    /// In this object stream, at this place.
     Packed {
         stream: u32,
+        index: u32,
     },
 }
 
 /// The cross-reference data of a file.
 #[derive(Default)]
-struct Xref {
+pub(crate) struct Xref {
     /// Each object's newest entry, by its number.
-    entries: HashMap<u32, Entry>,
+    pub(crate) entries: HashMap<u32, Entry>,
     /// The objects with an entry in use, each with its newest one: what hayro goes by, which
     /// passes over free entries, also where they're newer.
-    in_use: HashMap<ObjectIdentifier, Entry>,
+    pub(crate) in_use: HashMap<ObjectIdentifier, Entry>,
     /// One more than the highest number that any entry is for.
     end: u32,
     /// Does an xref stream have an object's entry that its `/Size` or `/Index` leaves out, so that
@@ -69,7 +68,7 @@ pub(crate) fn leads_to_objects(file: &[u8], last: &BaseXref) -> bool {
                 let id = ObjectIdentifier::new(number, generation);
                 (id, object_at(file, offset) == Some(id))
             }
-            Entry::Packed { stream } => {
+            Entry::Packed { stream, .. } => {
                 let found = matches!(xref.entries.get(&stream), Some(Entry::Plain { .. }));
                 (ObjectIdentifier::new(number, 0), found)
             }
@@ -79,49 +78,6 @@ pub(crate) fn leads_to_objects(file: &[u8], last: &BaseXref) -> bool {
         }
     }
     astray.is_empty() || !objects(file).any(|id| astray.contains(&id))
-}
-
-/// Does `pdf`, whose last cross-reference section is `last`, use an object that its
-/// cross-reference data has no entry for? Such an object either doesn't show, and a save would
-/// drop it, or shows only because hayro rebuilt the data over a wrong entry elsewhere: an edit may
-/// mend that one, and then the object is gone from the result. Wrong entries alone lose nothing,
-/// nor does data that can't be read at all: whoever reads the result rebuilds it again.
-pub(crate) fn leaves_out_used_objects(pdf: &Pdf, last: &BaseXref) -> bool {
-    let file = pdf.data().as_ref();
-    let Some(xref) = Xref::read(file, last.offset()) else { return false };
-    // Freed ones were taken out on purpose; what still names one names nothing.
-    let without_entry: HashSet<ObjectIdentifier> = objects(file)
-        .filter(|id| !xref.in_use.contains_key(id) && !xref.entries.contains_key(&id.obj_number))
-        .collect();
-    let rebuilds = xref
-        .in_use
-        .iter()
-        .any(|(&id, entry)| matches!(*entry, Entry::Plain { offset, .. } if object_at(file, offset) != Some(id)));
-    if without_entry.is_empty() && !rebuilds {
-        return false;
-    }
-    let (root, info) = last.root_and_info();
-    let mut todo: Vec<ObjectIdentifier> = [Some(root), info].into_iter().flatten().collect();
-    let mut seen = HashSet::new();
-    let mut missing = Vec::new();
-    while let Some(id) = todo.pop() {
-        if !seen.insert(id) {
-            continue;
-        }
-        if without_entry.contains(&id) {
-            return true;
-        }
-        match pdf.xref().get::<Object<'_>>(id) {
-            Some(_) if !xref.in_use.contains_key(&id) => return true,
-            Some(Object::Stream(s)) => {
-                writer::Dict::from_hayro(s.dict()).values().for_each(|v| writer::refs(v, &mut todo));
-            }
-            Some(object) => writer::refs(&Value::from_object(&object), &mut todo),
-            None => missing.push(id),
-        }
-    }
-    // hayro rebuilds the data when it comes to a wrong entry, which may have been after these.
-    missing.into_iter().any(|id| !xref.in_use.contains_key(&id) && pdf.xref().get::<Object<'_>>(id).is_some())
 }
 
 /// The first number free for a new object in `file`, whose last cross-reference section is `last`:
@@ -148,25 +104,33 @@ fn next_after(file: &[u8], last: &BaseXref, xref: Option<&Xref>) -> Option<u32> 
 }
 
 /// The identifier of the object that starts at `at` in `file`, if one does.
-fn object_at(file: &[u8], at: usize) -> Option<ObjectIdentifier> {
+pub(crate) fn object_at(file: &[u8], at: usize) -> Option<ObjectIdentifier> {
     ObjectIdentifier::from_bytes(file.get(skip_ws(file, at)..)?)
 }
 
 /// What looks like an object's start (`N G obj`), anywhere in `file`.
 fn objects(file: &[u8]) -> impl Iterator<Item = ObjectIdentifier> {
-    let back_over = |end: usize, is: fn(&u8) -> bool| file[..end].iter().rposition(|b| !is(b)).map_or(0, |i| i + 1);
+    objects_from(file, 0).map(|(id, ..)| id)
+}
+
+/// What looks like an object's start (`N G obj`), anywhere in `file` from `from` on: its identifier,
+/// where it starts, and where what follows `obj` does.
+pub(crate) fn objects_from(file: &[u8], from: usize) -> impl Iterator<Item = (ObjectIdentifier, usize, usize)> {
+    let back_over = move |end: usize, is: fn(&u8) -> bool| {
+        file[from..end].iter().rposition(|b| !is(b)).map_or(from, |i| from + i + 1)
+    };
     let is_space = |b: &u8| b.is_ascii_whitespace() || *b == 0;
-    let ends = file.windows(3).enumerate().filter(|(_, w)| w == b"obj").map(|(i, _)| i);
+    let ends = file[from..].windows(3).enumerate().filter(|(_, w)| w == b"obj").map(move |(i, _)| from + i);
     ends.filter_map(move |end| {
         let generation = back_over(back_over(end, is_space), u8::is_ascii_digit);
         let number = back_over(back_over(generation, is_space), u8::is_ascii_digit);
-        object_at(file, number)
+        Some((object_at(file, number)?, number, end + 3))
     })
 }
 
 impl Xref {
     /// The sections of `file` from the one at `last` back; None if hayro can't read one of them.
-    fn read(file: &[u8], last: usize) -> Option<Xref> {
+    pub(crate) fn read(file: &[u8], last: usize) -> Option<Xref> {
         let mut xref = Xref::default();
         let mut next = Some(last);
         while let Some(at) = next {
@@ -192,6 +156,11 @@ impl Xref {
             next = previous.map(usize::try_from).transpose().ok()?;
         }
         Some(xref)
+    }
+
+    /// Does one of its sections, an xref stream, start at `at`?
+    pub(crate) fn is_section(&self, at: usize) -> bool {
+        self.sections.contains(&at) || self.supplements.contains(&at)
     }
 
     /// Adds object `number`'s entry, unless a newer section gave it one.
@@ -288,13 +257,13 @@ fn stream_entry(mut entry: &[u8], widths: [usize; 3]) -> Option<Entry> {
     Some(match kind.unwrap_or(1) {
         0 => Entry::Free,
         1 => Entry::Plain { generation: i32::try_from(third).ok()?, offset: usize::try_from(second).ok()? },
-        2 => Entry::Packed { stream: u32::try_from(second).ok()? },
+        2 => Entry::Packed { stream: u32::try_from(second).ok()?, index: u32::try_from(third).ok()? },
         _ => return None,
     })
 }
 
 /// The decimal number at `at` in `data`, which moves on to what follows it and white space.
-fn number<T: std::str::FromStr>(data: &[u8], at: &mut usize) -> Option<T> {
+pub(crate) fn number<T: std::str::FromStr>(data: &[u8], at: &mut usize) -> Option<T> {
     let digits = data.get(*at..)?.iter().take_while(|b| b.is_ascii_digit()).count();
     let number = std::str::from_utf8(&data[*at..*at + digits]).ok()?.parse().ok()?;
     *at = skip_ws(data, *at + digits);

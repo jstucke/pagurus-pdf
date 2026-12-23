@@ -170,7 +170,7 @@ pub enum EditError {
     /// The document is encrypted, and the edit isn't one that its permissions allow (only
     /// filling in forms can be), or the password that opens it wasn't given.
     Encrypted,
-    /// The document is damaged so that an update could lose some of its objects; [`crate::repair`]
+    /// The document is damaged so that an update could lose some of its objects; [`crate::repair()`]
     /// writes it anew, and that takes edits ([`Damage::Repairable`]).
     NeedsRepair,
     /// The document's cross-reference data is damaged, so an update can't be appended to it, and

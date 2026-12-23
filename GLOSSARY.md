@@ -289,9 +289,9 @@ Changes appended after a file's original bytes, which stay as they were; a signe
 _Avoid_: Append, patch
 
 **Repair**:
-Writing a damaged document anew with every object found in the file, whatever its index says, before the first edit; only for a document whose index leaves out objects it uses, and only if the reader agrees. A signed or encrypted document, or one with usage rights, can't be repaired and takes no edits then.
+Writing a damaged document anew with every object found in the file, whatever its index (its cross-reference data) says, before the first edit; only for a document whose index leaves out objects it uses, and only if the reader agrees. A signed or encrypted document, or one with usage rights, can't be repaired and takes no edits then.
 _Avoid_: Recovery, fix
 
 **Compacted rewrite**:
-A saved file written anew with only what the document still uses, so deleted pages, comments and attached files and earlier revisions are gone from it (ADR 0007); every save of a document that is neither signed, encrypted nor carries usage rights writes one. Printing an encrypted document may make a decrypted one for the print service, which is never saved.
+A saved file written anew with only what the document still uses, so deleted pages, comments and attached files and earlier revisions are gone from it (ADR 0007); every save of a document that is neither signed, encrypted nor carries usage rights, nor needs a repair it hasn't had, writes one. Printing an encrypted document may make a decrypted one for the print service, which is never saved.
 _Avoid_: Full save, clean save, garbage collection
