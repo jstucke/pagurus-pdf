@@ -12,6 +12,9 @@ use crate::writer::{BaseXref, skip_ws};
 /// The most sections hayro follows back.
 const MAX_SECTIONS: usize = 256;
 
+/// The highest object number that ISO 32000-1 (Annex C) expects of a file.
+const MAX_OBJECT_NUMBER: u32 = 8_388_607;
+
 /// Where the cross-reference data says that an object is.
 #[derive(Clone, Copy)]
 enum Entry {
@@ -34,7 +37,8 @@ struct Xref {
     entries: HashMap<u32, Entry>,
     /// One more than the highest number that any entry is for.
     end: u32,
-    /// Does a `/Size` that's too low hide an object's entry, so that nothing leads to it?
+    /// Does an xref stream have an object's entry that its `/Size` or `/Index` leaves out, so that
+    /// no reader goes by it?
     hides_objects: bool,
     /// Where the sections start.
     sections: HashSet<usize>,
@@ -43,12 +47,12 @@ struct Xref {
 }
 
 /// Does the cross-reference data of `file`, whose last section is `last`, lead to its objects,
-/// and leave numbers for new ones? A wrong entry for an object that isn't in the file at all does no
-/// harm: it's missing either way. Whether an object stream holds the objects said to be in it isn't
+/// without hiding any, and leave numbers for new ones ([`next_object_number`])? A wrong entry for
+/// an object that isn't in the file at all does no harm: it's missing either way. Whether an object stream holds the objects said to be in it isn't
 /// looked at.
 pub(crate) fn leads_to_objects(file: &[u8], last: &BaseXref) -> bool {
     let Some(xref) = Xref::read(file, last.offset()) else { return false };
-    if xref.next_object_number(last).is_none() {
+    if last.next_object_number(file).is_err() {
         return false;
     }
     let mut astray = HashSet::new();
@@ -72,24 +76,22 @@ pub(crate) fn leads_to_objects(file: &[u8], last: &BaseXref) -> bool {
 }
 
 /// The first number free for a new object in `file`, whose last cross-reference section is `last`:
-/// its `/Size`, or past all entries where that's too low (hayro reads the objects from `/Size` on
-/// all the same). If the data can't be read, past all objects in the file, as hayro finds them.
-/// None if that can't be told, if the data hides objects (which an update would lose), or if no
-/// numbers are left.
+/// its `/Size`, or past all entries and all objects in the file where that's too low (hayro reads
+/// the objects from `/Size` on all the same, and finds those without an entry if it has to look
+/// for them). None if the data hides objects (which an update would lose), if it can't be read and
+/// there may be objects that the search doesn't find, or if no numbers are left.
 pub(crate) fn next_object_number(file: &[u8], last: &BaseXref) -> Option<u32> {
-    if let Some(xref) = Xref::read(file, last.offset()) {
-        return xref.next_object_number(last);
-    }
-    // The numbers of those in object streams aren't looked for.
-    if file.windows(7).any(|w| w == b"/ObjStm") {
-        return None;
-    }
-    let highest = objects(file).map(|id| id.obj_number).max();
-    free_from(last.size().max(highest.map_or(0, |n| n.saturating_add(1))))
-}
-
-/// `next`, if it leaves room for new objects' numbers.
-fn free_from(next: u32) -> Option<u32> {
+    let end = match Xref::read(file, last.offset()) {
+        Some(xref) if xref.hides_objects => return None,
+        Some(xref) => xref.end,
+        // The numbers of those in object streams aren't looked for.
+        None if file.windows(7).any(|w| w == b"/ObjStm") => return None,
+        None => 0,
+    };
+    // What only looks like an object may have any number, which mustn't use them all up.
+    let found = objects(file).map(|id| id.obj_number).filter(|&n| n <= MAX_OBJECT_NUMBER).max();
+    let next = last.size().max(end).max(found.map_or(0, |n| n + 1));
+    // Room for new objects' numbers.
     i32::try_from(next).is_ok().then_some(next)
 }
 
@@ -137,11 +139,6 @@ impl Xref {
             next = previous.map(usize::try_from).transpose().ok()?;
         }
         Some(xref)
-    }
-
-    /// See [`next_object_number`].
-    fn next_object_number(&self, last: &BaseXref) -> Option<u32> {
-        if self.hides_objects { None } else { free_from(last.size().max(self.end)) }
     }
 
     /// Adds object `number`'s entry, unless a newer section gave it one.
@@ -201,18 +198,12 @@ impl Xref {
                 self.add(first.checked_add(i)?, stream_entry(entries.next()?, widths)?);
             }
         }
-        // Without an `/Index`, the entries end at the `/Size`, whatever comes after it.
-        if !dict.contains_key(b"Index") {
-            for (number, entry) in (dict.get::<u32>(b"Size")?..).zip(entries) {
-                let hidden = match stream_entry(entry, widths) {
-                    None | Some(Entry::Free) => false,
-                    // Its own is found by its offset.
-                    Some(Entry::Plain { offset, .. }) => skip_ws(file, offset) != skip_ws(file, at),
-                    Some(Entry::Packed { .. }) => true,
-                };
-                self.hides_objects |= hidden && !self.entries.contains_key(&number);
-            }
-        }
+        self.hides_objects |= entries.any(|entry| match stream_entry(entry, widths) {
+            None | Some(Entry::Free) => false,
+            // Its own is found by its offset.
+            Some(Entry::Plain { offset, .. }) => skip_ws(file, offset) != skip_ws(file, at),
+            Some(Entry::Packed { .. }) => true,
+        });
         Some(dict)
     }
 }
@@ -357,6 +348,12 @@ mod tests {
         assert_eq!(table(i32::MAX as u32 - 1, 4), Some(i32::MAX as u32));
         assert_eq!(table(i32::MAX as u32, 4), None, "no numbers left");
 
+        let mut file = File::default();
+        let one = file.add("1 0 obj\n<< >>\nendobj\n");
+        file.add("8 0 obj\n(no entry)\nendobj\n4294967295 0 obj\n");
+        let last = file.table(&[(1, one, 0, 'n')], 2, "");
+        assert_eq!(file.next(last), Some(9), "past those in the file, but not what can't be one");
+
         // An older section's entries count too.
         let mut file = File::default();
         let one = file.add("1 0 obj\n<< >>\nendobj\n");
@@ -373,8 +370,9 @@ mod tests {
         };
         assert_eq!(stream("/Size 3"), Some(3));
         assert_eq!(stream("/Size 1 /Index [0 3]"), Some(3));
-        assert_eq!(stream("/Size 2"), Some(2), "without its own entry");
+        assert_eq!(stream("/Size 2"), Some(3), "without its own entry");
         assert_eq!(stream("/Size 1"), None, "which hides object 1's entry");
+        assert_eq!(stream("/Size 3 /Index [0 1]"), None, "as this does");
         assert_eq!(stream("/Size 4"), Some(4), "more entries than there are, so the objects count");
         assert_eq!(stream("/Size 4 /Of /ObjStm"), None, "nor are all objects found that way");
     }

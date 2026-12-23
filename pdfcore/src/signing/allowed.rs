@@ -47,8 +47,8 @@ impl MaySign {
 /// Why a document doesn't allow a signature.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CantSign {
-    /// It's damaged: its cross-reference data can't be read or doesn't lead to its objects, so an
-    /// update can't build on it.
+    /// It's damaged: its cross-reference data can't be read, doesn't lead to its objects, or
+    /// leaves no numbers for new ones, so an update can't build on it.
     Damaged,
     /// It's a dynamic form, whose pages aren't what's shown.
     DynamicForm,
