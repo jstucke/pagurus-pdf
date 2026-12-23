@@ -16,6 +16,21 @@ use rune::{Cursor, Env, Mods, PointerButton, Runtime, WheelEvent};
 /// Made by `cargo run -p pdfcore --example make_fixture`.
 const SAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test.pdf");
 
+/// A CA's certificate for web servers alone (`extendedKeyUsage=serverAuth`), made with OpenSSL.
+pub(crate) const WEB_CA: &str = "\
+-----BEGIN CERTIFICATE-----
+MIIBlzCCATygAwIBAgIUOe3PA7RcmMdRVsvPd6l7o8ZDjTowCgYIKoZIzj0EAwIw
+FjEUMBIGA1UEAwwLVGVzdCBXZWIgQ0EwHhcNMjYxMjIzMDk0NzQxWhcNMzYxMjIw
+MDk0NzQxWjAWMRQwEgYDVQQDDAtUZXN0IFdlYiBDQTBZMBMGByqGSM49AgEGCCqG
+SM49AwEHA0IABMbsNrbtRjH/dldnS61KaupuwWULFspgl0RgqiKf5nGvRvRBbOrW
+KVtn8TcxlpibnsePxVCycBb/ykZbm8/N2xijaDBmMB0GA1UdDgQWBBRuOzyeW2Qn
+HDjymaDRJzZtOUtRMTAfBgNVHSMEGDAWgBRuOzyeW2QnHDjymaDRJzZtOUtRMTAP
+BgNVHRMBAf8EBTADAQH/MBMGA1UdJQQMMAoGCCsGAQUFBwMBMAoGCCqGSM49BAMC
+A0kAMEYCIQDkdqha3X1yEfsRrLvkLuCEQfnfzuPg2fS+M4XmwIixsAIhALwobKf2
+n6xENe2FaggRUyUDu4/KEFGjCvipr+O7zRTe
+-----END CERTIFICATE-----
+";
+
 mod attached_files;
 mod card_color;
 mod card_delete;

@@ -8,8 +8,12 @@
 //! compare with the issuer or the signer; both its answers lead back to the dialog. A file that
 //! can't be imported is said in the dialog, with the reason.
 //!
-//! The list's keys are those of the sidebar's lists: Up, Down, Home and End choose a certificate,
-//! Delete or Backspace removes it.
+//! "Import from the system…" lists the issuers' certificates added to this computer instead (see
+//! `system_issuers`), in the dialog's place, and asks the same question about the chosen one; its
+//! Cancel leads back to that list.
+//!
+//! The lists' keys are those of the sidebar's lists: Up, Down, Home and End choose a certificate,
+//! Delete or Backspace removes it; Enter imports the system's.
 
 use std::path::{Path, PathBuf};
 
@@ -20,6 +24,7 @@ use crate::overlays::Modal;
 use crate::sidebar::list_move;
 use crate::sign::one_line;
 use crate::state::State;
+use crate::system_issuers::{self, SystemIssuers};
 use crate::trusted::{self, Removed, TrustedFiles};
 
 /// The key of the list of trusted certificates.
@@ -28,6 +33,14 @@ pub(crate) const LIST: &str = "trusted";
 /// The key of its row `i`.
 pub(crate) fn row_key(i: usize) -> String {
     format!("trusted{i}")
+}
+
+/// The key of the list of the system's certificates.
+pub(crate) const SYSTEM_LIST: &str = "system";
+
+/// The key of its row `i`.
+pub(crate) fn system_row_key(i: usize) -> String {
+    format!("system{i}")
 }
 
 /// The Settings dialog.
@@ -43,6 +56,38 @@ pub(crate) struct SettingsDialog {
     /// What there is to say about the last import or removal, if anything.
     note: Option<Note>,
     step: Step,
+    /// The system's certificates to choose from, while they show in the dialog's place.
+    system: Option<SystemList>,
+}
+
+/// The issuers' certificates added to this computer, to import one.
+pub(crate) struct SystemList {
+    found: SystemIssuers,
+    /// Which of them are trusted already, as issuers'.
+    trusted: Vec<bool>,
+    selected: Option<usize>,
+}
+
+impl SystemList {
+    /// The certificates, each with whether it's trusted already.
+    pub(crate) fn certificates(&self) -> impl Iterator<Item = (&TrustedCertificate, bool)> {
+        self.found.certificates.iter().zip(self.trusted.iter().copied())
+    }
+
+    /// The folders and files that can't be read, each with the reason.
+    pub(crate) fn unreadable(&self) -> &[String] {
+        &self.found.unreadable
+    }
+
+    /// The chosen row of the list.
+    pub(crate) fn selected(&self) -> Option<usize> {
+        self.selected
+    }
+
+    /// The chosen certificate, if it isn't trusted yet.
+    pub(crate) fn to_import(&self) -> Option<&TrustedCertificate> {
+        self.certificates().nth(self.selected?).filter(|(_, trusted)| !trusted).map(|(certificate, _)| certificate)
+    }
 }
 
 /// What the dialog says about an import or a removal, in sentences.
@@ -54,7 +99,7 @@ pub(crate) struct Note {
 
 /// What the dialog waits for.
 enum Step {
-    /// The reader, in the dialog.
+    /// The reader, in the dialog or the list of the system's certificates.
     Settings,
     /// The file dialog for the certificate to import.
     ChoosingFile,
@@ -83,6 +128,11 @@ impl SettingsDialog {
             Step::AskingToTrust(certificate) => Some(certificate),
             _ => None,
         }
+    }
+
+    /// The system's certificates to choose from, in its place.
+    pub(crate) fn system(&self) -> Option<&SystemList> {
+        self.system.as_ref()
     }
 
     /// Can the chosen row be removed? Only a certificate can: any other file there isn't trusted,
@@ -118,6 +168,7 @@ impl State {
             selected: None,
             note: None,
             step: Step::Settings,
+            system: None,
         };
         dialog.reload();
         self.overlays.show(Modal::Settings(Box::new(dialog)));
@@ -163,14 +214,81 @@ impl State {
         true
     }
 
-    /// "Import…": asks for the file of a certificate to trust.
-    pub(crate) fn ask_certificate_file(&mut self, tx: &mut Tx) {
-        let Some(dialog) = self.overlays.settings_mut().filter(|d| matches!(d.step, Step::Settings)) else { return };
+    /// The dialog, if a certificate can be imported now; it says so if there's no place for one.
+    fn dialog_to_import(&mut self, tx: &mut Tx) -> Option<&mut SettingsDialog> {
+        let dialog = self.overlays.settings_mut().filter(|d| matches!(d.step, Step::Settings))?;
         dialog.note = None;
         if dialog.folder.is_none() {
             let why = "Couldn't import a certificate: there's no folder for it without a home folder.";
-            return dialog.fail(why.into(), tx);
+            dialog.fail(why.into(), tx);
+            return None;
         }
+        Some(dialog)
+    }
+
+    /// "Import from the system…": lists the issuers' certificates added to this computer, the first
+    /// that isn't trusted yet being chosen.
+    pub(crate) fn show_system_certificates(&mut self, tx: &mut Tx) {
+        let found = self.system_root.as_deref().map(system_issuers::find).unwrap_or_default();
+        let Some(dialog) = self.dialog_to_import(tx) else { return };
+        // The folder may have changed since it was read.
+        dialog.reload();
+        let is_trusted = |c| trusted::position(&dialog.trusted.files, c).is_some();
+        let trusted: Vec<bool> = found.certificates.iter().map(is_trusted).collect();
+        let selected = trusted.iter().position(|trusted| !trusted);
+        dialog.system = Some(SystemList { found, trusted, selected });
+        self.recheck_signatures();
+    }
+
+    /// Back from the system's certificates to the dialog (Back, Esc).
+    pub(crate) fn close_system_certificates(&mut self) {
+        if let Some(dialog) = self.overlays.settings_mut() {
+            dialog.system = None;
+        }
+    }
+
+    /// Chooses row `i` of the system's certificates, and gives the list the keys.
+    pub(crate) fn choose_system_certificate(&mut self, i: usize, tx: &mut Tx) {
+        let Some(list) = self.overlays.settings_mut().and_then(|d| d.system.as_mut()) else { return };
+        if i < list.found.certificates.len() {
+            list.selected = Some(i);
+            tx.scroll_into_view_in(SYSTEM_LIST, system_row_key(i));
+        }
+        tx.focus(SYSTEM_LIST, tx.by_keys());
+    }
+
+    /// A key in the list of the system's certificates; false if it isn't one of the list's.
+    pub(crate) fn system_certificates_key(&mut self, e: &KeyEvent, tx: &mut Tx) -> bool {
+        let Some(list) = self.overlays.settings_mut().and_then(|d| d.system.as_ref()) else { return false };
+        if e.mods != Mods::default() {
+            return false;
+        }
+        if e.key == Key::Enter {
+            // A held one may have opened the list.
+            if !tx.key_repeat() {
+                self.import_system_certificate();
+            }
+            return true;
+        }
+        match list_move(&e.key, list.selected, list.found.certificates.len()) {
+            Some(Some(to)) => self.choose_system_certificate(to, tx),
+            Some(None) => {}
+            None => return false,
+        }
+        true
+    }
+
+    /// "Import…" there: asks whether to trust the chosen certificate, unless it's trusted already.
+    pub(crate) fn import_system_certificate(&mut self) {
+        let Some(dialog) = self.overlays.settings_mut() else { return };
+        if let Some(certificate) = dialog.system.as_ref().and_then(SystemList::to_import).cloned() {
+            dialog.step = Step::AskingToTrust(Box::new(certificate));
+        }
+    }
+
+    /// "Import…": asks for the file of a certificate to trust.
+    pub(crate) fn ask_certificate_file(&mut self, tx: &mut Tx) {
+        let Some(dialog) = self.dialog_to_import(tx) else { return };
         dialog.step = Step::ChoosingFile;
         let number = dialog.number;
         let options = FileDialogOptions { title: "Import a certificate".into(), ..Default::default() }
@@ -189,7 +307,7 @@ impl State {
         });
     }
 
-    /// The question's Cancel: back to the dialog.
+    /// The question's Cancel: back to the dialog, or the list of the system's certificates.
     pub(crate) fn cancel_trust(&mut self) {
         if let Some(dialog) = self.overlays.settings_mut() {
             dialog.step = Step::Settings;
@@ -200,6 +318,7 @@ impl State {
     pub(crate) fn confirm_trust(&mut self, tx: &mut Tx) {
         let Some(dialog) = self.overlays.settings_mut() else { return };
         let Step::AskingToTrust(certificate) = std::mem::replace(&mut dialog.step, Step::Settings) else { return };
+        dialog.system = None;
         let Some(folder) = &dialog.folder else { return };
         if let Err(e) = trusted::add(&certificate, folder) {
             dialog.fail(format!("Couldn't import the certificate of {}: {e}.", certificate.name()), tx);

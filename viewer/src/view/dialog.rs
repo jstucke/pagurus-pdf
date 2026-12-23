@@ -33,11 +33,11 @@ use pdfcore::{TrustedCertificate, TrustedKind, WebAddress};
 use rune::{Color, El, TextEdit, Tx, col, el, row, text, text_input};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, popover};
 
-use super::settings::{Section, section};
+use super::settings::{Section, section, system_certificates};
 use crate::attach::AttachPrompt;
 use crate::password::PasswordDialog;
 use crate::save::{SavePrompt, file_name, signed_save_note};
-use crate::settings_dialog::SettingsDialog;
+use crate::settings_dialog::{SettingsDialog, SystemList};
 use crate::sign::{IdentityState, SignDialog, SignText, one_line};
 use crate::signature_list::utc_date;
 use crate::state::State;
@@ -635,11 +635,37 @@ fn trust_dialog(
         .build(k, layer);
 }
 
+/// Adds the system's certificates `list`, to import one, to `layer`, as it is at `now`.
+fn system_dialog(list: &SystemList, now: SystemTime, k: &Kit, layer: &mut Vec<El>) {
+    let mut back = Button::new("Back")
+        .variant(ButtonVariant::Submit)
+        .on_press(State::close_system_certificates)
+        .build(k)
+        .key("system-back")
+        .default_button()
+        .focusable(true);
+    if list.selected().is_none() {
+        back = back.autofocus();
+    }
+    Dialog::new("system", "Import from the system")
+        .fit()
+        .open(true)
+        // As in `trust_dialog`.
+        .click_outside(false)
+        .on_close(State::close_system_certificates)
+        .child(col().w_full().shrink().min_h(0.0).px(16.0).child(system_certificates(list, now, k)))
+        .child(row().w_full().padding(16.0).justify_end().child(back))
+        .build(k, layer);
+}
+
 /// Adds the Settings dialog `dialog` to `layer`, as it is at `now`, or the question it asks in its
 /// place.
 pub(super) fn settings_dialog(dialog: &SettingsDialog, now: SystemTime, k: &Kit, layer: &mut Vec<El>) {
     if let Some(certificate) = dialog.asks_to_trust() {
         return trust_import_dialog(certificate, k, layer);
+    }
+    if let Some(list) = dialog.system() {
+        return system_dialog(list, now, k, layer);
     }
     // One under the other while there's one; tabs of them once there are more.
     let sections = Section::ALL.map(|which| section(which, dialog, now, k));
