@@ -1,6 +1,6 @@
 //! Changing the open document: its edit list, undo and redo, and the rebuild after each edit.
 //!
-//! The document keeps its original bytes, the edits made since it opened, and how many of them
+//! The document keeps its original bytes (or the repaired ones: see `repair`), the edits made since it opened, and how many of them
 //! are applied (`applied`; the ones past it are what Redo puts back). After an edit, undo, or
 //! redo, `pdfcore` builds the original bytes plus one incremental update holding the applied
 //! edits (ADR 0003), and the viewer reopens that in memory, so the pages show exactly what

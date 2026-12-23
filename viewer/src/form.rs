@@ -50,7 +50,7 @@ use std::cell::Ref;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use pdfcore::{Document, Edit, FormPacketsError};
+use pdfcore::{Damage, Document, Edit, FormPacketsError};
 use rune::{Pixels, TextEdit, Tx};
 use xfa::{
     Content, Control, Form, FormState, Header, Kind, Look, Message, Node, NodeId, Outcome, Packets, Problem, ReadError,
@@ -589,8 +589,8 @@ impl State {
         fv.leave(id);
         let typed = fv.texts.get(&id).filter(|t| t.text != fv.shown(id)).map(|t| t.text.clone());
         let made = match typed {
-            Some(typed) => self.fill(|form| form.commit_text(id, &typed), tx),
-            None => self.fill(|form| form.exit(id), tx),
+            Some(typed) => self.fill(move |form| form.commit_text(id, &typed), tx),
+            None => self.fill(move |form| form.exit(id), tx),
         };
         if !made {
             self.revert_form_text(id);
@@ -601,7 +601,7 @@ impl State {
     pub(crate) fn enter_form_field(&mut self, id: NodeId, tx: &mut Tx) {
         let Some(fv) = self.form_view_ref().filter(|fv| fv.form.is_attached(id)) else { return };
         if fv.form.has_event(id, "enter") {
-            self.fill(|form| form.enter(id), tx);
+            self.fill(move |form| form.enter(id), tx);
         }
     }
 
@@ -609,7 +609,7 @@ impl State {
     pub(crate) fn press_form_button(&mut self, id: NodeId, tx: &mut Tx) {
         self.commit_form_texts(tx);
         if self.form_view_ref().is_some_and(|fv| fv.presses(id)) {
-            self.fill(|form| form.press(id), tx);
+            self.fill(move |form| form.press(id), tx);
         }
     }
 
@@ -629,15 +629,14 @@ impl State {
         }
     }
 
-    /// Commits any typing: the comment card's (see `comments`) and the form's. False if that asks
-    /// to repair the document first (see `repair`): what it was committed for has to wait then, or
-    /// the typing would be lost without a word.
+    /// Commits any typing: the comment card's (see `comments`) and the form's. False while
+    /// "Repair file?" shows, also if this makes it (see `repair`): what it was committed for (a
+    /// save, closing) can't go ahead then, or the typing would be lost without a word.
     #[must_use]
     pub(crate) fn commit_typing(&mut self, tx: &mut Tx) -> bool {
-        let asked = self.repair_prompt_shows();
         self.commit_card_text(tx);
         self.commit_form_texts(tx);
-        asked || !self.repair_prompt_shows()
+        !self.repair_prompt_shows()
     }
 
     /// Chooses the item of dropdown `id` saved as `saved`, as one edit after any typing's; the
@@ -649,7 +648,7 @@ impl State {
             fv.leave(id);
         }
         // An edit before may have removed it (`Form::choose` then does nothing).
-        self.fill(|form| form.choose(id, Some(saved)), tx);
+        self.fill(move |form| form.choose(id, Some(saved.clone())), tx);
     }
 
     /// Opens dropdown `id`'s list, or closes it if it's open (see [`State::close_form_list`]).
@@ -677,19 +676,30 @@ impl State {
             // A radio button's problem is its group's.
             fv.leave(fv.form.exclusion_group(id).unwrap_or(id));
         }
-        self.fill(|form| form.toggle_check(id), tx);
+        self.fill(move |form| form.toggle_check(id), tx);
     }
 
     /// Changes the form by `change` as one edit, if it changed anything; returns whether the edit
     /// was made. The scripts' messages and what they ask for queue in `form_effects`. On a form
-    /// that can't be filled in nothing changes.
-    fn fill(&mut self, change: impl FnOnce(&mut Form) -> Outcome, tx: &mut Tx) -> bool {
+    /// that can't be filled in nothing changes. In a document that has to be repaired first, the
+    /// form goes back and `change` runs again after the repair, with what its scripts ask for.
+    pub(crate) fn fill(&mut self, change: impl Fn(&mut Form) -> Outcome + 'static, tx: &mut Tx) -> bool {
         let Some(fv) = self.form_view_mut() else { return false };
         if !fv.fillable {
             return false;
         }
         let before = fv.form.state();
         let outcome = change(&mut fv.form);
+        if outcome.changed && self.doc.as_ref().is_some_and(|d| d.damage != Damage::None) {
+            if let Some(fv) = self.form_view_mut() {
+                fv.take_state(Some(&before));
+            }
+            self.asks_to_repair(move |s, tx| {
+                s.fill(change, tx);
+            });
+            return false;
+        }
+        let Some(fv) = self.form_view_mut() else { return false };
         if outcome.validated {
             fv.flag_all = true;
         }
