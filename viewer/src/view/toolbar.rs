@@ -107,7 +107,7 @@ fn sign_button(s: &State, t: &tok::Theme) -> El {
 
 /// Settings: there with or without a document.
 fn settings_button(t: &tok::Theme) -> El {
-    with_icon(button_base("settings", t), &GEAR, "Settings (Ctrl+,)", t).on_press(State::show_settings)
+    with_icon(button_base("settings", t), &GEAR, "Settings (Ctrl+,)", t).on_press_tx(State::show_settings)
 }
 
 /// An icon button that chooses `tool`, drawn pressed while it's the current tool; disabled
@@ -523,9 +523,7 @@ fn more_menu(s: &State, moved: &[Group], pages: usize, t: &tok::Theme, k: &Kit, 
                 };
                 menu.item(fit(Fit::Width, "Fit width", "fitwidth")).item(fit(Fit::Height, "Fit height", "fitheight"))
             }
-            Group::Settings => {
-                menu.item(more_item("Settings", "settings", |s, _| s.show_settings()).shortcut("Ctrl+,"))
-            }
+            Group::Settings => menu.item(more_item("Settings", "settings", State::show_settings).shortcut("Ctrl+,")),
         };
     }
     menu.build(k, layer)

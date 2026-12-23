@@ -176,9 +176,13 @@ fn signed_name(name: &str) -> String {
     format!("{}-signed.pdf", if stem.is_empty() { "document" } else { stem })
 }
 
-/// `text` as one line, for the dialog's fields, which take no line breaks, and names shown.
+/// `text` as one line, for the dialog's fields, which take no line breaks, and names shown; without
+/// the marks that turn the direction of the text around it, by which a name could pass for another.
 pub(crate) fn one_line(text: &str) -> String {
-    let words: Vec<_> = text.split(char::is_control).filter(|part| !part.is_empty()).collect();
+    let breaks = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
+    let turns = |c: char| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let text = text.replace(turns, "");
+    let words: Vec<_> = text.split(breaks).filter(|part| !part.is_empty()).collect();
     words.join(" ")
 }
 

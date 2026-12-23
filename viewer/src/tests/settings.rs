@@ -482,3 +482,83 @@ fn the_question_fits_the_smallest_window_with_its_buttons() {
     let size = overlay(&rt, "trust-fingerprint").unwrap().0;
     assert_eq!(size.text_size.unwrap()[1], 2.0 * 18.0, "two lines, none of them wrapped");
 }
+
+#[test]
+fn an_import_replaces_nothing_in_the_folder() {
+    let dir = TempDir::new("settings-names-taken");
+    let mut rt = settings_on(ISSUED, &dir, &["issuers/test-signer.md"]);
+    let issuers = dir.path("trusted-certificates").join("issuers");
+    let name = "Test-Root-a9ccf300e84b9fc6.pem";
+    fs::write(issuers.join(name), "notes").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dir.path("elsewhere"), issuers.join(format!("1-{name}"))).unwrap();
+    import(&mut rt, fixture("test-root.pem"));
+    press(&mut rt, "trust-confirm");
+    assert!(verified(&rt));
+    assert_eq!(fs::read(issuers.join(name)).unwrap(), b"notes");
+    assert!(!dir.path("elsewhere").exists());
+    if cfg!(unix) {
+        assert!(issuers.join(format!("2-{name}")).is_file());
+    }
+}
+
+#[test]
+fn a_failed_import_shows_what_the_folder_holds_now() {
+    let dir = TempDir::new("settings-add-fails");
+    let mut rt = settings_on(ISSUED, &dir, &["issuers/test-root.pem"]);
+    assert!(verified(&rt));
+    import(&mut rt, fixture("test-signer-ec.pem"));
+    // Meanwhile.
+    let folder = dir.path("trusted-certificates");
+    fs::remove_dir_all(folder.join("issuers")).unwrap();
+    fs::write(folder.join("signers"), "not a folder").unwrap();
+    press(&mut rt, "trust-confirm");
+    let said = says(&rt, "settings-note").expect("why");
+    assert!(said.starts_with("Couldn't import the certificate of Test Signer EC: "), "{said}");
+    assert!(rows(&rt).is_empty() && !verified(&rt));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_kept_file_leaves_the_folders_names_free_and_its_name_is_shown_plainly() {
+    let dir = TempDir::new("settings-odd-names");
+    let mut rt = settings_on(SIGNED, &dir, &["signers/test-signer-rsa.pem"]);
+    press(&mut rt, "settings-close");
+    let folder = dir.path("trusted-certificates");
+    let odd = "a\nb\u{202e}c\u{2028}d.pem";
+    fs::copy(fixture("test-signer-ec.pem"), folder.join("signers").join(odd)).unwrap();
+    fs::rename(folder.join("signers/test-signer-rsa.pem"), folder.join("signers/issuers")).unwrap();
+    ctrl_comma(&mut rt);
+    for (row, kept) in [("trusted0", "a bc d.pem"), ("trusted0", "1-issuers")] {
+        press(&mut rt, row);
+        press(&mut rt, "trusted-remove");
+        let said = says(&rt, "settings-note").unwrap();
+        assert_eq!(said, format!("Its file holds a private key too, so it was kept, as {}/{kept}.", folder.display()));
+    }
+    assert!(folder.join(odd).is_file() && folder.join("1-issuers").is_file() && !folder.join("issuers").exists());
+    import(&mut rt, fixture("test-root.pem"));
+    press(&mut rt, "trust-confirm");
+    assert_eq!(names(&rt), ["Test Root"]);
+}
+
+#[test]
+fn the_focus_ring_stays_with_the_keys_and_goes_with_the_pointer() {
+    let dir = TempDir::new("settings-ring");
+    let mut rt = settings_on(ISSUED, &dir, &[]);
+    for name in ["test-root.pem", "test-signer-ec.pem", "test-signer-rsa.pem"] {
+        import(&mut rt, fixture(name));
+        press(&mut rt, "trust-confirm");
+    }
+    let ring = |rt: &mut Runtime<State>| {
+        let shows = std::rc::Rc::new(std::cell::Cell::new(false));
+        let seen = shows.clone();
+        rt.update(move |_, tx| seen.set(tx.focus_visible()));
+        shows.get()
+    };
+    click_on(&mut rt, "trusted0");
+    assert!(!ring(&mut rt), "a click");
+    press_key(&mut rt, Key::Down);
+    assert_eq!((chosen(&rt).as_deref(), ring(&mut rt)), (Some("trusted1"), true), "an arrow");
+    press_key(&mut rt, Key::Delete);
+    assert_eq!((names(&rt).len(), ring(&mut rt)), (2, true), "Delete");
+}

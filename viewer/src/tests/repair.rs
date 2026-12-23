@@ -335,6 +335,38 @@ fn an_action_right_after_typing_is_made_with_it() {
 }
 
 #[test]
+fn the_settings_show_after_the_repair_that_typing_asks_for() {
+    let dir = TempDir::new("repair-settings");
+    let settings_shown = |rt: &Runtime<State>| overlay(rt, "settings-dialog").is_some();
+    for (by_key, in_form) in [(true, false), (false, false), (true, true), (false, true)] {
+        let mut rt = if in_form {
+            let mut rt = app_on_damaged_form(&dir);
+            typing_over(&mut rt, "Form1.Person.Name");
+            type_text(&mut rt, "Berta");
+            rt
+        } else {
+            let mut rt = app_with(&dir, "damaged.pdf", &damaged(COMMENTS, 15, true)).0;
+            type_in_annas_card(&mut rt, "Edited");
+            rt
+        };
+        if by_key {
+            command(&mut rt, ',');
+            settle(&mut rt);
+        } else {
+            press(&mut rt, "settings");
+        }
+        assert!(asks(&rt) && !settings_shown(&rt), "{by_key}, {in_form}");
+        press(&mut rt, "repairprompt-repair");
+        assert!(!asks(&rt) && settings_shown(&rt), "{by_key}, {in_form}");
+        if in_form {
+            assert_eq!(value(&rt, "Form1.Person.Name").as_deref(), Some("Berta"));
+        } else {
+            assert_eq!(reopened(&rt).comments(0)[ANNAS_NOTE].text.as_deref(), Some("Edited"));
+        }
+    }
+}
+
+#[test]
 fn no_menu_opens_over_the_question() {
     let dir = TempDir::new("repair-menu");
     let (mut rt, _) = app_with(&dir, "damaged.pdf", &damaged(COMMENTS, 15, true));

@@ -88,8 +88,12 @@ impl TrustedCertificate {
         const END: &[u8] = b"-----END CERTIFICATE-----";
         let find =
             |what: &[u8], from: usize| file[from..].windows(what.len()).position(|w| w == what).map(|i| i + from);
+        // First as DER: a name or an extension in it may hold what looks like a PEM file.
+        if let Some(certificate) = RawCertificate::read(file) {
+            return Ok(TrustedCertificate { kind, certificate });
+        }
         let der = match find(BEGIN, 0) {
-            None => file.to_vec(),
+            None => return Err(CertificateFileError::NoCertificate),
             Some(from) if find(BEGIN, from + 1).is_some() => return Err(CertificateFileError::SeveralCertificates),
             Some(from) => {
                 let to = find(END, from).ok_or(CertificateFileError::NoCertificate)? + END.len();
@@ -137,15 +141,16 @@ impl TrustedCertificate {
         hash.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(":")
     }
 
-    /// Can it verify a signer while it's valid? Not one with limits we don't know, or that isn't
-    /// meant for documents.
+    /// Can it verify a signer while it's valid? Not one with limits we don't know, that isn't
+    /// meant for documents, or whose key we don't check or is no longer safe.
     pub fn can_verify(&self) -> bool {
         let cert = &self.certificate.parsed;
         let limits = usable(cert, system_time(cert.tbs_certificate().validity().not_before));
-        limits.is_ok_and(|l| match self.kind {
+        let may = limits.is_ok_and(|l| match self.kind {
             TrustedKind::Issuer => l.may_issue(0),
             TrustedKind::Signer => l.may_sign(),
-        })
+        });
+        may && Key::is_usable(cert)
     }
 
     /// Are the two the same certificate, whatever each is trusted for?
@@ -922,6 +927,8 @@ mod tests {
         for file in [pem.clone(), format!("Subject: Test Root\n{pem}"), pem.replace('\n', "\r\n"), wide] {
             assert_eq!(read(file.as_bytes()), Ok(der.clone()), "{file}");
         }
+        let marked = Cert { subject: "-----BEGIN CERTIFICATE-----", ..Cert::root() }.make().to_der().unwrap();
+        assert_eq!(read(&marked), Ok(marked.clone()), "DER, whatever is in it");
         let several = read(format!("{pem}{pem}").as_bytes());
         assert_eq!(several, Err(CertificateFileError::SeveralCertificates));
         let followed = [&der[..], b"x"].concat();
@@ -967,6 +974,27 @@ mod tests {
         assert!(!can(Cert { extended_key_usage: for_servers, ..Cert::issued() }));
         assert!(!can(Cert { extension: Some(("2.5.29.30", true)), ..Cert::root() }), "name constraints");
         assert!(!can(Cert { key_usage: Some(KeyUsages::KeyEncipherment), ..Cert::issued() }));
+    }
+
+    #[test]
+    fn a_certificate_whose_key_we_dont_check_or_is_no_longer_safe_can_verify_nobody() {
+        let can = |der: &[u8]| TrustedCertificate::read_as_its_kind(der).unwrap().can_verify();
+        for (key, usable) in [
+            (CertKey::Signer(Signer::Rsa), true),
+            (CertKey::Signer(Signer::ShortRsa), false),
+            (CertKey::PssOnly(Digest::Sha256), true),
+            (CertKey::PssOnly(Digest::Sha1), false),
+        ] {
+            for cert in [Cert::root(), Cert::issued()] {
+                assert_eq!(can(&Cert { key, ..cert }.make().to_der().unwrap()), usable, "{key:?}");
+            }
+        }
+        // P-192 in place of P-256.
+        let mut der = Cert::root().make().to_der().unwrap();
+        let p256 = [0x2a, 0x86, 0x48, 0xce, 0x3d, 3, 1, 7];
+        let at = der.windows(p256.len()).position(|w| w == p256).unwrap();
+        der[at + 7] = 1;
+        assert!(!can(&der));
     }
 
     #[test]
