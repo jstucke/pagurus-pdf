@@ -50,6 +50,11 @@ fn file_in(config_home: Option<OsString>, home: Option<OsString>) -> Option<Path
     Some(config.join("pagurus-pdf").join("settings.toml"))
 }
 
+/// Makes `folder`, the settings' or one in it, if it isn't there, for the user alone.
+pub(crate) fn make_folder(folder: &Path) -> io::Result<()> {
+    DirBuilder::new().recursive(true).mode(0o700).create(folder)
+}
+
 impl Settings {
     /// The settings in `file`; the defaults if it isn't there or can't be read.
     pub(crate) fn read(file: &Path) -> Settings {
@@ -71,7 +76,7 @@ impl Settings {
     pub(crate) fn write(&self, file: &Path) -> io::Result<()> {
         let text = toml::to_string(self).map_err(io::Error::other)?;
         if let Some(folder) = file.parent() {
-            DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
+            make_folder(folder)?;
         }
         write_atomic(file, text.as_bytes())
     }

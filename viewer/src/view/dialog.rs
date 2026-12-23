@@ -22,14 +22,22 @@
 //!   Taller than the window, its middle scrolls.
 //! - "Sign with deleted content?": asks in its place before signing a file that deleted content
 //!   stays in, with Cancel (back to it) and Sign anyway (default).
+//! - "Settings": its sections (see `view::settings`), and Close (default), as every change takes
+//!   effect at once.
+//! - "Trust this certificate?": asks in its place before importing a certificate, with what to
+//!   compare, Trust and Cancel (default).
 
-use pdfcore::WebAddress;
+use std::time::SystemTime;
+
+use pdfcore::{TrustedCertificate, TrustedKind, WebAddress};
 use rune::{El, TextEdit, Tx, col, el, row, text, text_input};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, popover};
 
+use super::settings::{Section, section};
 use crate::attach::AttachPrompt;
 use crate::password::PasswordDialog;
 use crate::save::{SavePrompt, file_name, signed_save_note};
+use crate::settings_dialog::SettingsDialog;
 use crate::sign::{IdentityState, SignDialog, SignText, one_line};
 use crate::signature_list::utc_date;
 use crate::state::State;
@@ -333,8 +341,19 @@ pub(super) fn save_dialog(prompt: &SavePrompt, name: &str, edits_remove_content:
         .build(k, layer);
 }
 
-/// How wide the Sign dialog's column of labels is, in points.
+/// How wide a dialog's column of labels is, in points.
 const LABELS_W: f32 = 72.0;
+
+/// A line of a dialog: its `label`, and the `content` it shows beside it, which assistive
+/// technology reads out with it.
+fn labeled_line(label: &'static str, content: El, k: &Kit) -> El {
+    row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(text(label).font(k.ty.body).color(k.c.text_muted).w(LABELS_W).a11y_hidden())
+        .child(content.grow(1.0).min_w(0.0))
+}
 
 /// Adds the question whether to sign though deleted content stays in the file to `layer`.
 fn sign_deleted_dialog(k: &Kit, layer: &mut Vec<El>) {
@@ -376,16 +395,7 @@ pub(super) fn sign_dialog(dialog: &SignDialog, k: &Kit, layer: &mut Vec<El>) {
     if let Some(password) = dialog.password() {
         return password_dialog(password, k, layer);
     }
-    // A line of the dialog: its label, and what it shows beside it.
-    let line = |label: &'static str, content: El| {
-        row()
-            .w_full()
-            .gap(8.0)
-            .center_y()
-            // What's beside it is read out with it.
-            .child(text(label).font(k.ty.body).color(k.c.text_muted).w(LABELS_W).a11y_hidden())
-            .child(content.grow(1.0).min_w(0.0))
-    };
+    let line = |label: &'static str, content: El| labeled_line(label, content, k);
     let says = |key: &'static str, what: String| text(what).key(key).font(k.ty.body).wrap_anywhere().w_full();
 
     let name = dialog.file().map_or_else(|| "No file chosen".to_string(), |path| one_line(&file_name(path)));
@@ -503,6 +513,107 @@ pub(super) fn sign_dialog(dialog: &SignDialog, k: &Kit, layer: &mut Vec<El>) {
         .click_outside(false)
         .on_close(State::cancel_signing)
         .child(popover::fit_scroll(body))
+        .child(actions)
+        .build(k, layer);
+}
+
+/// Adds the question whether to trust `certificate` to `layer`. Cancel is its default: trusting
+/// one unread would verify whoever made it.
+fn trust_dialog(certificate: &TrustedCertificate, k: &Kit, layer: &mut Vec<El>) {
+    let (compare, means) = match certificate.kind() {
+        TrustedKind::Issuer => (
+            "Only trust it if its fingerprint is the one the issuer published.",
+            "Everyone with a certificate issued under it will show as verified.",
+        ),
+        TrustedKind::Signer => (
+            "Only trust it if you compared the fingerprint with the signer.",
+            "It's a signer's certificate, not an issuer's: only signatures made with it will show as verified.",
+        ),
+    };
+    let says = |key: &'static str, what: String| {
+        text(what).key(key).font(k.ty.body).color(k.c.text_base).wrap_anywhere().w_full()
+    };
+    let c = certificate.details();
+    let mut body = col().key("trust-body").w_full().px(16.0).gap(8.0);
+    for (label, what, key) in [
+        ("Subject", c.subject, "trust-subject"),
+        ("Issuer", c.issuer, "trust-issuer"),
+        ("Valid", format!("{} to {}", utc_date(c.valid_from), utc_date(c.valid_to)), "trust-valid"),
+    ] {
+        let read_out = format!("{label}: {what}");
+        body = body.child(labeled_line(label, says(key, what).label(read_out), k).items_start());
+    }
+    // In two lines, each of 16 bytes, so that it can be compared piece by piece.
+    let fingerprint = certificate.fingerprint();
+    let (first, second) = fingerprint.split_at(16 * 3);
+    let fingerprint_lines = says("trust-fingerprint", format!("{}\n{second}", first.trim_end_matches(':')))
+        .font(k.ty.mono)
+        .label(format!("SHA-256 fingerprint: {fingerprint}"))
+        .selectable(true);
+    body = body
+        .child(
+            col()
+                .w_full()
+                .child(text("SHA-256 fingerprint").font(k.ty.body).color(k.c.text_muted).a11y_hidden())
+                .child(fingerprint_lines),
+        )
+        .child(says("trust-means", means.into()))
+        .child(says("trust-compare", compare.into()));
+    let actions = row()
+        .w_full()
+        .padding(16.0)
+        .gap(8.0)
+        .justify_end()
+        .child(
+            Button::new("Trust")
+                .variant(ButtonVariant::Neutral)
+                .on_press_tx(State::confirm_trust)
+                .build(k)
+                .key("trust-confirm")
+                .press_on_return(),
+        )
+        .child(
+            Button::new("Cancel")
+                .variant(ButtonVariant::Submit)
+                .on_press(State::cancel_trust)
+                .build(k)
+                .key("trust-cancel")
+                .default_button()
+                .focusable(true)
+                .autofocus(),
+        );
+    Dialog::new("trust", "Trust this certificate?")
+        .fit()
+        .open(true)
+        .on_close(State::cancel_trust)
+        .child(popover::fit_scroll(body))
+        .child(actions)
+        .build(k, layer);
+}
+
+/// Adds the Settings dialog `dialog` to `layer`, as it is at `now`, or the question it asks in its
+/// place.
+pub(super) fn settings_dialog(dialog: &SettingsDialog, now: SystemTime, k: &Kit, layer: &mut Vec<El>) {
+    if let Some(certificate) = dialog.asks_to_trust() {
+        return trust_dialog(certificate, k, layer);
+    }
+    // One under the other while there's one; tabs of them once there are more.
+    let sections = Section::ALL.map(|which| section(which, dialog, now, k));
+    let actions = row().w_full().padding(16.0).justify_end().child(
+        Button::new("Close")
+            .variant(ButtonVariant::Submit)
+            .on_press(State::close_settings)
+            .build(k)
+            .key("settings-close")
+            .default_button()
+            .focusable(true)
+            .autofocus(),
+    );
+    Dialog::new("settings", "Settings")
+        .fit()
+        .open(true)
+        .on_close(State::close_settings)
+        .child(col().w_full().shrink().min_h(0.0).px(16.0).children(sections))
         .child(actions)
         .build(k, layer);
 }

@@ -326,7 +326,7 @@ impl State {
         texts.reason.replace_text(one_line(&last.reason));
         texts.location.replace_text(one_line(&last.location));
         let dialog = SignDialog {
-            number: self.next_sign_number(),
+            number: self.next_dialog_number(),
             doc,
             place,
             identity: Identity::None,
@@ -339,10 +339,10 @@ impl State {
         self.open_chosen_identity(tx);
     }
 
-    /// A number no Sign dialog, nor an attempt to open its file, had yet.
-    fn next_sign_number(&mut self) -> u64 {
-        self.last_sign_number += 1;
-        self.last_sign_number
+    /// A number no Sign or Settings dialog, nor an attempt to open a .p12 file, had yet.
+    pub(crate) fn next_dialog_number(&mut self) -> u64 {
+        self.last_dialog_number += 1;
+        self.last_dialog_number
     }
 
     /// Tests: the place the Sign dialog is for, while it shows.
@@ -443,7 +443,7 @@ impl State {
     /// Opens the Sign dialog's .p12 file, if it has one, with `password`, in the background;
     /// returns the attempt's number.
     fn open_identity(&mut self, password: Password) -> Option<u64> {
-        let number = self.next_sign_number();
+        let number = self.next_dialog_number();
         let dialog = self.overlays.sign_mut()?;
         let file = dialog.file.clone()?;
         dialog.identity = Identity::Opening(number);

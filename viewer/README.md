@@ -16,7 +16,7 @@ cargo run --release -p pagurus-pdf              # then Open… or drop a file on
   password first; Cancel leaves what was open as it was. The password is kept in memory only
   while the document is open.
 - **Narrow windows**: groups of toolbar buttons that don't fit move into the More menu (⋯) at
-  the toolbar's end, the least needed first (view modes, fits, Back/Forward, tools, Save As, Print
+  the toolbar's end, the least needed first (Settings, view modes, fits, Back/Forward, tools, Save As, Print
   and Sign…, Undo/Redo, page buttons, zoom); Sidebar, Open, Save and Mark always stay.
 - **Read**: pages one under the other, centered; rendered on background threads at the screen's
   resolution, only around the visible pages (images far away are released).
@@ -87,6 +87,14 @@ cargo run --release -p pagurus-pdf              # then Open… or drop a file on
   replaces the document in the window. A failure says why in a toast, writes nothing and leaves the
   document with its unsaved changes. `$XDG_CONFIG_HOME/pagurus-pdf/settings.toml`
   (`~/.config/pagurus-pdf/settings.toml`) keeps the file's path, the reason and the location.
+- **Settings**: the cogwheel at the toolbar's end or Ctrl+, opens the Settings dialog, also without
+  a document. Each change takes effect at once; Close, Enter or Esc closes it. Its one section so
+  far, "Signatures", lists the trusted certificates: whom each names, whether it's trusted as an
+  issuer or a signer, its issuer and when it expires, and files in the folder that aren't used, with
+  the reason. "Import…" takes a `.cer`, `.crt`, `.pem` or `.der` file and asks before trusting its
+  certificate, showing what to compare; a CA's is trusted as an issuer's, any other as a signer's.
+  Only the certificate is copied, never a private key in the same file. "Remove" (or Delete in the
+  list, where ↑/↓ and Home/End choose) deletes its file, unless that holds a private key too.
 - **Select text** (Select tool): drag (across columns and pages, auto-scrolling past the edge), double-click a
   word, triple-click a line, Shift+click to extend, Ctrl+A for everything, Esc to clear.
 - **Copy**: Ctrl+C, in reading order; lines end with a newline, blocks and pages with a blank line.
@@ -119,6 +127,7 @@ cargo run --release -p pagurus-pdf              # then Open… or drop a file on
 | `src/placing.rs` | Sign… and placing mode: choosing where the signature goes with a box, a click or an empty signature field |
 | `src/sign.rs` | The Sign dialog's state and the signed copy: opening the .p12 file, the question about deleted content, Save As, signing, checking and writing the copy, and opening it |
 | `src/settings.rs` | The settings file: the last .p12 file, reason and location; read and written as a whole |
+| `src/settings_dialog.rs` | The Settings dialog's state: the list of trusted certificates, importing one after a question, removing one |
 | `src/selection.rs` | Carets, the select drag, select all, copy, the Select tool's cursor |
 | `src/marks.rs` | Text marks from the selection: the palette, the last kind and color, the Mark menu's state, Ctrl+H, the author and the local time |
 | `src/links.rs` | Links: the one under a point, click vs drag on one, following one (a web link asks first) |
@@ -126,7 +135,7 @@ cargo run --release -p pagurus-pdf              # then Open… or drop a file on
 | `src/failure_toast.rs` | The toast about a web address that didn't open: the last failure, its 10 s, Copy link |
 | `src/position.rs` | Positions as page points: reading the one under a point, scrolling to one |
 | `src/schedule.rs` | Which pages to render and extract; releasing far pages |
-| `src/trusted.rs` | The reader's trusted certificates: read from their folder beside the settings file at each signature check |
+| `src/trusted.rs` | The reader's trusted certificates: their files in a folder beside the settings file, read at each signature check and by the Settings dialog, which adds and removes them |
 | `src/worker.rs` | Render/text threads; the UI replaces the queue as the view moves |
 | `src/form.rs` | The form view of a dynamic form (ADR 0008): reading it from the document, its elements' keys and images, its inputs and the form edits they commit (undone by the form state each edit leaves), what it blocks (page, comment and file edits, printing, view modes, tools, page navigation), its zoom and keys |
 | `src/view/` | Toolbar, document (pages, highlights, scrolling viewport, cursor), the Mark buttons and menu (`marks.rs`), empty state, the form view (`form.rs`: the template's layouts as Rune's), the sidebar with its grip (`sidebar.rs`) and the outline's tree (`outline.rs`), the "Open link?" dialog and the toast about a link that didn't open (rune-kit, themed in `kit.rs`); the toolbar's icons (Phosphor) and its More menu for narrow windows; the file's name is in the window's title, not the toolbar |

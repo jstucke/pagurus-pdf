@@ -5,7 +5,8 @@
 //!
 //! The check runs in the background (see `worker`) as a document opens, against its bytes as
 //! opened, and again after each save, against the bytes saved: the file on disk is what the
-//! reader now has. Edits not saved yet change nothing. Until the check is done the tab says so;
+//! reader now has. Edits not saved yet change nothing. As the reader trusts another certificate, or
+//! one no longer (see `settings_dialog`), the same bytes are checked again. Until the check is done the tab says so;
 //! an older check's result, of another document or from before the last save, is dropped.
 //!
 //! Choosing a row (a click on it, or a key) selects it, and the selected row shows its details:
@@ -185,6 +186,8 @@ pub(crate) struct SignatureList {
     /// The number of the check it waits for or shows; every check asked for gets a new one.
     check: u64,
     checked: CheckState,
+    /// What it checked, to check it again; None if there's no signature in it.
+    bytes: Option<Bytes>,
     /// The selected row, whose details show; None while none is.
     selected: Option<RowId>,
     /// The last click on a row, until another click.
@@ -280,6 +283,9 @@ impl SignatureList {
         if done.check != self.check {
             return false;
         }
+        if done.signatures.as_ref().is_some_and(Vec::is_empty) {
+            self.bytes = None;
+        }
         self.checked = match done.signatures {
             Some(signatures) => CheckState::Done(
                 signatures.into_iter().map(|signature| Row { texts: row_texts(&signature), signature }).collect(),
@@ -303,6 +309,7 @@ impl State {
         let list = &mut self.signature_list;
         list.check += 1;
         list.checked = CheckState::Checking;
+        list.bytes = Some(bytes.clone());
         list.forget_click();
         if fresh {
             list.selected = None;
@@ -312,6 +319,13 @@ impl State {
             let trusted = self.settings_file.as_deref().map(trusted::folder);
             let password = doc.password.clone();
             w.check_signatures(SignatureCheck { number: list.check, bytes, password, trusted });
+        }
+    }
+
+    /// Checks the signatures again, if there are any: the reader's trusted certificates changed.
+    pub(crate) fn recheck_signatures(&mut self) {
+        if let Some(bytes) = self.signature_list.bytes.clone() {
+            self.check_signatures(bytes, false);
         }
     }
 

@@ -43,6 +43,7 @@ mod reorder;
 mod repair;
 mod save;
 mod scroll_bar;
+mod settings;
 mod sidebar_switcher;
 mod sign;
 mod signature_bar;

@@ -1,6 +1,6 @@
 //! The toolbar: the sidebar, open, save and save as, print, sign, undo and redo, copy and mark
 //! progress, tools, the Mark controls (see `marks`), view modes, Back and Forward, page
-//! navigation, zoom and the fits. Buttons show icons, their names in tooltips; the file's name
+//! navigation, zoom, the fits and the settings. Buttons show icons, their names in tooltips; the file's name
 //! is in the window's title (see `edit`), not here. In a window too narrow for them all, groups
 //! of buttons move into the More menu at the toolbar's end, the least needed first; the
 //! Sidebar, Open, Save and Mark buttons stay.
@@ -11,7 +11,7 @@ use rune_kit::{Kit, Menu, MenuItem, Placement};
 
 use super::icons::{
     ARROW_LEFT, ARROW_RIGHT, CURSOR_TEXT, DOTS_THREE, FILE, FILE_ARROW_DOWN, FIT_HEIGHT, FIT_WIDTH, FLOPPY_DISK,
-    FOLDER_OPEN, HAND, PRINTER, REDO, ROWS, SIDEBAR, SIGNATURE, UNDO,
+    FOLDER_OPEN, GEAR, HAND, PRINTER, REDO, ROWS, SIDEBAR, SIGNATURE, UNDO,
 };
 use super::marks::mark_buttons;
 use crate::TOOLBAR_H;
@@ -105,6 +105,11 @@ fn sign_button(s: &State, t: &tok::Theme) -> El {
     }
 }
 
+/// Settings: there with or without a document.
+fn settings_button(t: &tok::Theme) -> El {
+    with_icon(button_base("settings", t), &GEAR, "Settings (Ctrl+,)", t).on_press(State::show_settings)
+}
+
 /// An icon button that chooses `tool`, drawn pressed while it's the current tool; disabled
 /// without pages (`State::no_pages`).
 fn tool_button(s: &State, tool: Tool, icon_: &'static Icon, name: &'static str, key: &str, t: &tok::Theme) -> El {
@@ -176,12 +181,15 @@ enum Group {
     Zoom,
     /// Fit width and Fit height.
     Fits,
+    /// Settings.
+    Settings,
 }
 
 impl Group {
     /// The groups in the order they move into the More menu, the least needed first: each has a
     /// key or the window's edge for what it does.
-    const MOVE_ORDER: [Group; 8] = [
+    const MOVE_ORDER: [Group; 9] = [
+        Group::Settings,
         Group::ViewModes,
         Group::Fits,
         Group::History,
@@ -194,7 +202,8 @@ impl Group {
 
     /// The groups at the toolbar's right, in its order; a gap goes between two that show (Fits
     /// sits by Zoom, without one).
-    const RIGHT: [Group; 6] = [Group::Tools, Group::ViewModes, Group::History, Group::Pages, Group::Zoom, Group::Fits];
+    const RIGHT: [Group; 7] =
+        [Group::Tools, Group::ViewModes, Group::History, Group::Pages, Group::Zoom, Group::Fits, Group::Settings];
 
     /// How wide it is in the toolbar, the gaps after its parts included.
     fn width(self, s: &State, pages: usize) -> f32 {
@@ -202,6 +211,7 @@ impl Group {
         match self {
             Group::SaveAsPrint => 3.0 * SLOT,
             Group::Tools | Group::ViewModes | Group::History | Group::Fits => two,
+            Group::Settings => SLOT,
             // The gap before it.
             Group::UndoRedo => SEPARATOR + two,
             Group::Pages => two + text_width(&page_number(s, pages)) + space::S1,
@@ -287,7 +297,8 @@ pub(super) fn toolbar(s: &State, width: f32, t: &tok::Theme, k: &Kit, layer: &mu
     );
     let Some(doc) = &s.doc else {
         s.more_shown.set(false);
-        return bar.child(print_button(s, t));
+        let spacer = el().key("spacer").grow(1.0).min_w(0.0);
+        return bar.child(print_button(s, t)).child(spacer).child(settings_button(t));
     };
     let pages = doc.pages.len();
     let moved = moved(s, pages, width);
@@ -396,6 +407,7 @@ fn group_buttons(s: &State, g: Group, pages: usize, t: &tok::Theme) -> Vec<El> {
             fit_button(s, Fit::Width, &FIT_WIDTH, "Fit width", "fitwidth", t),
             fit_button(s, Fit::Height, &FIT_HEIGHT, "Fit height", "fitheight", t),
         ],
+        Group::Settings => vec![settings_button(t)],
         Group::SaveAsPrint | Group::UndoRedo => Vec::new(),
     }
 }
@@ -436,6 +448,7 @@ fn more_menu(s: &State, moved: &[Group], pages: usize, t: &tok::Theme, k: &Kit, 
         Group::Pages,
         Group::Zoom,
         Group::Fits,
+        Group::Settings,
     ];
     for (i, g) in order.into_iter().filter(|g| moved.contains(g)).enumerate() {
         if i > 0 {
@@ -509,6 +522,9 @@ fn more_menu(s: &State, moved: &[Group], pages: usize, t: &tok::Theme, k: &Kit, 
                         .disabled(s.no_pages() && f == Fit::Height)
                 };
                 menu.item(fit(Fit::Width, "Fit width", "fitwidth")).item(fit(Fit::Height, "Fit height", "fitheight"))
+            }
+            Group::Settings => {
+                menu.item(more_item("Settings", "settings", |s, _| s.show_settings()).shortcut("Ctrl+,"))
             }
         };
     }

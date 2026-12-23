@@ -152,6 +152,11 @@ with a certificate issued under it, or a signer's, which covers that certificate
 document carries are never trusted for that.
 _Avoid_: Trust anchor, root certificate (an issuer's may be another), trust store
 
+**Settings**:
+What the reader sets up once for every document, in the Settings dialog: so far the trusted
+certificates. Each change counts at once.
+_Avoid_: Preferences, options, configuration
+
 **Signing identity**:
 A certificate together with the private key that signs with it, such as one kept in a .p12 file
 or on a smart card. Its certificate's subject becomes the signer of what it signs.

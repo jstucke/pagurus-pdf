@@ -30,11 +30,14 @@ A fast, native PDF viewer for Linux, written purely in Rust: view, comment on an
   page shows its signer and result on hover and opens its details on a click. Empty signature fields
   are listed after the signatures, and show on hover over their spots on the page, with the reason
   where the document doesn't allow signing in them.
-- **Trusted certificates**: put the certificate file (PEM or DER, one certificate each) of an issuer
-  you trust, such as your organization's root, in `~/.config/pagurus-pdf/trusted-certificates/issuers` (or under `$XDG_CONFIG_HOME`),
-  and everyone with a certificate issued under it is a verified signer; or a single signer's in
-  `…/trusted-certificates/signers`. They're read as a document opens and after each save. The check
-  is offline, and asks whether the certificates were valid when the document was signed.
+- **Trusted certificates**: import the certificate (PEM or DER, one in a file) of an issuer you
+  trust, such as your organization's root, in the Settings (the cogwheel, or Ctrl+,), and everyone
+  with a certificate issued under it is a verified signer; or a single signer's, which verifies that
+  signer alone. Before it's trusted, its fingerprint shows, to compare with the one the issuer
+  published. The Settings list the certificates and remove them again, and the open document's
+  signatures follow at once. The check is offline, and asks whether the certificates were valid when
+  the document was signed. They're kept as files in `~/.config/pagurus-pdf/trusted-certificates` (or
+  under `$XDG_CONFIG_HOME`), in `issuers` and `signers`, where you can put some by hand too.
 - **Signing** with a signing identity from a .p12 or .pfx file (a certificate with its key): "Sign…" in the toolbar lets you choose where the
   signature goes (a box you drag on a page, an empty signature field, or a click for one that
   doesn't show), then asks for the file and, in a dialog of its own, its password, if it has one,
@@ -144,8 +147,8 @@ has the details, the tests, and how the code is laid out.
   their format are flagged). A dynamic form stored inline in the document's catalog without data or
   form state is read-only, as saving it would change the catalog. Forms drawn on the pages can't be
   filled.
-- A signer is verified only by the certificates you put in a folder yourself; there's no dialog for
-  that yet, and the system's certificates, the EU Trusted Lists and Adobe's list aren't used.
+- A signer is verified only by the certificates you import yourself: the system's certificates, the
+  EU Trusted Lists and Adobe's list aren't used.
   Whether a certificate was revoked isn't checked, and the time it must have been valid at is the
   signer's computer's, which can be set back. Issuers with name constraints, SHA-1 and RSA keys
   under 2048 bits verify nobody. Timestamp services are never verified, so a document with a
