@@ -50,6 +50,7 @@ mod state;
 #[cfg(test)]
 mod tests;
 mod tool;
+mod trust_signer;
 mod trusted;
 mod view;
 mod view_mode;

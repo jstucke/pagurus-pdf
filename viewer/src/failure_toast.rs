@@ -2,7 +2,9 @@
 //! open (with Copy link), a document that couldn't be saved or was saved without compacting it (or
 //! a form saved with fields flagged), pages that couldn't be inserted, a file that couldn't be
 //! attached, a copy of an attached file that couldn't be saved, a print: sent, or why not, a form
-//! that couldn't be mailed, a document that couldn't be repaired or that a repair found more pages in, or a document signed, or why not. Each stays for [`TOAST_SECS`] unless
+//! that couldn't be mailed, a document that couldn't be repaired or that a repair found more
+//! pages in, a document signed, or why not, or a signer's certificate that couldn't be trusted. Each
+//! stays for [`TOAST_SECS`] unless
 //! closed first. Drawn by `view::failure_toast`.
 
 use std::time::Duration;
@@ -62,6 +64,8 @@ pub(crate) enum ToastContent {
     Signed(String),
     /// The document couldn't be signed: why.
     Sign(String),
+    /// A signer's certificate couldn't be trusted: why.
+    Trust(String),
 }
 
 /// The error toast showing at the bottom right.
@@ -148,6 +152,11 @@ impl State {
     /// Shows a toast saying why the document wasn't signed.
     pub(crate) fn show_sign_error(&mut self, why: String) {
         self.show_toast(ToastContent::Sign(why));
+    }
+
+    /// Shows a toast saying why a signer's certificate couldn't be trusted.
+    pub(crate) fn show_trust_error(&mut self, why: String) {
+        self.show_toast(ToastContent::Trust(why));
     }
 
     /// Shows a toast saying the print service didn't confirm a job, which may still print:

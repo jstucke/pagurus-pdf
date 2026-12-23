@@ -2,7 +2,8 @@
 //! files of their own in `trusted-certificates` beside the settings file, so that nothing written
 //! to the settings can lose them. The folder a file is in says what trusting it covers: `issuers`
 //! everyone with a certificate issued under it, `signers` that certificate alone. The Settings
-//! dialog puts them there and removes them (see `settings_dialog`); one put there by hand, DER or
+//! dialog puts them there and removes them (see `settings_dialog`), and a signature's signer's can be
+//! trusted from its row (see `trust_signer`); one put there by hand, DER or
 //! PEM, under any name, counts as well.
 //!
 //! They're read at each signature check (see `worker`) and as the Settings dialog shows them. A

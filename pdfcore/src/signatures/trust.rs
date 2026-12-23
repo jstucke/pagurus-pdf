@@ -56,7 +56,7 @@ pub enum TrustedKind {
 }
 
 /// A certificate the reader trusts.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TrustedCertificate {
     kind: TrustedKind,
     certificate: RawCertificate,
@@ -268,6 +268,14 @@ pub(super) fn verify(signed: &ToVerify, time: Option<SystemTime>, trusted: &[Tru
         Ok(through) => Verification::Verified { through },
         Err(reason) => Verification::NotVerified { reason },
     }
+}
+
+/// The certificate of the signer of `signed`, signed at `time`, as a signer's to trust, if doing so
+/// would verify them. It never is one where something else is wrong, such as a certificate that had
+/// expired.
+pub(super) fn to_trust(signed: &ToVerify, time: Option<SystemTime>) -> Option<TrustedCertificate> {
+    let own = TrustedCertificate { kind: TrustedKind::Signer, certificate: signed.signer().clone() };
+    trusted_through(signed, time, std::slice::from_ref(&own)).is_ok().then_some(own)
 }
 
 fn trusted_through(
@@ -641,6 +649,43 @@ mod tests {
         let renewed = Cert { valid: (SIGNING_TIME - DAY, SIGNING_TIME + DAY), ..Cert::issued() };
         let renewed = trust(TrustedKind::Signer, &renewed.make());
         assert_eq!(check(&cms(&Cert::issued(), &[]), &[renewed]), not_trusted("Test Intermediate"));
+    }
+
+    #[test]
+    fn a_signature_offers_its_signers_certificate_to_trust_only_where_that_verifies_it() {
+        let offered = |cms: &Cms, trusted: &[TrustedCertificate]| signed_with(cms, "", trusted).to_trust;
+        let helps = |signer: &Cert| {
+            let cms = cms(signer, &[Cert::intermediate()]);
+            let certificate = offered(&cms, &[]).expect("a certificate to trust");
+            assert!(certificate.is_same_certificate(&trust(TrustedKind::Signer, &signer.make())));
+            assert_eq!(certificate.kind(), TrustedKind::Signer);
+            assert_eq!(check(&cms, std::slice::from_ref(&certificate)), Ok(TrustedThrough::Signer));
+            assert_eq!(offered(&cms, &[certificate]), None, "trusted already");
+        };
+        helps(&Cert::issued());
+        helps(&Cert { valid: (SIGNING_TIME - DAY, SIGNING_TIME), ..by_root() });
+        // A CA's own is offered as a signer's, never as an issuer's.
+        let key = CertKey::Signer(Signer::Ec);
+        let ca = Cert { key, issuer_key: key, key_usage: None, ..Cert::root() };
+        helps(&ca);
+        // Also where it's trusted as an issuer's already, which verifies nothing of its own.
+        let no_ca = Cert { ca: None, ..ca };
+        let offer = offered(&cms(&no_ca, &[]), &[issuer(&no_ca)]);
+        assert_eq!(offer.map(|c| c.kind()), Some(TrustedKind::Signer));
+        // Verified by its issuer.
+        assert_eq!(offered(&cms(&by_root(), &[]), &[issuer(&Cert::root())]), None);
+
+        let expired = Cert { valid: (SIGNING_TIME - 2 * DAY, SIGNING_TIME - 1), ..by_root() };
+        let not_yet = Cert { valid: (SIGNING_TIME + 1, SIGNING_TIME + DAY), ..by_root() };
+        let login = Cert { extended_key_usage: Some("1.3.6.1.5.5.7.3.2"), ..by_root() };
+        for signer in [expired, not_yet, login] {
+            assert_eq!(offered(&cms(&signer, &[]), &[]), None, "{:?}", check(&cms(&signer, &[]), &[]));
+        }
+        let another = Cms { names_certificate: Some((Cert::issued().make(), false)), ..cms(&by_root(), &[]) };
+        assert_eq!(offered(&another, &[]), None, "names another certificate");
+        let untimed = Cms { without_signing_time: true, ..cms(&by_root(), &[]) };
+        assert_eq!(offered(&untimed, &[]), None, "without a signing time");
+        assert_eq!(offered(&Cms::new(Signer::Rsa, Digest::Sha1), &[]), None, "an outdated digest");
     }
 
     #[test]

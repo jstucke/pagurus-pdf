@@ -196,6 +196,7 @@ fn a_click_expands_a_row_to_its_details_one_at_a_time_and_gives_the_list_the_key
             "Serial number: 5041475552555302",
             "Format: adbe.pkcs7.detached, SHA-256, ECDSA P-256",
             "Field: First, page 1",
+            "Trust this certificate…",
         ]
     );
     click_row(&mut rt, RowId::Signature(2), 1);

@@ -57,12 +57,12 @@ fn import(rt: &mut Runtime<State>, file: PathBuf) -> FileDialogOptions {
 }
 
 /// What the element keyed `key` says.
-fn says(rt: &Runtime<State>, key: &str) -> Option<String> {
+pub(super) fn says(rt: &Runtime<State>, key: &str) -> Option<String> {
     overlay(rt, key)?.0.text
 }
 
 /// The list's rows: each one's name and what it says about it.
-fn rows(rt: &Runtime<State>) -> Vec<(String, String)> {
+pub(super) fn rows(rt: &Runtime<State>) -> Vec<(String, String)> {
     let row = |i| Some((says(rt, &format!("trusted{i}-name"))?, says(rt, &format!("trusted{i}-about"))?));
     (0..).map_while(row).collect()
 }
@@ -80,7 +80,7 @@ fn chosen(rt: &Runtime<State>) -> Option<String> {
 }
 
 /// The files in the trusted certificates' folder `kind` of `dir`.
-fn files_in(dir: &TempDir, kind: &str) -> Vec<PathBuf> {
+pub(super) fn files_in(dir: &TempDir, kind: &str) -> Vec<PathBuf> {
     let folder = dir.path("trusted-certificates").join(kind);
     fs::read_dir(folder).map(|all| all.map(|e| e.unwrap().path()).collect()).unwrap_or_default()
 }

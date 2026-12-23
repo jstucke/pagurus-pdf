@@ -50,6 +50,7 @@ mod signature_bar;
 mod signature_on_page;
 mod signatures;
 mod toolbar_overflow;
+mod trust_signer;
 
 /// The viewer on the test document, headless at 2x, settled.
 fn app() -> Runtime<State> {

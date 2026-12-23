@@ -149,7 +149,7 @@ _Avoid_: Trusted signer, valid, authenticated
 **Trusted certificate**:
 A certificate the reader chose to rely on to say who signed: an issuer's, which covers everyone
 with a certificate issued under it, or a signer's, which covers that certificate alone. Those a
-document carries are never trusted for that.
+document carries aren't trusted for being there; the reader may choose to trust its signer's.
 _Avoid_: Trust anchor, root certificate (an issuer's may be another), trust store
 
 **Settings**:

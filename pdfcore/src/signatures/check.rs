@@ -98,7 +98,7 @@ impl ToVerify {
 
 /// A certificate with its bytes as written, which its issuer signed and which tell it from any
 /// other.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct RawCertificate {
     pub(super) parsed: Certificate,
     pub(super) der: Vec<u8>,

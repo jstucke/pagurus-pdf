@@ -24,13 +24,13 @@
 //!   stays in, with Cancel (back to it) and Sign anyway (default).
 //! - "Settings": its sections (see `view::settings`), and Close (default), as every change takes
 //!   effect at once.
-//! - "Trust this certificate?": asks in its place before importing a certificate, with what to
-//!   compare, Trust and Cancel (default).
+//! - "Trust this certificate?": asks in its place before importing a certificate, and on its own
+//!   before trusting a signature's signer, with what to compare, Trust and Cancel (default).
 
 use std::time::SystemTime;
 
 use pdfcore::{TrustedCertificate, TrustedKind, WebAddress};
-use rune::{El, TextEdit, Tx, col, el, row, text, text_input};
+use rune::{Color, El, TextEdit, Tx, col, el, row, text, text_input};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, popover};
 
 use super::settings::{Section, section};
@@ -517,20 +517,13 @@ pub(super) fn sign_dialog(dialog: &SignDialog, k: &Kit, layer: &mut Vec<El>) {
         .build(k, layer);
 }
 
-/// Adds the question whether to trust `certificate` to `layer`. Cancel is its default: trusting
-/// one unread would verify whoever made it.
-fn trust_dialog(certificate: &TrustedCertificate, k: &Kit, layer: &mut Vec<El>) {
-    let (compare, means) = match certificate.kind() {
-        TrustedKind::Issuer => (
-            "Only trust it if its fingerprint is the one the issuer published.",
-            "Everyone with a certificate issued under it will show as verified.",
-        ),
-        TrustedKind::Signer => (
-            "Only trust it if you compared the fingerprint with the signer.",
-            "It's a signer's certificate, not an issuer's: only its signer will show as verified.",
-        ),
+/// Adds the question whether to trust `certificate`, to be imported in the Settings, to `layer`.
+fn import_dialog(certificate: &TrustedCertificate, k: &Kit, layer: &mut Vec<El>) {
+    let means = match certificate.kind() {
+        TrustedKind::Issuer => "Everyone with a certificate issued under it will show as verified.",
+        TrustedKind::Signer => "It's a signer's certificate, not an issuer's: only its signer will show as verified.",
     };
-    let (means, means_color) = if certificate.can_verify() {
+    let means = if certificate.can_verify() {
         (means, k.c.text_base)
     } else {
         (
@@ -538,6 +531,39 @@ fn trust_dialog(certificate: &TrustedCertificate, k: &Kit, layer: &mut Vec<El>) 
              can't be checked, or is no longer safe.",
             k.c.warning.fg,
         )
+    };
+    trust_dialog(certificate, means, State::confirm_trust, State::cancel_trust, k, layer);
+}
+
+/// Adds the question whether to trust `certificate`, a signature's signer's, to `layer`.
+pub(super) fn trust_signer_dialog(certificate: &TrustedCertificate, k: &Kit, layer: &mut Vec<El>) {
+    // It may be a CA's: then it still isn't trusted as an issuer's.
+    let means =
+        "Every signature made with it will show as verified, but not those made with certificates issued under it.";
+    trust_dialog(
+        certificate,
+        (means, k.c.text_base),
+        State::confirm_trust_signer,
+        State::cancel_trust_signer,
+        k,
+        layer,
+    );
+}
+
+/// Adds the question whether to trust `certificate` to `layer`, saying what that `means`, in its
+/// color; Trust and Cancel do `trust` and `cancel`. Cancel is its default: trusting one unread would
+/// verify whoever made it.
+fn trust_dialog(
+    certificate: &TrustedCertificate,
+    (means, means_color): (&str, Color),
+    trust: fn(&mut State, &mut Tx),
+    cancel: fn(&mut State),
+    k: &Kit,
+    layer: &mut Vec<El>,
+) {
+    let compare = match certificate.kind() {
+        TrustedKind::Issuer => "Only trust it if its fingerprint is the one the issuer published.",
+        TrustedKind::Signer => "Only trust it if you compared the fingerprint with the signer.",
     };
     let says = |key: &'static str, what: String| {
         text(what).key(key).font(k.ty.body).color(k.c.text_base).wrap_anywhere().w_full()
@@ -576,7 +602,7 @@ fn trust_dialog(certificate: &TrustedCertificate, k: &Kit, layer: &mut Vec<El>) 
         .child(
             Button::new("Trust")
                 .variant(ButtonVariant::Neutral)
-                .on_press_tx(State::confirm_trust)
+                .on_press_tx(trust)
                 .build(k)
                 .key("trust-confirm")
                 .press_on_return(),
@@ -584,7 +610,7 @@ fn trust_dialog(certificate: &TrustedCertificate, k: &Kit, layer: &mut Vec<El>) 
         .child(
             Button::new("Cancel")
                 .variant(ButtonVariant::Submit)
-                .on_press(State::cancel_trust)
+                .on_press(cancel)
                 .build(k)
                 .key("trust-cancel")
                 .default_button()
@@ -594,7 +620,7 @@ fn trust_dialog(certificate: &TrustedCertificate, k: &Kit, layer: &mut Vec<El>) 
     Dialog::new("trust", "Trust this certificate?")
         .fit()
         .open(true)
-        .on_close(State::cancel_trust)
+        .on_close(cancel)
         .child(popover::fit_scroll(body))
         .child(actions)
         .build(k, layer);
@@ -604,7 +630,7 @@ fn trust_dialog(certificate: &TrustedCertificate, k: &Kit, layer: &mut Vec<El>) 
 /// place.
 pub(super) fn settings_dialog(dialog: &SettingsDialog, now: SystemTime, k: &Kit, layer: &mut Vec<El>) {
     if let Some(certificate) = dialog.asks_to_trust() {
-        return trust_dialog(certificate, k, layer);
+        return import_dialog(certificate, k, layer);
     }
     // One under the other while there's one; tabs of them once there are more.
     let sections = Section::ALL.map(|which| section(which, dialog, now, k));
