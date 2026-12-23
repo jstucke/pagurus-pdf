@@ -561,6 +561,21 @@ impl Key {
         Err(CantCheckReason::UnsupportedAlgorithm(spki.algorithm.oid.to_string()))
     }
 
+    /// Is there a signature by `cert`'s key that we check and that's safe to go by?
+    pub(super) fn is_usable(cert: &Certificate) -> bool {
+        let spki = cert.tbs_certificate().subject_public_key_info();
+        let own = &spki.algorithm;
+        if own.oid == RSA_PSS && own.parameters.is_none() {
+            // For RSA-PSS alone, with any digest.
+            let key = rsa::PublicKey::from_pkcs1_der(spki.subject_public_key.raw_bytes());
+            return key.is_ok_and(|key| !Key::Rsa(key).is_outdated());
+        }
+        let digest = DigestAlg::of_signature(own);
+        // The digest is one only where the key names it.
+        (own.oid != RSA_PSS || digest.is_some_and(|d| !d.is_outdated()))
+            && Key::read(cert, own, digest).is_ok_and(|key| !key.is_outdated())
+    }
+
     /// Is `cert`'s key of the kind that signs with `algorithm`, RSA or ECDSA?
     pub(super) fn is_kind_for(cert: &Certificate, algorithm: &AlgorithmIdentifierOwned) -> bool {
         let key = cert.tbs_certificate().subject_public_key_info().algorithm.oid;

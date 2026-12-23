@@ -202,7 +202,7 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     } else if e.is_command('o') && !e.mods.alt && !e.mods.shift {
         s.request_open_dialog(tx);
     } else if e.is_command(',') && !e.mods.alt && !e.mods.shift {
-        s.show_settings();
+        s.show_settings(tx);
     } else if s.doc.is_none() {
         return false;
     } else if e.is_command('s') && !e.mods.alt {

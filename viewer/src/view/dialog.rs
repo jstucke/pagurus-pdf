@@ -534,7 +534,8 @@ fn trust_dialog(certificate: &TrustedCertificate, k: &Kit, layer: &mut Vec<El>) 
         (means, k.c.text_base)
     } else {
         (
-            "Trusting it will verify nobody: it isn't meant for signing documents, or has limits that can't be checked.",
+            "Trusting it will verify nobody: it isn't meant for signing documents, has limits or an algorithm that \
+             can't be checked, or is no longer safe.",
             k.c.warning.fg,
         )
     };

@@ -18,6 +18,7 @@ use rune::{FileDialogOptions, Key, KeyEvent, LiveRegion, Mods, Tx};
 
 use crate::overlays::Modal;
 use crate::sidebar::list_move;
+use crate::sign::one_line;
 use crate::state::State;
 use crate::trusted::{self, Removed, TrustedFiles};
 
@@ -104,8 +105,12 @@ impl SettingsDialog {
 }
 
 impl State {
-    /// Shows the Settings dialog (the toolbar's button, Ctrl+,).
-    pub(crate) fn show_settings(&mut self) {
+    /// Shows the Settings dialog (the toolbar's button, Ctrl+,), after committing any typing: that
+    /// may ask to repair the document first.
+    pub(crate) fn show_settings(&mut self, tx: &mut Tx) {
+        if self.typing_asks_to_repair(State::show_settings) || !self.commit_typing(tx) {
+            return;
+        }
         let mut dialog = SettingsDialog {
             number: self.next_dialog_number(),
             folder: self.settings_file.as_deref().map(trusted::folder),
@@ -130,7 +135,7 @@ impl State {
             dialog.selected = Some(i);
             tx.scroll_into_view_in(LIST, row_key(i));
         }
-        tx.focus(LIST, false);
+        tx.focus(LIST, tx.by_keys());
     }
 
     /// A key in the list of trusted certificates, which has the focus. True if the list used it;
@@ -197,8 +202,9 @@ impl State {
         let Step::AskingToTrust(certificate) = std::mem::replace(&mut dialog.step, Step::Settings) else { return };
         let Some(folder) = &dialog.folder else { return };
         if let Err(e) = trusted::add(&certificate, folder) {
-            return dialog.fail(format!("Couldn't import the certificate of {}: {e}.", certificate.name()), tx);
+            dialog.fail(format!("Couldn't import the certificate of {}: {e}.", certificate.name()), tx);
         }
+        // Also after a failure: the folder may have changed since it was read.
         dialog.reload();
         if let Some(i) = trusted::position(&dialog.trusted.files, &certificate) {
             self.choose_trusted(i, tx);
@@ -216,7 +222,10 @@ impl State {
         match trusted::remove(file, folder) {
             Ok(Removed::Deleted) => {}
             Ok(Removed::MovedTo(path)) => {
-                let text = format!("Its file holds a private key too, so it was kept, as {}.", path.display());
+                let text = format!(
+                    "Its file holds a private key too, so it was kept, as {}.",
+                    one_line(&path.display().to_string())
+                );
                 tx.announce(text.clone(), LiveRegion::Polite);
                 dialog.note = Some(Note { text, failed: false });
             }
@@ -224,7 +233,7 @@ impl State {
         }
         // Also after a failure: the folder may have changed since it was read.
         dialog.reload();
-        tx.focus(LIST, false);
+        tx.focus(LIST, tx.by_keys());
         self.recheck_signatures();
     }
 }

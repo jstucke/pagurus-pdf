@@ -9,6 +9,7 @@
 //! file that isn't a certificate or can't be read trusts nothing; the dialog lists it with the
 //! reason, which the check writes to the standard error output.
 
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
@@ -17,12 +18,16 @@ use pdfcore::{TrustedCertificate, TrustedKind};
 
 use crate::save::{file_name, write_atomic};
 use crate::settings::make_folder;
+use crate::sign::one_line;
 
 /// The most bytes a certificate's file has: real ones have a few thousand.
 const MAX_BYTES: u64 = 256 << 10;
 
 /// The longest name of a certificate a file is named after, in characters.
 const MAX_NAME: usize = 40;
+
+/// The folders for issuers' and for signers' certificates.
+const KIND_FOLDERS: [&str; 2] = ["issuers", "signers"];
 
 /// A file among the trusted certificates.
 pub(crate) struct TrustedFile {
@@ -49,9 +54,10 @@ pub(crate) fn folder(settings: &Path) -> PathBuf {
 
 /// The folder in it for certificates of `kind`.
 fn kind_folder(folder: &Path, kind: TrustedKind) -> PathBuf {
+    let [issuers, signers] = KIND_FOLDERS;
     folder.join(match kind {
-        TrustedKind::Issuer => "issuers",
-        TrustedKind::Signer => "signers",
+        TrustedKind::Issuer => issuers,
+        TrustedKind::Signer => signers,
     })
 }
 
@@ -133,13 +139,9 @@ pub(crate) fn add(certificate: &TrustedCertificate, folder: &Path) -> io::Result
     let words = name.split(|c: char| !c.is_alphanumeric()).filter(|part| !part.is_empty());
     // Tells it from others of its name.
     let id = certificate.fingerprint().replace(':', "").to_lowercase();
-    let named = |id| folder.join(format!("{}.pem", words.clone().chain([id]).collect::<Vec<_>>().join("-")));
-    let mut file = named(&id[..16]);
-    // Something else is there, or it would be trusted already.
-    if fs::symlink_metadata(&file).is_ok() {
-        file = named(&id);
-    }
-    write_atomic(&file, certificate.to_pem().as_bytes())
+    let name = format!("{}.pem", words.chain([&id[..16]]).collect::<Vec<_>>().join("-"));
+    // What's there by that name is something else, or it would be trusted already.
+    write_atomic(&free_path(&folder, OsStr::new(&name))?, certificate.to_pem().as_bytes())
 }
 
 /// What became of the file of a certificate no longer trusted.
@@ -169,22 +171,29 @@ pub(crate) fn remove(file: &TrustedFile, folder: &Path) -> Result<Removed, Strin
 
 /// Moves `file` up into `folder`, over no other; returns where it is then.
 fn move_out(file: &Path, folder: &Path) -> io::Result<PathBuf> {
-    let name = file.file_name().unwrap_or_default();
+    let to = free_path(folder, file.file_name().unwrap_or_default())?;
+    fs::rename(file, &to)?;
+    Ok(to)
+}
+
+/// Where in `folder` a file named `name` goes without replacing anything, be it a link that leads
+/// nowhere, or taking the place of the folders for a kind: a number comes first if need be.
+fn free_path(folder: &Path, name: &OsStr) -> io::Result<PathBuf> {
     for n in 0..100 {
-        let mut free = std::ffi::OsString::from(if n == 0 { String::new() } else { format!("{n}-") });
+        let mut free = OsString::from(if n == 0 { String::new() } else { format!("{n}-") });
         free.push(name);
-        let to = folder.join(free);
-        if fs::symlink_metadata(&to).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
-            fs::rename(file, &to)?;
+        let to = folder.join(&free);
+        let is_kinds = KIND_FOLDERS.iter().any(|kind| free.eq_ignore_ascii_case(kind));
+        if !is_kinds && fs::symlink_metadata(&to).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
             return Ok(to);
         }
     }
-    Err(io::Error::other(format!("there's no free name for it in {}", folder.display())))
+    Err(io::Error::other(format!("there's no free name for it in {}", one_line(&folder.display().to_string()))))
 }
 
 /// `what` failed for `file`, and `why`, in a sentence.
 pub(crate) fn failure(what: &str, file: &Path, why: &str) -> String {
-    format!("Couldn't {what} {}: {why}.", crate::sign::one_line(&file_name(file)))
+    format!("Couldn't {what} {}: {why}.", one_line(&file_name(file)))
 }
 
 #[cfg(test)]
