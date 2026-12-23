@@ -66,6 +66,8 @@ pub(crate) struct SystemList {
     /// The folders and files that can't be read, each with the reason.
     unreadable: Vec<String>,
     selected: Option<usize>,
+    /// It's to scroll to the chosen row: it starts at its top each time it shows.
+    to_scroll: bool,
 }
 
 /// One of them.
@@ -248,7 +250,7 @@ impl State {
         };
         let certificates: Vec<_> = found.certificates.into_iter().map(listed).collect();
         let selected = certificates.iter().position(|c| !c.trusted);
-        dialog.system = Some(SystemList { certificates, unreadable: found.unreadable, selected });
+        dialog.system = Some(SystemList { certificates, unreadable: found.unreadable, selected, to_scroll: true });
         self.recheck_signatures();
     }
 
@@ -257,6 +259,19 @@ impl State {
         if let Some(dialog) = self.overlays.settings_mut() {
             dialog.system = None;
         }
+    }
+
+    /// Scrolls the system's certificates to the chosen one once they show, on each frame; true if it did.
+    pub(crate) fn poll_system_list(&mut self, tx: &mut Tx) -> bool {
+        let dialog = self.overlays.settings_mut().filter(|d| matches!(d.step, Step::Settings));
+        let Some(list) = dialog.and_then(|d| d.system.as_mut()) else { return false };
+        if !std::mem::take(&mut list.to_scroll) {
+            return false;
+        }
+        if let Some(i) = list.selected {
+            tx.scroll_into_view_in(SYSTEM_LIST, system_row_key(i));
+        }
+        true
     }
 
     /// Chooses row `i` of the system's certificates, and gives the list the keys.
@@ -323,6 +338,9 @@ impl State {
     pub(crate) fn cancel_trust(&mut self) {
         if let Some(dialog) = self.overlays.settings_mut() {
             dialog.step = Step::Settings;
+            if let Some(list) = &mut dialog.system {
+                list.to_scroll = true;
+            }
         }
     }
 

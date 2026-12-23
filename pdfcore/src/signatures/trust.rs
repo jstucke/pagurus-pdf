@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use der::asn1::{AnyRef, ObjectIdentifier};
-use der::{Decode, Encode, Reader, SliceReader};
+use der::{Decode, Encode, Reader, SliceReader, Tag, Tagged};
 use x509_cert::ext::pkix::{BasicConstraints, ExtendedKeyUsage, KeyUsage};
 use x509_cert::{Certificate, Version};
 
@@ -174,17 +174,15 @@ impl TrustedCertificate {
         self.certificate.der == other.certificate.der
     }
 
-    /// Do the two have the same key? A reissued certificate has its predecessor's.
-    pub fn has_same_key(&self, other: &TrustedCertificate) -> bool {
-        let key =
-            |c: &TrustedCertificate| c.certificate.parsed.tbs_certificate().subject_public_key_info().to_der().ok();
-        key(self).is_some_and(|k| Some(k) == key(other))
+    /// Its public key, in DER with its algorithm. A reissued certificate has its predecessor's.
+    pub fn key(&self) -> Option<Vec<u8>> {
+        self.certificate.parsed.tbs_certificate().subject_public_key_info().to_der().ok()
     }
 
-    /// Is it the one that `issuer` issued as number `serial`, both in DER?
-    pub fn is_issued_as(&self, issuer: &[u8], serial: &[u8]) -> bool {
+    /// Its issuer and the number they gave it, each in DER: together they're no other's.
+    pub fn issued_as(&self) -> Option<(Vec<u8>, Vec<u8>)> {
         let cert = self.certificate.parsed.tbs_certificate();
-        cert.issuer().to_der().is_ok_and(|i| i == issuer) && cert.serial_number().to_der().is_ok_and(|s| s == serial)
+        Some((cert.issuer().to_der().ok()?, cert.serial_number().to_der().ok()?))
     }
 
     /// A PEM file of it alone, whatever else the file had that it was read from (a private key).
@@ -245,6 +243,8 @@ fn read_trusted_pem(block: Option<&[u8]>) -> Option<(RawCertificate, StoreMark)>
             return Ok(false);
         }
         let uses = AnyRef::decode(&mut reader)?;
+        uses.tag().assert_eq(Tag::Sequence)?;
+        reader.finish()?;
         let mut uses = SliceReader::new(uses.value())?;
         while !uses.is_finished() {
             if uses.tlv_bytes()?[0] == 0xa0 {
@@ -1110,6 +1110,10 @@ mod tests {
             (uses(&[0x0c, 1, b'A']), StoreMark::Trusted),
             (Vec::new(), StoreMark::Trusted),
             (vec![0x30, 9, 1], StoreMark::Rejected),
+            // Not a sequence; one of the rejected uses alone; something after it.
+            (vec![5, 0], StoreMark::Rejected),
+            (server.to_vec(), StoreMark::Rejected),
+            (vec![0x30, 0, 0xff], StoreMark::Rejected),
         ] {
             let der = [root.to_der().unwrap(), uses].concat();
             let pem = der::pem::encode_string("TRUSTED CERTIFICATE", der::pem::LineEnding::LF, &der).unwrap();
@@ -1121,12 +1125,13 @@ mod tests {
     fn a_reissued_certificate_has_the_same_key_but_another_number() {
         let old = Cert { valid: (SIGNING_TIME - 2 * DAY, SIGNING_TIME - DAY), ..Cert::root() };
         let (root, old, other) = (issuer(&Cert::root()), issuer(&old), issuer(&Cert::intermediate()));
-        assert!(root.has_same_key(&old) && !root.is_same_certificate(&old) && !root.has_same_key(&other));
+        assert!(root.key().is_some() && root.key() == old.key() && !root.is_same_certificate(&old));
+        assert_ne!(root.key(), other.key());
         let cert = Cert::root().make();
         let cert = cert.tbs_certificate();
-        let (name, serial) = (cert.issuer().to_der().unwrap(), cert.serial_number().to_der().unwrap());
-        assert!(root.is_issued_as(&name, &serial));
-        assert!(!root.is_issued_as(&name, &[2, 2, 0x7f, 1]) && !root.is_issued_as(&serial, &serial));
+        let number = (cert.issuer().to_der().unwrap(), cert.serial_number().to_der().unwrap());
+        assert_eq!(root.issued_as(), Some(number));
+        assert_ne!(root.issued_as(), other.issued_as());
     }
 
     #[test]

@@ -660,8 +660,8 @@ fn system_dialog(list: &SystemList, now: SystemTime, k: &Kit, layer: &mut Vec<El
         .build(k, layer);
 }
 
-/// Adds the Settings dialog `dialog` to `layer`, as it is at `now`, or the question it asks in its
-/// place.
+/// Adds the Settings dialog `dialog` to `layer`, as it is at `now`, or what shows in its
+/// place: the system's certificates, or the question whether to trust one.
 pub(super) fn settings_dialog(dialog: &SettingsDialog, now: SystemTime, k: &Kit, layer: &mut Vec<El>) {
     if let Some(certificate) = dialog.asks_to_trust() {
         return trust_import_dialog(certificate, k, layer);
