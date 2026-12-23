@@ -12,8 +12,9 @@ use crate::writer::{BaseXref, skip_ws};
 /// The most sections hayro follows back.
 const MAX_SECTIONS: usize = 256;
 
-/// The highest object number that ISO 32000-1 (Annex C) expects of a file.
-const MAX_OBJECT_NUMBER: u32 = 8_388_607;
+/// The highest number a new object may start from: far more than any real file has, and as many
+/// again left before the highest `/Size` that readers take (`i32::MAX`).
+const MAX_NEXT: u32 = 1 << 30;
 
 /// Where the cross-reference data says that an object is.
 #[derive(Clone, Copy)]
@@ -52,7 +53,7 @@ struct Xref {
 /// looked at.
 pub(crate) fn leads_to_objects(file: &[u8], last: &BaseXref) -> bool {
     let Some(xref) = Xref::read(file, last.offset()) else { return false };
-    if last.next_object_number(file).is_err() {
+    if next_after(file, last, Some(&xref)).is_none() {
         return false;
     }
     let mut astray = HashSet::new();
@@ -81,18 +82,21 @@ pub(crate) fn leads_to_objects(file: &[u8], last: &BaseXref) -> bool {
 /// for them). None if the data hides objects (which an update would lose), if it can't be read and
 /// there may be objects that the search doesn't find, or if no numbers are left.
 pub(crate) fn next_object_number(file: &[u8], last: &BaseXref) -> Option<u32> {
-    let end = match Xref::read(file, last.offset()) {
+    next_after(file, last, Xref::read(file, last.offset()).as_ref())
+}
+
+/// [`next_object_number`] of `file`, whose cross-reference data is `xref` (None if it can't be read).
+fn next_after(file: &[u8], last: &BaseXref, xref: Option<&Xref>) -> Option<u32> {
+    let end = match xref {
         Some(xref) if xref.hides_objects => return None,
         Some(xref) => xref.end,
         // The numbers of those in object streams aren't looked for.
         None if file.windows(7).any(|w| w == b"/ObjStm") => return None,
         None => 0,
     };
-    // What only looks like an object may have any number, which mustn't use them all up.
-    let found = objects(file).map(|id| id.obj_number).filter(|&n| n <= MAX_OBJECT_NUMBER).max();
-    let next = last.size().max(end).max(found.map_or(0, |n| n + 1));
-    // Room for new objects' numbers.
-    i32::try_from(next).is_ok().then_some(next)
+    let found = objects(file).map(|id| id.obj_number.saturating_add(1)).max();
+    let next = last.size().max(end).max(found.unwrap_or(0));
+    (next <= MAX_NEXT).then_some(next)
 }
 
 /// The identifier of the object that starts at `at` in `file`, if one does.
@@ -103,10 +107,11 @@ fn object_at(file: &[u8], at: usize) -> Option<ObjectIdentifier> {
 /// What looks like an object's start (`N G obj`), anywhere in `file`.
 fn objects(file: &[u8]) -> impl Iterator<Item = ObjectIdentifier> {
     let back_over = |end: usize, is: fn(&u8) -> bool| file[..end].iter().rposition(|b| !is(b)).map_or(0, |i| i + 1);
+    let is_space = |b: &u8| b.is_ascii_whitespace() || *b == 0;
     let ends = file.windows(3).enumerate().filter(|(_, w)| w == b"obj").map(|(i, _)| i);
     ends.filter_map(move |end| {
-        let generation = back_over(back_over(end, u8::is_ascii_whitespace), u8::is_ascii_digit);
-        let number = back_over(back_over(generation, u8::is_ascii_whitespace), u8::is_ascii_digit);
+        let generation = back_over(back_over(end, is_space), u8::is_ascii_digit);
+        let number = back_over(back_over(generation, is_space), u8::is_ascii_digit);
         object_at(file, number)
     })
 }
@@ -158,7 +163,8 @@ impl Xref {
             for i in 0..count {
                 // `oooooooooo ggggg n` and an end of line of two bytes.
                 let entry = file.get(at..at + 20)?;
-                let number_of = |digits: &[u8]| number(digits, &mut 0);
+                let number_of =
+                    |digits: &[u8]| digits.iter().all(u8::is_ascii_digit).then(|| number(digits, &mut 0))?;
                 let (offset, generation) = (number_of(&entry[..10])?, number_of(&entry[11..16])?);
                 let object = first.checked_add(i)?;
                 match entry[17] {
@@ -178,6 +184,8 @@ impl Xref {
         let dict_at = at + file[at..].windows(3).position(|w| w == b"obj")? + 3;
         let stream = Stream::from_bytes(&file[skip_ws(file, dict_at)..])?;
         let dict = stream.dict().clone();
+        // Also with an `/Index`: hayro rebuilds the data without one.
+        let size = dict.get::<u32>(b"Size")?;
         let widths = dict.get::<[u8; 3]>(b"W")?.map(usize::from);
         // The widths hayro reads; with any others it rebuilds the data.
         if widths[0] > 1 || widths[1] == 0 || widths[1..].iter().any(|w| !matches!(w, 0..=4 | 8)) {
@@ -189,7 +197,7 @@ impl Xref {
                 // Reading them ends at the first that isn't one.
                 (2 * pairs.len() == index.raw_iter().count()).then_some(pairs)?
             }
-            None => vec![(0, dict.get::<u32>(b"Size")?)],
+            None => vec![(0, size)],
         };
         let data = stream.decoded().ok()?;
         let mut entries = data.chunks_exact(widths.iter().sum());
@@ -200,8 +208,13 @@ impl Xref {
         }
         self.hides_objects |= entries.any(|entry| match stream_entry(entry, widths) {
             None | Some(Entry::Free) => false,
-            // Its own is found by its offset.
-            Some(Entry::Plain { offset, .. }) => skip_ws(file, offset) != skip_ws(file, at),
+            // Not its own, which is found by its offset, nor what only pads the data. At the
+            // start of a file an object would seem to follow, past the header's comment.
+            Some(Entry::Plain { offset, .. }) => {
+                skip_ws(file, offset) != skip_ws(file, at)
+                    && file.get(offset) != Some(&b'%')
+                    && object_at(file, offset).is_some()
+            }
             Some(Entry::Packed { .. }) => true,
         });
         Some(dict)
@@ -345,14 +358,15 @@ mod tests {
         assert_eq!(table(3, 4), Some(4));
         assert_eq!(table(3, 2), Some(4), "too low");
         assert_eq!(table(3, 9), Some(9), "numbers left out");
-        assert_eq!(table(i32::MAX as u32 - 1, 4), Some(i32::MAX as u32));
-        assert_eq!(table(i32::MAX as u32, 4), None, "no numbers left");
+        assert_eq!(table(MAX_NEXT - 1, 4), Some(MAX_NEXT));
+        assert_eq!(table(MAX_NEXT, 4), None, "too few numbers left");
+        assert_eq!(table(3, MAX_NEXT + 1), None);
 
         let mut file = File::default();
         let one = file.add("1 0 obj\n<< >>\nendobj\n");
-        file.add("8 0 obj\n(no entry)\nendobj\n4294967295 0 obj\n");
+        file.add("7 0 obj\n(no entry)\nendobj\n8\0 0 obj\n(nor this)\nendobj\n");
         let last = file.table(&[(1, one, 0, 'n')], 2, "");
-        assert_eq!(file.next(last), Some(9), "past those in the file, but not what can't be one");
+        assert_eq!(file.next(last), Some(9), "past those in the file");
 
         // An older section's entries count too.
         let mut file = File::default();
@@ -393,6 +407,37 @@ mod tests {
         assert!(!leads("[1 1 1]", &[2, 9, 0], "/Index [1 1]"), "in an object stream that isn't there");
         assert!(!leads("[1 5 0]", &[1, 0, 0, 0, 0, 0], "/Index [1 1]"));
         assert!(!leads("[2 1 0]", &[0, 1, 0], "/Index [1 1]"));
+    }
+
+    #[test]
+    fn what_pads_an_xref_stream_hides_nothing() {
+        let next = |w: &str, data: &[u8], rest: &str| {
+            let mut file = File::default();
+            file.add("%PDF-1.7\n");
+            assert_eq!(file.add("1 0 obj\n<< >>\nendobj\n"), 9);
+            let last = file.stream(2, w, data, rest);
+            file.next(last)
+        };
+        assert_eq!(next("[0 2 0]", b"\0\x09\r\n", "/Size 3 /Index [1 1]"), Some(3));
+        assert_eq!(next("[0 2 0]", b"\0\x09\0\0", "/Size 3 /Index [1 1]"), Some(3));
+        assert_eq!(next("[0 2 0]", b"\0\x09\0\x09", "/Size 3 /Index [1 1]"), None, "an object's entry");
+    }
+
+    #[test]
+    fn data_that_hayro_cant_read_isnt_read() {
+        let mut file = File::default();
+        let one = file.add("1 0 obj\n<< >>\nendobj\n");
+        let last = file.table(&[(1, one, 0, 'n')], 2, "");
+        assert!(file.leads(last));
+        let digit = file.0.windows(10).position(|w| w == b"0000000000").unwrap() + 9;
+        file.0[digit] = b'X';
+        assert!(!file.leads(last), "an offset that isn't a number");
+
+        let mut file = File::default();
+        file.add("1 0 obj\n<< >>\nendobj\n");
+        let first = file.stream(2, "[1 1 1]", &[1, 0, 0], "/Index [1 1]");
+        let last = file.table(&[(1, 0, 0, 'n')], 3, &format!("/Prev {first}"));
+        assert!(!file.leads(last), "an older xref stream without a /Size");
     }
 
     #[test]

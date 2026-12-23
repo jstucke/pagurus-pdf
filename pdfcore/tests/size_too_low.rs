@@ -12,8 +12,8 @@ mod common;
 
 use common::{after_last, qpdf_check, size_of, with_size};
 use pdfcore::{
-    Bytes, Color, Comment, Document, Edit, EditError, LocalTime, NewFile, SaveOutcome, TextMark, TextMarkKind,
-    apply_edits, pages_to_print, prepare_save,
+    Bytes, Color, Comment, Document, Edit, EditError, LocalTime, NewFile, PrintError, SaveOutcome, TextMark,
+    TextMarkKind, apply_edits, apply_edits_with_password, pages_to_print, prepare_save,
 };
 
 fn fixture(name: &str) -> Bytes {
@@ -96,11 +96,17 @@ fn edits_that_add_objects_keep_the_existing_ones() {
 
 #[test]
 fn filling_in_a_form_keeps_the_existing_objects() {
-    let right = fixture("viewer-test-form.pdf");
+    // It has no form packet, so that's a new object.
+    let right = fixture("viewer-test-form-encrypted-aes256.pdf");
     let fill =
-        Edit::FillForm { datasets: Arc::new(b"<new/>".to_vec()), form: Arc::new(b"<form checksum=\"x\"/>".to_vec()) };
-    let packets = |pdf: Bytes| Document::open(pdf).unwrap().form_packets().unwrap().unwrap().packets;
-    let edit = |pdf: &Bytes| packets(apply_edits(pdf, std::slice::from_ref(&fill)).unwrap());
+        [Edit::FillForm { datasets: Arc::new(b"<new/>".to_vec()), form: Arc::new(b"<form checksum=\"x\"/>".to_vec()) }];
+    let edit = |pdf: &Bytes| {
+        let filled = apply_edits_with_password(pdf, "owner", &fill).unwrap();
+        assert!(size_of(&filled).0 > size_of(&right).0, "a new object, and the right /Size");
+        let doc = Document::open_with_password(filled, "owner").unwrap();
+        let pages: Vec<String> = (0..doc.page_count()).map(|p| doc.text(p).text().to_string()).collect();
+        (pages, doc.form_packets().unwrap().unwrap().packets)
+    };
     assert_eq!(edit(&with_size(&right, 4)), edit(&right));
 }
 
@@ -202,4 +208,31 @@ fn an_encrypted_document_keeps_its_objects() {
         (content(&edited), packets)
     };
     assert!(edit(&with_size(&right, 4)) == edit(&right));
+}
+
+#[test]
+fn numbers_near_the_highest_a_reader_takes_are_refused() {
+    for name in [TABLE, STREAM] {
+        let base = with_size(&fixture(name), i32::MAX as u32 - 2);
+        assert_eq!(apply_edits(&base, &[highlight(&base)]).err(), Some(EditError::Damaged), "{name}");
+        assert_eq!(pages_to_print(&base, "", &[0..=0]).err(), Some(PrintError::Damaged), "{name}");
+    }
+}
+
+#[test]
+fn the_highest_number_there_is_doesnt_overflow() {
+    // The second page's, in a table that can't be read, as the entry has 19 bytes.
+    let pdf: Bytes = Arc::new(
+        b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+          2 0 obj\n<< /Type /Pages /Count 2 /Kids [3 0 R 4294967295 0 R] /MediaBox [0 0 9 9] >>\nendobj\n\
+          3 0 obj\n<< /Type /Page /Parent 2 0 R >>\nendobj\n\
+          4294967295 0 obj\n<< /Type /Page /Parent 2 0 R >>\nendobj\n\
+          xref\n0 1\n0000000000 65535 f\ntrailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n253\n%%EOF\n"
+            .to_vec(),
+    );
+    assert!(pdf[253..].starts_with(b"xref"), "{:?}", pdf.windows(5).position(|w| w == b"\nxref"));
+    assert_eq!(Document::open(pdf.clone()).unwrap().page_count(), 2);
+    let turn = Edit::RotatePages { pages: vec![1], delta_deg: 90 };
+    assert_eq!(apply_edits(&pdf, &[turn]).err(), Some(EditError::Damaged));
+    assert_eq!(pages_to_print(&pdf, "", &[1..=1]).err(), Some(PrintError::Damaged));
 }

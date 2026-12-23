@@ -425,6 +425,8 @@ fn write_update(base: &[u8], xref: &BaseXref, update: &Update) -> Result<Appende
     if update.objects.is_empty() {
         return Ok(Appended { bytes: base.to_vec(), offsets: Vec::new() });
     }
+    // Also where the update adds no object: its `/Size` has to be right.
+    let next = xref.next_object_number(base)?;
     let mut out = base.to_vec();
     if !matches!(out.last(), Some(b'\n' | b'\r')) {
         out.push(b'\n');
@@ -440,9 +442,7 @@ fn write_update(base: &[u8], xref: &BaseXref, update: &Update) -> Result<Appende
     let file_id = next_id(base, xref, &out[update_start..xref_at]);
     match xref.kind {
         XrefKind::Table => {
-            // Whoever adds objects has asked for the number already; an update that only changes
-            // some (a print copy's) needs none.
-            let size = xref.next_object_number(base).unwrap_or(xref.size).max(max);
+            let size = next.max(max);
             let mut s = String::from("xref\n");
             for run in runs(&entries) {
                 writeln!(s, "{} {}", run[0].0.obj_number, run.len()).unwrap();
@@ -460,7 +460,7 @@ fn write_update(base: &[u8], xref: &BaseXref, update: &Update) -> Result<Appende
         }
         XrefKind::Stream => {
             // The xref stream is an object of its own, the last one.
-            let own = ObjectIdentifier::new(xref.next_object_number(base)?.max(max), 0);
+            let own = ObjectIdentifier::new(next.max(max), 0);
             entries.push((own, xref_at));
             let size = own.obj_number + 1;
             let width = field_width(xref_at);
