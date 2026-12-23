@@ -6,8 +6,8 @@
 //! nor carries usage rights, once reading it back shows the same pages, comments on each page,
 //! attached files and form packets as the document. A rewrite would break a signature or usage
 //! rights (ADR 0008), and isn't written encrypted: those documents are saved as given (their
-//! edits an incremental update, ADR 0003), as is a damaged one (whose xref hayro rebuilt), which
-//! takes no edits. When the rewrite fails or loses something, the bytes as given, with why.
+//! edits an incremental update, ADR 0003), as is a damaged one (whose last xref section can't be
+//! read), which takes no edits. When the rewrite fails or loses something, the bytes as given, with why.
 //!
 //! What's kept is every object reachable from the trailer's `/Root` and `/Info`, read through
 //! hayro, renumbered 1..n in the order they're reached (the catalog first) with generation 0.
@@ -54,8 +54,8 @@ pub enum SaveOutcome {
     /// The bytes as given (an edited document's: the original plus an incremental update): the
     /// document is signed, certified, encrypted or carries usage rights.
     Incremental,
-    /// The bytes as given: the document's cross-reference data is damaged (hayro rebuilt it), so
-    /// no edit applied to it.
+    /// The bytes as given: the document's last xref section can't be read (hayro rebuilt its
+    /// cross-reference data), so no edit applied to it.
     Damaged,
     /// The bytes as given, though they should have been compacted: `reason` says why they
     /// weren't, so removed content may still be in them.
