@@ -232,7 +232,9 @@ pub(crate) fn current_dict(update: &Update, xref: &XRef, id: ObjectIdentifier) -
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum WriteError {
     /// The base file's last xref section or trailer can't be read: it's damaged (hayro may
-    /// still open it by rebuilding its xref, but an update can't point back to it).
+    /// still open it by rebuilding its xref, but an update can't point back to it). Or the
+    /// cross-reference data hides objects or leaves no numbers for new ones
+    /// ([`BaseXref::next_object_number`]).
     NoXref,
     /// The base file is encrypted, and the update holds strings or streams but isn't to be
     /// encrypted; or the base isn't encrypted and the update is to be; or an object
@@ -345,8 +347,8 @@ impl BaseXref {
     }
 
     /// The first object number an update can give a new object of `base`, which this was read
-    /// from: its `/Size`, or past all objects its cross-reference data names where that's too
-    /// low. An error if it can't be told or no numbers are left.
+    /// from: its `/Size`, or past all objects where that's too low
+    /// ([`xref_check::next_object_number`], which says when there's none).
     pub(crate) fn next_object_number(&self, base: &[u8]) -> Result<u32, WriteError> {
         self.next.get_or_init(|| xref_check::next_object_number(base, self)).ok_or(WriteError::NoXref)
     }
@@ -438,7 +440,8 @@ fn write_update(base: &[u8], xref: &BaseXref, update: &Update) -> Result<Appende
     let file_id = next_id(base, xref, &out[update_start..xref_at]);
     match xref.kind {
         XrefKind::Table => {
-            // An update without new objects may do without.
+            // Whoever adds objects has asked for the number already; an update that only changes
+            // some (a print copy's) needs none.
             let size = xref.next_object_number(base).unwrap_or(xref.size).max(max);
             let mut s = String::from("xref\n");
             for run in runs(&entries) {

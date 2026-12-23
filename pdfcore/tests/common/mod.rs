@@ -1,5 +1,6 @@
 //! Shared helpers for `pdfcore` integration tests.
 
+use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
@@ -91,4 +92,28 @@ fn check(pdf: &[u8], name: &str, expected: Option<&str>, password: &str) {
     assert!(ok && !unexpected, "qpdf --check {name} ({}):\n{text}", path.display());
     std::fs::remove_file(&path).ok();
     std::fs::remove_dir(&dir).ok();
+}
+
+/// Where the last `needle` in `pdf` ends.
+#[allow(dead_code)]
+pub fn after_last(pdf: &[u8], needle: &[u8]) -> usize {
+    pdf.windows(needle.len()).rposition(|w| w == needle).unwrap() + needle.len()
+}
+
+/// The last trailer's `/Size`, and where its digits are.
+#[allow(dead_code)]
+pub fn size_of(pdf: &[u8]) -> (u32, Range<usize>) {
+    let at = after_last(pdf, b"/Size ");
+    let end = at + pdf[at..].iter().take_while(|b| b.is_ascii_digit()).count();
+    (std::str::from_utf8(&pdf[at..end]).unwrap().parse().unwrap(), at..end)
+}
+
+/// `pdf` with `size` as its last trailer's `/Size`. An xref stream gets an `/Index` that names
+/// all its entries, which would end at the `/Size` without one. The section starts where it did.
+#[allow(dead_code)]
+pub fn with_size(pdf: &[u8], size: u32) -> pdfcore::Bytes {
+    let (right, at) = size_of(pdf);
+    let is_stream = pdf[at.start..].starts_with(format!("{right} /W").as_bytes());
+    let index = if is_stream { format!(" /Index [0 {right}]") } else { String::new() };
+    std::sync::Arc::new([&pdf[..at.start], format!("{size}{index}").as_bytes(), &pdf[at.end..]].concat())
 }

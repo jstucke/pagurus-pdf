@@ -10,7 +10,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 mod common;
 
-use common::qpdf_check;
+use common::{after_last, qpdf_check, size_of, with_size};
 use pdfcore::{
     Bytes, Color, Comment, Document, Edit, EditError, LocalTime, NewFile, SaveOutcome, TextMark, TextMarkKind,
     apply_edits, pages_to_print, prepare_save,
@@ -27,27 +27,6 @@ fn fixture(name: &str) -> Bytes {
 /// An xref table, with comments, and an xref stream with compressed objects.
 const TABLE: &str = "viewer-test-comments.pdf";
 const STREAM: &str = "viewer-test-xref-stream.pdf";
-
-/// Where the last `needle` in `pdf` ends.
-fn after_last(pdf: &[u8], needle: &[u8]) -> usize {
-    pdf.windows(needle.len()).rposition(|w| w == needle).unwrap() + needle.len()
-}
-
-/// The last trailer's `/Size`, and where its digits are.
-fn size_of(pdf: &[u8]) -> (u32, std::ops::Range<usize>) {
-    let at = after_last(pdf, b"/Size ");
-    let end = at + pdf[at..].iter().take_while(|b| b.is_ascii_digit()).count();
-    (std::str::from_utf8(&pdf[at..end]).unwrap().parse().unwrap(), at..end)
-}
-
-/// `pdf` with `size` as its last trailer's `/Size`. An xref stream gets an `/Index` that names
-/// all its entries, which would end at the `/Size` without one. The section starts where it did.
-fn with_size(pdf: &[u8], size: u32) -> Bytes {
-    let (right, at) = size_of(pdf);
-    let is_stream = pdf[at.start..].starts_with(format!("{right} /W").as_bytes());
-    let index = if is_stream { format!(" /Index [0 {right}]") } else { String::new() };
-    Arc::new([&pdf[..at.start], format!("{size}{index}").as_bytes(), &pdf[at.end..]].concat())
-}
 
 /// What a document shows and holds: each page's size, text, comments and look, and its files.
 type Content = (Vec<([f32; 2], String, Vec<Comment>, Vec<u8>)>, Vec<(String, Option<Vec<u8>>)>);
@@ -179,6 +158,7 @@ fn edits_that_could_lose_objects_unnoticed_are_refused() {
     let edits = [highlight(&right)];
     for (what, base) in [
         ("entries hidden", replaced(&format!("/Size {size}"), "/Size 4")),
+        ("entries hidden by the /Index", replaced(&format!("/Size {size}"), "/Size 4 /Index [0 4]")),
         ("compressed objects, unreadable", replaced("/W [1 4 2]", "/W [1 4 5]")),
     ] {
         assert_eq!(content(&base), content(&right), "{what}: opens whole");
@@ -187,4 +167,39 @@ fn edits_that_could_lose_objects_unnoticed_are_refused() {
     // Only the xref stream's own entry is.
     let base = replaced(&format!("/Size {size}"), &format!("/Size {}", size - 1));
     assert!(content(&apply_edits(&base, &edits).unwrap()) == content(&apply_edits(&right, &edits).unwrap()));
+}
+
+#[test]
+fn objects_without_an_entry_keep_their_numbers() {
+    // hayro finds the objects itself, as the catalog's offset is wrong.
+    let right = fixture("viewer-test.pdf");
+    let (size, _) = size_of(&right);
+    let entries = after_last(&right, b"\nxref\n0 ");
+    let first = entries + right[entries..].iter().position(|&b| b == b'\n').unwrap() + 1;
+    let kept = size as usize - 10;
+    let count = format!("{kept}\n");
+    let base = [
+        &right[..entries],
+        count.as_bytes(),
+        &right[first..first + 20],
+        b"0000000003",
+        &right[first + 30..first + 20 * kept],
+        &right[first + 20 * size as usize..],
+    ];
+    let base = with_size(&base.concat(), kept as u32);
+    assert_eq!(content(&base), content(&right), "opens whole");
+    let edits = [highlight(&right)];
+    assert!(content(&apply_edits(&base, &edits).unwrap()) == content(&apply_edits(&right, &edits).unwrap()));
+}
+
+#[test]
+fn an_encrypted_document_keeps_its_objects() {
+    let right = fixture("viewer-test-form-encrypted.pdf");
+    let attach = [Edit::AttachFiles { files: vec![NewFile::new("new.txt", b"new", None)] }];
+    let edit = |pdf: &Bytes| {
+        let edited = apply_edits(pdf, &attach).unwrap();
+        let packets = Document::open(edited.clone()).unwrap().form_packets().unwrap().unwrap().packets;
+        (content(&edited), packets)
+    };
+    assert!(edit(&with_size(&right, 4)) == edit(&right));
 }

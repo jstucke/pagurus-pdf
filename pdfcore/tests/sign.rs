@@ -7,7 +7,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 mod common;
 
-use common::{qpdf_check, qpdf_check_but_with_password, qpdf_check_with_password, qpdf_decrypted};
+use common::{qpdf_check, qpdf_check_but_with_password, qpdf_check_with_password, qpdf_decrypted, with_size};
 use pdfcore::{
     Bytes, CantSign, Document, Edit, EmptySignatureField, LocalTime, P12Identity, Rect, SaveOutcome, SignError,
     Signature, SignatureKind, SignatureOutcome, SignaturePlace, SigningAlgorithm, SigningDetails, SigningError,
@@ -295,25 +295,18 @@ fn a_document_whose_xref_leads_astray_isnt_signed() {
     }
 }
 
-/// `pdf` with `size` as its last trailer's `/Size`.
-fn with_size(pdf: &[u8], size: &str) -> Bytes {
-    let at = pdf.windows(6).rposition(|w| w == b"/Size ").unwrap() + 6;
-    let digits = pdf[at..].iter().take_while(|b| b.is_ascii_digit()).count();
-    Arc::new([&pdf[..at], size.as_bytes(), &pdf[at + digits..]].concat())
-}
-
 #[test]
 fn a_document_that_leaves_no_numbers_for_new_objects_isnt_signed() {
-    let base = with_size(&file("viewer-test.pdf"), "4294967295");
+    let base = with_size(&file("viewer-test.pdf"), u32::MAX);
     assert!(Document::open(base.clone()).is_ok());
     assert_eq!(signed(&base, ""), Err(SignError::CantSign(CantSign::Damaged)));
 }
 
 #[test]
 fn a_document_whose_size_is_too_low_is_signed_with_all_its_objects() {
-    for name in ["viewer-test.pdf", "viewer-test-signed-twice.pdf"] {
+    for name in ["viewer-test.pdf", "viewer-test-xref-stream.pdf", "viewer-test-signed-twice.pdf"] {
         let right = file(name);
-        let base = with_size(&right, "4");
+        let base = with_size(&right, 4);
         let pdf = signed(&base, "").unwrap();
         assert_eq!(pdf[..base.len()], base[..], "{name}: an update after the file as it was");
         assert_eq!(signatures(&pdf, "").last().unwrap().outcome, SignatureOutcome::Intact, "{name}");
