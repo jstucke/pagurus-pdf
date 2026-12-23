@@ -8,6 +8,7 @@ use rune_kit::{Kit, Toast, ToastRegion};
 
 use crate::failure_toast::ToastContent;
 use crate::opener::{FailedOpen, OpenFailure};
+use crate::repair::Missing;
 use crate::state::State;
 
 /// Adds the failure toast for `content` to `layer`.
@@ -53,10 +54,14 @@ pub(super) fn failure_toast(content: &ToastContent, k: &Kit, layer: &mut Vec<El>
             .description("It's too damaged to change.")
             .on_close(State::close_failure_toast)
             .build(k),
-        ToastContent::RepairedPages(n) => {
-            let pages = if *n == 1 { "1 page that was" } else { &format!("{n} pages that were") };
+        ToastContent::Repaired(missing) => {
+            let found = match missing {
+                Missing::Pages(1) => "1 page that was",
+                Missing::Pages(n) => &format!("{n} pages that were"),
+                Missing::Other => "content that was",
+            };
             Toast::new("repairedpages", "Document repaired")
-                .description(format!("The repair found {pages} missing. Your change wasn't made: make it again."))
+                .description(format!("The repair found {found} missing. Your change wasn't made: make it again."))
                 .on_close(State::close_failure_toast)
                 .build(k)
         }

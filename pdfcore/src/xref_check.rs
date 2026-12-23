@@ -53,8 +53,8 @@ pub(crate) struct Xref {
 
 /// Does the cross-reference data of `file`, whose last section is `last`, lead to its objects,
 /// without hiding any, and leave numbers for new ones ([`next_object_number`])? A wrong entry for
-/// an object that isn't in the file at all does no harm: it's missing either way. Whether an object stream holds the objects said to be in it isn't
-/// looked at.
+/// an object that isn't in the file at all does no harm: it's missing either way. Whether an object
+/// stream holds the objects said to be in it isn't looked at.
 pub(crate) fn leads_to_objects(file: &[u8], last: &BaseXref) -> bool {
     let Some(xref) = Xref::read(file, last.offset()) else { return false };
     if next_after(file, last, Some(&xref)).is_none() {
@@ -77,7 +77,7 @@ pub(crate) fn leads_to_objects(file: &[u8], last: &BaseXref) -> bool {
             astray.insert(id);
         }
     }
-    astray.is_empty() || !objects(file).any(|id| astray.contains(&id))
+    astray.is_empty() || !objects(file).any(|(id, ..)| astray.contains(&id))
 }
 
 /// The first number free for a new object in `file`, whose last cross-reference section is `last`:
@@ -98,7 +98,7 @@ fn next_after(file: &[u8], last: &BaseXref, xref: Option<&Xref>) -> Option<u32> 
         None if file.windows(7).any(|w| w == b"/ObjStm") => return None,
         None => 0,
     };
-    let found = objects(file).map(|id| id.obj_number.saturating_add(1)).max();
+    let found = objects(file).map(|(id, ..)| id.obj_number.saturating_add(1)).max();
     let next = last.size().max(end).max(found.unwrap_or(0));
     (next <= MAX_NEXT).then_some(next)
 }
@@ -108,19 +108,12 @@ pub(crate) fn object_at(file: &[u8], at: usize) -> Option<ObjectIdentifier> {
     ObjectIdentifier::from_bytes(file.get(skip_ws(file, at)..)?)
 }
 
-/// What looks like an object's start (`N G obj`), anywhere in `file`.
-fn objects(file: &[u8]) -> impl Iterator<Item = ObjectIdentifier> {
-    objects_from(file, 0).map(|(id, ..)| id)
-}
-
-/// What looks like an object's start (`N G obj`), anywhere in `file` from `from` on: its identifier,
-/// where it starts, and where what follows `obj` does.
-pub(crate) fn objects_from(file: &[u8], from: usize) -> impl Iterator<Item = (ObjectIdentifier, usize, usize)> {
-    let back_over = move |end: usize, is: fn(&u8) -> bool| {
-        file[from..end].iter().rposition(|b| !is(b)).map_or(from, |i| from + i + 1)
-    };
+/// What looks like an object's start (`N G obj`), anywhere in `file`: its identifier, where it starts,
+/// and where what follows `obj` does.
+pub(crate) fn objects(file: &[u8]) -> impl Iterator<Item = (ObjectIdentifier, usize, usize)> {
+    let back_over = |end: usize, is: fn(&u8) -> bool| file[..end].iter().rposition(|b| !is(b)).map_or(0, |i| i + 1);
     let is_space = |b: &u8| b.is_ascii_whitespace() || *b == 0;
-    let ends = file[from..].windows(3).enumerate().filter(|(_, w)| w == b"obj").map(move |(i, _)| from + i);
+    let ends = file.windows(3).enumerate().filter(|(_, w)| w == b"obj").map(|(i, _)| i);
     ends.filter_map(move |end| {
         let generation = back_over(back_over(end, is_space), u8::is_ascii_digit);
         let number = back_over(back_over(generation, is_space), u8::is_ascii_digit);

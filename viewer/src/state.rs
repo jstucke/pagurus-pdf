@@ -11,6 +11,7 @@ use pdfcore::{
 };
 use rune::{FileDialogOptions, Pixels, TextEdit, Tx};
 use rune_kit::TreeModel;
+use xfa::Message;
 
 use crate::annotations::AnnotationGesture;
 use crate::attached_files::AttachedFiles;
@@ -145,6 +146,17 @@ pub(crate) enum DocContent {
     /// For a dynamic form that can't show in the form view, why, in one line: the main area
     /// says so in place of the pages.
     UnsupportedForm(String),
+}
+
+impl DocContent {
+    /// What `doc` shows, with any messages its form's opening scripts showed.
+    pub(crate) fn of(doc: &Document) -> (DocContent, Vec<Message>) {
+        match FormView::of(doc) {
+            Some(Ok((fv, messages))) => (DocContent::Form(Box::new(fv)), messages),
+            Some(Err(why)) => (DocContent::UnsupportedForm(why), Vec::new()),
+            None => (DocContent::Pages, Vec::new()),
+        }
+    }
 }
 
 impl Doc {
@@ -440,17 +452,12 @@ impl State {
         let opened = Document::open_with_password(bytes.clone(), password.as_str()).map(|d| {
             let files = (d.attached_files(), d.opens_with_attached_files());
             let lists = (files, CommentList::read(&d), SignatureFields::read(&d));
-            let (content, opening_messages) = match FormView::of(&d) {
-                Some(Ok((fv, messages))) => (DocContent::Form(Box::new(fv)), messages),
-                Some(Err(why)) => (DocContent::UnsupportedForm(why), Vec::new()),
-                None => (DocContent::Pages, Vec::new()),
-            };
             (
                 d.page_sizes(),
                 d.outline(),
                 d.opens_with_outline(),
                 lists,
-                ((d.restrictions(), d.damage()), d.allows_printing(), d.may_sign(), (content, opening_messages)),
+                ((d.restrictions(), d.damage()), d.allows_printing(), d.may_sign(), DocContent::of(&d)),
             )
         });
         let (

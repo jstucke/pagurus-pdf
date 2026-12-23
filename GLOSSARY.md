@@ -289,7 +289,7 @@ Changes appended after a file's original bytes, which stay as they were; a signe
 _Avoid_: Append, patch
 
 **Repair**:
-Writing a damaged document anew with every object found in the file, whatever its index (its cross-reference data) says, before the first edit; only for a document whose index leaves out objects it uses, and only if the reader agrees. A signed or encrypted document, or one with usage rights, can't be repaired and takes no edits then.
+Writing a damaged document anew before the first edit, with the objects its index (its cross-reference data) leads to and those it uses that were found in the file without it; only for a document whose index leaves out such objects, and only if the reader agrees. A signed or encrypted document, or one with usage rights, can't be repaired and takes no edits then.
 _Avoid_: Recovery, fix
 
 **Compacted rewrite**:

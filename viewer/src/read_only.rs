@@ -15,6 +15,7 @@
 
 use pdfcore::{CantSign, Damage, Edit, EditRestrictions};
 
+use crate::form::FormView;
 use crate::state::{Doc, DocContent};
 
 /// Something the reader may want to do to the open document.
@@ -134,6 +135,13 @@ impl Doc {
             (DocContent::Form(_) | DocContent::UnsupportedForm(_), Action::Print) => Some(FORM_PRINT),
         };
         by_content.or_else(|| restriction(self.restrictions, action)).or_else(|| self.beyond_repair(action))
+    }
+
+    /// What the form view says above a form that can't be filled in, though nothing about the
+    /// document shows that otherwise.
+    pub(crate) fn form_note(&self) -> Option<&'static str> {
+        let says_why = self.form().is_some_and(FormView::catalog_bound) || self.damage == Damage::Beyond;
+        says_why.then(|| self.block_reason(Action::FillForm)).flatten()
     }
 
     /// Why `action` isn't allowed where the document is too damaged to change and can't be repaired

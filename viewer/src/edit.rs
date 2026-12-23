@@ -322,6 +322,12 @@ impl State {
         {
             return false;
         }
+        let again = new_order.clone();
+        if self.asks_to_repair(move |s, tx| {
+            s.reorder_pages(again, tx);
+        }) {
+            return false;
+        }
         if !self.edit(Edit::ReorderPages { new_order }, tx) {
             return false;
         }
