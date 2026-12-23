@@ -714,10 +714,47 @@ fn without_certificates_added_to_the_system_the_list_says_so_and_what_it_couldnt
     assert!(texts.iter().any(|t| t.starts_with("Couldn't read ") && t.contains("anchors: ")), "{texts:?}");
 }
 
+/// Adds `count` CAs' certificates to the computer of `dir`: the web CA's with other names, "Test Web 00"
+/// on, as nothing checks their signatures here.
+fn add_web_cas(dir: &TempDir, count: usize) {
+    let base64: String = WEB_CA.lines().filter(|l| !l.starts_with('-')).collect();
+    let der = decode_base64(&base64);
+    for i in 0..count {
+        let (mut der, name) = (der.clone(), format!("Test Web {i:02}"));
+        while let Some(at) = der.windows(name.len()).position(|w| w == b"Test Web CA") {
+            der[at..at + name.len()].copy_from_slice(name.as_bytes());
+        }
+        fs::write(dir.path(&format!("system/usr/local/share/ca-certificates/{i:02}.crt")), der).unwrap();
+    }
+}
+
+/// Is all of the row keyed `key` within the list of the system's certificates?
+fn in_view(rt: &Runtime<State>, key: &str) -> bool {
+    let [_, y, _, h] = rt.presented(SYSTEM_LIST).unwrap().0;
+    rt.presented(key).is_some_and(|([_, top, _, height], ..)| top >= y - 0.5 && top + height <= y + h + 0.5)
+}
+
+#[test]
+fn the_first_system_certificate_not_trusted_yet_is_in_view() {
+    let dir = TempDir::new("system-first");
+    let mut rt = settings_with_system(&dir, &[], &[]);
+    add_web_cas(&dir, 15);
+    let issuers = dir.path("trusted-certificates/issuers");
+    fs::create_dir_all(&issuers).unwrap();
+    for i in 0..12 {
+        let file = format!("{i:02}.crt");
+        fs::copy(dir.path("system/usr/local/share/ca-certificates").join(&file), issuers.join(&file)).unwrap();
+    }
+    press(&mut rt, "trusted-import-system");
+    assert_eq!(chosen_in(SYSTEM_LIST, &rt).as_deref(), Some("system12"));
+    assert!(in_view(&rt, "system12"));
+}
+
 #[test]
 fn many_system_certificates_scroll_within_the_smallest_window() {
     let dir = TempDir::new("system-small");
-    let mut rt = settings_with_system(&dir, &[], &[("root.crt", ROOT), ("web.crt", WEB_CA)]);
+    let mut rt = settings_with_system(&dir, &[], &[]);
+    add_web_cas(&dir, 15);
     for (w, h) in [WINDOW, (480.0, 360.0)] {
         resize(&mut rt, w, h);
         for button in ["trusted-import", "trusted-import-system", "trusted-remove"] {
@@ -736,9 +773,15 @@ fn many_system_certificates_scroll_within_the_smallest_window() {
             last = top + height;
         }
         assert!(last <= y + dh, "{w}");
+        assert!(in_view(&rt, "system0") && !in_view(&rt, "system14"));
         press_key(&mut rt, Key::End);
-        let ([_, top, _, height], list) = (rt.presented("system1").unwrap().0, rt.presented(SYSTEM_LIST).unwrap().0);
-        assert!(top < list[1] + list[3] && top + height > list[1], "in view: {top} in {list:?}");
+        assert!(in_view(&rt, "system14"));
+        // Also after the question.
+        press_key(&mut rt, Key::Enter);
+        assert!(asks(&rt));
+        press_key(&mut rt, Key::Escape);
+        assert_eq!(chosen_in(SYSTEM_LIST, &rt).as_deref(), Some("system14"));
+        assert!(in_view(&rt, "system14"), "in {w}");
         press_key(&mut rt, Key::Escape);
     }
 }

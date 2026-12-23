@@ -34,7 +34,7 @@ pub(crate) enum Modal {
     /// file, the question about deleted content. Closing it wipes the password typed and the key
     /// of the signing identity opened.
     Sign(Box<SignDialog>),
-    /// The Settings dialog, or the question it asks in its place (see `settings_dialog`).
+    /// The Settings dialog, or what shows in its place: the system's certificates, a question (see `settings_dialog`).
     Settings(Box<SettingsDialog>),
     /// "Trust this certificate?", asked from a signature of this signer's (see `trust_signer`).
     TrustSigner(Box<TrustedCertificate>),

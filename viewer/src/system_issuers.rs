@@ -59,19 +59,23 @@ pub(crate) fn default_root() -> Option<PathBuf> {
 /// The issuers' certificates added to the computer whose folders are in `root`.
 pub(crate) fn find(root: &Path) -> SystemIssuers {
     let mut reader = Reader::default();
-    for file in reader.files(&root.join(DEBIAN), Some(&mut HashSet::new())) {
+    for file in reader.files(&root.join(DEBIAN), true) {
         if file.extension() == Some(OsStr::new("crt")) {
             reader.read(&file, Standing::Trusted);
         }
     }
     for folder in ADDED {
-        reader.read_p11_kit(&root.join(folder));
+        let folder = root.join(folder);
+        reader.read_folder(&folder, Standing::Neutral);
+        reader.read_folder(&folder.join("anchors"), Standing::Trusted);
+        reader.read_blocklists(&folder);
     }
-    let added = std::mem::take(&mut reader.trusted);
+    reader.only_distrusted = true;
     for folder in SHIPPED {
-        reader.read_p11_kit(&root.join(folder));
+        let folder = root.join(folder);
+        reader.read_folder(&folder, Standing::Neutral);
+        reader.read_blocklists(&folder);
     }
-    reader.trusted = added;
     reader.found()
 }
 
@@ -90,53 +94,51 @@ type IssuedAs = (Vec<u8>, Vec<u8>);
 #[derive(Default)]
 struct Reader {
     trusted: Vec<TrustedCertificate>,
-    distrusted: Vec<TrustedCertificate>,
-    /// Those distrusted without being there.
-    distrusted_numbers: Vec<IssuedAs>,
+    /// The distrusted ones' keys.
+    distrusted_keys: HashSet<Vec<u8>>,
+    /// Which are distrusted without being there.
+    distrusted_numbers: HashSet<IssuedAs>,
+    /// It reads what came with the system, of which only what's distrusted counts.
+    only_distrusted: bool,
     unreadable: Vec<String>,
 }
 
 impl Reader {
-    /// The files in `folder`, and with the folders `seen` so far in those below it too; none if it
-    /// isn't there.
-    fn files(&mut self, folder: &Path, mut seen: Option<&mut HashSet<PathBuf>>) -> Vec<PathBuf> {
-        // Links may lead in circles.
-        if let (Some(seen), Ok(folder)) = (&mut seen, folder.canonicalize())
-            && !seen.insert(folder)
-        {
-            return Vec::new();
-        }
-        let entries = fs::read_dir(folder).and_then(|all| all.map(|e| Ok(e?.path())).collect::<io::Result<Vec<_>>>());
-        let entries = match entries {
-            Ok(entries) => entries,
-            Err(e) => {
-                self.fail(folder, &e);
-                return Vec::new();
+    /// The files in `folder`, and in those `below` it too; none if it isn't there.
+    fn files(&mut self, folder: &Path, below: bool) -> Vec<PathBuf> {
+        let (mut files, mut folders, mut seen) = (Vec::new(), vec![folder.to_path_buf()], HashSet::new());
+        while let Some(folder) = folders.pop() {
+            // Links may lead in circles.
+            if folder.canonicalize().is_ok_and(|folder| !seen.insert(folder)) {
+                continue;
             }
-        };
-        let mut files = Vec::new();
-        for entry in entries {
-            if !entry.is_dir() {
-                files.push(entry);
-            } else if let Some(seen) = &mut seen {
-                files.extend(self.files(&entry, Some(seen)));
+            let entries = fs::read_dir(&folder).and_then(|all| all.map(|e| Ok(e?.path())).collect::<io::Result<_>>());
+            let entries: Vec<PathBuf> = entries.unwrap_or_else(|e| {
+                self.fail(&folder, &e);
+                Vec::new()
+            });
+            for entry in entries {
+                if !entry.is_dir() {
+                    files.push(entry);
+                } else if below {
+                    folders.push(entry);
+                }
             }
         }
         files
     }
 
-    /// Reads p11-kit's `folder`.
-    fn read_p11_kit(&mut self, folder: &Path) {
-        for file in self.files(folder, None) {
-            self.read(&file, Standing::Neutral);
+    /// Reads the files in `folder`, which makes them `standing`.
+    fn read_folder(&mut self, folder: &Path, standing: Standing) {
+        for file in self.files(folder, false) {
+            self.read(&file, standing);
         }
-        for file in self.files(&folder.join("anchors"), None) {
-            self.read(&file, Standing::Trusted);
-        }
+    }
+
+    /// Reads the blocklists in p11-kit's `folder`.
+    fn read_blocklists(&mut self, folder: &Path) {
         for blocklist in BLOCKLISTS {
-            for file in self.files(&folder.join(blocklist), None) {
-                self.read(&file, Standing::Distrusted);
-            }
+            self.read_folder(&folder.join(blocklist), Standing::Distrusted);
         }
     }
 
@@ -148,14 +150,16 @@ impl Reader {
             Ok(None) => return self.unreadable.push(format!("{}: it's too large", file.display())),
             Err(e) => return self.fail(file, &e),
         };
-        let text = std::str::from_utf8(&bytes).ok().filter(|t| t.lines().any(|l| l.trim() == P11_KIT_OBJECT));
-        if let Some(text) = text {
-            return text.split(P11_KIT_OBJECT).skip(1).for_each(|object| self.read_object(object, by_folder));
+        // What counts in p11-kit's files is ASCII; a comment may be anything.
+        let text = String::from_utf8_lossy(&bytes);
+        let objects = objects(&text);
+        if !objects.is_empty() {
+            return objects.into_iter().for_each(|object| self.read_object(object, by_folder));
         }
         let certificates = TrustedCertificate::read_store(&bytes);
         // Notes may lie beside p11-kit's folders, but in them a file counts.
         let hidden = file.file_name().is_some_and(|n| n.as_encoded_bytes().starts_with(b"."));
-        if certificates.is_empty() && by_folder != Standing::Neutral && !hidden {
+        if certificates.is_empty() && by_folder != Standing::Neutral && !hidden && !self.only_distrusted {
             self.unreadable.push(format!("{}: there's no certificate in it that can be read", file.display()));
         }
         for (certificate, mark) in certificates {
@@ -172,16 +176,24 @@ impl Reader {
         let distrusted = value("x-distrusted") == Some("true");
         let by_object = match by_folder {
             _ if distrusted => Standing::Distrusted,
-            Standing::Neutral if value("trusted") == Some("true") => Standing::Trusted,
-            _ => by_folder,
+            Standing::Distrusted => Standing::Distrusted,
+            _ => match value("trusted") {
+                Some("true") => Standing::Trusted,
+                Some("false") => Standing::Neutral,
+                _ => by_folder,
+            },
         };
+        // A distribution's file has hundreds of them.
+        if self.only_distrusted && by_object != Standing::Distrusted {
+            return;
+        }
         let certificates = TrustedCertificate::read_store(object.as_bytes());
         if certificates.is_empty()
             && by_object == Standing::Distrusted
             && let (Some(issuer), Some(serial)) =
                 (value("issuer").and_then(unescape), value("serial-number").and_then(unescape))
         {
-            self.distrusted_numbers.push((issuer, serial));
+            self.distrusted_numbers.insert((issuer, serial));
         }
         for (certificate, mark) in certificates {
             self.add(certificate, mark, by_object);
@@ -190,7 +202,8 @@ impl Reader {
 
     fn add(&mut self, certificate: TrustedCertificate, mark: StoreMark, by_folder: Standing) {
         match (mark, by_folder) {
-            (StoreMark::Rejected, _) | (_, Standing::Distrusted) => self.distrusted.push(certificate),
+            (StoreMark::Rejected, _) | (_, Standing::Distrusted) => self.distrusted_keys.extend(certificate.key()),
+            _ if self.only_distrusted => {}
             (StoreMark::Trusted, _) | (_, Standing::Trusted) => self.trusted.push(certificate),
             (StoreMark::Unmarked, Standing::Neutral) => {}
         }
@@ -204,24 +217,35 @@ impl Reader {
     }
 
     fn distrusts(&self, certificate: &TrustedCertificate) -> bool {
-        self.distrusted.iter().any(|c| c.has_same_key(certificate))
-            || self.distrusted_numbers.iter().any(|(issuer, serial)| certificate.is_issued_as(issuer, serial))
+        // One whose key or number can't be told is as good as distrusted.
+        certificate.key().is_none_or(|key| self.distrusted_keys.contains(&key))
+            || certificate.issued_as().is_none_or(|number| self.distrusted_numbers.contains(&number))
     }
 
     /// The trusted issuers' among those read.
-    fn found(self) -> SystemIssuers {
-        let mut certificates: Vec<TrustedCertificate> = Vec::new();
-        for certificate in &self.trusted {
-            if certificate.kind() == TrustedKind::Issuer
-                && !certificates.iter().any(|c| c.is_same_certificate(certificate))
-                && !self.distrusts(certificate)
-            {
-                certificates.push(certificate.clone());
-            }
-        }
+    fn found(mut self) -> SystemIssuers {
+        let mut seen = HashSet::new();
+        let trusted = std::mem::take(&mut self.trusted).into_iter();
+        let mut certificates: Vec<TrustedCertificate> = trusted
+            .filter(|c| c.kind() == TrustedKind::Issuer && seen.insert(c.fingerprint()) && !self.distrusts(c))
+            .collect();
         certificates.sort_by_cached_key(|c| (c.name().to_lowercase(), c.fingerprint()));
         SystemIssuers { certificates, unreadable: self.unreadable }
     }
+}
+
+/// The objects in `text`, a `.p11-kit` file: what follows each line that starts one. None if it isn't
+/// such a file.
+fn objects(text: &str) -> Vec<&str> {
+    let (mut starts, mut at) = (Vec::new(), 0);
+    for line in text.split_inclusive('\n') {
+        if line.trim() == P11_KIT_OBJECT {
+            starts.push((at, at + line.len()));
+        }
+        at += line.len();
+    }
+    let ends = starts.iter().skip(1).map(|(next, _)| *next).chain([text.len()]);
+    starts.iter().zip(ends).map(|((_, from), to)| &text[*from..to]).collect()
 }
 
 /// The bytes of a `.p11-kit` file's quoted `value`, in which `%0A` stands for a byte.
@@ -274,7 +298,7 @@ TUsF9RMT8dp+SBSolCtrWak2n4gyRxDQCpOWUQ==
     ];
 
     /// What's found where the system has `files`: the certificates' names, and what can't be read.
-    fn found(files: &[(&str, &str)]) -> (Vec<String>, Vec<String>) {
+    fn found<C: AsRef<[u8]>>(files: &[(&str, C)]) -> (Vec<String>, Vec<String>) {
         static NUMBER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let number = NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!("pagurus-system-{}-{number}", std::process::id()));
@@ -288,7 +312,7 @@ TUsF9RMT8dp+SBSolCtrWak2n4gyRxDQCpOWUQ==
         (found.certificates.iter().map(TrustedCertificate::name).collect(), found.unreadable)
     }
 
-    fn names(files: &[(&str, &str)]) -> Vec<String> {
+    fn names<C: AsRef<[u8]>>(files: &[(&str, C)]) -> Vec<String> {
         let (names, unreadable) = found(files);
         assert!(unreadable.is_empty(), "{unreadable:?}");
         names
@@ -322,7 +346,7 @@ TUsF9RMT8dp+SBSolCtrWak2n4gyRxDQCpOWUQ==
         ] {
             assert!(names(&[(file, ROOT)]).is_empty(), "{file}");
         }
-        assert!(names(&[]).is_empty());
+        assert!(names::<&str>(&[]).is_empty());
     }
 
     #[test]
@@ -348,9 +372,10 @@ TUsF9RMT8dp+SBSolCtrWak2n4gyRxDQCpOWUQ==
         assert_eq!(names(&[(&in_anchors, &unmarked)]), ["Test Root"]);
         for file in [&stored, &in_anchors] {
             assert!(names(&[(file, &distrusted)]).is_empty());
-            assert!(names(&[(file, &distrusted), (&anchor, ROOT)]).is_empty(), "wherever else it is");
+            assert!(names(&[(file, distrusted.as_str()), (&anchor, ROOT)]).is_empty(), "wherever else it is");
         }
         assert!(names(&[(&stored, &unmarked)]).is_empty());
+        assert!(names(&[(&in_anchors, &p11_kit("trusted: false", ROOT))]).is_empty(), "not an anchor there");
         // Each object of a file is marked by itself.
         let two = distrusted.clone() + &p11_kit("trusted: true", WEB_CA);
         assert_eq!(names(&[(&stored, &two)]), ["Test Web CA"]);
@@ -359,6 +384,37 @@ TUsF9RMT8dp+SBSolCtrWak2n4gyRxDQCpOWUQ==
             for content in [ROOT, &trusted] {
                 assert!(names(&[(&anchor, ROOT), (&blocked, content)]).is_empty(), "{blocklist}");
             }
+        }
+    }
+
+    #[test]
+    fn odd_bytes_and_text_in_p11_kits_files_hide_no_distrust() {
+        let distrusted = p11_kit("x-distrusted: true", ROOT);
+        let latin1 = [b"# Pr\xfcfstelle\n", distrusted.as_bytes()].concat();
+        let marker = distrusted.replace("label: \"x:", "label: \"[p11-kit-object-v1]");
+        let after = distrusted.replace("x-distrusted: true", "x-distrusted: true\n# not a [p11-kit-object-v1] here");
+        let anchor = "etc/pki/ca-trust/source/anchors/root.pem";
+        for content in [&latin1[..], marker.as_bytes(), after.as_bytes()] {
+            assert!(names(&[("etc/pki/ca-trust/source/anchors/root.p11-kit", content)]).is_empty());
+            for file in ["etc/pki/ca-trust/source/a.p11-kit", "usr/share/pki/ca-trust-source/a.p11-kit"] {
+                assert!(names(&[(anchor, ROOT.as_bytes()), (file, content)]).is_empty(), "{file}");
+            }
+        }
+        let trusted = [b"# Pr\xfcfstelle\n", p11_kit("trusted: true", ROOT).as_bytes()].concat();
+        assert_eq!(names(&[("etc/pki/ca-trust/source/a.p11-kit", trusted)]), ["Test Root"]);
+    }
+
+    #[test]
+    fn what_came_with_the_system_is_read_for_what_it_distrusts_alone() {
+        let anchor = ("etc/pki/trust/anchors/root.pem", ROOT);
+        let bundle = p11_kit("trusted: true", WEB_CA) + &p11_kit("trusted: false\nx-distrusted: true", ROOT);
+        for (file, content, expected) in [
+            ("usr/share/pki/trust/bundle.trust.p11-kit", bundle.as_str(), &[][..]),
+            ("usr/share/pki/trust/anchors/README", "notes", &["Test Root"]),
+            ("usr/share/pki/trust/blocklist/README", "notes", &["Test Root"]),
+            ("usr/share/pki/trust/anchors/web.pem", WEB_CA, &["Test Root"]),
+        ] {
+            assert_eq!(names(&[anchor, (file, content)]), expected, "{file}");
         }
     }
 
