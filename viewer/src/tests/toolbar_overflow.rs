@@ -12,7 +12,7 @@ use crate::view_mode::ViewMode;
 const KEPT: [&str; 4] = ["sidebar", "open", "save", "mark"];
 
 /// The buttons that go into the More menu, as their keys.
-const MOVABLE: [&str; 17] = [
+const MOVABLE: [&str; 18] = [
     "save-as",
     "print",
     "sign",
@@ -30,6 +30,7 @@ const MOVABLE: [&str; 17] = [
     "zoomin",
     "fitwidth",
     "fitheight",
+    "settings",
 ];
 
 /// Is the element keyed `key` drawn?

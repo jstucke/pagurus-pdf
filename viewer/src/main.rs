@@ -40,6 +40,7 @@ mod save;
 mod schedule;
 mod selection;
 mod settings;
+mod settings_dialog;
 mod sidebar;
 mod sign;
 mod signature_bar;
@@ -200,6 +201,8 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         s.request_close(tx);
     } else if e.is_command('o') && !e.mods.alt && !e.mods.shift {
         s.request_open_dialog(tx);
+    } else if e.is_command(',') && !e.mods.alt && !e.mods.shift {
+        s.show_settings();
     } else if s.doc.is_none() {
         return false;
     } else if e.is_command('s') && !e.mods.alt {

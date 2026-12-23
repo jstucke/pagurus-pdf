@@ -274,8 +274,9 @@ pub(crate) struct State {
     pub(crate) placing: Option<Placing>,
     /// The last key was the Esc that left placing mode: it may still be held.
     pub(crate) placing_escaped: bool,
-    /// The last number given to a Sign dialog or an attempt to open its file (see `sign`).
-    pub(crate) last_sign_number: u64,
+    /// The last number given to a Sign dialog, an attempt to open its file (see `sign`) or a
+    /// Settings dialog (see `settings_dialog`).
+    pub(crate) last_dialog_number: u64,
     /// The settings file (see `settings`); None where there's no place for one.
     pub(crate) settings_file: Option<PathBuf>,
     /// The time, for signing: now, unless a test sets another.
@@ -392,7 +393,7 @@ pub(crate) fn new_state(headless: bool) -> State {
         signature_list: SignatureList::default(),
         placing: None,
         placing_escaped: false,
-        last_sign_number: 0,
+        last_dialog_number: 0,
         settings_file: crate::settings::default_file(),
         clock: crate::marks::now,
         overlays: Overlays::default(),

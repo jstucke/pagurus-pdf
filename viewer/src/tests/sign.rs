@@ -99,7 +99,7 @@ fn wrong(rt: &Runtime<State>) -> Option<String> {
 
 /// What assistive technology was last told (`Tx::announce`), in Rune's own live region, which
 /// has no key and changes each time, so that the same words are heard again.
-fn announced(rt: &Runtime<State>) -> String {
+pub(super) fn announced(rt: &Runtime<State>) -> String {
     let tree = rt.accessibility_tree();
     let own = |n: &&rune::accesskit::Node| n.author_id().is_none() && n.live().is_some_and(|l| l != Live::Off);
     let said = tree.nodes.iter().map(|(_, n)| n).find(own).and_then(|n| n.label().or(n.value()));
@@ -129,7 +129,7 @@ fn choose_place(rt: &mut Runtime<State>) {
 }
 
 /// The key of what has the focus, as assistive technology has it.
-fn focused(rt: &Runtime<State>) -> Option<String> {
+pub(super) fn focused(rt: &Runtime<State>) -> Option<String> {
     let tree = rt.accessibility_tree();
     tree.nodes.iter().find(|(id, _)| *id == tree.focus)?.1.author_id().map(str::to_string)
 }

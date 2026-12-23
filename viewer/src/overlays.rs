@@ -1,6 +1,6 @@
 //! What shows over the window: at most one modal dialog ("Open link?", a save prompt,
-//! "Attach files?", "Repair file?", the password dialog, the Sign dialog) and the context menus. Showing a dialog closes the
-//! menus and any other dialog, so dialogs never stack; nothing behind one takes keys or dropped
+//! "Attach files?", "Repair file?", the password dialog, the Sign dialog, the Settings dialog) and
+//! the context menus. Showing a dialog closes the menus and any other dialog, so dialogs never stack; nothing behind one takes keys or dropped
 //! files meanwhile (see [`crate::state::State::dialog_open`], which counts a form script's
 //! message too: see `form_effects`).
 
@@ -14,6 +14,7 @@ use crate::pages::ThumbMenu;
 use crate::password::{PasswordDialog, PasswordPrompt, password_field};
 use crate::repair::RepairPrompt;
 use crate::save::SavePrompt;
+use crate::settings_dialog::SettingsDialog;
 use crate::sign::SignDialog;
 
 /// A modal dialog.
@@ -32,6 +33,8 @@ pub(crate) enum Modal {
     /// file, the question about deleted content. Closing it wipes the password typed and the key
     /// of the signing identity opened.
     Sign(Box<SignDialog>),
+    /// The Settings dialog, or the question it asks in its place (see `settings_dialog`).
+    Settings(Box<SettingsDialog>),
 }
 
 /// The dialog and the menus showing.
@@ -198,6 +201,19 @@ impl Overlays {
     pub(crate) fn sign_mut(&mut self) -> Option<&mut SignDialog> {
         match &mut self.modal {
             Some(Modal::Sign(dialog)) => Some(dialog),
+            _ => None,
+        }
+    }
+
+    /// Closes the Settings dialog, if it or what shows in its place does.
+    pub(crate) fn close_settings(&mut self) {
+        self.modal.take_if(|m| matches!(m, Modal::Settings(_)));
+    }
+
+    /// The Settings dialog, if it or what shows in its place does.
+    pub(crate) fn settings_mut(&mut self) -> Option<&mut SettingsDialog> {
+        match &mut self.modal {
+            Some(Modal::Settings(dialog)) => Some(dialog),
             _ => None,
         }
     }

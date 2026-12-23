@@ -15,7 +15,8 @@ use der::asn1::ObjectIdentifier;
 use x509_cert::ext::pkix::{BasicConstraints, ExtendedKeyUsage, KeyUsage};
 use x509_cert::{Certificate, Version};
 
-use super::check::{DigestAlg, Key, RawCertificate, ToVerify, plain, signer_name, system_time};
+use super::SignerCertificate;
+use super::check::{DigestAlg, Key, RawCertificate, ToVerify, certificate_details, plain, signer_name, system_time};
 
 /// How many certificates may lead from the signer's to a trusted one, both counted.
 const MAX_LENGTH: usize = 8;
@@ -103,6 +104,14 @@ impl TrustedCertificate {
         Ok(TrustedCertificate { kind, certificate })
     }
 
+    /// The one certificate in `file`, DER or PEM, to be trusted as what it is: an issuer's if it's a
+    /// CA's that may issue certificates, else a signer's.
+    pub fn read_as_its_kind(file: &[u8]) -> Result<TrustedCertificate, CertificateFileError> {
+        let read = TrustedCertificate::read(file, TrustedKind::Signer)?;
+        let kind = if is_ca(&read.certificate.parsed) { TrustedKind::Issuer } else { TrustedKind::Signer };
+        Ok(TrustedCertificate { kind, ..read })
+    }
+
     pub fn kind(&self) -> TrustedKind {
         self.kind
     }
@@ -110,6 +119,33 @@ impl TrustedCertificate {
     /// Whom it names.
     pub fn name(&self) -> String {
         subject_name(&self.certificate.parsed)
+    }
+
+    /// Whom it names as its issuer.
+    pub fn issuer_name(&self) -> String {
+        issuer_display(&self.certificate.parsed)
+    }
+
+    /// What it says about itself.
+    pub fn details(&self) -> SignerCertificate {
+        certificate_details(&self.certificate.parsed)
+    }
+
+    /// Its SHA-256 fingerprint, as issuers publish theirs: 32 bytes in hexadecimal (`A9:CC:…`).
+    pub fn fingerprint(&self) -> String {
+        let hash = DigestAlg::Sha256.hash(&[&self.certificate.der]);
+        hash.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(":")
+    }
+
+    /// Are the two the same certificate, whatever each is trusted for?
+    pub fn is_same_certificate(&self, other: &TrustedCertificate) -> bool {
+        self.certificate.der == other.certificate.der
+    }
+
+    /// A PEM file of it alone, whatever else the file had that it was read from (a private key).
+    pub fn to_pem(&self) -> String {
+        der::pem::encode_string("CERTIFICATE", der::pem::LineEnding::LF, &self.certificate.der)
+            .expect("a certificate's length fits")
     }
 }
 
@@ -418,6 +454,18 @@ fn usable(cert: &Certificate, time: SystemTime) -> Result<Limits, CertificateFau
         }
     }
     Ok(limits)
+}
+
+/// Does `cert` say it's a CA's, and may it issue certificates? Whether it can be used is another
+/// question (see [`usable`]).
+fn is_ca(cert: &Certificate) -> bool {
+    let value = |id| {
+        let mut all = cert.tbs_certificate().extensions().into_iter().flatten();
+        all.find(|e| e.extn_id == id).map(|e| e.extn_value.as_bytes())
+    };
+    let basic = value(BASIC_CONSTRAINTS).and_then(|v| BasicConstraints::from_der(v).ok());
+    let issues = value(KEY_USAGE).is_none_or(|v| KeyUsage::from_der(v).is_ok_and(|u| u.key_cert_sign()));
+    basic.is_some_and(|b| b.ca) && issues
 }
 
 /// Does `cert` name its subject as its issuer?
@@ -865,5 +913,46 @@ mod tests {
         }
         assert_eq!(issuer(&Cert::root()).name(), "Test Root");
         assert_eq!(issuer(&Cert::root()).kind(), TrustedKind::Issuer);
+    }
+
+    #[test]
+    fn a_trusted_certificate_tells_what_to_compare_and_is_written_without_its_key() {
+        let root = include_bytes!("../../../fixtures/test-root.pem");
+        let signer = include_bytes!("../../../fixtures/test-signer-ec.pem");
+        let root = TrustedCertificate::read_as_its_kind(root).unwrap();
+        // As `openssl x509 -fingerprint -sha256` has it.
+        assert_eq!(
+            root.fingerprint(),
+            "A9:CC:F3:00:E8:4B:9F:C6:33:63:E1:FF:5E:C9:E0:CE:BC:21:09:AF:E0:1F:D7:1C:05:78:23:84:CE:35:9A:60"
+        );
+        assert_eq!((root.kind(), root.issuer_name()), (TrustedKind::Issuer, "Test Root".to_string()));
+        assert_eq!(root.details().subject, "CN=Test Root,O=Pagurus PDF tests");
+        // The file has the private key too.
+        assert!(signer.windows(11).any(|w| w == b"PRIVATE KEY"));
+        let signer = TrustedCertificate::read_as_its_kind(signer).unwrap();
+        assert_eq!(signer.kind(), TrustedKind::Signer);
+        let pem = signer.to_pem();
+        assert!(!pem.contains("PRIVATE"), "{pem}");
+        let again = TrustedCertificate::read(pem.as_bytes(), TrustedKind::Signer).unwrap();
+        assert!(again.is_same_certificate(&signer) && !again.is_same_certificate(&root));
+    }
+
+    #[test]
+    fn only_a_ca_that_may_issue_certificates_is_read_as_an_issuers() {
+        let kind = |cert: Cert| {
+            TrustedCertificate::read_as_its_kind(&cert.make().to_der().unwrap()).map(|c| c.kind()).unwrap()
+        };
+        assert_eq!(kind(Cert::root()), TrustedKind::Issuer);
+        assert_eq!(kind(Cert::intermediate()), TrustedKind::Issuer);
+        // Its dates and what we can't check matter only once it's used.
+        let old = Cert { valid: (SIGNING_TIME - 2 * DAY, SIGNING_TIME - DAY), ..Cert::root() };
+        assert_eq!(kind(old), TrustedKind::Issuer);
+        assert_eq!(kind(Cert { extension: Some(("2.5.29.30", true)), ..Cert::root() }), TrustedKind::Issuer);
+        assert_eq!(kind(Cert::issued()), TrustedKind::Signer);
+        for ca in [None, Some((false, None))] {
+            assert_eq!(kind(Cert { ca, ..Cert::root() }), TrustedKind::Signer, "{ca:?}");
+        }
+        let key_usage = Some(KeyUsages::DigitalSignature);
+        assert_eq!(kind(Cert { key_usage, ..Cert::root() }), TrustedKind::Signer);
     }
 }

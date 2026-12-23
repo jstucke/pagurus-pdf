@@ -1,12 +1,13 @@
 //! The certificates the reader trusts to say who signed (see the glossary: Trusted certificate):
 //! files of their own in `trusted-certificates` beside the settings file, so that nothing written
 //! to the settings can lose them. The folder a file is in says what trusting it covers: `issuers`
-//! everyone with a certificate issued under it, `signers` that certificate alone. They're put
-//! there by hand so far, DER or PEM, under any name.
+//! everyone with a certificate issued under it, `signers` that certificate alone. The Settings
+//! dialog puts them there and removes them (see `settings_dialog`); one put there by hand, DER or
+//! PEM, under any name, counts as well.
 //!
-//! They're read at each signature check (see `worker`), so one just added counts from the next
-//! document opened, or saved. A file that isn't a certificate or can't be read is reported on the
-//! standard error output and trusts nothing.
+//! They're read at each signature check (see `worker`) and as the Settings dialog shows them. A
+//! file that isn't a certificate or can't be read trusts nothing; the dialog lists it with the
+//! reason, which the check writes to the standard error output.
 
 use std::fs::{self, File};
 use std::io::{self, Read as _};
@@ -14,41 +15,86 @@ use std::path::{Path, PathBuf};
 
 use pdfcore::{TrustedCertificate, TrustedKind};
 
+use crate::save::{file_name, write_atomic};
+use crate::settings::make_folder;
+
 /// The most bytes a certificate's file has: real ones have a few thousand.
 const MAX_BYTES: u64 = 256 << 10;
+
+/// The longest name of a certificate a file is named after, in characters.
+const MAX_NAME: usize = 40;
+
+/// A file among the trusted certificates.
+pub(crate) struct TrustedFile {
+    pub(crate) path: PathBuf,
+    /// What its folder says trusting it covers.
+    pub(crate) kind: TrustedKind,
+    /// The certificate in it, or why there's none to trust.
+    pub(crate) certificate: Result<TrustedCertificate, String>,
+}
+
+/// What's in the trusted certificates' folder.
+#[derive(Default)]
+pub(crate) struct TrustedFiles {
+    /// The issuers' files, then the signers', each by name.
+    pub(crate) files: Vec<TrustedFile>,
+    /// The folders that can't be read, each with the reason.
+    pub(crate) unreadable: Vec<String>,
+}
 
 /// The trusted certificates' folder beside settings file `settings`.
 pub(crate) fn folder(settings: &Path) -> PathBuf {
     settings.with_file_name("trusted-certificates")
 }
 
-/// The trusted certificates in `folder`; none if it isn't there.
+/// The folder in it for certificates of `kind`.
+fn kind_folder(folder: &Path, kind: TrustedKind) -> PathBuf {
+    folder.join(match kind {
+        TrustedKind::Issuer => "issuers",
+        TrustedKind::Signer => "signers",
+    })
+}
+
+/// The trusted certificates in `folder`; none if it isn't there. What can't be read is reported
+/// on the standard error output.
 pub(crate) fn read(folder: &Path) -> Vec<TrustedCertificate> {
-    let kinds = [("issuers", TrustedKind::Issuer), ("signers", TrustedKind::Signer)];
-    kinds.into_iter().flat_map(|(name, kind)| read_kind(&folder.join(name), kind)).collect()
+    let TrustedFiles { files, unreadable } = list(folder);
+    for why in unreadable {
+        eprintln!("{why}");
+    }
+    let report =
+        |f: TrustedFile| f.certificate.map_err(|why| eprintln!("{}: not trusted: {why}", f.path.display())).ok();
+    files.into_iter().filter_map(report).collect()
 }
 
-/// Those in `folder`, which all are of `kind`.
-fn read_kind(folder: &Path, kind: TrustedKind) -> Vec<TrustedCertificate> {
-    let files = fs::read_dir(folder).and_then(|entries| entries.map(|e| Ok(e?.path())).collect::<io::Result<Vec<_>>>());
-    let mut files = match files {
-        Ok(files) => files,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Vec::new(),
-        Err(e) => {
-            eprintln!("{}: {e}", folder.display());
-            return Vec::new();
-        }
-    };
-    // In the same order each time, or a signer two of them verify would change between checks.
-    files.sort();
-    // Hidden ones are other programs' notes, or a file being written.
-    let hidden = |file: &Path| file.file_name().is_some_and(|n| n.as_encoded_bytes().starts_with(b"."));
-    let read =
-        |file: PathBuf| read_file(&file, kind).map_err(|e| eprintln!("{}: not trusted: {e}", file.display())).ok();
-    files.into_iter().filter(|f| !hidden(f)).filter_map(read).collect()
+/// What's in `folder`; nothing if it isn't there.
+pub(crate) fn list(folder: &Path) -> TrustedFiles {
+    let mut listed = TrustedFiles::default();
+    for kind in [TrustedKind::Issuer, TrustedKind::Signer] {
+        let folder = kind_folder(folder, kind);
+        let files = fs::read_dir(&folder).and_then(|all| all.map(|e| Ok(e?.path())).collect::<io::Result<Vec<_>>>());
+        let mut files = match files {
+            Ok(files) => files,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => {
+                listed.unreadable.push(format!("{}: {e}", folder.display()));
+                continue;
+            }
+        };
+        // In the same order each time, or a signer two of them verify would change between checks.
+        files.sort();
+        // Hidden ones are other programs' notes, or a file being written.
+        files.retain(|file| !file.file_name().is_some_and(|n| n.as_encoded_bytes().starts_with(b".")));
+        listed.files.extend(files.into_iter().map(|path| {
+            let read = |bytes: Vec<u8>| TrustedCertificate::read(&bytes, kind).map_err(|e| e.to_string());
+            let certificate = read_file(&path).map_err(|e| e.to_string()).and_then(read);
+            TrustedFile { path, kind, certificate }
+        }));
+    }
+    listed
 }
 
-fn read_file(file: &Path, kind: TrustedKind) -> io::Result<TrustedCertificate> {
+fn read_file(file: &Path) -> io::Result<Vec<u8>> {
     // Opening a pipe would wait for its other end.
     if !fs::metadata(file)?.is_file() {
         return Err(io::Error::other("it's not a file"));
@@ -58,7 +104,66 @@ fn read_file(file: &Path, kind: TrustedKind) -> io::Result<TrustedCertificate> {
     if bytes.len() as u64 > MAX_BYTES {
         return Err(io::Error::other("it's too large for a certificate"));
     }
-    TrustedCertificate::read(&bytes, kind).map_err(io::Error::other)
+    Ok(bytes)
+}
+
+/// The certificate in `file`, to be added to those in `folder`: an issuer's if it's a CA's, else a
+/// signer's; or why it can't be.
+pub(crate) fn read_new(file: &Path, folder: &Path) -> Result<TrustedCertificate, String> {
+    let bytes = read_file(file).map_err(|e| e.to_string())?;
+    let new = TrustedCertificate::read_as_its_kind(&bytes).map_err(|e| e.to_string())?;
+    if position(&list(folder).files, &new).is_some() { Err("it's already trusted".into()) } else { Ok(new) }
+}
+
+/// Which of `files` holds `certificate`, trusted for the same.
+pub(crate) fn position(files: &[TrustedFile], certificate: &TrustedCertificate) -> Option<usize> {
+    let same = |c: &TrustedCertificate| c.kind() == certificate.kind() && c.is_same_certificate(certificate);
+    files.iter().position(|f| f.certificate.as_ref().is_ok_and(same))
+}
+
+/// Adds `certificate` to those in `folder`, which is made if need be: it alone, in a file named
+/// after it. Nothing happens if it's there by now.
+pub(crate) fn add(certificate: &TrustedCertificate, folder: &Path) -> io::Result<()> {
+    if position(&list(folder).files, certificate).is_some() {
+        return Ok(());
+    }
+    let folder = kind_folder(folder, certificate.kind());
+    make_folder(&folder)?;
+    let name = certificate.name().chars().take(MAX_NAME).collect::<String>();
+    let words = name.split(|c: char| !c.is_alphanumeric()).filter(|part| !part.is_empty());
+    // Tells it from others of its name.
+    let id = certificate.fingerprint().replace(':', "").to_lowercase();
+    let named = |id| folder.join(format!("{}.pem", words.clone().chain([id]).collect::<Vec<_>>().join("-")));
+    let mut file = named(&id[..16]);
+    // Something else is there, or it would be trusted already.
+    if fs::symlink_metadata(&file).is_ok() {
+        file = named(&id);
+    }
+    write_atomic(&file, certificate.to_pem().as_bytes())
+}
+
+/// Deletes the file of a trusted certificate, or says why not. One that has another certificate
+/// by now, or a private key, stays: that may be all there is of it.
+pub(crate) fn remove(file: &TrustedFile) -> Result<(), String> {
+    let Ok(certificate) = &file.certificate else { return Err("it's not a certificate".into()) };
+    let bytes = match read_file(&file.path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        read => read.map_err(|e| e.to_string())?,
+    };
+    if !TrustedCertificate::read(&bytes, file.kind).is_ok_and(|now| now.is_same_certificate(certificate)) {
+        return Err("it was changed meanwhile".into());
+    }
+    const KEY: &[u8] = b"PRIVATE KEY-----";
+    if bytes.windows(KEY.len()).any(|w| w == KEY) {
+        let folder = file.path.parent().unwrap_or(&file.path).display();
+        return Err(format!("it holds a private key too. Move it out of {folder} yourself"));
+    }
+    fs::remove_file(&file.path).map_err(|e| e.to_string())
+}
+
+/// `what` failed for `file`, and `why`, in a sentence.
+pub(crate) fn failure(what: &str, file: &Path, why: &str) -> String {
+    format!("Couldn't {what} {}: {why}.", crate::sign::one_line(&file_name(file)))
 }
 
 #[cfg(test)]
@@ -87,6 +192,28 @@ mod tests {
         let read: Vec<_> = read.iter().map(|c| (c.kind(), c.name())).collect();
         let expected = [(TrustedKind::Issuer, "Test Root"), (TrustedKind::Signer, "Test Signer EC")];
         assert_eq!(read, expected.map(|(kind, name)| (kind, name.to_string())));
+        // The rest are listed with what's wrong with them.
+        let listed = list(&folder);
+        let wrong =
+            listed.files.iter().filter_map(|f| Some((file_name(&f.path), f.certificate.as_ref().err()?.as_str())));
+        let expected = [
+            ("a folder", "it's not a file"),
+            ("large.pem", "it's too large for a certificate"),
+            ("notes.txt", "it's not a certificate"),
+            ("a folder", "it's not a file"),
+        ];
+        assert_eq!(wrong.collect::<Vec<_>>(), expected.map(|(name, why)| (name.to_string(), why)));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_folder_that_cant_be_read_is_said_to_be() {
+        let dir = std::env::temp_dir().join(format!("pagurus-trusted-unreadable-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("issuers"), "not a folder").unwrap();
+        let listed = list(&dir);
+        assert!(listed.files.is_empty() && listed.unreadable.len() == 1, "{:?}", listed.unreadable);
+        assert!(listed.unreadable[0].contains("issuers: "), "{:?}", listed.unreadable);
         fs::remove_dir_all(&dir).unwrap();
     }
 }
