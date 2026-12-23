@@ -166,7 +166,7 @@ pub fn sign(
     let contents_len = cms_builder.max_len()?;
 
     let mut dict = signature_dict(details, contents_len)?;
-    let mut next = base_xref.next_object_number();
+    let mut next = base_xref.next_object_number(bytes)?;
     let signature = alloc(&mut next);
     let text = appearance::text(cms_builder.signer_name().as_deref(), details);
     let mut added = SignatureUpdate { doc: &doc, signature, text, next, update: Update::default() };
