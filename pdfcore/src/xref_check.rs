@@ -1,7 +1,7 @@
 //! Whether a file's cross-reference data leads to its objects. hayro opens a file whose data
 //! doesn't, or that it can't read, by looking for the objects itself, and doesn't tell; but an
 //! update appended to such a file points back to the wrong data, so whoever reads the result has
-//! to rebuild it as well.
+//! to rebuild it as well. Also which object numbers are free, whatever the trailer's `/Size` says.
 
 use std::collections::{HashMap, HashSet};
 
@@ -32,6 +32,10 @@ enum Entry {
 struct Xref {
     /// Each object's newest entry, by its number.
     entries: HashMap<u32, Entry>,
+    /// One more than the highest number that any entry is for.
+    end: u32,
+    /// Does a `/Size` that's too low hide an object's entry, so that nothing leads to it?
+    hides_objects: bool,
     /// Where the sections start.
     sections: HashSet<usize>,
     /// Where the xref streams that supplement a table start.
@@ -39,11 +43,14 @@ struct Xref {
 }
 
 /// Does the cross-reference data of `file`, whose last section is `last`, lead to its objects,
-/// and leave the numbers from its `/Size` on to new ones? A wrong entry for an object that isn't
-/// in the file at all does no harm: it's missing either way. Whether an object stream holds the
-/// objects said to be in it isn't looked at.
+/// and leave numbers for new ones? A wrong entry for an object that isn't in the file at all does no
+/// harm: it's missing either way. Whether an object stream holds the objects said to be in it isn't
+/// looked at.
 pub(crate) fn leads_to_objects(file: &[u8], last: &BaseXref) -> bool {
     let Some(xref) = Xref::read(file, last.offset()) else { return false };
+    if xref.next_object_number(last).is_none() {
+        return false;
+    }
     let mut astray = HashSet::new();
     for (&number, entry) in &xref.entries {
         let (id, found) = match *entry {
@@ -59,16 +66,31 @@ pub(crate) fn leads_to_objects(file: &[u8], last: &BaseXref) -> bool {
         };
         if !found {
             astray.insert(id);
-            continue;
-        }
-        // A new object would take its place. Not so an xref stream's own: that's found by its offset.
-        let is_section =
-            matches!(entry, Entry::Plain { offset, .. } if xref.sections.contains(&skip_ws(file, *offset)));
-        if number >= last.next_object_number() && !is_section {
-            return false;
         }
     }
     astray.is_empty() || !objects(file).any(|id| astray.contains(&id))
+}
+
+/// The first number free for a new object in `file`, whose last cross-reference section is `last`:
+/// its `/Size`, or past all entries where that's too low (hayro reads the objects from `/Size` on
+/// all the same). If the data can't be read, past all objects in the file, as hayro finds them.
+/// None if that can't be told, if the data hides objects (which an update would lose), or if no
+/// numbers are left.
+pub(crate) fn next_object_number(file: &[u8], last: &BaseXref) -> Option<u32> {
+    if let Some(xref) = Xref::read(file, last.offset()) {
+        return xref.next_object_number(last);
+    }
+    // The numbers of those in object streams aren't looked for.
+    if file.windows(7).any(|w| w == b"/ObjStm") {
+        return None;
+    }
+    let highest = objects(file).map(|id| id.obj_number).max();
+    free_from(last.size().max(highest.map_or(0, |n| n.saturating_add(1))))
+}
+
+/// `next`, if it leaves room for new objects' numbers.
+fn free_from(next: u32) -> Option<u32> {
+    i32::try_from(next).is_ok().then_some(next)
 }
 
 /// The identifier of the object that starts at `at` in `file`, if one does.
@@ -117,8 +139,14 @@ impl Xref {
         Some(xref)
     }
 
+    /// See [`next_object_number`].
+    fn next_object_number(&self, last: &BaseXref) -> Option<u32> {
+        if self.hides_objects { None } else { free_from(last.size().max(self.end)) }
+    }
+
     /// Adds object `number`'s entry, unless a newer section gave it one.
     fn add(&mut self, number: u32, entry: Entry) {
+        self.end = self.end.max(number.saturating_add(1));
         self.entries.entry(number).or_insert(entry);
     }
 
@@ -170,24 +198,39 @@ impl Xref {
         let mut entries = data.chunks_exact(widths.iter().sum());
         for (first, count) in subsections {
             for i in 0..count {
-                let mut entry = entries.next()?;
-                let [kind, second, third] = widths.map(|w| {
-                    let (field, rest) = entry.split_at(w);
-                    entry = rest;
-                    (w > 0).then(|| field.iter().fold(0u64, |n, &b| n << 8 | u64::from(b)))
-                });
-                let (second, third) = (second?, third.unwrap_or(0));
-                let entry = match kind.unwrap_or(1) {
-                    0 => Entry::Free,
-                    1 => Entry::Plain { generation: i32::try_from(third).ok()?, offset: usize::try_from(second).ok()? },
-                    2 => Entry::Packed { stream: u32::try_from(second).ok()? },
-                    _ => return None,
+                self.add(first.checked_add(i)?, stream_entry(entries.next()?, widths)?);
+            }
+        }
+        // Without an `/Index`, the entries end at the `/Size`, whatever comes after it.
+        if !dict.contains_key(b"Index") {
+            for (number, entry) in (dict.get::<u32>(b"Size")?..).zip(entries) {
+                let hidden = match stream_entry(entry, widths) {
+                    None | Some(Entry::Free) => false,
+                    // Its own is found by its offset.
+                    Some(Entry::Plain { offset, .. }) => skip_ws(file, offset) != skip_ws(file, at),
+                    Some(Entry::Packed { .. }) => true,
                 };
-                self.add(first.checked_add(i)?, entry);
+                self.hides_objects |= hidden && !self.entries.contains_key(&number);
             }
         }
         Some(dict)
     }
+}
+
+/// The entry `entry` of an xref stream, whose fields are `widths` wide.
+fn stream_entry(mut entry: &[u8], widths: [usize; 3]) -> Option<Entry> {
+    let [kind, second, third] = widths.map(|w| {
+        let (field, rest) = entry.split_at(w);
+        entry = rest;
+        (w > 0).then(|| field.iter().fold(0u64, |n, &b| n << 8 | u64::from(b)))
+    });
+    let (second, third) = (second?, third.unwrap_or(0));
+    Some(match kind.unwrap_or(1) {
+        0 => Entry::Free,
+        1 => Entry::Plain { generation: i32::try_from(third).ok()?, offset: usize::try_from(second).ok()? },
+        2 => Entry::Packed { stream: u32::try_from(second).ok()? },
+        _ => return None,
+    })
 }
 
 /// The decimal number at `at` in `data`, which moves on to what follows it and white space.
@@ -230,11 +273,23 @@ mod tests {
             at
         }
 
+        /// The whole file, with the last section at `at`, and that section.
+        fn end(&self, at: usize) -> (Vec<u8>, BaseXref) {
+            let file = [&self.0, format!("startxref\n{at}\n%%EOF\n").as_bytes()].concat();
+            let last = BaseXref::read(&file).expect("a last section");
+            (file, last)
+        }
+
         /// Does it lead to its objects, with the last section at `at`?
         fn leads(&self, at: usize) -> bool {
-            let end = format!("startxref\n{at}\n%%EOF\n");
-            let file = [&self.0, end.as_bytes()].concat();
-            leads_to_objects(&file, &BaseXref::read(&file).expect("a last section"))
+            let (file, last) = self.end(at);
+            leads_to_objects(&file, &last)
+        }
+
+        /// The first number for a new object, with the last section at `at`.
+        fn next(&self, at: usize) -> Option<u32> {
+            let (file, last) = self.end(at);
+            next_object_number(&file, &last)
         }
     }
 
@@ -288,21 +343,40 @@ mod tests {
     }
 
     #[test]
-    fn an_object_number_past_the_size_is_one_a_new_object_would_take() {
-        let table = |size| {
+    fn new_objects_are_numbered_past_all_entries_whatever_the_size() {
+        let table = |highest, size| {
             let mut file = File::default();
-            let entries = [1, 2, 3].map(|n| (n, file.add(&format!("{n} 0 obj\n<< >>\nendobj\n")), 0, 'n'));
+            let entries = [1, 2, highest].map(|n| (n, file.add(&format!("{n} 0 obj\n<< >>\nendobj\n")), 0, 'n'));
             let last = file.table(&entries, size, "");
-            file.leads(last)
+            assert_eq!(file.leads(last), file.next(last).is_some());
+            file.next(last)
         };
-        assert!(table(4));
-        assert!(!table(3));
-        // An xref stream that doesn't count itself.
+        assert_eq!(table(3, 4), Some(4));
+        assert_eq!(table(3, 2), Some(4), "too low");
+        assert_eq!(table(3, 9), Some(9), "numbers left out");
+        assert_eq!(table(i32::MAX as u32 - 1, 4), Some(i32::MAX as u32));
+        assert_eq!(table(i32::MAX as u32, 4), None, "no numbers left");
+
+        // An older section's entries count too.
         let mut file = File::default();
-        let one = file.add("1 0 obj\n<< >>\nendobj\n") as u8;
-        let own = file.0.len() as u8;
-        let last = file.stream(2, "[1 1 1]", &[1, one, 0, 1, own, 0], "/Size 2 /Index [1 2]");
-        assert!(file.leads(last));
+        let one = file.add("1 0 obj\n<< >>\nendobj\n");
+        let first = file.table(&[(1, one, 0, 'n'), (7, one, 0, 'f')], 8, "");
+        let last = file.table(&[(1, one, 0, 'n')], 2, &format!("/Prev {first}"));
+        assert_eq!(file.next(last), Some(8));
+
+        let stream = |rest: &str| {
+            let mut file = File::default();
+            assert_eq!(file.add("1 0 obj\n<< >>\nendobj\n"), 0);
+            let last = file.stream(2, "[1 1 1]", &[0, 0, 0, 1, 0, 0, 1, 21, 0], rest);
+            assert_eq!(last, 21);
+            file.next(last)
+        };
+        assert_eq!(stream("/Size 3"), Some(3));
+        assert_eq!(stream("/Size 1 /Index [0 3]"), Some(3));
+        assert_eq!(stream("/Size 2"), Some(2), "without its own entry");
+        assert_eq!(stream("/Size 1"), None, "which hides object 1's entry");
+        assert_eq!(stream("/Size 4"), Some(4), "more entries than there are, so the objects count");
+        assert_eq!(stream("/Size 4 /Of /ObjStm"), None, "nor are all objects found that way");
     }
 
     #[test]

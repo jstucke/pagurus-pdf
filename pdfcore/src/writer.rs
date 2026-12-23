@@ -20,6 +20,7 @@
 //!
 //! [`write_whole`] writes a whole file instead, for a compacted rewrite (see `compact`, ADR 0007).
 
+use std::cell::OnceCell;
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
@@ -29,6 +30,7 @@ use hayro::hayro_syntax::object::{self, FromBytes, MaybeRef, Object, ObjectIdent
 use hayro::hayro_syntax::xref::XRef;
 
 use crate::encrypt::Encryption;
+use crate::xref_check;
 
 /// A PDF value, owned, so edits can change it.
 #[derive(Clone, Debug, PartialEq)]
@@ -252,7 +254,10 @@ pub(crate) struct BaseXref {
     kind: XrefKind,
     /// Where the base's last xref section starts (the update's `/Prev`).
     offset: usize,
+    /// The trailer's `/Size`, which may be too low ([`BaseXref::next_object_number`]).
     size: u32,
+    /// [`BaseXref::next_object_number`], worked out when first needed.
+    next: OnceCell<Option<u32>>,
     root: ObjectIdentifier,
     info: Option<ObjectIdentifier>,
     /// The base's `/ID` strings: the permanent first element and optional previous second element.
@@ -310,7 +315,7 @@ impl BaseXref {
             Some((first, second))
         });
         let raw_id = dict.get_raw::<Object<'_>>(b"ID").map(|v| Value::from_hayro(&v));
-        Ok(BaseXref { kind, offset, size, root, info, id, encrypt, raw_id })
+        Ok(BaseXref { kind, offset, size, next: OnceCell::new(), root, info, id, encrypt, raw_id })
     }
 
     /// Where the section starts.
@@ -334,9 +339,16 @@ impl BaseXref {
         }
     }
 
-    /// The first object number an update can give a new object: the base's `/Size`.
-    pub(crate) fn next_object_number(&self) -> u32 {
+    /// The trailer's `/Size`: one more than the highest object number, if it's right.
+    pub(crate) fn size(&self) -> u32 {
         self.size
+    }
+
+    /// The first object number an update can give a new object of `base`, which this was read
+    /// from: its `/Size`, or past all objects its cross-reference data names where that's too
+    /// low. An error if it can't be told or no numbers are left.
+    pub(crate) fn next_object_number(&self, base: &[u8]) -> Result<u32, WriteError> {
+        self.next.get_or_init(|| xref_check::next_object_number(base, self)).ok_or(WriteError::NoXref)
     }
 
     /// The trailer's `/Root` and `/Info`, for [`write_whole`].
@@ -426,7 +438,8 @@ fn write_update(base: &[u8], xref: &BaseXref, update: &Update) -> Result<Appende
     let file_id = next_id(base, xref, &out[update_start..xref_at]);
     match xref.kind {
         XrefKind::Table => {
-            let size = xref.size.max(max);
+            // An update without new objects may do without.
+            let size = xref.next_object_number(base).unwrap_or(xref.size).max(max);
             let mut s = String::from("xref\n");
             for run in runs(&entries) {
                 writeln!(s, "{} {}", run[0].0.obj_number, run.len()).unwrap();
@@ -444,7 +457,7 @@ fn write_update(base: &[u8], xref: &BaseXref, update: &Update) -> Result<Appende
         }
         XrefKind::Stream => {
             // The xref stream is an object of its own, the last one.
-            let own = ObjectIdentifier::new(xref.size.max(max), 0);
+            let own = ObjectIdentifier::new(xref.next_object_number(base)?.max(max), 0);
             entries.push((own, xref_at));
             let size = own.obj_number + 1;
             let width = field_width(xref_at);

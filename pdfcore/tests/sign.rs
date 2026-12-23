@@ -295,16 +295,34 @@ fn a_document_whose_xref_leads_astray_isnt_signed() {
     }
 }
 
+/// `pdf` with `size` as its last trailer's `/Size`.
+fn with_size(pdf: &[u8], size: &str) -> Bytes {
+    let at = pdf.windows(6).rposition(|w| w == b"/Size ").unwrap() + 6;
+    let digits = pdf[at..].iter().take_while(|b| b.is_ascii_digit()).count();
+    Arc::new([&pdf[..at], size.as_bytes(), &pdf[at + digits..]].concat())
+}
+
 #[test]
 fn a_document_that_leaves_no_numbers_for_new_objects_isnt_signed() {
-    let base = file("viewer-test.pdf");
-    let at = base.windows(6).rposition(|w| w == b"/Size ").unwrap() + 6;
-    let digits = base[at..].iter().take_while(|b| b.is_ascii_digit()).count();
-    // Fewer than it has, so that a new one would take the place of one of them; then the most.
-    for size in ["4", "4294967295"] {
-        let base = Arc::new([&base[..at], size.as_bytes(), &base[at + digits..]].concat());
-        assert!(Document::open(base.clone()).is_ok(), "{size}");
-        assert_eq!(signed(&base, ""), Err(SignError::CantSign(CantSign::Damaged)), "{size}");
+    let base = with_size(&file("viewer-test.pdf"), "4294967295");
+    assert!(Document::open(base.clone()).is_ok());
+    assert_eq!(signed(&base, ""), Err(SignError::CantSign(CantSign::Damaged)));
+}
+
+#[test]
+fn a_document_whose_size_is_too_low_is_signed_with_all_its_objects() {
+    for name in ["viewer-test.pdf", "viewer-test-signed-twice.pdf"] {
+        let right = file(name);
+        let base = with_size(&right, "4");
+        let pdf = signed(&base, "").unwrap();
+        assert_eq!(pdf[..base.len()], base[..], "{name}: an update after the file as it was");
+        assert_eq!(signatures(&pdf, "").last().unwrap().outcome, SignatureOutcome::Intact, "{name}");
+        let pages = |pdf: &Bytes| {
+            let doc = Document::open(pdf.clone()).unwrap();
+            (0..doc.page_count()).map(|p| doc.text(p).text().to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(pages(&pdf), pages(&right), "{name}");
+        qpdf_check(&pdf, "size-too-low-signed.pdf");
     }
 }
 

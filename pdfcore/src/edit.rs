@@ -398,7 +398,7 @@ pub fn apply_edits_with_password(base: &Bytes, password: &str, edits: &[Edit]) -
     // The base page dictionaries to write, by base page number.
     let mut changed: BTreeMap<usize, Dict> = BTreeMap::new();
     let last_xref = last_xref?;
-    let first = last_xref.next_object_number();
+    let first = last_xref.next_object_number(base)?;
     let mut next = first;
     // The inserted pages' copies.
     let mut copies: HashMap<PageKey, ObjectIdentifier> = HashMap::new();
