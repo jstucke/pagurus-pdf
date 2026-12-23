@@ -154,7 +154,8 @@ _Avoid_: Trust anchor, root certificate (an issuer's may be another), trust stor
 
 **Settings**:
 What the reader sets up once for every document, in the Settings dialog: so far the trusted
-certificates. Each change counts at once.
+certificates. Each change counts at once. What the app remembers by itself, such as the last .p12
+file, is kept in the settings file but is none of them.
 _Avoid_: Preferences, options, configuration
 
 **Signing identity**:

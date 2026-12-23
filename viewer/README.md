@@ -94,7 +94,8 @@ cargo run --release -p pagurus-pdf              # then Open… or drop a file on
   the reason. "Import…" takes a `.cer`, `.crt`, `.pem` or `.der` file and asks before trusting its
   certificate, showing what to compare; a CA's is trusted as an issuer's, any other as a signer's.
   Only the certificate is copied, never a private key in the same file. "Remove" (or Delete in the
-  list, where ↑/↓ and Home/End choose) deletes its file, unless that holds a private key too.
+  list, where ↑/↓ and Home/End choose) deletes its file; one that
+  holds a private key too is moved up into `trusted-certificates` instead, where nothing is trusted.
 - **Select text** (Select tool): drag (across columns and pages, auto-scrolling past the edge), double-click a
   word, triple-click a line, Shift+click to extend, Ctrl+A for everything, Esc to clear.
 - **Copy**: Ctrl+C, in reading order; lines end with a newline, blocks and pages with a blank line.
@@ -138,7 +139,7 @@ cargo run --release -p pagurus-pdf              # then Open… or drop a file on
 | `src/trusted.rs` | The reader's trusted certificates: their files in a folder beside the settings file, read at each signature check and by the Settings dialog, which adds and removes them |
 | `src/worker.rs` | Render/text threads; the UI replaces the queue as the view moves |
 | `src/form.rs` | The form view of a dynamic form (ADR 0008): reading it from the document, its elements' keys and images, its inputs and the form edits they commit (undone by the form state each edit leaves), what it blocks (page, comment and file edits, printing, view modes, tools, page navigation), its zoom and keys |
-| `src/view/` | Toolbar, document (pages, highlights, scrolling viewport, cursor), the Mark buttons and menu (`marks.rs`), empty state, the form view (`form.rs`: the template's layouts as Rune's), the sidebar with its grip (`sidebar.rs`) and the outline's tree (`outline.rs`), the "Open link?" dialog and the toast about a link that didn't open (rune-kit, themed in `kit.rs`); the toolbar's icons (Phosphor) and its More menu for narrow windows; the file's name is in the window's title, not the toolbar |
+| `src/view/` | Toolbar, document (pages, highlights, scrolling viewport, cursor), the Mark buttons and menu (`marks.rs`), empty state, the form view (`form.rs`: the template's layouts as Rune's), the sidebar with its grip (`sidebar.rs`) and the outline's tree (`outline.rs`), the "Open link?" dialog and the toast about a link that didn't open (rune-kit, themed in `kit.rs`); the sections of the Settings dialog (`settings.rs`); the toolbar's icons (Phosphor) and its More menu for narrow windows; the file's name is in the window's title, not the toolbar |
 | `src/tests.rs` | App tests driving the whole viewer headlessly |
 | `../pdfcore` | The only crate that knows about hayro: open, page sizes, render, text layer, links, outline |
 

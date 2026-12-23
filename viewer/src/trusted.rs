@@ -142,12 +142,19 @@ pub(crate) fn add(certificate: &TrustedCertificate, folder: &Path) -> io::Result
     write_atomic(&file, certificate.to_pem().as_bytes())
 }
 
-/// Deletes the file of a trusted certificate, or says why not. One that has another certificate
-/// by now, or a private key, stays: that may be all there is of it.
-pub(crate) fn remove(file: &TrustedFile) -> Result<(), String> {
+/// What became of the file of a certificate no longer trusted.
+pub(crate) enum Removed {
+    Deleted,
+    /// It holds a private key too, maybe the only copy: it's here now, where nothing is trusted.
+    MovedTo(PathBuf),
+}
+
+/// Takes the file of a trusted certificate out of `folder`'s trusted ones, or says why not. One
+/// that has something else in it by now stays.
+pub(crate) fn remove(file: &TrustedFile, folder: &Path) -> Result<Removed, String> {
     let Ok(certificate) = &file.certificate else { return Err("it's not a certificate".into()) };
     let bytes = match read_file(&file.path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Removed::Deleted),
         read => read.map_err(|e| e.to_string())?,
     };
     if !TrustedCertificate::read(&bytes, file.kind).is_ok_and(|now| now.is_same_certificate(certificate)) {
@@ -155,10 +162,24 @@ pub(crate) fn remove(file: &TrustedFile) -> Result<(), String> {
     }
     const KEY: &[u8] = b"PRIVATE KEY-----";
     if bytes.windows(KEY.len()).any(|w| w == KEY) {
-        let folder = file.path.parent().unwrap_or(&file.path).display();
-        return Err(format!("it holds a private key too. Move it out of {folder} yourself"));
+        return move_out(&file.path, folder).map(Removed::MovedTo).map_err(|e| e.to_string());
     }
-    fs::remove_file(&file.path).map_err(|e| e.to_string())
+    fs::remove_file(&file.path).map(|()| Removed::Deleted).map_err(|e| e.to_string())
+}
+
+/// Moves `file` up into `folder`, over no other; returns where it is then.
+fn move_out(file: &Path, folder: &Path) -> io::Result<PathBuf> {
+    let name = file.file_name().unwrap_or_default();
+    for n in 0..100 {
+        let mut free = std::ffi::OsString::from(if n == 0 { String::new() } else { format!("{n}-") });
+        free.push(name);
+        let to = folder.join(free);
+        if fs::symlink_metadata(&to).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
+            fs::rename(file, &to)?;
+            return Ok(to);
+        }
+    }
+    Err(io::Error::other(format!("there's no free name for it in {}", folder.display())))
 }
 
 /// `what` failed for `file`, and `why`, in a sentence.

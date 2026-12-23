@@ -339,12 +339,6 @@ impl State {
         self.open_chosen_identity(tx);
     }
 
-    /// A number no Sign or Settings dialog, nor an attempt to open a .p12 file, had yet.
-    pub(crate) fn next_dialog_number(&mut self) -> u64 {
-        self.last_dialog_number += 1;
-        self.last_dialog_number
-    }
-
     /// Tests: the place the Sign dialog is for, while it shows.
     #[cfg(test)]
     pub(crate) fn signing_place(&self) -> Option<&SignaturePlace> {

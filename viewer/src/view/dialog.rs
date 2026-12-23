@@ -527,8 +527,16 @@ fn trust_dialog(certificate: &TrustedCertificate, k: &Kit, layer: &mut Vec<El>) 
         ),
         TrustedKind::Signer => (
             "Only trust it if you compared the fingerprint with the signer.",
-            "It's a signer's certificate, not an issuer's: only signatures made with it will show as verified.",
+            "It's a signer's certificate, not an issuer's: only its signer will show as verified.",
         ),
+    };
+    let (means, means_color) = if certificate.can_verify() {
+        (means, k.c.text_base)
+    } else {
+        (
+            "Trusting it will verify nobody: it isn't meant for signing documents, or has limits that can't be checked.",
+            k.c.warning.fg,
+        )
     };
     let says = |key: &'static str, what: String| {
         text(what).key(key).font(k.ty.body).color(k.c.text_base).wrap_anywhere().w_full()
@@ -557,7 +565,7 @@ fn trust_dialog(certificate: &TrustedCertificate, k: &Kit, layer: &mut Vec<El>) 
                 .child(text("SHA-256 fingerprint").font(k.ty.body).color(k.c.text_muted).a11y_hidden())
                 .child(fingerprint_lines),
         )
-        .child(says("trust-means", means.into()))
+        .child(says("trust-means", means.into()).color(means_color))
         .child(says("trust-compare", compare.into()));
     let actions = row()
         .w_full()
