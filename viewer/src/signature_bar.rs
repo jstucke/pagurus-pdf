@@ -222,6 +222,7 @@ mod tests {
             changed_after: false,
             signer: Some(signer.into()),
             verification: Some(Verification::NotVerified { reason: NotVerifiedReason::SelfSigned }),
+            to_trust: None,
             time: None,
             reason: None,
             location: None,

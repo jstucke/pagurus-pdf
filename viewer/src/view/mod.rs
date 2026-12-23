@@ -41,7 +41,7 @@ const SELECTED: Color = Color { r: 0.22, g: 0.47, b: 1.0, a: 0.22 };
 use comment_card::comment_card;
 use dialog::{
     attach_dialog, form_message_dialog, link_dialog, password_dialog, repair_dialog, save_dialog, settings_dialog,
-    sign_dialog,
+    sign_dialog, trust_signer_dialog,
 };
 use document::document;
 use failure_toast::failure_toast;
@@ -113,6 +113,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         Some(Modal::Password(dialog)) => password_dialog(dialog, &k, &mut layer),
         Some(Modal::Sign(dialog)) => sign_dialog(dialog, &k, &mut layer),
         Some(Modal::Settings(dialog)) => settings_dialog(dialog, (s.clock)().time, &k, &mut layer),
+        Some(Modal::TrustSigner(certificate)) => trust_signer_dialog(certificate, &k, &mut layer),
         None => {
             if let Some(message) = s.form_effects.current_message() {
                 form_message_dialog(message, &k, &mut layer);

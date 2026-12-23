@@ -8,7 +8,8 @@
 //! service, its signing time and a "Certifying" tag on a certifying signature. The selected row is
 //! filled and shows its statements, each with its symbol, and its details under that, each line
 //! wrapping. Assistive technology reads its name (signer), then the rest; the selected row is
-//! expanded to it.
+//! expanded to it. Where the reader's trusting its signer's certificate would verify them, a "Trust
+//! this certificate…" button is under the details, which assistive technology finds in the row.
 //!
 //! An empty signature field's row says so beside its own icon, with its name and page under it.
 //! The selected one shows a "Sign…" button under that, which assistive technology finds in the
@@ -142,9 +143,18 @@ fn signature_row(r: &Row, i: usize, selected: bool, k: &Kit, ink: Color) -> El {
         }
         lines = lines.child(details);
     }
-    list_row(id, selected, k, [row_look(id, glyph, color, lines)])
-        .label(texts.name.clone())
-        .description(texts.description.clone())
+    let mut parts = vec![row_look(id, glyph, color, lines)];
+    if selected && r.signature.to_trust.is_some() {
+        let button = Button::new("Trust this certificate…")
+            .variant(ButtonVariant::Neutral)
+            .on_press_tx(move |s: &mut State, tx| s.press_trust_button(i, tx))
+            .build(k)
+            .key(format!("{key}-trust"))
+            // Before the list, whose Enter jumps.
+            .on_key(move |s: &mut State, e, tx| s.trust_button_key(i, e, tx));
+        parts.push(row_button(button));
+    }
+    list_row(id, selected, k, parts).label(texts.name.clone()).description(texts.description.clone())
 }
 
 /// The row of empty signature field `f`, at `i` among them; `selected`, it's filled and shows
@@ -176,10 +186,7 @@ fn empty_field_row(
         if let Some(why) = blocked {
             button = button.help(why);
         }
-        // Beside the hidden texts, not among them, so that assistive technology finds it; under
-        // them, past the icon.
-        let button = button.build(k).key(format!("{key}-sign"));
-        parts.push(row().w_full().pt(space::S1).pl(ICON + space::S2).child(button));
+        parts.push(row_button(button.build(k).key(format!("{key}-sign"))));
     }
     list_row(id, selected, k, parts).label(empty_fields::row_name(&f.spot)).description(blocked.unwrap_or_default())
 }
@@ -194,6 +201,12 @@ fn row_look(id: RowId, glyph: &'static Icon, color: Color, lines: El) -> El {
         .child(icon(glyph, ICON).key(format!("{}-{}", row_key(id), glyph.name)).color(color).mt(2.0))
         .child(lines)
         .a11y_hidden()
+}
+
+/// A row's `button`, for beside the row's hidden texts, not among them, so that assistive
+/// technology finds it; under them, past the icon.
+fn row_button(button: El) -> El {
+    row().w_full().pt(space::S1).pl(ICON + space::S2).child(button)
 }
 
 /// Row `id` of the list around `parts`, filled if it's `selected`.

@@ -19,10 +19,13 @@
 //! fields are read with the spots, so their rows show whatever the check has to say.
 //!
 //! A row that expands moves the rows under it, and the one that closes for it those above, so the
-//! second click of a double-click may fall on another row, a "Sign…" button or under the rows:
+//! second click of a double-click may fall on another row, a button or under the rows:
 //! it belongs to the row the first one was on all the same (see [`State::second_click_of`]).
 //!
-//! The list is one focus stop, as the comment list, but for the "Sign…" button, which Tab
+//! The details of an intact signature whose signer isn't verified end with "Trust this
+//! certificate…", if that would verify them (see `trust_signer`).
+//!
+//! The list is one focus stop, as the comment list, but for the selected row's button, which Tab
 //! reaches after it: a click on a row or the button gives the list the keys; Up and
 //! Down choose the previous or next row (from nothing, the first), Home and End the first and
 //! last; Esc closes a comment card, else goes back to the document.
@@ -387,6 +390,29 @@ impl State {
         }
     }
 
+    /// A press on "Trust this certificate…" of the signature at `i`: asks about its signer's, unless
+    /// it completes a double-click on a row, as [`State::press_sign_button`] has it.
+    pub(crate) fn press_trust_button(&mut self, i: usize, tx: &mut Tx) {
+        if let Some(first) = self.second_click_of(tx) {
+            return self.jump_to_signature_row(first, tx);
+        }
+        tx.focus(LIST, tx.by_keys());
+        let certificate = self.signature_list.rows().get(i).and_then(|r| r.signature.to_trust.clone());
+        if let Some(certificate) = certificate {
+            self.ask_to_trust_signer(certificate, tx);
+        }
+    }
+
+    /// A key on that button, which has the focus: Enter presses it, once while it's held. True if
+    /// it was that; the rest go on to the list.
+    pub(crate) fn trust_button_key(&mut self, i: usize, e: &KeyEvent, tx: &mut Tx) -> bool {
+        let enter = e.key == Key::Enter && e.mods == Mods::default();
+        if enter && !tx.key_repeat() {
+            self.press_trust_button(i, tx);
+        }
+        enter
+    }
+
     /// Selects row `id`, showing its details, and gives the list the keys.
     pub(crate) fn choose_signature_row(&mut self, id: RowId, tx: &mut Tx) {
         if self.signature_list.row_ids().any(|r| r == id) {
@@ -650,6 +676,7 @@ pub(crate) mod tests {
             changed_after: false,
             signer: Some("Anna".into()),
             verification: Some(Verification::NotVerified { reason: NotVerifiedReason::SelfSigned }),
+            to_trust: None,
             time: None,
             reason: None,
             location: None,

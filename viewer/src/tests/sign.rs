@@ -637,7 +637,7 @@ fn typing_that_outlives_the_password_field_is_wiped_by_the_next_frame() {
 }
 
 /// The time `secs` after 1970, in UTC.
-fn at_secs(secs: u64) -> pdfcore::LocalTime {
+pub(super) fn at_secs(secs: u64) -> pdfcore::LocalTime {
     let time = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs);
     pdfcore::LocalTime { time, utc_offset_minutes: 0 }
 }

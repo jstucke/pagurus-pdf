@@ -96,6 +96,11 @@ cargo run --release -p pagurus-pdf              # then Open… or drop a file on
   Only the certificate is copied, never a private key in the same file. "Remove" (or Delete in the
   list, where ↑/↓ and Home/End choose) deletes its file; one that
   holds a private key too is moved up into `trusted-certificates` instead, where nothing is trusted.
+- **Trust this certificate…**: a button under the details of an intact signature in the Signatures
+  tab, if its signer isn't verified and trusting their certificate would verify them (not if it had
+  expired at signing or isn't meant for signing, nor for a document timestamp). It asks as an
+  import does, Cancel being the default; "Trust" trusts that certificate alone, never as an issuer's, even a CA's, and checks the
+  document's signatures again. The Settings list it, and remove it.
 - **Select text** (Select tool): drag (across columns and pages, auto-scrolling past the edge), double-click a
   word, triple-click a line, Shift+click to extend, Ctrl+A for everything, Esc to clear.
 - **Copy**: Ctrl+C, in reading order; lines end with a newline, blocks and pages with a blank line.
@@ -136,7 +141,8 @@ cargo run --release -p pagurus-pdf              # then Open… or drop a file on
 | `src/failure_toast.rs` | The toast about a web address that didn't open: the last failure, its 10 s, Copy link |
 | `src/position.rs` | Positions as page points: reading the one under a point, scrolling to one |
 | `src/schedule.rs` | Which pages to render and extract; releasing far pages |
-| `src/trusted.rs` | The reader's trusted certificates: their files in a folder beside the settings file, read at each signature check and by the Settings dialog, which adds and removes them |
+| `src/trust_signer.rs` | "Trust this certificate…" in a signature's row: the question, and trusting its signer's certificate |
+| `src/trusted.rs` | The reader's trusted certificates: their files in a folder beside the settings file, read at each signature check and by the Settings dialog, which adds and removes them; `trust_signer.rs` adds a signer's |
 | `src/worker.rs` | Render/text threads; the UI replaces the queue as the view moves |
 | `src/form.rs` | The form view of a dynamic form (ADR 0008): reading it from the document, its elements' keys and images, its inputs and the form edits they commit (undone by the form state each edit leaves), what it blocks (page, comment and file edits, printing, view modes, tools, page navigation), its zoom and keys |
 | `src/view/` | Toolbar, document (pages, highlights, scrolling viewport, cursor), the Mark buttons and menu (`marks.rs`), empty state, the form view (`form.rs`: the template's layouts as Rune's), the sidebar with its grip (`sidebar.rs`) and the outline's tree (`outline.rs`), the "Open link?" dialog and the toast about a link that didn't open (rune-kit, themed in `kit.rs`); the sections of the Settings dialog (`settings.rs`); the toolbar's icons (Phosphor) and its More menu for narrow windows; the file's name is in the window's title, not the toolbar |

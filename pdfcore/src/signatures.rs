@@ -57,6 +57,9 @@ pub struct Signature {
     /// Is the signer who their certificate says? None for a signature that isn't intact, and for
     /// document timestamps: their services aren't verified yet.
     pub verification: Option<Verification>,
+    /// The signer's certificate, if they aren't verified and the reader's trusting it, as a signer's,
+    /// would change that.
+    pub to_trust: Option<TrustedCertificate>,
     /// When it was signed, and whose clock says so.
     pub time: Option<SigningTime>,
     /// The reason, location and contact the signer entered (`/Reason`, `/Location`,
@@ -846,7 +849,11 @@ fn signature(
     };
     let Place { page, rect, .. } = Place::shown(pages.places(&f.widgets));
     let to_verify = checked.as_ref().and_then(|c| c.to_verify.as_ref()).filter(|_| !is_timestamp);
-    let verification = to_verify.map(|signed| trust::verify(signed, time.map(|t| t.at.time), trusted));
+    let signed_at = time.map(|t| t.at.time);
+    let verification = to_verify.map(|signed| trust::verify(signed, signed_at, trusted));
+    let to_trust = to_verify
+        .filter(|_| matches!(verification, Some(Verification::NotVerified { .. })))
+        .and_then(|signed| trust::to_trust(signed, signed_at));
     let checked_signer = checked.as_ref().and_then(|c| c.signer.clone());
     // What a verified signer is called is what was verified, not what the dictionary claims.
     let signer = checked_signer.or_else(|| match (&verification, to_verify) {
@@ -860,6 +867,7 @@ fn signature(
         changed_after: end.is_some_and(|end| !nothing_after(bytes, end)),
         signer,
         verification,
+        to_trust,
         time,
         reason: text(b"Reason"),
         location: text(b"Location"),
