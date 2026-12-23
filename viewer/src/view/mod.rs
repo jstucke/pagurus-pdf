@@ -2,8 +2,7 @@
 //! form view, or the message of a dynamic form that isn't supported, in place of the pages) with
 //! placing mode's hint and the signature bar above it, or the empty state; over them, the open
 //! comment card, the failure toast, and modal dialogs ("Open link?", save confirmation / unsaved
-//! changes, the password, signing,
-//! the settings).
+//! changes, the password, signing, the settings, "Trust this certificate?").
 
 mod comment_card;
 mod comment_list;

@@ -7,7 +7,7 @@ use pdfcore::{SignaturePlace, SigningDetails};
 
 use super::edits::press;
 use super::save::TempDir;
-use super::settings::{files_in, rows, says};
+use super::settings::{files_in, fixture, rows, says};
 use super::sign::{at_secs, focused};
 use super::signatures::{
     BROKEN, ISSUED, ISSUED_TWICE, SIGNED, TWICE, UNSUPPORTED, app_trusting, click_row, list_has_keys, row_texts, shown,
@@ -15,6 +15,10 @@ use super::signatures::{
 };
 use super::*;
 use crate::signature_list::{RowId, is_verified};
+
+const RSA: &str = "test-signer-rsa.p12";
+/// A CA's own certificate, with a very long subject.
+const CA: &str = "test-signer-ca.p12";
 
 /// The viewer on `path` with the Signatures tab open, trusting nothing yet, with settings in `dir`.
 fn on_signatures(path: &str, dir: &TempDir) -> Runtime<State> {
@@ -24,14 +28,15 @@ fn on_signatures(path: &str, dir: &TempDir) -> Runtime<State> {
     rt
 }
 
-/// A copy in `dir` of the document at `path`, signed by the RSA signer (once more); its path.
-fn signed_by_rsa(path: &str, dir: &TempDir) -> String {
-    let p12 = fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/test-signer-rsa.p12")).unwrap();
-    let rsa = pdfcore::signing::p12::open(&p12, "test").unwrap();
-    // 19 Dec 2026 10:40 UTC.
-    let details = SigningDetails { time: at_secs(1_797_676_800), reason: None, location: None, contact: None };
+/// A copy in `dir` of the document at `path`, signed (once more) with the identity in fixture
+/// `p12`; its path.
+fn signed_with(p12: &str, path: &str, dir: &TempDir) -> String {
+    let p12 = fs::read(fixture(p12)).unwrap();
+    let identity = pdfcore::signing::p12::open(&p12, "test").unwrap();
+    // 1 Jan 2027.
+    let details = SigningDetails { time: at_secs(1_798_761_600), reason: None, location: None, contact: None };
     let original = Arc::new(fs::read(path).unwrap());
-    let signed = pdfcore::sign(&original, "", &rsa, &SignaturePlace::Invisible { page: 0 }, &details).unwrap();
+    let signed = pdfcore::sign(&original, "", &identity, &SignaturePlace::Invisible { page: 0 }, &details).unwrap();
     let copy = dir.path("signed.pdf");
     fs::write(&copy, &signed[..]).unwrap();
     copy.to_str().unwrap().to_string()
@@ -77,7 +82,7 @@ fn verified(rt: &Runtime<State>) -> Vec<bool> {
 fn trusting_a_signers_certificate_verifies_all_their_signatures_at_once_and_nobody_elses() {
     let dir = TempDir::new("trust-signer");
     // Signed by an issued signer, then twice by the RSA one.
-    let file = signed_by_rsa(ISSUED_TWICE, &dir);
+    let file = signed_with(RSA, ISSUED_TWICE, &dir);
     let mut rt = on_signatures(&file, &dir);
     assert_eq!(verified(&rt), [false; 3]);
     assert!(!shown(&rt, &button(1)), "only in the expanded row");
@@ -86,7 +91,10 @@ fn trusting_a_signers_certificate_verifies_all_their_signatures_at_once_and_nobo
     let subject = Some("CN=Test Signer RSA,O=Pagurus PDF tests".to_string());
     assert_eq!((says(&rt, "trust-subject"), says(&rt, "trust-issuer")), (subject.clone(), subject));
     assert_eq!(says(&rt, "trust-valid").as_deref(), Some("13 Dec 2026 to 10 Dec 2036"));
-    assert_eq!(says(&rt, "trust-fingerprint").map(|f| f.len()), Some(32 * 3 - 1), "in two lines");
+    // As `openssl x509 -fingerprint -sha256` has it.
+    let fingerprint =
+        "7E:9A:E2:DE:D2:AC:D6:A1:A9:1A:F5:46:B0:FA:2F:4D\nC6:3F:DC:E5:44:21:D2:60:9C:68:B3:ED:98:59:10:AA";
+    assert_eq!(says(&rt, "trust-fingerprint").as_deref(), Some(fingerprint));
     assert_eq!(
         says(&rt, "trust-means").as_deref(),
         Some(
@@ -180,10 +188,65 @@ fn assistive_technology_and_the_keys_reach_the_button() {
     assert_eq!(button_node.1.role(), rune::accesskit::Role::Button);
     press_key(&mut rt, Key::Tab);
     assert_eq!(focused(&rt).as_deref(), Some("signature0-trust"));
+    for way in ["Enter", "Space", "assistive technology"] {
+        match way {
+            "Enter" => press_key(&mut rt, Key::Enter),
+            "Space" => {
+                space_down(&mut rt);
+                space_up(&mut rt);
+                settle(&mut rt);
+            }
+            _ => {
+                // Right after a click on the row, which it doesn't complete to a double-click.
+                click_row(&mut rt, RowId::Signature(0), 1);
+                assert!(rt.accessibility_action("signature0-trust", rune::accesskit::Action::Click, None));
+                settle(&mut rt);
+            }
+        }
+        assert!(asks(&rt), "{way}");
+        press_key(&mut rt, Key::Escape);
+        assert!(!asks(&rt) && list_has_keys(&rt), "{way}");
+        press_key(&mut rt, Key::Tab);
+        assert_eq!(focused(&rt).as_deref(), Some("signature0-trust"), "{way}");
+    }
     press_key(&mut rt, Key::Enter);
-    assert!(asks(&rt));
+    while focused(&rt).as_deref() != Some("trust-confirm") {
+        press_key(&mut rt, Key::Tab);
+    }
+    press_key(&mut rt, Key::Enter);
+    assert!(!asks(&rt) && verified(&rt) == [true] && list_has_keys(&rt));
+}
+
+#[test]
+fn a_cas_certificate_is_trusted_as_a_signers() {
+    let dir = TempDir::new("trust-signer-ca");
+    let mut rt = on_signatures(&signed_with(CA, SAMPLE, &dir), &dir);
+    ask(&mut rt, 0);
+    press(&mut rt, "trust-confirm");
+    assert_eq!(verified(&rt), [true]);
+    assert_eq!((files_in(&dir, "signers").len(), files_in(&dir, "issuers").len()), (1, 0));
+    press(&mut rt, "settings");
+    assert!(rows(&rt)[0].1.starts_with("Trusted as a signer · "), "{:?}", rows(&rt));
+}
+
+#[test]
+fn a_comment_card_out_of_view_doesnt_take_the_keys_back_later() {
+    let dir = TempDir::new("trust-signer-card");
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-comments.pdf");
+    let mut rt = on_signatures(&signed_with(RSA, path, &dir), &dir);
+    click_row(&mut rt, RowId::Signature(0), 1);
+    scroll_to_button(&mut rt, 0);
+    super::comments::click_comment(&mut rt, 0, 0);
+    let [x, y, w, h] = rt.presented("card-text").expect("the card's field").0;
+    click(&mut rt, (x + w / 2.0, y + h / 2.0), 1);
+    rt.update(|s, tx| s.go_to_page(3, tx));
+    settle(&mut rt);
+    assert!(!shown(&rt, "card-text") && rt.state.card_text.focused);
+    press(&mut rt, &button(0));
     press_key(&mut rt, Key::Escape);
-    assert!(!asks(&rt) && list_has_keys(&rt));
+    rt.update(|s, tx| s.go_to_page(0, tx));
+    settle(&mut rt);
+    assert!(shown(&rt, "card-text") && list_has_keys(&rt));
 }
 
 #[test]
@@ -246,18 +309,30 @@ fn what_keeps_a_certificate_from_being_trusted_is_said_in_a_toast() {
 #[test]
 fn the_question_fits_the_smallest_window_with_its_buttons() {
     let dir = TempDir::new("trust-signer-small");
-    let mut rt = on_signatures(SIGNED, &dir);
-    ask(&mut rt, 0);
-    resize(&mut rt, 480.0, 360.0);
-    let [_, y, _, h] = rt.presented("trust-dialog").unwrap().0;
-    let [_, top, _, height] = rt.presented("trust-confirm").unwrap().0;
-    assert!(y >= 0.0 && y + h <= 360.0 && top + height <= y + h);
+    // Whatever the length of the certificate's names, what to compare is in view without scrolling.
+    for path in [SIGNED.to_string(), signed_with(CA, SAMPLE, &dir)] {
+        let mut rt = on_signatures(&path, &dir);
+        ask(&mut rt, 0);
+        for (width, height) in [WINDOW, (480.0, 360.0)] {
+            resize(&mut rt, width, height);
+            let [_, y, _, h] = rt.presented("trust-dialog").unwrap().0;
+            assert!(y >= 0.0 && y + h <= height);
+            let mut last = rt.presented("trust-names").unwrap().0;
+            assert!(last[3] >= 40.0, "the names have room, and scroll: {last:?}");
+            for key in ["trust-fingerprint", "trust-means", "trust-compare", "trust-confirm"] {
+                let place = rt.presented(key).unwrap().0;
+                assert!(place[1] >= last[1] + last[3] - 0.5, "{key} at {width}: {place:?} under {last:?}");
+                last = place;
+            }
+            assert!(last[1] + last[3] <= y + h, "{width}");
+        }
+    }
 }
 
 #[test]
 fn typing_in_a_comment_card_is_committed_before_the_question() {
     let dir = TempDir::new("trust-signer-typing");
-    let path = signed_by_rsa(concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-comments.pdf"), &dir);
+    let path = signed_with(RSA, concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-comments.pdf"), &dir);
     let mut rt = on_signatures(&path, &dir);
     click_row(&mut rt, RowId::Signature(0), 1);
     scroll_to_button(&mut rt, 0);

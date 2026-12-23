@@ -46,7 +46,7 @@ fn settings_on(path: &str, dir: &TempDir, trusted: &[&str]) -> Runtime<State> {
 }
 
 /// The path of fixture `name`.
-fn fixture(name: &str) -> PathBuf {
+pub(super) fn fixture(name: &str) -> PathBuf {
     Path::new(FIXTURES).join(name)
 }
 

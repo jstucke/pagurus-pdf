@@ -569,14 +569,14 @@ fn trust_dialog(
         text(what).key(key).font(k.ty.body).color(k.c.text_base).wrap_anywhere().w_full()
     };
     let c = certificate.details();
-    let mut body = col().key("trust-body").w_full().px(16.0).gap(8.0);
+    let mut names = col().w_full().px(16.0).gap(8.0);
     for (label, what, key) in [
         ("Subject", c.subject, "trust-subject"),
         ("Issuer", c.issuer, "trust-issuer"),
         ("Valid", format!("{} to {}", utc_date(c.valid_from), utc_date(c.valid_to)), "trust-valid"),
     ] {
         let read_out = format!("{label}: {what}");
-        body = body.child(labeled_line(label, says(key, what).label(read_out), k).items_start());
+        names = names.child(labeled_line(label, says(key, what).label(read_out), k).items_start());
     }
     // In two lines, each of 16 bytes, so that it can be compared piece by piece.
     let fingerprint = certificate.fingerprint();
@@ -585,7 +585,11 @@ fn trust_dialog(
         .font(k.ty.mono)
         .label(format!("SHA-256 fingerprint: {fingerprint}"))
         .selectable(true);
-    body = body
+    let compared = col()
+        .w_full()
+        .px(16.0)
+        .pt(8.0)
+        .gap(8.0)
         .child(
             col()
                 .w_full()
@@ -623,7 +627,10 @@ fn trust_dialog(
         // The second click of a double-click on what asked falls beside it.
         .click_outside(false)
         .on_close(cancel)
-        .child(popover::fit_scroll(body))
+        // Only these scroll: whoever made the certificate chose its names, and long ones must not push
+        // what to compare out of view.
+        .child(popover::fit_scroll(names).key("trust-names"))
+        .child(compared)
         .child(actions)
         .build(k, layer);
 }
