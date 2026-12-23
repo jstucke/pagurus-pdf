@@ -311,8 +311,7 @@ impl Document {
     }
 
     /// Whether the document has to be repaired before it takes edits, and whether it can be. Goes
-    /// through all of its cross-reference data the first time, and where that's damaged through
-    /// its objects.
+    /// through the whole file the first time.
     pub fn damage(&self) -> Damage {
         *self.damage.get_or_init(|| self.find_damage())
     }
@@ -321,10 +320,10 @@ impl Document {
         let Ok(last) = &self.last_xref else { return Damage::Beyond };
         let loses_objects = last.next_object_number(self.pdf.data().as_ref()).is_err()
             || repair::leaves_out_used_objects(&self.pdf, last);
-        match (loses_objects, self.can_be_rewritten()) {
-            (false, _) => Damage::None,
-            (true, true) => Damage::Repairable,
-            (true, false) => Damage::Beyond,
+        match loses_objects {
+            false => Damage::None,
+            true if repair::can_be_repaired(self) => Damage::Repairable,
+            true => Damage::Beyond,
         }
     }
 

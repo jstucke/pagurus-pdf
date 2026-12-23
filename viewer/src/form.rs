@@ -12,7 +12,8 @@
 //! [`Form::limit_typed`]). A dropdown's choice, a checkbox's press and a radio button's are
 //! edits at once, and so is a press on a button that has a script. Fields the template makes
 //! read-only (`access`), buttons without scripts, image and signature fields, and every field of
-//! a form that can't be filled in (an encrypted one whose permissions forbid it) take no input.
+//! a form that can't be filled in (an encrypted one whose permissions forbid it, one too damaged
+//! to change) take no input.
 //! Tab goes through the fields in the template's order.
 //!
 //! The form's scripts (run by [`Form`]) run when it opens and on each of these: a field entered
@@ -119,7 +120,8 @@ pub(crate) struct FormView {
     texts: HashMap<NodeId, TextEdit>,
     /// The dropdown whose list is open.
     open_list: Option<NodeId>,
-    /// Can the form be filled in (the document allows it, and a filled-in form can be saved)?
+    /// Can the form be filled in (the document allows it and isn't too damaged to change, and a
+    /// filled-in form can be saved)?
     fillable: bool,
     /// Does the document allow filling in a form that can't be saved without changing the
     /// catalog (see [`pdfcore::FormPackets::can_write`])? The form view says why it's read-only.
@@ -173,7 +175,7 @@ impl FormView {
             width,
             texts: HashMap::new(),
             open_list: None,
-            fillable: allowed && saves,
+            fillable: allowed && saves && doc.damage() != Damage::Beyond,
             catalog_bound: allowed && !saves,
             opened,
             problems: HashMap::new(),
@@ -318,7 +320,7 @@ impl FormView {
 
     /// Each text input takes its field's value again where it shows something else (an edit,
     /// undo or redo changed it), dropping any typing there.
-    fn sync_texts(&mut self) {
+    pub(crate) fn sync_texts(&mut self) {
         let ids: Vec<NodeId> = self.texts.keys().copied().collect();
         for id in ids {
             let shown = self.shown(id);
@@ -365,6 +367,24 @@ impl FormView {
         if let Some(text) = self.texts.get_mut(&id).filter(|t| t.text != shown) {
             text.replace_text(shown);
         }
+    }
+
+    /// Is there typing in a field, not committed yet?
+    pub(crate) fn has_typing(&self) -> bool {
+        self.typing().next().is_some()
+    }
+
+    /// Each field with typing not committed yet, and that.
+    fn typing(&self) -> impl Iterator<Item = (NodeId, &str)> {
+        self.texts.iter().filter(|&(&id, t)| t.text != self.shown(id)).map(|(&id, t)| (id, t.text.as_str()))
+    }
+
+    /// No filling in from now on: the document turned out too damaged to change.
+    pub(crate) fn make_read_only(&mut self) {
+        self.fillable = false;
+        self.open_list = None;
+        self.texts.clear();
+        self.refresh();
     }
 
     /// How node `id` looks.
@@ -550,12 +570,12 @@ fn walk(
 
 impl State {
     /// The form view of the open document, if it shows in one.
-    fn form_view_ref(&self) -> Option<&FormView> {
+    pub(crate) fn form_view_ref(&self) -> Option<&FormView> {
         self.doc.as_ref().and_then(Doc::form)
     }
 
     /// [`State::form_view_ref`], to change.
-    fn form_view_mut(&mut self) -> Option<&mut FormView> {
+    pub(crate) fn form_view_mut(&mut self) -> Option<&mut FormView> {
         self.doc.as_mut().and_then(Doc::form_mut)
     }
 
@@ -592,7 +612,8 @@ impl State {
             Some(typed) => self.fill(move |form| form.commit_text(id, &typed), tx),
             None => self.fill(move |form| form.exit(id), tx),
         };
-        if !made {
+        // Typing that waits for the answer to "Repair file?" stays in its field meanwhile.
+        if !made && !self.repair_prompt_shows() {
             self.revert_form_text(id);
         }
     }
@@ -607,6 +628,9 @@ impl State {
 
     /// Presses button `id`, as one edit after any typing's, if its scripts changed anything.
     pub(crate) fn press_form_button(&mut self, id: NodeId, tx: &mut Tx) {
+        if self.typing_asks_to_repair(move |s, tx| s.press_form_button(id, tx)) {
+            return;
+        }
         self.commit_form_texts(tx);
         if self.form_view_ref().is_some_and(|fv| fv.presses(id)) {
             self.fill(move |form| form.press(id), tx);
@@ -621,8 +645,7 @@ impl State {
     /// Commits the typing in every form field (see [`State::commit_form_text`]).
     pub(crate) fn commit_form_texts(&mut self, tx: &mut Tx) {
         let Some(fv) = self.form_view_ref() else { return };
-        let mut typed: Vec<NodeId> =
-            fv.texts.iter().filter(|&(&id, t)| t.text != fv.shown(id)).map(|(&id, _)| id).collect();
+        let mut typed: Vec<NodeId> = fv.typing().map(|(id, _)| id).collect();
         typed.sort();
         for id in typed {
             self.commit_form_text(id, tx);
@@ -642,6 +665,10 @@ impl State {
     /// Chooses the item of dropdown `id` saved as `saved`, as one edit after any typing's; the
     /// list closes.
     pub(crate) fn choose_form_item(&mut self, id: NodeId, saved: String, tx: &mut Tx) {
+        let again = saved.clone();
+        if self.typing_asks_to_repair(move |s, tx| s.choose_form_item(id, again, tx)) {
+            return;
+        }
         self.commit_form_texts(tx);
         if let Some(fv) = self.form_view_mut() {
             fv.open_list = None;
@@ -671,6 +698,9 @@ impl State {
 
     /// Toggles checkbox `id`, or turns radio button `id` on, as one edit after any typing's.
     pub(crate) fn press_form_check(&mut self, id: NodeId, tx: &mut Tx) {
+        if self.typing_asks_to_repair(move |s, tx| s.press_form_check(id, tx)) {
+            return;
+        }
         self.commit_form_texts(tx);
         if let Some(fv) = self.form_view_mut().filter(|fv| fv.form.is_attached(id)) {
             // A radio button's problem is its group's.
@@ -689,10 +719,17 @@ impl State {
             return false;
         }
         let before = fv.form.state();
+        let typing: Vec<(NodeId, String)> = fv.typing().map(|(id, text)| (id, text.to_string())).collect();
         let outcome = change(&mut fv.form);
         if outcome.changed && self.doc.as_ref().is_some_and(|d| d.damage != Damage::None) {
             if let Some(fv) = self.form_view_mut() {
                 fv.take_state(Some(&before));
+                // It stays until the question is answered.
+                for (id, typed) in typing {
+                    if let Some(text) = fv.texts.get_mut(&id) {
+                        text.replace_text(typed);
+                    }
+                }
             }
             self.asks_to_repair(move |s, tx| {
                 s.fill(change, tx);

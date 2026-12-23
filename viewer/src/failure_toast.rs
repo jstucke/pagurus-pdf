@@ -10,6 +10,7 @@ use std::time::Duration;
 use rune::Tx;
 
 use crate::opener::FailedOpen;
+use crate::repair::Missing;
 use crate::state::State;
 
 /// Seconds the toast shows, unless it's closed first.
@@ -37,9 +38,9 @@ pub(crate) enum ToastContent {
     Attach(String),
     /// A document that has to be repaired before it takes edits couldn't be.
     RepairFailed,
-    /// The document was repaired, but the change it was for wasn't made: the repair found this many
-    /// pages that didn't show before.
-    RepairedPages(usize),
+    /// The document was repaired, but the change it was for wasn't made: the repair found this, which
+    /// didn't show before.
+    Repaired(Missing),
     /// A copy of an attached file couldn't be saved: what failed, and why if there's more to say.
     Copy {
         title: String,
@@ -107,9 +108,9 @@ impl State {
         self.show_toast(ToastContent::RepairFailed);
     }
 
-    /// Shows a toast saying the repair found `n` more pages, so the change wasn't made.
-    pub(crate) fn show_repaired_pages(&mut self, n: usize) {
-        self.show_toast(ToastContent::RepairedPages(n));
+    /// Shows a toast saying the repair found what was `missing`, so the change wasn't made.
+    pub(crate) fn show_repaired(&mut self, missing: Missing) {
+        self.show_toast(ToastContent::Repaired(missing));
     }
 
     /// Dismisses the toast of a file that couldn't be attached, after one is.

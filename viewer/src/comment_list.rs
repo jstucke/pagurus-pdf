@@ -215,7 +215,8 @@ impl State {
     /// keys (they come back to it as the menu closes), and opens its comment's menu there. The
     /// card's typing is committed first, as on the page (see `comments`).
     pub(crate) fn open_comment_row_menu(&mut self, id: CommentId, at: PointerPress, tx: &mut Tx) {
-        if self.comment_list.row(id).is_none() {
+        // The menu doesn't open over "Repair file?", nor late, after it.
+        if self.comment_list.row(id).is_none() || self.typing_asks_to_repair(State::commit_card_text) {
             return;
         }
         self.commit_card_text(tx);

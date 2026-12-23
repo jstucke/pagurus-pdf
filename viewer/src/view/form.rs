@@ -30,8 +30,7 @@ use xfa::{Align, Control, Font, Kind, Layout, Look, NodeId, Placement, Presence,
 
 use crate::form::{Drawn, FLAGS_SAVE, FormView, INVALID_HELP, MISSING_HELP, REQUIRED_HELP, SHEET_MARGIN};
 use crate::layout::PAD;
-use crate::read_only::CATALOG_BOUND;
-use crate::state::State;
+use crate::state::{Doc, State};
 
 // Colors are in linear light.
 /// The form's text, on its white sheet whatever the theme.
@@ -116,8 +115,9 @@ pub(super) fn form_document(s: &State, fv: &FormView, k: &Kit, layer: &mut Vec<E
         .items_center();
     // What's above the sheet (zooming keeps the point under the pointer by its height).
     let mut above = col().key("form-above").gap(PAD).items_center().on_layout(|s: &mut State, r| s.form_above = r[3]);
-    if fv.catalog_bound() {
-        let why = text(CATALOG_BOUND).key("form-read-only").font(k.ty.body).color(k.c.text_muted);
+    let note = s.doc.as_ref().and_then(Doc::form_note);
+    if let Some(why) = note {
+        let why = text(why).key("form-read-only").font(k.ty.body).color(k.c.text_muted);
         above = above.child(why.wrap().max_w(width.max(320.0)));
     }
     // The note's line is there while the form can be filled in, so flags coming and going
@@ -132,7 +132,7 @@ pub(super) fn form_document(s: &State, fv: &FormView, k: &Kit, layer: &mut Vec<E
             None => slot,
         });
     }
-    if fv.catalog_bound() || fv.fillable() {
+    if note.is_some() || fv.fillable() {
         above = above.pb(PAD);
     }
     let content = content.child(above).child(sheet);

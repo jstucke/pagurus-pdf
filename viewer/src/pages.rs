@@ -219,6 +219,25 @@ impl State {
         }
     }
 
+    /// Pages `moving`, dragged by page `page`'s thumbnail, dropped where they make `new_order`:
+    /// they're the selected ones then if `page` wasn't.
+    fn drop_pages(&mut self, page: usize, moving: Vec<usize>, new_order: Vec<usize>, tx: &mut Tx) {
+        let again = (moving.clone(), new_order.clone());
+        if self.asks_to_repair(move |s, tx| s.drop_pages(page, again.0, again.1, tx)) {
+            return;
+        }
+        let prev_sel = (!self.selected_pages.contains(page)).then(|| {
+            let prev = self.selected_pages.clone();
+            self.selected_pages = SelectedPages::of(&moving, self.page);
+            prev
+        });
+        if !self.reorder_pages(new_order, tx)
+            && let Some(prev) = prev_sel
+        {
+            self.selected_pages = prev;
+        }
+    }
+
     /// A press on page `page`'s thumbnail from `on_press_tx`: from assistive technology, or
     /// right after a pointer release that [`State::on_thumb_drag`] has already handled.
     pub(crate) fn on_thumb_press(&mut self, page: usize, tx: &mut Tx) {
@@ -275,16 +294,7 @@ impl State {
                     // Commit the last shown target (always `None` when outside the viewport).
                     Some(ThumbGesture::Dragging { moving, target: Some(target) }) if !d.cancelled() => {
                         if let Some(new_order) = reorder_to_slot(self.page_count(), &moving, target.slot) {
-                            let prev_sel = (!self.selected_pages.contains(page)).then(|| {
-                                let prev = self.selected_pages.clone();
-                                self.selected_pages = SelectedPages::of(&moving, self.page);
-                                prev
-                            });
-                            if !self.reorder_pages(new_order, tx)
-                                && let Some(prev) = prev_sel
-                            {
-                                self.selected_pages = prev;
-                            }
+                            self.drop_pages(page, moving, new_order, tx);
                             tx.focus(LIST, false);
                         }
                     }

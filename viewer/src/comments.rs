@@ -271,6 +271,9 @@ impl State {
     /// focused where the document takes comment edits. The comment list follows it while it
     /// shows (see `comment_list`).
     pub(crate) fn open_card(&mut self, id: CommentId, tx: &mut Tx) {
+        if self.typing_asks_to_repair(move |s, tx| s.open_card(id, tx)) {
+            return;
+        }
         self.commit_card_text(tx);
         self.card = Some(id);
         self.take_card_text();
@@ -287,7 +290,7 @@ impl State {
 
     /// The open card's typing to commit: its field's text, without spaces around it, where that
     /// isn't its comment's text.
-    fn card_typing(&self) -> Option<&str> {
+    pub(crate) fn card_typing(&self) -> Option<&str> {
         self.card?;
         let typed = self.card_text.text.trim();
         (typed != self.card_text_from).then_some(typed)
@@ -330,6 +333,9 @@ impl State {
     /// Commits any typing in the card, then recolors text mark `id` `swatch`, unless it's that
     /// color already.
     pub(crate) fn set_color(&mut self, id: CommentId, swatch: Swatch, tx: &mut Tx) {
+        if self.typing_asks_to_repair(move |s, tx| s.set_color(id, swatch, tx)) {
+            return;
+        }
         self.commit_card_text(tx);
         let Some(current) = self.mark_swatch_of(id) else { return };
         if current != Some(swatch) {
@@ -341,6 +347,12 @@ impl State {
     /// group, as one edit; the card closes if it's on it, and moves with it if it's on a later
     /// comment of its page (see `edit`). True if it went.
     pub(crate) fn delete_comment(&mut self, id: CommentId, tx: &mut Tx) -> bool {
+        let again = move |s: &mut State, tx: &mut Tx| {
+            s.delete_comment(id, tx);
+        };
+        if self.typing_asks_to_repair(again) {
+            return false;
+        }
         self.commit_card_text(tx);
         self.comment(id).is_some()
             && self.comment_edits_blocked().is_none()
@@ -359,6 +371,10 @@ impl State {
     /// menu takes focus from its field, and the edit would close it).
     pub(crate) fn open_comment_menu_at(&mut self, x: f32, y: f32, at: PointerPress, tx: &mut Tx) {
         if let Some(AnnotationId::Comment(id)) = self.annotation_at(x, y) {
+            // The menu doesn't open over the question, nor late, after it.
+            if self.typing_asks_to_repair(State::commit_card_text) {
+                return;
+            }
             self.commit_card_text(tx);
             if self.comment(id).is_some() {
                 self.overlays.comment_menu = Some(CommentMenu { id, at, from: MenuFrom::Page });

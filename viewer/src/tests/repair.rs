@@ -6,10 +6,10 @@ use std::path::PathBuf;
 
 use rune::Runtime;
 
-use super::comments::{click_comment, leave_card_text};
+use super::comments::{click_comment, leave_card_text, over_comment};
 use super::delete::ids;
 use super::edits::{press, sizes, undo_key};
-use super::form_fill::{fill_in_name, undo, value};
+use super::form_fill::{fill_in_name, type_text, typing_over, undo, value};
 use super::marks::reopened;
 use super::pages::{open_pages, selected};
 use super::read_only::description;
@@ -19,6 +19,7 @@ use super::*;
 const COMMENTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-comments.pdf");
 const SIGNED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed.pdf");
 const FORM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-form.pdf");
+const OUTLINE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-outline-open.pdf");
 const SOURCE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-merge-source.pdf");
 
 /// Anna's note on page 1 of `COMMENTS`.
@@ -190,14 +191,17 @@ fn a_repair_that_finds_more_pages_shows_them_and_doesnt_make_the_change() {
     assert!(!asks(&rt) && rt.state.can_undo());
 }
 
-/// The viewer on `FORM` in need of a repair, without its usage rights, which that would break.
+/// `FORM` damaged as [`damaged`] does, without its usage rights, which a repair would break.
+fn damaged_form(missing: usize, astray: bool) -> Vec<u8> {
+    let mut pdf = damaged(FORM, missing, astray);
+    let perms = pdf.windows(6).position(|w| w == b"/Perms").unwrap();
+    pdf[perms + 1] = b'X';
+    pdf
+}
+
+/// The viewer on `FORM` in need of a repair.
 fn app_on_damaged_form(dir: &TempDir) -> Runtime<State> {
-    let form = |missing| {
-        let mut pdf = damaged(FORM, missing, true);
-        let perms = pdf.windows(6).position(|w| w == b"/Perms").unwrap();
-        pdf[perms + 1] = b'X';
-        pdf
-    };
+    let form = |missing| damaged_form(missing, true);
     let needs_it = |pdf: &Vec<u8>| {
         pdfcore::Document::open(pdf.clone().into()).is_ok_and(|d| d.damage() == pdfcore::Damage::Repairable)
     };
@@ -267,4 +271,144 @@ fn a_signed_document_that_would_need_it_takes_no_edits_saying_why() {
     assert_eq!(description(&rt, "insert-pages").as_deref(), Some("This document is damaged and can't be changed"));
     rotate_page_1(&mut rt);
     assert!(!asks(&rt) && !rt.state.dirty());
+}
+
+/// Types `text` over the note in the open card of Anna's comment.
+fn type_in_annas_card(rt: &mut Runtime<State>, text: &str) {
+    click_comment(rt, 0, ANNAS_NOTE);
+    command(rt, 'a');
+    type_key(rt, text, Mods::default());
+}
+
+#[test]
+fn an_action_right_after_typing_is_made_with_it() {
+    let dir = TempDir::new("repair-typing-action");
+    let pdf = damaged(COMMENTS, 15, true);
+    let app = || app_with(&dir, "damaged.pdf", &pdf).0;
+    let count = |rt: &Runtime<State>| reopened(rt).comments(0).len();
+
+    let mut rt = app();
+    let before = count(&rt);
+    type_in_annas_card(&mut rt, "Edited");
+    rt.update(|s, tx| s.delete_card_comment(tx));
+    settle(&mut rt);
+    assert!(asks(&rt) && count(&rt) == before);
+    press(&mut rt, "repairprompt-repair");
+    assert!(count(&rt) < before, "deleted");
+    undo_key(&mut rt);
+    assert_eq!(reopened(&rt).comments(0)[ANNAS_NOTE].text.as_deref(), Some("Edited"));
+
+    // By a press on the button, which takes focus from the field first.
+    let mut rt = app();
+    type_in_annas_card(&mut rt, "Edited");
+    press(&mut rt, "card-delete");
+    assert!(asks(&rt));
+    press(&mut rt, "repairprompt-repair");
+    assert_eq!(count(&rt), before - 1);
+
+    // The same in a form: with the field focused still, and by a press on the button.
+    for by_press in [false, true] {
+        let mut rt = app_on_damaged_form(&dir);
+        typing_over(&mut rt, "Form1.Person.Name");
+        type_text(&mut rt, "Berta");
+        if by_press {
+            press(&mut rt, "xfa:Form1.AddTrip");
+        } else {
+            let add = form_view(&rt).at("Form1.AddTrip");
+            rt.update(|s, tx| s.press_form_button(add, tx));
+            settle(&mut rt);
+        }
+        assert!(asks(&rt));
+        press(&mut rt, "repairprompt-repair");
+        assert_eq!(value(&rt, "Form1.Person.Name").as_deref(), Some("Berta"), "{by_press}");
+        assert!(rt.presented("xfa:Form1.Trip[2].Place/value").is_some(), "a third trip, {by_press}");
+    }
+
+    let mut rt = app_on_damaged_form(&dir);
+    typing_over(&mut rt, "Form1.Person.Name");
+    type_text(&mut rt, "Berta");
+    key(&mut rt, Key::Tab);
+    settle(&mut rt);
+    press(&mut rt, "repairprompt-cancel");
+    assert_eq!(shown_text(&rt, "xfa:Form1.Person.Name/value"), "Ada Lovelace", "canceled, so dropped");
+    assert!(!asks(&rt));
+}
+
+#[test]
+fn no_menu_opens_over_the_question() {
+    let dir = TempDir::new("repair-menu");
+    let (mut rt, _) = app_with(&dir, "damaged.pdf", &damaged(COMMENTS, 15, true));
+    type_in_annas_card(&mut rt, "Edited");
+    let (x, y) = over_comment(&rt, 0, ANNAS_NOTE, 0);
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    settle(&mut rt);
+    assert!(asks(&rt) && rt.state.overlays.comment_menu.is_none());
+    press(&mut rt, "repairprompt-repair");
+    assert_eq!(reopened(&rt).comments(0)[ANNAS_NOTE].text.as_deref(), Some("Edited"));
+    assert!(rt.state.overlays.comment_menu.is_none());
+}
+
+#[test]
+fn comments_that_didnt_show_keep_the_change_from_being_made() {
+    let dir = TempDir::new("repair-comments");
+    let (mut rt, _) = app_with(&dir, "damaged.pdf", &damaged(COMMENTS, 15, false));
+    let right = pdfcore::Document::open(std::fs::read(COMMENTS).unwrap().into()).unwrap();
+    let comments = |d: &pdfcore::Document| (0..6).map(|p| d.comments(p).len()).collect::<Vec<_>>();
+    assert_ne!(comments(&reopened(&rt)), comments(&right), "some are missing");
+    rotate_page_1(&mut rt);
+    press(&mut rt, "repairprompt-repair");
+    let says = "The repair found content that was missing. Your change wasn't made: make it again.";
+    assert!(overlay_texts(&rt, "repairedpages").iter().any(|t| t == says));
+    assert_eq!(comments(&reopened(&rt)), comments(&right));
+    assert_eq!(sizes(&rt), right.page_sizes());
+}
+
+#[test]
+fn an_outline_or_form_that_didnt_show_does_after_the_repair() {
+    let dir = TempDir::new("repair-outline");
+    let missing = (1..20).map(|n| damaged(OUTLINE, n, false)).find(|pdf| {
+        let doc = pdfcore::Document::open(pdf.clone().into());
+        doc.is_ok_and(|d| d.outline().is_empty() && d.damage() == pdfcore::Damage::Repairable)
+    });
+    let (mut rt, _) = app_with(&dir, "outline.pdf", &missing.expect("no outline"));
+    assert!(rt.state.outline.is_empty());
+    rotate_page_1(&mut rt);
+    press(&mut rt, "repairprompt-repair");
+    assert!(!rt.state.outline.is_empty() && rt.state.can_undo());
+
+    let missing = (1..20).map(|n| damaged_form(n, false)).find(|pdf| {
+        let doc = pdfcore::Document::open(pdf.clone().into());
+        doc.is_ok_and(|d| matches!(d.form_packets(), Some(Err(_))) && d.damage() == pdfcore::Damage::Repairable)
+    });
+    let (mut rt, _) = app_with(&dir, "form.pdf", &missing.expect("no packets"));
+    assert!(!rt.state.form_view());
+    let new = dir.path("new.txt");
+    std::fs::write(&new, "new").unwrap();
+    rt.update(|s, tx| s.add_files(&[new], tx));
+    settle(&mut rt);
+    press(&mut rt, "repairprompt-repair");
+    assert!(rt.state.form_view() && form_view(&rt).fillable());
+}
+
+#[test]
+fn a_form_too_damaged_to_change_takes_no_input_saying_why() {
+    let dir = TempDir::new("repair-form-beyond");
+    let beyond = |pdf: &Vec<u8>| {
+        let doc = pdfcore::Document::open(pdf.clone().into());
+        doc.is_ok_and(|d| matches!(d.form_packets(), Some(Ok(_))) && d.damage() == pdfcore::Damage::Beyond)
+    };
+    let pdf = (1..20).map(|n| damaged(FORM, n, true)).find(beyond).expect("an object it uses");
+    let (rt, _) = app_with(&dir, "form.pdf", &pdf);
+    assert!(rt.state.form_view() && !form_view(&rt).fillable());
+    assert_eq!(shown_text(&rt, "form-read-only"), "This document is damaged and can't be changed");
+
+    // Also once a repair has failed.
+    let mut rt = app_on_damaged_form(&dir);
+    fill_in_name(&mut rt, "Berta");
+    rt.state.doc.as_mut().unwrap().base_bytes = pdf.into();
+    press(&mut rt, "repairprompt-repair");
+    assert!(!form_view(&rt).fillable());
+    assert_eq!(shown_text(&rt, "form-read-only"), "This document is damaged and can't be changed");
+    assert!(!overlay_texts(&rt, "repairfailed").is_empty());
 }
