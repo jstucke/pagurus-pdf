@@ -4,7 +4,8 @@
 //! "Signatures" lists the trusted certificates: a row says whom the certificate names, whether it
 //! trusts an issuer or a signer, who issued it and when it expires; or for a file that isn't used,
 //! its name and the reason. The list scrolls, and takes the room the dialog has. Under it are
-//! "Import…" and "Remove", and why the last of these failed.
+//! "Import…" and "Remove", and what there is to say about the last of these,
+//! such as why it failed.
 
 use std::time::SystemTime;
 
@@ -122,8 +123,11 @@ fn trusted_certificates(dialog: &SettingsDialog, now: SystemTime, k: &Kit) -> El
         .child(list)
         .child(row().w_full().gap(space::S2).child(import).child(remove));
     // Cut where a long file name would leave the list no room.
-    let error = dialog.error().map(|why| line("settings-error", why.into()).max_lines(3).color(k.c.danger.fg));
-    content.children(error)
+    let note = dialog.note().map(|note| {
+        let color = if note.failed { k.c.danger.fg } else { k.c.text_base };
+        line("settings-note", note.text.clone()).max_lines(3).color(color).help(note.text.clone())
+    });
+    content.children(note)
 }
 
 /// The row of trusted certificate `file`, at `i` in the list; `selected`, it's filled.

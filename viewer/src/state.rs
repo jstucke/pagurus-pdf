@@ -554,6 +554,12 @@ impl State {
         self.overlays.has_modal() || self.form_effects.shows_message()
     }
 
+    /// A number no Sign or Settings dialog, nor an attempt to open a .p12 file, had yet.
+    pub(crate) fn next_dialog_number(&mut self) -> u64 {
+        self.last_dialog_number += 1;
+        self.last_dialog_number
+    }
+
     /// How many pages the open document has (0 without one).
     pub(crate) fn page_count(&self) -> usize {
         self.doc.as_ref().map_or(0, |d| d.pages.len())

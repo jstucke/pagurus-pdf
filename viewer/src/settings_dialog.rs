@@ -19,7 +19,7 @@ use rune::{FileDialogOptions, Key, KeyEvent, LiveRegion, Mods, Tx};
 use crate::overlays::Modal;
 use crate::sidebar::list_move;
 use crate::state::State;
-use crate::trusted::{self, TrustedFiles};
+use crate::trusted::{self, Removed, TrustedFiles};
 
 /// The key of the list of trusted certificates.
 pub(crate) const LIST: &str = "trusted";
@@ -39,9 +39,16 @@ pub(crate) struct SettingsDialog {
     trusted: TrustedFiles,
     /// The row chosen in the list.
     selected: Option<usize>,
-    /// Why the last import or removal failed, in a sentence.
-    error: Option<String>,
+    /// What there is to say about the last import or removal, if anything.
+    note: Option<Note>,
     step: Step,
+}
+
+/// What the dialog says about an import or a removal, in sentences.
+pub(crate) struct Note {
+    pub(crate) text: String,
+    /// It failed.
+    pub(crate) failed: bool,
 }
 
 /// What the dialog waits for.
@@ -65,8 +72,8 @@ impl SettingsDialog {
         self.selected
     }
 
-    pub(crate) fn error(&self) -> Option<&str> {
-        self.error.as_deref()
+    pub(crate) fn note(&self) -> Option<&Note> {
+        self.note.as_ref()
     }
 
     /// The certificate it asks about, in its place.
@@ -92,7 +99,7 @@ impl SettingsDialog {
     /// Says that something failed, and `why`, in a sentence.
     fn fail(&mut self, why: String, tx: &mut Tx) {
         tx.announce(why.clone(), LiveRegion::Assertive);
-        self.error = Some(why);
+        self.note = Some(Note { text: why, failed: true });
     }
 }
 
@@ -104,7 +111,7 @@ impl State {
             folder: self.settings_file.as_deref().map(trusted::folder),
             trusted: TrustedFiles::default(),
             selected: None,
-            error: None,
+            note: None,
             step: Step::Settings,
         };
         dialog.reload();
@@ -154,7 +161,7 @@ impl State {
     /// "Import…": asks for the file of a certificate to trust.
     pub(crate) fn ask_certificate_file(&mut self, tx: &mut Tx) {
         let Some(dialog) = self.overlays.settings_mut().filter(|d| matches!(d.step, Step::Settings)) else { return };
-        dialog.error = None;
+        dialog.note = None;
         if dialog.folder.is_none() {
             let why = "Couldn't import a certificate: there's no folder for it without a home folder.";
             return dialog.fail(why.into(), tx);
@@ -167,7 +174,10 @@ impl State {
             let Some(dialog) = s.overlays.settings_mut().filter(|d| d.number == number) else { return };
             dialog.step = Step::Settings;
             match result {
-                Ok(Some(path)) => dialog.ask_to_trust(&path, tx),
+                Ok(Some(path)) => {
+                    dialog.ask_to_trust(&path, tx);
+                    s.recheck_signatures();
+                }
                 Ok(None) => {}
                 Err(e) => dialog.fail(format!("Couldn't show the Open dialog: {e}"), tx),
             }
@@ -200,11 +210,19 @@ impl State {
     /// nothing chosen, so that a second click removes no other.
     pub(crate) fn remove_trusted(&mut self, tx: &mut Tx) {
         let Some(dialog) = self.overlays.settings_mut().filter(|d| d.can_remove()) else { return };
-        dialog.error = None;
-        let Some(file) = dialog.selected.and_then(|i| dialog.trusted.files.get(i)) else { return };
-        if let Err(why) = trusted::remove(file) {
-            return dialog.fail(trusted::failure("remove", &file.path, &why), tx);
+        dialog.note = None;
+        let file = dialog.selected.and_then(|i| dialog.trusted.files.get(i));
+        let (Some(file), Some(folder)) = (file, &dialog.folder) else { return };
+        match trusted::remove(file, folder) {
+            Ok(Removed::Deleted) => {}
+            Ok(Removed::MovedTo(path)) => {
+                let text = format!("Its file holds a private key too, so it was kept, as {}.", path.display());
+                tx.announce(text.clone(), LiveRegion::Polite);
+                dialog.note = Some(Note { text, failed: false });
+            }
+            Err(why) => dialog.fail(trusted::failure("remove", &file.path, &why), tx),
         }
+        // Also after a failure: the folder may have changed since it was read.
         dialog.reload();
         tx.focus(LIST, false);
         self.recheck_signatures();
@@ -213,7 +231,9 @@ impl State {
 
 impl SettingsDialog {
     /// Asks whether to trust the certificate in `file`, or says why it can't be imported.
+    /// The list is read again, as the folder may have changed since.
     fn ask_to_trust(&mut self, file: &Path, tx: &mut Tx) {
+        self.reload();
         let Some(folder) = &self.folder else { return };
         match trusted::read_new(file, folder) {
             Ok(certificate) => self.step = Step::AskingToTrust(Box::new(certificate)),

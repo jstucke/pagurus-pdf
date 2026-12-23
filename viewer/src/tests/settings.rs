@@ -206,6 +206,32 @@ fn a_certificate_that_isnt_a_cas_is_imported_as_the_signers_without_its_key() {
     assert!(written.starts_with("-----BEGIN CERTIFICATE-----") && !written.contains("PRIVATE"), "{written}");
 }
 
+/// A CA's certificate for web servers alone (`extendedKeyUsage=serverAuth`), made with OpenSSL.
+const WEB_CA: &str = "\
+-----BEGIN CERTIFICATE-----
+MIIBlzCCATygAwIBAgIUOe3PA7RcmMdRVsvPd6l7o8ZDjTowCgYIKoZIzj0EAwIw
+FjEUMBIGA1UEAwwLVGVzdCBXZWIgQ0EwHhcNMjYxMjIzMDk0NzQxWhcNMzYxMjIw
+MDk0NzQxWjAWMRQwEgYDVQQDDAtUZXN0IFdlYiBDQTBZMBMGByqGSM49AgEGCCqG
+SM49AwEHA0IABMbsNrbtRjH/dldnS61KaupuwWULFspgl0RgqiKf5nGvRvRBbOrW
+KVtn8TcxlpibnsePxVCycBb/ykZbm8/N2xijaDBmMB0GA1UdDgQWBBRuOzyeW2Qn
+HDjymaDRJzZtOUtRMTAfBgNVHSMEGDAWgBRuOzyeW2QnHDjymaDRJzZtOUtRMTAP
+BgNVHRMBAf8EBTADAQH/MBMGA1UdJQQMMAoGCCsGAQUFBwMBMAoGCCqGSM49BAMC
+A0kAMEYCIQDkdqha3X1yEfsRrLvkLuCEQfnfzuPg2fS+M4XmwIixsAIhALwobKf2
+n6xENe2FaggRUyUDu4/KEFGjCvipr+O7zRTe
+-----END CERTIFICATE-----
+";
+
+#[test]
+fn the_question_says_if_a_certificate_can_verify_nobody() {
+    let dir = TempDir::new("settings-web-ca");
+    let file = dir.path("web.pem");
+    fs::write(&file, WEB_CA).unwrap();
+    let mut rt = settings_on(ISSUED, &dir, &[]);
+    import(&mut rt, file);
+    let means = says(&rt, "trust-means").unwrap();
+    assert!(means.starts_with("Trusting it will verify nobody"), "{means}");
+}
+
 #[test]
 fn a_der_file_is_imported_too() {
     let dir = TempDir::new("settings-der");
@@ -251,7 +277,7 @@ fn what_cant_be_imported_is_said_with_the_reason() {
     ] {
         import(&mut rt, file);
         assert!(settings_shown(&rt) && !asks(&rt), "{why}");
-        let said = says(&rt, "settings-error").expect("why");
+        let said = says(&rt, "settings-note").expect("why");
         assert!(said.ends_with(why), "{said}");
         assert!(announced(&rt).contains(why), "{}", announced(&rt));
         assert_eq!(names(&rt), ["Test Root"]);
@@ -259,7 +285,7 @@ fn what_cant_be_imported_is_said_with_the_reason() {
     // It goes with the next try, and a canceled file dialog says nothing.
     press(&mut rt, "trusted-import");
     answer_file_dialog(&mut rt, ScriptedFileDialog { kind: FileDialogKind::Open, path: None });
-    assert_eq!(says(&rt, "settings-error"), None);
+    assert_eq!(says(&rt, "settings-note"), None);
     assert!(settings_shown(&rt));
 }
 
@@ -269,7 +295,7 @@ fn without_a_place_for_settings_import_says_so() {
     press(&mut rt, "settings");
     press(&mut rt, "trusted-import");
     assert!(rt.file_dialog().is_none());
-    assert!(says(&rt, "settings-error").unwrap().contains("without a home folder"));
+    assert!(says(&rt, "settings-note").unwrap().contains("without a home folder"));
 }
 
 #[test]
@@ -362,21 +388,41 @@ fn files_that_arent_used_are_listed_with_the_reason_and_stay() {
 }
 
 #[test]
-fn a_file_with_a_private_key_or_another_certificate_by_now_is_not_deleted() {
-    let dir = TempDir::new("settings-not-deleted");
-    let mut rt = settings_on(SIGNED, &dir, &["issuers/test-root.pem", "signers/test-signer-rsa.pem"]);
-    press(&mut rt, "trusted1");
+fn a_removed_file_with_a_private_key_is_kept_where_nothing_is_trusted() {
+    let dir = TempDir::new("settings-key-kept");
+    let mut rt = settings_on(SIGNED, &dir, &["signers/test-signer-rsa.pem"]);
+    let folder = dir.path("trusted-certificates");
+    fs::write(folder.join("test-signer-rsa.pem"), "another").unwrap();
+    press(&mut rt, "trusted0");
     press(&mut rt, "trusted-remove");
-    let said = says(&rt, "settings-error").expect("why");
-    assert!(said.starts_with("Couldn't remove test-signer-rsa.pem: it holds a private key too."), "{said}");
-    assert_eq!(names(&rt).len(), 2);
+    assert!(rows(&rt).is_empty() && !verified(&rt));
+    let kept = folder.join("1-test-signer-rsa.pem");
+    let expected = format!("Its file holds a private key too, so it was kept, as {}.", kept.display());
+    assert_eq!(says(&rt, "settings-note"), Some(expected.clone()));
+    assert!(announced(&rt).contains(&expected));
+    assert_eq!(fs::read(&kept).unwrap(), fs::read(fixture("test-signer-rsa.pem")).unwrap());
+    assert_eq!(fs::read(folder.join("test-signer-rsa.pem")).unwrap(), b"another");
+}
+
+#[test]
+fn the_list_and_the_signatures_follow_a_folder_changed_meanwhile() {
+    let dir = TempDir::new("settings-changed");
+    let mut rt = settings_on(ISSUED, &dir, &["issuers/test-root.pem"]);
     assert!(verified(&rt));
     fs::copy(fixture("test-signer.md"), &files_in(&dir, "issuers")[0]).unwrap();
     press(&mut rt, "trusted0");
     press(&mut rt, "trusted-remove");
-    let said = says(&rt, "settings-error");
+    let said = says(&rt, "settings-note");
     assert_eq!(said.as_deref(), Some("Couldn't remove test-root.pem: it was changed meanwhile."));
-    assert_eq!(files_in(&dir, "issuers").len(), 1);
+    assert_eq!(files_in(&dir, "issuers").len(), 1, "what's there now stays");
+    assert_eq!(rows(&rt)[0].1, "Not used: it's not a certificate");
+    assert!(!verified(&rt));
+    // Trusted meanwhile, by another window say.
+    fs::copy(fixture("test-root.pem"), &files_in(&dir, "issuers")[0]).unwrap();
+    import(&mut rt, fixture("test-root.pem"));
+    assert!(says(&rt, "settings-note").unwrap().ends_with("it's already trusted."));
+    assert_eq!(names(&rt), ["Test Root"]);
+    assert!(verified(&rt));
 }
 
 #[test]
@@ -405,8 +451,8 @@ fn a_long_list_scrolls_within_the_dialog_in_the_smallest_window() {
             let list = place(LIST);
             assert!(list[3] >= 48.0, "{w}, {error}: {list:?}");
             let mut last = list[1] + list[3];
-            for key in ["trusted-import", "settings-error", "settings-close"] {
-                if key == "settings-error" && !error {
+            for key in ["trusted-import", "settings-note", "settings-close"] {
+                if key == "settings-note" && !error {
                     continue;
                 }
                 let [_, top, _, height] = place(key);

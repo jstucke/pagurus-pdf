@@ -137,6 +137,17 @@ impl TrustedCertificate {
         hash.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(":")
     }
 
+    /// Can it verify a signer while it's valid? Not one with limits we don't know, or that isn't
+    /// meant for documents.
+    pub fn can_verify(&self) -> bool {
+        let cert = &self.certificate.parsed;
+        let limits = usable(cert, system_time(cert.tbs_certificate().validity().not_before));
+        limits.is_ok_and(|l| match self.kind {
+            TrustedKind::Issuer => l.may_issue(0),
+            TrustedKind::Signer => l.may_sign(),
+        })
+    }
+
     /// Are the two the same certificate, whatever each is trusted for?
     pub fn is_same_certificate(&self, other: &TrustedCertificate) -> bool {
         self.certificate.der == other.certificate.der
@@ -268,7 +279,7 @@ fn trusted_through(
         return Err(NotVerifiedReason::NamesAnotherCertificate);
     }
     let limits = usable(&signer.parsed, time).map_err(NotVerifiedReason::Certificate)?;
-    if limits.key_usage.is_some_and(|u| !u.digital_signature() && !u.non_repudiation()) || !limits.for_documents() {
+    if !limits.may_sign() {
         return Err(NotVerifiedReason::NotForSigning);
     }
     let is_trusted = |kind| trusted.iter().any(|t| t.kind == kind && t.certificate.der == signer.der);
@@ -405,6 +416,12 @@ struct Limits {
 }
 
 impl Limits {
+    /// May it sign documents?
+    fn may_sign(&self) -> bool {
+        let signs = |u: &KeyUsage| u.digital_signature() || u.non_repudiation();
+        self.key_usage.as_ref().is_none_or(signs) && self.for_documents()
+    }
+
     /// May it issue certificates, with `between` other issuers between it and the signer?
     fn may_issue(&self, between: usize) -> bool {
         let basic = self.basic_constraints.as_ref();
@@ -935,6 +952,21 @@ mod tests {
         assert!(!pem.contains("PRIVATE"), "{pem}");
         let again = TrustedCertificate::read(pem.as_bytes(), TrustedKind::Signer).unwrap();
         assert!(again.is_same_certificate(&signer) && !again.is_same_certificate(&root));
+    }
+
+    #[test]
+    fn a_certificate_with_other_uses_or_limits_we_dont_know_can_verify_nobody() {
+        let can =
+            |cert: Cert| TrustedCertificate::read_as_its_kind(&cert.make().to_der().unwrap()).unwrap().can_verify();
+        let old = (SIGNING_TIME - 2 * DAY, SIGNING_TIME - DAY);
+        for cert in [Cert::root(), Cert::intermediate(), Cert::issued(), Cert { valid: old, ..Cert::root() }] {
+            assert!(can(cert));
+        }
+        let for_servers = Some("1.3.6.1.5.5.7.3.1");
+        assert!(!can(Cert { extended_key_usage: for_servers, ..Cert::root() }));
+        assert!(!can(Cert { extended_key_usage: for_servers, ..Cert::issued() }));
+        assert!(!can(Cert { extension: Some(("2.5.29.30", true)), ..Cert::root() }), "name constraints");
+        assert!(!can(Cert { key_usage: Some(KeyUsages::KeyEncipherment), ..Cert::issued() }));
     }
 
     #[test]
