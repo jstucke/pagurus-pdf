@@ -37,7 +37,9 @@ const OPEN_AT_ONCE: &str = "Ctrl+click to open";
 /// fainter.
 const SELECTED: Color = Color { r: 0.22, g: 0.47, b: 1.0, a: 0.22 };
 use comment_card::comment_card;
-use dialog::{attach_dialog, form_message_dialog, link_dialog, password_dialog, save_dialog, sign_dialog};
+use dialog::{
+    attach_dialog, form_message_dialog, link_dialog, password_dialog, repair_dialog, save_dialog, sign_dialog,
+};
 use document::document;
 use failure_toast::failure_toast;
 use kit::kit;
@@ -99,6 +101,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
     match s.overlays.modal() {
         Some(Modal::Link(address)) => link_dialog(address, &k, &mut layer),
         Some(Modal::Attach(prompt)) => attach_dialog(prompt, &k, &mut layer),
+        Some(Modal::Repair(_)) => repair_dialog(&k, &mut layer),
         Some(Modal::Save(prompt)) => {
             if let Some(doc) = &s.doc {
                 save_dialog(prompt, &doc.name, doc.edits.removes_content(), &k, &mut layer);

@@ -17,7 +17,7 @@ use crate::insert::{self, OutlineAppend};
 use crate::links::{Action, Resolver};
 use crate::mark::{self, Color, LocalTime, OnPage, TextMark};
 use crate::writer::{self, Dict, Obj, Update, Value, WriteError};
-use crate::{Bytes, EditRestrictions, OpenError, Point};
+use crate::{Bytes, Damage, EditRestrictions, OpenError, Point};
 use crate::{outline, page_tree};
 
 /// A change to a document. Page numbers count from 0 in the document as the edits before
@@ -170,7 +170,11 @@ pub enum EditError {
     /// The document is encrypted, and the edit isn't one that its permissions allow (only
     /// filling in forms can be), or the password that opens it wasn't given.
     Encrypted,
-    /// The document's cross-reference data is damaged, so an update can't be appended to it.
+    /// The document is damaged so that an update could lose some of its objects; [`crate::repair`]
+    /// writes it anew, and that takes edits ([`Damage::Repairable`]).
+    NeedsRepair,
+    /// The document's cross-reference data is damaged, so an update can't be appended to it, and
+    /// it can't be repaired.
     Damaged,
     /// A PDF to insert is encrypted (even with an empty password).
     SourceEncrypted,
@@ -200,6 +204,9 @@ impl fmt::Display for EditError {
             EditError::NoPagesLeft => f.write_str("A document keeps at least one page."),
             EditError::BadOrder => f.write_str("A page reorder must list every page once."),
             EditError::Encrypted => f.write_str("This encrypted PDF can't be changed this way."),
+            EditError::NeedsRepair => {
+                f.write_str("This PDF is damaged and has to be repaired before it can be changed.")
+            }
             EditError::Damaged => f.write_str("This PDF is too damaged to change."),
             EditError::SourceEncrypted => {
                 f.write_str("It is password-protected; inserting pages from encrypted PDFs isn't supported yet.")
@@ -296,6 +303,11 @@ pub fn apply_edits_with_password(base: &Bytes, password: &str, edits: &[Edit]) -
     } else {
         None
     };
+    match doc.damage() {
+        Damage::None => {}
+        Damage::Repairable => return Err(EditError::NeedsRepair),
+        Damage::Beyond => return Err(EditError::Damaged),
+    }
     let (pdf, last_xref) = (doc.pdf, doc.last_xref);
     let pages = pdf.pages();
     // The inserted PDFs, in edit order.

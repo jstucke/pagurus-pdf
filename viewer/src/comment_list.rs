@@ -193,6 +193,9 @@ impl State {
     /// the keys go back to the document.
     pub(crate) fn delete_listed_comment(&mut self, id: CommentId, tx: &mut Tx) {
         let Some(at) = self.comment_list.rows.iter().position(|r| r.id == id) else { return };
+        if self.comment_edits_blocked().is_none() && self.asks_to_repair(move |s, tx| s.delete_listed_comment(id, tx)) {
+            return;
+        }
         self.take_listed_comments(id.page);
         if !self.delete_comment(id, tx) {
             return;

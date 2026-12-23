@@ -8,6 +8,8 @@
 //!   modifying an approval-signed document, with Cancel, Save As…, and Save (default).
 //! - "Attach files?": asks before files of more than [`crate::attach::ASK_ABOVE`] (50 MB)
 //!   together are attached, with Cancel and Attach (default).
+//! - "Repair file?": asks before the first change to a damaged document that has to be repaired
+//!   for it, with Cancel and Repair and edit (default).
 //! - Unsaved changes: Save / Discard / Cancel when closing or opening another file while dirty,
 //!   folding any unacknowledged overwrite or signed-document note into the same modal.
 //! - "Password required": asks for a password-protected document's password in a secure field,
@@ -163,6 +165,36 @@ pub(super) fn attach_dialog(prompt: &AttachPrompt, k: &Kit, layer: &mut Vec<El>)
         .fit()
         .open(true)
         .on_close(State::cancel_attach_prompt)
+        .child(body)
+        .child(actions)
+        .build(k, layer);
+}
+
+/// Adds the "Repair file?" dialog to `layer`.
+pub(super) fn repair_dialog(k: &Kit, layer: &mut Vec<El>) {
+    let says = |key: &'static str, what: &'static str| {
+        text(what).key(key).font(k.ty.body).color(k.c.text_base).wrap().w_full()
+    };
+    let body = col()
+        .w_full()
+        .px(16.0)
+        .gap(8.0)
+        .child(says("repairprompt-body", "This file is damaged. Its index doesn't match its contents."))
+        .child(says(
+            "repairprompt-what",
+            "Pagurus PDF can rebuild it, but some content may be missing or outdated. Check the pages before you save.",
+        ));
+    let actions = row()
+        .w_full()
+        .padding(16.0)
+        .gap(8.0)
+        .justify_end()
+        .child(cancel_button("repairprompt-cancel", State::cancel_repair, k))
+        .child(primary_button("Repair and edit", "repairprompt-repair", State::confirm_repair, k));
+    Dialog::new("repairprompt", "Repair file?")
+        .fit()
+        .open(true)
+        .on_close(State::cancel_repair)
         .child(body)
         .child(actions)
         .build(k, layer);

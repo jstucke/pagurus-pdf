@@ -149,6 +149,9 @@ impl State {
         let (Some(at), Some((_, place))) = (self.attached_files.selected, self.attached_files.selected_file()) else {
             return;
         };
+        if self.asks_to_repair(State::remove_selected_file) {
+            return;
+        }
         if !self.edit_bringing(Edit::RemoveAttachedFile { index: place }, Vec::new(), tx) {
             return;
         }

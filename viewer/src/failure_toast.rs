@@ -2,7 +2,7 @@
 //! open (with Copy link), a document that couldn't be saved or was saved without compacting it (or
 //! a form saved with fields flagged), pages that couldn't be inserted, a file that couldn't be
 //! attached, a copy of an attached file that couldn't be saved, a print: sent, or why not, a form
-//! that couldn't be mailed, or a document signed, or why not. Each stays for [`TOAST_SECS`] unless
+//! that couldn't be mailed, a document that couldn't be repaired or that a repair found more pages in, or a document signed, or why not. Each stays for [`TOAST_SECS`] unless
 //! closed first. Drawn by `view::failure_toast`.
 
 use std::time::Duration;
@@ -35,6 +35,11 @@ pub(crate) enum ToastContent {
     Insert(String),
     /// A file couldn't be attached: why, naming the file if it's the reason.
     Attach(String),
+    /// A document that has to be repaired before it takes edits couldn't be.
+    RepairFailed,
+    /// The document was repaired, but the change it was for wasn't made: the repair found this many
+    /// pages that didn't show before.
+    RepairedPages(usize),
     /// A copy of an attached file couldn't be saved: what failed, and why if there's more to say.
     Copy {
         title: String,
@@ -95,6 +100,16 @@ impl State {
     /// Shows a toast explaining why a file couldn't be attached.
     pub(crate) fn show_attach_error(&mut self, why: String) {
         self.show_toast(ToastContent::Attach(why));
+    }
+
+    /// Shows a toast saying the document couldn't be repaired.
+    pub(crate) fn show_repair_failed(&mut self) {
+        self.show_toast(ToastContent::RepairFailed);
+    }
+
+    /// Shows a toast saying the repair found `n` more pages, so the change wasn't made.
+    pub(crate) fn show_repaired_pages(&mut self, n: usize) {
+        self.show_toast(ToastContent::RepairedPages(n));
     }
 
     /// Dismisses the toast of a file that couldn't be attached, after one is.

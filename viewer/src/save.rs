@@ -10,8 +10,8 @@
 //! neither signed, certified, encrypted nor carries usage rights, the compacted rewrite of its
 //! bytes, once it reads back as the document did; for the others, its bytes as they are (the
 //! original plus an incremental update, an encrypted document's one edit, a filled-in form,
-//! encrypted as the document is). So is a damaged one (whose xref hayro rebuilt), which takes no
-//! edits. When the rewrite fails, the incremental bytes and a toast saying removed content may
+//! encrypted as the document is). So is a damaged one that has to be repaired before it takes
+//! edits (see `repair`), or can't be. When the rewrite fails, the incremental bytes and a toast saying removed content may
 //! still be recoverable.
 //!
 //! The first in-place save in a session asks before overwriting the original file (with a
@@ -161,7 +161,9 @@ impl State {
     /// first, warning on the first in-place save in a session or on the first in-place save of
     /// an approval-signed document.
     pub(crate) fn request_save(&mut self, tx: &mut Tx) {
-        self.commit_typing(tx);
+        if !self.commit_typing(tx) {
+            return;
+        }
         if !self.dirty() {
             return;
         }
@@ -177,7 +179,9 @@ impl State {
     /// Opens the native Save As… file dialog for the open document (Ctrl+Shift+S or toolbar
     /// Save As…), any typing committed first.
     pub(crate) fn ask_save_as(&mut self, tx: &mut Tx) {
-        self.commit_typing(tx);
+        if !self.commit_typing(tx) {
+            return;
+        }
         let Some(doc) = &self.doc else { return };
         let opened_id = doc.opened_id;
         let options = FileDialogOptions {
@@ -284,7 +288,9 @@ impl State {
     /// to close immediately when clean, or opens the Save / Discard / Cancel modal and returns
     /// `false` when dirty.
     pub(crate) fn on_close_request(&mut self, tx: &mut Tx) -> bool {
-        self.commit_typing(tx);
+        if !self.commit_typing(tx) {
+            return false;
+        }
         if !self.dirty() {
             return true;
         }
@@ -294,7 +300,9 @@ impl State {
 
     /// Runs `action`, prompting first if the document is dirty, any typing committed (see `State::commit_typing`).
     fn guard_dirty(&mut self, action: PendingAction, tx: &mut Tx) {
-        self.commit_typing(tx);
+        if !self.commit_typing(tx) {
+            return;
+        }
         if !self.dirty() {
             self.run_pending_action(action, None, tx);
         } else {

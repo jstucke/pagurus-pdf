@@ -629,10 +629,15 @@ impl State {
         }
     }
 
-    /// Commits any typing: the comment card's (see `comments`) and the form's.
-    pub(crate) fn commit_typing(&mut self, tx: &mut Tx) {
+    /// Commits any typing: the comment card's (see `comments`) and the form's. False if that asks
+    /// to repair the document first (see `repair`): what it was committed for has to wait then, or
+    /// the typing would be lost without a word.
+    #[must_use]
+    pub(crate) fn commit_typing(&mut self, tx: &mut Tx) -> bool {
+        let asked = self.repair_prompt_shows();
         self.commit_card_text(tx);
         self.commit_form_texts(tx);
+        asked || !self.repair_prompt_shows()
     }
 
     /// Chooses the item of dropdown `id` saved as `saved`, as one edit after any typing's; the

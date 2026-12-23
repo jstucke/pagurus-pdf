@@ -280,13 +280,17 @@ To lift an open document's ban on printing by entering its owner password; it la
 ### Editing
 
 **Read-only**:
-A document that cannot be changed in a given way—because it is encrypted (no edits but filling in a dynamic form and attaching or removing files, where its permissions or the owner password allow it), carries a certifying signature (no page edits; comments only if the signature permits them) or shows in the form view (only its form can be filled in and its attached files changed). A dynamic form that isn't supported shows no pages, so its pages and comments can't change; its attached files can.
+A document that cannot be changed in a given way—because it is encrypted (no edits but filling in a dynamic form and attaching or removing files, where its permissions or the owner password allow it), carries a certifying signature (no page edits; comments only if the signature permits them) or shows in the form view (only its form can be filled in and its attached files changed). A dynamic form that isn't supported shows no pages, so its pages and comments can't change; its attached files can. A damaged document that would need a repair but can't have one takes no edits at all.
 Printing is a separate permission: an encrypted document can also forbid printing, whether or not it can be changed.
 _Avoid_: Locked, protected
 
 **Incremental update**:
 Changes appended after a file's original bytes, which stay as they were; a signed document, or one with usage rights, is saved this way, so its signatures stay valid.
 _Avoid_: Append, patch
+
+**Repair**:
+Writing a damaged document anew with every object found in the file, whatever its index says, before the first edit; only for a document whose index leaves out objects it uses, and only if the reader agrees. A signed or encrypted document, or one with usage rights, can't be repaired and takes no edits then.
+_Avoid_: Recovery, fix
 
 **Compacted rewrite**:
 A saved file written anew with only what the document still uses, so deleted pages, comments and attached files and earlier revisions are gone from it (ADR 0007); every save of a document that is neither signed, encrypted nor carries usage rights writes one. Printing an encrypted document may make a decrypted one for the print service, which is never saved.

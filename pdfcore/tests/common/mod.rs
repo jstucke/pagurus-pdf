@@ -3,6 +3,8 @@
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use pdfcore::{Bytes, Comment, Document};
+
 static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
 
 /// Runs `qpdf --check` on `pdf`: it must find no errors and no warnings. Skipped (with a note)
@@ -116,4 +118,43 @@ pub fn with_size(pdf: &[u8], size: u32) -> pdfcore::Bytes {
     let is_stream = pdf[at.start..].starts_with(format!("{right} /W").as_bytes());
     let index = if is_stream { format!(" /Index [0 {right}]") } else { String::new() };
     std::sync::Arc::new([&pdf[..at.start], format!("{size}{index}").as_bytes(), &pdf[at.end..]].concat())
+}
+
+/// What a document shows and holds: each page's size, text, comments and look, and its files.
+#[allow(dead_code)]
+pub type Content = (Vec<([f32; 2], String, Vec<Comment>, Vec<u8>)>, Vec<(String, Option<Vec<u8>>)>);
+
+#[allow(dead_code)]
+pub fn content(pdf: &Bytes) -> Content {
+    let doc = Document::open(pdf.clone()).unwrap();
+    let sizes = doc.page_sizes();
+    let page = |p| (sizes[p], doc.text(p).text().to_string(), doc.comments(p), doc.render(p, 0.5).rgba);
+    let files = doc.attached_files().into_iter().enumerate();
+    let files = files.map(|(i, f)| (f.name, doc.attached_file_data(i))).collect();
+    ((0..sizes.len()).map(page).collect(), files)
+}
+
+/// Where the last xref table of `pdf`, which starts at object 0, has its entries, and how many.
+#[allow(dead_code)]
+pub fn table_of(pdf: &[u8]) -> (usize, usize) {
+    let count = after_last(pdf, b"\nxref\n0 ");
+    let digits = pdf[count..].iter().take_while(|b| b.is_ascii_digit()).count();
+    let entries = count + pdf[count..].iter().position(|&b| b == b'\n').unwrap() + 1;
+    (entries, std::str::from_utf8(&pdf[count..count + digits]).unwrap().parse().unwrap())
+}
+
+/// `pdf`, whose last xref table starts at object 0, without the last `missing` entries there, and a
+/// wrong offset for each of objects `astray`.
+#[allow(dead_code)]
+pub fn without_entries(pdf: &[u8], missing: usize, astray: &[usize]) -> Bytes {
+    let mut pdf = pdf.to_vec();
+    let (entries, count) = table_of(&pdf);
+    for n in astray {
+        pdf[entries + 20 * n..][..10].copy_from_slice(b"0000000003");
+    }
+    let kept = count - missing;
+    let start = after_last(&pdf, b"\nxref\n0 ");
+    let (from, to) = (entries + 20 * kept, entries + 20 * count);
+    let table = [format!("{kept}\n").as_bytes(), &pdf[entries..from]].concat();
+    std::sync::Arc::new([&pdf[..start], &table, &pdf[to..]].concat())
 }

@@ -9,10 +9,11 @@
 //! an encrypted document is read-only but where its permissions allow filling in its form or
 //! changing its attached files, and a certifying signature allows what its level allows. A
 //! document whose permissions forbid printing doesn't block Print…, which asks for its owner
-//! password instead (see `password`). Signing has rules of its own (`pdfcore::MaySign`), as each
+//! password instead (see `password`). A damaged document that can't be repaired takes no edits.
+//! Signing has rules of its own (`pdfcore::MaySign`), as each
 //! that applies to the document counts.
 
-use pdfcore::{CantSign, Edit, EditRestrictions};
+use pdfcore::{CantSign, Damage, Edit, EditRestrictions};
 
 use crate::state::{Doc, DocContent};
 
@@ -80,6 +81,9 @@ const SIGNED_FILES: &str = "The document's signature doesn't allow changes to at
 const ENCRYPTED_FILL: &str = "The document's permissions don't allow filling in the form";
 const SIGNED_FILL: &str = "The document's signature doesn't allow filling in the form";
 
+/// Why a damaged document that can't be repaired takes no edits.
+const DAMAGED: &str = "This document is damaged and can't be changed";
+
 // Why a document can't be signed, whatever restricts it.
 const DAMAGED_SIGN: &str = "This document is damaged and can't be signed";
 const CERTIFIED_SIGN: &str = "The certifying signature doesn't allow more signatures";
@@ -116,7 +120,9 @@ impl Doc {
             (DocContent::Form(_), Action::EditAttachedFiles) => None,
             // What the restrictions say comes first: a catalog-bound form is one they allow.
             (DocContent::Form(fv), Action::FillForm) => {
-                return restriction(self.restrictions, action).or(fv.catalog_bound().then_some(CATALOG_BOUND));
+                return restriction(self.restrictions, action)
+                    .or(self.beyond_repair(action))
+                    .or(fv.catalog_bound().then_some(CATALOG_BOUND));
             }
             (DocContent::Form(_), Action::SignInEmptyField | Action::SignInNewField) => Some(FORM_SIGN),
             (
@@ -127,7 +133,18 @@ impl Doc {
             (DocContent::UnsupportedForm(_), Action::FillForm) => Some(crate::form::UNSUPPORTED_TITLE),
             (DocContent::Form(_) | DocContent::UnsupportedForm(_), Action::Print) => Some(FORM_PRINT),
         };
-        by_content.or_else(|| restriction(self.restrictions, action))
+        by_content.or_else(|| restriction(self.restrictions, action)).or_else(|| self.beyond_repair(action))
+    }
+
+    /// Why `action` isn't allowed where the document is too damaged to change and can't be repaired
+    /// (one that can be asks for that first: see `repair`); `None` if it is.
+    fn beyond_repair(&self, action: Action) -> Option<&'static str> {
+        let changes = match action {
+            Action::EditPages | Action::EditComments | Action::EditAttachedFiles | Action::FillForm => true,
+            // They have reasons of their own.
+            Action::Print | Action::SignInEmptyField | Action::SignInNewField => false,
+        };
+        (changes && self.damage == Damage::Beyond).then_some(DAMAGED)
     }
 
     /// Does the document take `edit`? Exactly where [`Doc::block_reason`] doesn't block what it

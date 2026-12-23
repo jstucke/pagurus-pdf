@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use pdfcore::{
-    Bytes, Comment, Document, EditRestrictions, Link, MaySign, OpenError, SaveBytes, TextMarkKind, TextPage,
+    Bytes, Comment, Damage, Document, EditRestrictions, Link, MaySign, OpenError, SaveBytes, TextMarkKind, TextPage,
 };
 use rune::{FileDialogOptions, Pixels, TextEdit, Tx};
 use rune_kit::TreeModel;
@@ -127,6 +127,8 @@ pub(crate) struct Doc {
     pub(crate) max_w: f32,
     /// Tallest page, in points.
     pub(crate) max_h: f32,
+    /// Whether it has to be repaired before it takes edits (see `repair`).
+    pub(crate) damage: Damage,
     /// Which signatures it allows.
     pub(crate) may_sign: MaySign,
     /// What the main area shows: the pages, or for a dynamic form the form view or why it can't.
@@ -447,7 +449,7 @@ impl State {
                 d.outline(),
                 d.opens_with_outline(),
                 lists,
-                (d.restrictions(), d.allows_printing(), d.may_sign(), (content, opening_messages)),
+                ((d.restrictions(), d.damage()), d.allows_printing(), d.may_sign(), (content, opening_messages)),
             )
         });
         let (
@@ -455,7 +457,7 @@ impl State {
             entries,
             asks_for_outline,
             ((files, asks_for_files), comment_list, signature_fields),
-            (restrictions, allows_printing, may_sign, (content, opening_messages)),
+            ((restrictions, damage), allows_printing, may_sign, (content, opening_messages)),
         ) = opened?;
         let id = self.next_id;
         self.next_id += 1;
@@ -488,6 +490,7 @@ impl State {
             warned_signed_removals: false,
             max_w,
             max_h,
+            damage,
             may_sign,
             content,
         });

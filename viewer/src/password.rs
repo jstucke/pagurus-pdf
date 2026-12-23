@@ -219,7 +219,9 @@ impl State {
     /// document was edited behind the dialog (a text mark that waited for text, an Insert pages
     /// dialog answered late), asks about its unsaved changes first, then for the password again.
     fn open_with_typed_password(&mut self, path: PathBuf, bytes: Bytes, over: Option<(u64, u64)>, tx: &mut Tx) {
-        self.commit_typing(tx);
+        if !self.commit_typing(tx) {
+            return;
+        }
         if self.dirty() && self.doc.as_ref().map(|d| (d.opened_id, d.id)) != over {
             return self.open_unsaved_prompt(PendingAction::OpenFile(path));
         }

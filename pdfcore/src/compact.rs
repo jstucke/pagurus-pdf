@@ -7,7 +7,8 @@
 //! attached files and form packets as the document. A rewrite would break a signature or usage
 //! rights (ADR 0008), and isn't written encrypted: those documents are saved as given (their
 //! edits an incremental update, ADR 0003), as is a damaged one (whose last xref section can't be
-//! read), which takes no edits. When the rewrite fails or loses something, the bytes as given, with why.
+//! read, or that needs a [`repair`]: the rewrite, but of all objects found in the file), which takes
+//! no edits. When the rewrite fails or loses something, the bytes as given, with why.
 //!
 //! What's kept is every object reachable from the trailer's `/Root` and `/Info`, read through
 //! hayro, renumbered 1..n in the order they're reached (the catalog first) with generation 0.
@@ -37,7 +38,7 @@ use hayro::hayro_syntax::object::{Array, Dict as HayroDict, MaybeRef, Name, Obje
 use hayro::hayro_syntax::xref::XRef;
 
 use crate::writer::{self, Obj, Value};
-use crate::{Bytes, Document, EditRestrictions, OpenError, objects};
+use crate::{Bytes, Damage, Document, EditError, OpenError, objects};
 
 /// What a save of a document writes ([`prepare_save`]).
 #[derive(Debug, Clone)]
@@ -55,7 +56,7 @@ pub enum SaveOutcome {
     /// document is signed, certified, encrypted or carries usage rights.
     Incremental,
     /// The bytes as given: the document's last xref section can't be read (hayro rebuilt its
-    /// cross-reference data), so no edit applied to it.
+    /// cross-reference data), or it needs a [`repair`], so no edit applied to it.
     Damaged,
     /// The bytes as given, though they should have been compacted: `reason` says why they
     /// weren't, so removed content may still be in them.
@@ -78,18 +79,45 @@ fn checked_rewrite(bytes: &Bytes) -> Result<Bytes, SaveOutcome> {
         Err(e) if e.is_encryption() => return Err(SaveOutcome::Incremental),
         Err(e) => return Err(fallback(&e)),
     };
-    // Encrypted, also where only its last trailer says so, or only an earlier one that hayro
-    // found when the last one wouldn't do; or signed, certified or carrying usage rights.
-    let security = &doc.security;
-    if security.is_encrypted() || !security.trailer_matches_encryption() || doc.restrictions() != EditRestrictions::None
-    {
+    if !doc.can_be_rewritten() {
         return Err(SaveOutcome::Incremental);
+    }
+    // The rewrite would drop what doesn't show, for good; `repair` finds it.
+    if doc.damage() != Damage::None {
+        return Err(SaveOutcome::Damaged);
     }
     let rewritten = rewrite(bytes, &doc, false).map_err(|e| match e {
         CompactError::Damaged => SaveOutcome::Damaged,
         e => fallback(&e),
     })?;
     checked(rewritten, &doc.inventory()).map_err(|reason| SaveOutcome::Fallback { reason })
+}
+
+/// `bytes`, a document that needs a repair before it takes edits ([`Damage::Repairable`]), written
+/// anew with all objects found in the file, whatever its cross-reference data says; `bytes` itself
+/// if it needs none. It may have more pages than before, which didn't show. What an object is comes
+/// from its last version in the file, so some content may be outdated, or not found at all.
+/// [`EditError::Damaged`] if that doesn't work, or finds fewer pages than showed.
+pub fn repair(bytes: &Bytes) -> Result<Bytes, EditError> {
+    let doc = Document::open(bytes.clone()).map_err(EditError::Open)?;
+    match doc.damage() {
+        Damage::None => return Ok(bytes.clone()),
+        Damage::Repairable => {}
+        Damage::Beyond => return Err(EditError::Damaged),
+    }
+    // hayro looks for the objects itself if there's no cross-reference data where the file says.
+    let mut searched = bytes.to_vec();
+    searched.extend_from_slice(b"\n");
+    let nowhere = searched.len();
+    searched.extend_from_slice(format!("startxref\n{nowhere}\n%%EOF\n").as_bytes());
+    let mut found = Document::open(Arc::new(searched)).map_err(|_| EditError::Damaged)?;
+    let same_root = doc.last_xref.as_ref().is_ok_and(|last| last.root_and_info().0 == found.pdf.xref().root_id());
+    if !same_root || found.page_count() < doc.page_count() {
+        return Err(EditError::Damaged);
+    }
+    found.last_xref = doc.last_xref;
+    let rewritten = rewrite(bytes, &found, false).map_err(|_| EditError::Damaged)?;
+    checked(rewritten, &found.inventory()).map_err(|_| EditError::Damaged)
 }
 
 /// `compacted`'s bytes, if they hold what `expected` says the document they came from does.

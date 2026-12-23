@@ -107,6 +107,12 @@ impl State {
             }
             sources.push(bytes);
         }
+        let again = paths.to_vec();
+        if self.asks_to_repair(move |s, tx| {
+            s.insert_pages(at, &again, tx);
+        }) {
+            return false;
+        }
         let new_ids = (self.next_page_id..).take(count).map(PageId).collect();
         self.next_page_id += count as u64;
         let at = at.min(self.page_count());

@@ -1,5 +1,5 @@
 //! What shows over the window: at most one modal dialog ("Open link?", a save prompt,
-//! "Attach files?", the password dialog, the Sign dialog) and the context menus. Showing a dialog closes the
+//! "Attach files?", "Repair file?", the password dialog, the Sign dialog) and the context menus. Showing a dialog closes the
 //! menus and any other dialog, so dialogs never stack; nothing behind one takes keys or dropped
 //! files meanwhile (see [`crate::state::State::dialog_open`], which counts a form script's
 //! message too: see `form_effects`).
@@ -12,6 +12,7 @@ use crate::comments::CommentMenu;
 use crate::marks::MarkMenu;
 use crate::pages::ThumbMenu;
 use crate::password::{PasswordDialog, PasswordPrompt, password_field};
+use crate::repair::RepairPrompt;
 use crate::save::SavePrompt;
 use crate::sign::SignDialog;
 
@@ -23,6 +24,8 @@ pub(crate) enum Modal {
     Save(SavePrompt),
     /// "Attach files?" (see `attach`).
     Attach(AttachPrompt),
+    /// "Repair file?" (see `repair`).
+    Repair(RepairPrompt),
     /// The password dialog (see `password`): closing it wipes what was typed.
     Password(Box<PasswordDialog>),
     /// The Sign dialog (see `sign`), or what shows in its place: the password dialog for its .p12
@@ -136,6 +139,14 @@ impl Overlays {
     pub(crate) fn close_attach(&mut self) -> Option<AttachPrompt> {
         match self.modal.take_if(|m| matches!(m, Modal::Attach(_)))? {
             Modal::Attach(prompt) => Some(prompt),
+            _ => None,
+        }
+    }
+
+    /// Closes "Repair file?", if it shows; returns it.
+    pub(crate) fn close_repair(&mut self) -> Option<RepairPrompt> {
+        match self.modal.take_if(|m| matches!(m, Modal::Repair(_)))? {
+            Modal::Repair(prompt) => Some(prompt),
             _ => None,
         }
     }
