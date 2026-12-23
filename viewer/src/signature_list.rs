@@ -6,7 +6,7 @@
 //! The check runs in the background (see `worker`) as a document opens, against its bytes as
 //! opened, and again after each save, against the bytes saved: the file on disk is what the
 //! reader now has. Edits not saved yet change nothing. As the reader trusts another certificate, or
-//! one no longer (see `settings_dialog`), the same bytes are checked again. Until the check is done the tab says so;
+//! one no longer (see `settings_dialog` and `trust_signer`), the same bytes are checked again. Until the check is done the tab says so;
 //! an older check's result, of another document or from before the last save, is dropped.
 //!
 //! Choosing a row (a click on it, or a key) selects it, and the selected row shows its details:

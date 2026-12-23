@@ -90,7 +90,8 @@ fn trusting_a_signers_certificate_verifies_all_their_signatures_at_once_and_nobo
     assert_eq!(
         says(&rt, "trust-means").as_deref(),
         Some(
-            "Every signature made with it will show as verified, but not those made with certificates issued under it."
+            "Signatures made with it while it was valid will show as verified, but not those made with certificates \
+             issued under it."
         )
     );
     let compare = says(&rt, "trust-compare");
@@ -147,7 +148,26 @@ fn only_signatures_that_trusting_would_verify_have_the_button() {
     open_sidebar(&mut rt);
     choose_tab(&mut rt, "Signatures");
     click_row(&mut rt, RowId::Signature(0), 1);
+    assert!(shown(&rt, "signature0-details") && verified(&rt) == [true]);
     assert!(overlay(&rt, &button(0)).is_none(), "verified through its issuer");
+}
+
+#[test]
+fn a_double_click_on_the_button_leaves_the_question_showing() {
+    let dir = TempDir::new("trust-signer-twice");
+    let mut rt = on_signatures(SIGNED, &dir);
+    click_row(&mut rt, RowId::Signature(0), 1);
+    scroll_to_button(&mut rt, 0);
+    wait(&mut rt, 1.0);
+    let [x, y, w, h] = rt.presented(&button(0)).unwrap().0;
+    let at = (x + w / 2.0, y + h / 2.0);
+    click(&mut rt, at, 1);
+    wait(&mut rt, 0.2);
+    let [left, ..] = rt.presented("trust-dialog").expect("asked").0;
+    assert!(at.0 < left, "beside the question");
+    click(&mut rt, at, 1);
+    settle(&mut rt);
+    assert!(asks(&rt));
 }
 
 #[test]

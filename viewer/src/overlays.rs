@@ -1,8 +1,9 @@
 //! What shows over the window: at most one modal dialog ("Open link?", a save prompt,
 //! "Attach files?", "Repair file?", the password dialog, the Sign dialog, the Settings dialog,
 //! "Trust this certificate?") and the context menus. Showing a dialog closes the menus and any other
-//! dialog, so dialogs never stack; nothing behind one takes keys or dropped files meanwhile (see [`crate::state::State::dialog_open`], which counts a form script's
-//! message too: see `form_effects`).
+//! dialog, so dialogs never stack; nothing behind one takes keys or dropped files meanwhile
+//! (see [`crate::state::State::dialog_open`], which counts a form script's message too: see
+//! `form_effects`).
 
 use pdfcore::{TrustedCertificate, WebAddress};
 use rune::{PointerPress, TextEdit};
