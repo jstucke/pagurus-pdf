@@ -17,7 +17,9 @@ use rune_kit::{Button, ButtonVariant, Kit};
 
 use super::SELECTED;
 use crate::save::file_name;
-use crate::settings_dialog::{LIST, SYSTEM_LIST, SettingsDialog, SystemList, row_key, system_row_key};
+use crate::settings_dialog::{
+    LIST, SYSTEM_LIST, SettingsDialog, SystemCertificate, SystemList, row_key, system_row_key,
+};
 use crate::sign::one_line;
 use crate::signature_list::utc_date;
 use crate::state::State;
@@ -149,16 +151,17 @@ pub(super) fn system_certificates(list: &SystemList, now: SystemTime, k: &Kit) -
         text(what).key(key).font(k.ty.body).color(k.c.text_muted).wrap_anywhere().w_full()
     };
     let mut rows = col().w_full();
-    if list.certificates().next().is_none() && list.unreadable().is_empty() {
+    if list.certificates().is_empty() && list.unreadable().is_empty() {
         rows = rows.child(line("system-none", "No certificates were added to this computer").px(space::S2));
     }
     rows = rows.children(unreadable(list.unreadable(), k));
-    rows = rows.children(list.certificates().enumerate().map(|(i, (certificate, trusted))| {
-        let about = about(certificate, if trusted { "Already trusted · issued" } else { "Issued" }, now);
-        let selected = list.selected() == Some(i);
-        certificate_row(system_row_key(i), certificate.name(), (about, k.c.text_muted), selected, k)
-            .on_press_tx(move |s: &mut State, tx| s.choose_system_certificate(i, tx))
-    }));
+    rows =
+        rows.children(list.certificates().iter().enumerate().map(|(i, SystemCertificate { certificate, trusted })| {
+            let about = about(certificate, trusted.then_some("Already trusted"), now);
+            let selected = list.selected() == Some(i);
+            certificate_row(system_row_key(i), certificate.name(), (about, k.c.text_muted), selected, k)
+                .on_press_tx(move |s: &mut State, tx| s.choose_system_certificate(i, tx))
+        }));
     let intro = "Issuers' certificates added to this computer, without those that came with the system. They're there \
                  for secure connections: import only one whose issuer you trust to say who signed.";
     let import = Button::new("Import…")
@@ -185,10 +188,12 @@ pub(super) fn system_certificates(list: &SystemList, now: SystemTime, k: &Kit) -
     col().w_full().shrink().min_h(0.0).gap(space::S2).child(line("system-intro", intro)).child(all).child(actions)
 }
 
-/// What a row says about `certificate`: `issued`, which ends in that word, by whom, and when it expires, seen from `now`.
-fn about(certificate: &TrustedCertificate, issued: &str, now: SystemTime) -> String {
+/// What a row says about `certificate`: what it's trusted as, if it is, who issued it, and when it
+/// expires, seen from `now`.
+fn about(certificate: &TrustedCertificate, trust: Option<&str>, now: SystemTime) -> String {
     let expiry = certificate.details().valid_to;
     let expires = if expiry < now { "expired" } else { "expires" };
+    let issued = trust.map_or("Issued".into(), |trust| format!("{trust} · issued"));
     format!("{issued} by {} · {expires} {}", certificate.issuer_name(), utc_date(expiry))
 }
 
@@ -198,10 +203,10 @@ fn trusted_row(file: &TrustedFile, i: usize, selected: bool, now: SystemTime, k:
     let (title, about, color) = match &file.certificate {
         Ok(certificate) => {
             let kind = match certificate.kind() {
-                TrustedKind::Issuer => "Trusted as an issuer · issued",
-                TrustedKind::Signer => "Trusted as a signer · issued",
+                TrustedKind::Issuer => "Trusted as an issuer",
+                TrustedKind::Signer => "Trusted as a signer",
             };
-            (certificate.name(), about(certificate, kind, now), k.c.text_muted)
+            (certificate.name(), about(certificate, Some(kind), now), k.c.text_muted)
         }
         Err(why) => (name, format!("Not used: {why}"), k.c.danger.fg),
     };

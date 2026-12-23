@@ -108,7 +108,7 @@ pub use restrictions::EditRestrictions;
 pub use signatures::{
     BrokenReason, CantCheckReason, CertificateFault, CertificateFileError, EmptySignatureField, NotVerifiedReason,
     Signature, SignatureFormat, SignatureKind, SignatureOutcome, SignatureSpot, SignerCertificate, SigningTime,
-    TimeSource, TrustedCertificate, TrustedKind, TrustedThrough, Verification,
+    StoreMark, TimeSource, TrustedCertificate, TrustedKind, TrustedThrough, Verification,
 };
 pub use signing::p12::{P12Error, P12Identity};
 pub use signing::{

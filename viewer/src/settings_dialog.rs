@@ -24,7 +24,7 @@ use crate::overlays::Modal;
 use crate::sidebar::list_move;
 use crate::sign::one_line;
 use crate::state::State;
-use crate::system_issuers::{self, SystemIssuers};
+use crate::system_issuers;
 use crate::trusted::{self, Removed, TrustedFiles};
 
 /// The key of the list of trusted certificates.
@@ -62,21 +62,27 @@ pub(crate) struct SettingsDialog {
 
 /// The issuers' certificates added to this computer, to import one.
 pub(crate) struct SystemList {
-    found: SystemIssuers,
-    /// Which of them are trusted already, as issuers'.
-    trusted: Vec<bool>,
+    certificates: Vec<SystemCertificate>,
+    /// The folders and files that can't be read, each with the reason.
+    unreadable: Vec<String>,
     selected: Option<usize>,
 }
 
+/// One of them.
+pub(crate) struct SystemCertificate {
+    pub(crate) certificate: TrustedCertificate,
+    /// It's trusted already, as an issuer's.
+    pub(crate) trusted: bool,
+}
+
 impl SystemList {
-    /// The certificates, each with whether it's trusted already.
-    pub(crate) fn certificates(&self) -> impl Iterator<Item = (&TrustedCertificate, bool)> {
-        self.found.certificates.iter().zip(self.trusted.iter().copied())
+    pub(crate) fn certificates(&self) -> &[SystemCertificate] {
+        &self.certificates
     }
 
     /// The folders and files that can't be read, each with the reason.
     pub(crate) fn unreadable(&self) -> &[String] {
-        &self.found.unreadable
+        &self.unreadable
     }
 
     /// The chosen row of the list.
@@ -86,7 +92,7 @@ impl SystemList {
 
     /// The chosen certificate, if it isn't trusted yet.
     pub(crate) fn to_import(&self) -> Option<&TrustedCertificate> {
-        self.certificates().nth(self.selected?).filter(|(_, trusted)| !trusted).map(|(certificate, _)| certificate)
+        self.certificates.get(self.selected?).filter(|c| !c.trusted).map(|c| &c.certificate)
     }
 }
 
@@ -229,14 +235,20 @@ impl State {
     /// "Import from the system…": lists the issuers' certificates added to this computer, the first
     /// that isn't trusted yet being chosen.
     pub(crate) fn show_system_certificates(&mut self, tx: &mut Tx) {
+        if self.dialog_to_import(tx).is_none() {
+            return;
+        }
         let found = self.system_root.as_deref().map(system_issuers::find).unwrap_or_default();
-        let Some(dialog) = self.dialog_to_import(tx) else { return };
+        let Some(dialog) = self.overlays.settings_mut() else { return };
         // The folder may have changed since it was read.
         dialog.reload();
-        let is_trusted = |c| trusted::position(&dialog.trusted.files, c).is_some();
-        let trusted: Vec<bool> = found.certificates.iter().map(is_trusted).collect();
-        let selected = trusted.iter().position(|trusted| !trusted);
-        dialog.system = Some(SystemList { found, trusted, selected });
+        let listed = |certificate| {
+            let trusted = trusted::position(&dialog.trusted.files, &certificate).is_some();
+            SystemCertificate { certificate, trusted }
+        };
+        let certificates: Vec<_> = found.certificates.into_iter().map(listed).collect();
+        let selected = certificates.iter().position(|c| !c.trusted);
+        dialog.system = Some(SystemList { certificates, unreadable: found.unreadable, selected });
         self.recheck_signatures();
     }
 
@@ -250,7 +262,7 @@ impl State {
     /// Chooses row `i` of the system's certificates, and gives the list the keys.
     pub(crate) fn choose_system_certificate(&mut self, i: usize, tx: &mut Tx) {
         let Some(list) = self.overlays.settings_mut().and_then(|d| d.system.as_mut()) else { return };
-        if i < list.found.certificates.len() {
+        if i < list.certificates.len() {
             list.selected = Some(i);
             tx.scroll_into_view_in(SYSTEM_LIST, system_row_key(i));
         }
@@ -270,7 +282,7 @@ impl State {
             }
             return true;
         }
-        match list_move(&e.key, list.selected, list.found.certificates.len()) {
+        match list_move(&e.key, list.selected, list.certificates.len()) {
             Some(Some(to)) => self.choose_system_certificate(to, tx),
             Some(None) => {}
             None => return false,

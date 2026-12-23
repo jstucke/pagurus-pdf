@@ -24,7 +24,9 @@
 //!   stays in, with Cancel (back to it) and Sign anyway (default).
 //! - "Settings": its sections (see `view::settings`), and Close (default), as every change takes
 //!   effect at once.
-//! - "Trust this certificate?": asks in its place before importing a certificate, and on its own
+//! - "Import from the system": the issuers' certificates added to this computer, in its place, with
+//!   Import… and Back (default), to the Settings.
+//! - "Trust this certificate?": asks in the place of either before importing a certificate, and on its own
 //!   before trusting the certificate of a signature's signer, with what to compare, Trust and Cancel (default).
 
 use std::time::SystemTime;

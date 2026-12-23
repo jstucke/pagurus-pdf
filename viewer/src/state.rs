@@ -279,7 +279,7 @@ pub(crate) struct State {
     pub(crate) last_dialog_number: u64,
     /// The settings file (see `settings`); None where there's no place for one.
     pub(crate) settings_file: Option<PathBuf>,
-    /// The folder the system's own are in, among them those of its certificates (see
+    /// The folder with the system's folders, `/`, in which its certificates are looked for (see
     /// `system_issuers`); None in tests, which set one of their own.
     pub(crate) system_root: Option<PathBuf>,
     /// The time, for signing: now, unless a test sets another.
