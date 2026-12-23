@@ -33,8 +33,8 @@ use crate::text_string::{one_line, text_string};
 use check::Content;
 pub(crate) use check::{DigestAlg, certificate_details, signer_name};
 pub use trust::{
-    CertificateFault, CertificateFileError, NotVerifiedReason, TrustedCertificate, TrustedKind, TrustedThrough,
-    Verification,
+    CertificateFault, CertificateFileError, NotVerifiedReason, StoreMark, TrustedCertificate, TrustedKind,
+    TrustedThrough, Verification,
 };
 
 /// How deep a form's field tree may go: real ones have a few levels.

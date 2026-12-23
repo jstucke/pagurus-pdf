@@ -2,34 +2,42 @@
 //! Settings offer to import (see `settings_dialog`). None is trusted for being here: the system has
 //! them for secure connections, and one may be a proxy's or a developer tool's.
 //!
-//! Those that come with the system aren't read. Where the others are depends on the distribution:
+//! Those that come with the system aren't offered. Where the others are depends on the distribution:
 //! - Debian, Ubuntu: the `.crt` files in and below `/usr/local/share/ca-certificates`
 //!   (update-ca-certificates).
 //! - Fedora and RHEL, Arch, openSUSE: folders of p11-kit's. In each, `anchors` has files that are
-//!   trusted, `blocklist` those that aren't, whatever else says so; beside them are the `.p11-kit`
-//!   files `trust anchor --store` writes.
+//!   trusted, `blocklist` those that aren't, whatever else says so; beside them are files that say
+//!   it themselves, such as those `trust anchor --store` writes. The distribution's own are in a
+//!   folder of the same kind, which is read for what it distrusts alone.
+//!
+//! What the system distrusts isn't offered, going by the certificate, its key (as p11-kit does), or
+//! its issuer and number.
 
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use pdfcore::{TrustedCertificate, TrustedKind};
+use pdfcore::{StoreMark, TrustedCertificate, TrustedKind};
 
 use crate::trusted::read_up_to;
 
-/// Debian's folder, and how many folders deep it's searched: links may lead in circles.
+/// Debian's folder.
 const DEBIAN: &str = "usr/local/share/ca-certificates";
-const MAX_DEPTH: usize = 4;
 
-/// p11-kit's folders: Fedora's and RHEL's, Arch's and openSUSE's.
-const P11_KIT: [&str; 3] = ["etc/pki/ca-trust/source", "etc/ca-certificates/trust-source", "etc/pki/trust"];
+/// p11-kit's folders with what was added to the computer: Fedora's and RHEL's, Arch's, openSUSE's.
+const ADDED: [&str; 3] = ["etc/pki/ca-trust/source", "etc/ca-certificates/trust-source", "etc/pki/trust"];
+
+/// The same with what came with the system.
+const SHIPPED: [&str; 3] =
+    ["usr/share/pki/ca-trust-source", "usr/share/ca-certificates/trust-source", "usr/share/pki/trust"];
 
 /// The names of the folder of distrusted certificates in one of these, the second an older one.
 const BLOCKLISTS: [&str; 2] = ["blocklist", "blacklist"];
 
-/// The most bytes a file has: one may hold all certificates of an organization.
-const MAX_BYTES: u64 = 4 << 20;
+/// The most bytes a file has: a distribution's has all its certificates, a few million bytes.
+const MAX_BYTES: u64 = 16 << 20;
 
 /// What each object in a `.p11-kit` file starts with.
 const P11_KIT_OBJECT: &str = "[p11-kit-object-v1]";
@@ -51,48 +59,53 @@ pub(crate) fn default_root() -> Option<PathBuf> {
 /// The issuers' certificates added to the computer whose folders are in `root`.
 pub(crate) fn find(root: &Path) -> SystemIssuers {
     let mut reader = Reader::default();
-    let is = |file: &Path, extension: &str| file.extension() == Some(OsStr::new(extension));
-    for file in reader.files(&root.join(DEBIAN), MAX_DEPTH) {
-        if is(&file, "crt") {
-            reader.read(&file, Unmarked::Trusted);
+    for file in reader.files(&root.join(DEBIAN), Some(&mut HashSet::new())) {
+        if file.extension() == Some(OsStr::new("crt")) {
+            reader.read(&file, Standing::Trusted);
         }
     }
-    for folder in P11_KIT.map(|f| root.join(f)) {
-        for file in reader.files(&folder, 1) {
-            if is(&file, "p11-kit") {
-                reader.read(&file, Unmarked::PassedOver);
-            }
-        }
-        for file in reader.files(&folder.join("anchors"), 1) {
-            reader.read(&file, Unmarked::Trusted);
-        }
-        for blocklist in BLOCKLISTS {
-            for file in reader.files(&folder.join(blocklist), 1) {
-                reader.read(&file, Unmarked::Distrusted);
-            }
-        }
+    for folder in ADDED {
+        reader.read_p11_kit(&root.join(folder));
     }
+    let added = std::mem::take(&mut reader.trusted);
+    for folder in SHIPPED {
+        reader.read_p11_kit(&root.join(folder));
+    }
+    reader.trusted = added;
     reader.found()
 }
 
-/// What a certificate is that isn't marked as trusted or distrusted, going by its folder.
+/// What the system makes of a certificate.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Unmarked {
+enum Standing {
     Trusted,
     Distrusted,
-    PassedOver,
+    /// Neither: it's only there to find the way to others.
+    Neutral,
 }
+
+/// A certificate's issuer and number, both in DER.
+type IssuedAs = (Vec<u8>, Vec<u8>);
 
 #[derive(Default)]
 struct Reader {
     trusted: Vec<TrustedCertificate>,
     distrusted: Vec<TrustedCertificate>,
+    /// Those distrusted without being there.
+    distrusted_numbers: Vec<IssuedAs>,
     unreadable: Vec<String>,
 }
 
 impl Reader {
-    /// The files in `folder` and in those in it, `depth` folders deep; none if it isn't there.
-    fn files(&mut self, folder: &Path, depth: usize) -> Vec<PathBuf> {
+    /// The files in `folder`, and with the folders `seen` so far in those below it too; none if it
+    /// isn't there.
+    fn files(&mut self, folder: &Path, mut seen: Option<&mut HashSet<PathBuf>>) -> Vec<PathBuf> {
+        // Links may lead in circles.
+        if let (Some(seen), Ok(folder)) = (&mut seen, folder.canonicalize())
+            && !seen.insert(folder)
+        {
+            return Vec::new();
+        }
         let entries = fs::read_dir(folder).and_then(|all| all.map(|e| Ok(e?.path())).collect::<io::Result<Vec<_>>>());
         let entries = match entries {
             Ok(entries) => entries,
@@ -105,45 +118,81 @@ impl Reader {
         for entry in entries {
             if !entry.is_dir() {
                 files.push(entry);
-            } else if depth > 1 {
-                files.extend(self.files(&entry, depth - 1));
+            } else if let Some(seen) = &mut seen {
+                files.extend(self.files(&entry, Some(seen)));
             }
         }
         files
     }
 
-    /// Reads the certificates in `file`, each being what it's marked as, or else `unmarked`.
-    fn read(&mut self, file: &Path, unmarked: Unmarked) {
+    /// Reads p11-kit's `folder`.
+    fn read_p11_kit(&mut self, folder: &Path) {
+        for file in self.files(folder, None) {
+            self.read(&file, Standing::Neutral);
+        }
+        for file in self.files(&folder.join("anchors"), None) {
+            self.read(&file, Standing::Trusted);
+        }
+        for blocklist in BLOCKLISTS {
+            for file in self.files(&folder.join(blocklist), None) {
+                self.read(&file, Standing::Distrusted);
+            }
+        }
+    }
+
+    /// Reads the certificates in `file`, each being what it's marked as, or else what its folder
+    /// makes it, `by_folder`.
+    fn read(&mut self, file: &Path, by_folder: Standing) {
         let bytes = match read_up_to(file, MAX_BYTES) {
             Ok(Some(bytes)) => bytes,
             Ok(None) => return self.unreadable.push(format!("{}: it's too large", file.display())),
             Err(e) => return self.fail(file, &e),
         };
         let text = std::str::from_utf8(&bytes).ok().filter(|t| t.lines().any(|l| l.trim() == P11_KIT_OBJECT));
-        let Some(text) = text else { return self.add(TrustedCertificate::read_all(&bytes), unmarked) };
-        for object in text.split(P11_KIT_OBJECT).skip(1) {
-            let says = |what: &str| {
-                let value = |line: &str| Some(line.split_once(':')?.1.trim() == "true");
-                let mut lines =
-                    object.lines().filter(|l| l.split_once(':').is_some_and(|(name, _)| name.trim() == what));
-                lines.next_back().and_then(value).unwrap_or(false)
-            };
-            let marked = if says("x-distrusted") {
-                Unmarked::Distrusted
-            } else if says("trusted") && unmarked != Unmarked::Distrusted {
-                Unmarked::Trusted
-            } else {
-                unmarked
-            };
-            self.add(TrustedCertificate::read_all(object.as_bytes()), marked);
+        if let Some(text) = text {
+            return text.split(P11_KIT_OBJECT).skip(1).for_each(|object| self.read_object(object, by_folder));
+        }
+        let certificates = TrustedCertificate::read_store(&bytes);
+        // Notes may lie beside p11-kit's folders, but in them a file counts.
+        let hidden = file.file_name().is_some_and(|n| n.as_encoded_bytes().starts_with(b"."));
+        if certificates.is_empty() && by_folder != Standing::Neutral && !hidden {
+            self.unreadable.push(format!("{}: there's no certificate in it that can be read", file.display()));
+        }
+        for (certificate, mark) in certificates {
+            self.add(certificate, mark, by_folder);
         }
     }
 
-    fn add(&mut self, certificates: Vec<TrustedCertificate>, are: Unmarked) {
-        match are {
-            Unmarked::Trusted => self.trusted.extend(certificates),
-            Unmarked::Distrusted => self.distrusted.extend(certificates),
-            Unmarked::PassedOver => {}
+    /// Reads `object` of a `.p11-kit` file: lines of a name and a value, and a certificate in PEM.
+    fn read_object(&mut self, object: &str, by_folder: Standing) {
+        let value = |name: &str| {
+            let mut lines = object.lines().filter_map(|l| l.split_once(':'));
+            lines.rfind(|(n, _)| n.trim() == name).map(|(_, value)| value.trim())
+        };
+        let distrusted = value("x-distrusted") == Some("true");
+        let by_object = match by_folder {
+            _ if distrusted => Standing::Distrusted,
+            Standing::Neutral if value("trusted") == Some("true") => Standing::Trusted,
+            _ => by_folder,
+        };
+        let certificates = TrustedCertificate::read_store(object.as_bytes());
+        if certificates.is_empty()
+            && by_object == Standing::Distrusted
+            && let (Some(issuer), Some(serial)) =
+                (value("issuer").and_then(unescape), value("serial-number").and_then(unescape))
+        {
+            self.distrusted_numbers.push((issuer, serial));
+        }
+        for (certificate, mark) in certificates {
+            self.add(certificate, mark, by_object);
+        }
+    }
+
+    fn add(&mut self, certificate: TrustedCertificate, mark: StoreMark, by_folder: Standing) {
+        match (mark, by_folder) {
+            (StoreMark::Rejected, _) | (_, Standing::Distrusted) => self.distrusted.push(certificate),
+            (StoreMark::Trusted, _) | (_, Standing::Trusted) => self.trusted.push(certificate),
+            (StoreMark::Unmarked, Standing::Neutral) => {}
         }
     }
 
@@ -154,21 +203,36 @@ impl Reader {
         }
     }
 
+    fn distrusts(&self, certificate: &TrustedCertificate) -> bool {
+        self.distrusted.iter().any(|c| c.has_same_key(certificate))
+            || self.distrusted_numbers.iter().any(|(issuer, serial)| certificate.is_issued_as(issuer, serial))
+    }
+
     /// The trusted issuers' among those read.
     fn found(self) -> SystemIssuers {
         let mut certificates: Vec<TrustedCertificate> = Vec::new();
-        for certificate in self.trusted {
-            let same = |c: &TrustedCertificate| c.is_same_certificate(&certificate);
+        for certificate in &self.trusted {
             if certificate.kind() == TrustedKind::Issuer
-                && !self.distrusted.iter().any(same)
-                && !certificates.iter().any(same)
+                && !certificates.iter().any(|c| c.is_same_certificate(certificate))
+                && !self.distrusts(certificate)
             {
-                certificates.push(certificate);
+                certificates.push(certificate.clone());
             }
         }
         certificates.sort_by_cached_key(|c| (c.name().to_lowercase(), c.fingerprint()));
         SystemIssuers { certificates, unreadable: self.unreadable }
     }
+}
+
+/// The bytes of a `.p11-kit` file's quoted `value`, in which `%0A` stands for a byte.
+fn unescape(value: &str) -> Option<Vec<u8>> {
+    let mut parts = value.strip_prefix('"')?.strip_suffix('"')?.split('%');
+    let mut bytes = parts.next()?.as_bytes().to_vec();
+    for part in parts {
+        bytes.push(u8::from_str_radix(part.get(..2)?, 16).ok()?);
+        bytes.extend_from_slice(&part.as_bytes()[2..]);
+    }
+    Some(bytes)
 }
 
 #[cfg(test)]
@@ -179,6 +243,35 @@ mod tests {
     const SIGNER: &str = include_str!("../../fixtures/test-signer-ec.pem");
     /// Another CA's.
     const WEB_CA: &str = crate::tests::WEB_CA;
+    /// A CA's two certificates for the same key, made with OpenSSL.
+    const RENEWED: [&str; 2] = [
+        "\
+-----BEGIN CERTIFICATE-----
+MIIBmDCCAT+gAwIBAgIUPqlln8hGRS0yRkd9vJ9+ZEViO/8wCgYIKoZIzj0EAwIw
+GjEYMBYGA1UEAwwPVGVzdCBSZW5ld2VkIENBMB4XDTI2MTIyMzEyNDczM1oXDTM2
+MTIyMDEyNDczM1owGjEYMBYGA1UEAwwPVGVzdCBSZW5ld2VkIENBMFkwEwYHKoZI
+zj0CAQYIKoZIzj0DAQcDQgAEAscFjkfpMY/m8RYUor3VdlHio3i6kuDrG53eAS/m
+EqtXUQor1EKMr3Xmz0hdQRdCecDZEbNnM4UHXgvCoqPNp6NjMGEwHQYDVR0OBBYE
+FA/7ZLXndd5Z5eEY3NbbPqgt1sg5MB8GA1UdIwQYMBaAFA/7ZLXndd5Z5eEY3Nbb
+Pqgt1sg5MA8GA1UdEwEB/wQFMAMBAf8wDgYDVR0PAQH/BAQDAgIEMAoGCCqGSM49
+BAMCA0cAMEQCIDT3xySl5iZD7UoYjiIdEu4KiFAKA22oHWbOfTAbElXXAiBJJa2M
+01R4b6SfBw42y4qj++rJMIBLsLH0qzxFxxU1yQ==
+-----END CERTIFICATE-----
+",
+        "\
+-----BEGIN CERTIFICATE-----
+MIIBmDCCAT+gAwIBAgIURjrcajI7fY1V8hr/QdOXEzri8xkwCgYIKoZIzj0EAwIw
+GjEYMBYGA1UEAwwPVGVzdCBSZW5ld2VkIENBMB4XDTI2MTIyMzEyNDczM1oXDTQ2
+MTIxODEyNDczM1owGjEYMBYGA1UEAwwPVGVzdCBSZW5ld2VkIENBMFkwEwYHKoZI
+zj0CAQYIKoZIzj0DAQcDQgAEAscFjkfpMY/m8RYUor3VdlHio3i6kuDrG53eAS/m
+EqtXUQor1EKMr3Xmz0hdQRdCecDZEbNnM4UHXgvCoqPNp6NjMGEwHQYDVR0OBBYE
+FA/7ZLXndd5Z5eEY3NbbPqgt1sg5MB8GA1UdIwQYMBaAFA/7ZLXndd5Z5eEY3Nbb
+Pqgt1sg5MA8GA1UdEwEB/wQFMAMBAf8wDgYDVR0PAQH/BAQDAgIEMAoGCCqGSM49
+BAMCA0cAMEQCIBmFRTwlj+Gg6BIa/MOO5cEX7ARYKjIBZpi1K1Y08ybCAiAv20xd
+TUsF9RMT8dp+SBSolCtrWak2n4gyRxDQCpOWUQ==
+-----END CERTIFICATE-----
+",
+    ];
 
     /// What's found where the system has `files`: the certificates' names, and what can't be read.
     fn found(files: &[(&str, &str)]) -> (Vec<String>, Vec<String>) {
@@ -211,7 +304,7 @@ mod tests {
     fn each_distributions_folder_is_read_and_none_that_comes_with_the_system() {
         for file in [
             "usr/local/share/ca-certificates/org.crt",
-            "usr/local/share/ca-certificates/org/deep/er/root.crt",
+            "usr/local/share/ca-certificates/an/org/s/deep/er/root.crt",
             "etc/pki/ca-trust/source/anchors/org.pem",
             "etc/ca-certificates/trust-source/anchors/org",
             "etc/pki/trust/anchors/org.cer",
@@ -221,6 +314,7 @@ mod tests {
         for file in [
             "usr/share/ca-certificates/mozilla/org.crt",
             "etc/ssl/certs/org.pem",
+            "usr/share/pki/ca-trust-source/anchors/org.pem",
             // update-ca-certificates passes it over.
             "usr/local/share/ca-certificates/org.pem",
             // Neither trusted nor distrusted there.
@@ -237,7 +331,7 @@ mod tests {
         let files = [
             ("usr/local/share/ca-certificates/a.crt", both.as_str()),
             ("usr/local/share/ca-certificates/b.crt", ROOT),
-            ("usr/local/share/ca-certificates/c.crt", "notes"),
+            ("usr/local/share/ca-certificates/c.txt", "notes"),
         ];
         assert_eq!(names(&files), ["Test Root", "Test Web CA"]);
     }
@@ -268,19 +362,83 @@ mod tests {
         }
     }
 
+    /// `pem` in OpenSSL's form, followed by `uses` in DER.
+    fn with_uses(pem: &str, uses: &[u8]) -> String {
+        let base64: String =
+            pem.lines().skip_while(|l| !l.contains("BEGIN CERT")).skip(1).take_while(|l| !l.starts_with('-')).collect();
+        let bytes = [crate::tests::settings::decode_base64(&base64), uses.to_vec()].concat();
+        const DIGITS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut text = String::new();
+        for (i, chunk) in bytes.chunks(3).enumerate() {
+            if i % 16 == 0 {
+                text.push('\n');
+            }
+            let bits = chunk.iter().fold(0u32, |all, &b| all << 8 | b as u32) << (8 * (3 - chunk.len()));
+            for digit in 0..4 {
+                let one = DIGITS[(bits >> (18 - 6 * digit)) as usize & 63] as char;
+                text.push(if digit > chunk.len() { '=' } else { one });
+            }
+        }
+        format!("-----BEGIN TRUSTED CERTIFICATE-----{text}\n-----END TRUSTED CERTIFICATE-----\n")
+    }
+
+    #[test]
+    fn openssls_certificates_with_uses_count_as_they_say() {
+        const SOURCE: &str = "etc/pki/ca-trust/source";
+        let (trusted, rejected) = (with_uses(ROOT, &[]), with_uses(ROOT, &[0x30, 4, 0xa0, 2, 6, 0]));
+        let (stored, anchor) = (format!("{SOURCE}/root.pem"), format!("{SOURCE}/anchors/root.pem"));
+        for file in [&stored, &anchor] {
+            assert_eq!(names(&[(file, &trusted)]), ["Test Root"]);
+            assert!(names(&[(file, &rejected)]).is_empty());
+        }
+        assert!(names(&[(&anchor, ROOT), (&stored, &rejected)]).is_empty());
+        let blocked = format!("{SOURCE}/blocklist/root.pem");
+        assert!(names(&[(&anchor, ROOT), (&blocked, &trusted)]).is_empty());
+    }
+
+    #[test]
+    fn a_certificate_is_distrusted_by_its_key_its_number_and_by_the_distribution() {
+        let anchor = ("etc/pki/ca-trust/source/anchors/web.pem", WEB_CA);
+        assert_eq!(names(&[anchor]), ["Test Web CA"]);
+        // Its key in another certificate.
+        let [old, new] = RENEWED;
+        let both = [("etc/pki/trust/anchors/old.pem", old), ("etc/pki/trust/anchors/new.pem", new)];
+        assert_eq!(names(&both), ["Test Renewed CA"; 2]);
+        assert!(names(&[both[1], ("etc/pki/trust/blocklist/old.pem", old)]).is_empty());
+        // Its issuer and number alone.
+        let issuer = "0%161%140%12%06%03U%04%03%0C%0BTest Web CA";
+        let by_number = |last: &str| {
+            let serial = format!("%02%149%ED%CF%03%B4%5C%98%C7QV%CB%CFw%A9%7B%A3%C6C%8D{last}");
+            format!(
+                "[p11-kit-object-v1]\nclass: certificate\nissuer: \"{issuer}\"\nserial-number: \"{serial}\"\nx-distrusted: true\n"
+            )
+        };
+        let stored = "etc/pki/ca-trust/source/web.p11-kit";
+        assert!(names(&[anchor, (stored, &by_number("%3A"))]).is_empty());
+        assert_eq!(names(&[anchor, (stored, &by_number("%3B"))]), ["Test Web CA"]);
+        for shipped in ["usr/share/pki/ca-trust-source/blocklist/web.pem", "usr/share/pki/trust/blacklist/web.pem"] {
+            assert!(names(&[anchor, (shipped, WEB_CA)]).is_empty(), "{shipped}");
+        }
+    }
+
     #[test]
     fn what_cant_be_read_is_said_and_the_rest_is_found() {
         let large = " ".repeat(MAX_BYTES as usize + 1);
         let files = [
             ("etc/pki/ca-trust/source/anchors", "not a folder"),
             ("usr/local/share/ca-certificates/large.crt", large.as_str()),
+            ("usr/local/share/ca-certificates/notes.crt", "notes"),
+            ("usr/local/share/ca-certificates/.notes.crt", "notes"),
             ("usr/local/share/ca-certificates/root.crt", ROOT),
+            ("etc/pki/ca-trust/source/README", "notes"),
         ];
-        let (names, unreadable) = found(&files);
+        let (names, mut unreadable) = found(&files);
         assert_eq!(names, ["Test Root"]);
-        assert_eq!(unreadable.len(), 2, "{unreadable:?}");
-        assert!(unreadable[0].ends_with("large.crt: it's too large"), "{unreadable:?}");
-        assert!(unreadable[1].contains("anchors: "), "{unreadable:?}");
+        unreadable.sort();
+        assert_eq!(unreadable.len(), 3, "{unreadable:?}");
+        assert!(unreadable[0].contains("anchors: "), "{unreadable:?}");
+        assert!(unreadable[1].ends_with("large.crt: it's too large"), "{unreadable:?}");
+        assert!(unreadable[2].ends_with("/notes.crt: there's no certificate in it that can be read"), "{unreadable:?}");
     }
 
     #[cfg(unix)]

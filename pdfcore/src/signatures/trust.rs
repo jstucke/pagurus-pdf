@@ -11,8 +11,8 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use der::Decode;
-use der::asn1::ObjectIdentifier;
+use der::asn1::{AnyRef, ObjectIdentifier};
+use der::{Decode, Encode, Reader, SliceReader};
 use x509_cert::ext::pkix::{BasicConstraints, ExtendedKeyUsage, KeyUsage};
 use x509_cert::{Certificate, Version};
 
@@ -65,6 +65,14 @@ pub struct TrustedCertificate {
     certificate: Arc<RawCertificate>,
 }
 
+/// What a system's store says about trusting a certificate in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoreMark {
+    Unmarked,
+    Trusted,
+    Rejected,
+}
+
 /// Why a file holds no certificate to trust.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CertificateFileError {
@@ -91,7 +99,7 @@ impl TrustedCertificate {
         let certificate = match RawCertificate::read(file) {
             Some(certificate) => certificate,
             None => {
-                let mut blocks = pem_blocks(file);
+                let mut blocks = pem_blocks(file, &PEM);
                 let first = blocks.next().ok_or(CertificateFileError::NoCertificate)?;
                 if blocks.next().is_some() {
                     return Err(CertificateFileError::SeveralCertificates);
@@ -102,14 +110,19 @@ impl TrustedCertificate {
         Ok(TrustedCertificate { kind, certificate: Arc::new(certificate) })
     }
 
-    /// All certificates in `file`, one as DER or any number as PEM, each to be trusted as what it is
-    /// (see [`TrustedCertificate::read_as_its_kind`]). What can't be read is left out.
-    pub fn read_all(file: &[u8]) -> Vec<TrustedCertificate> {
-        let read = match RawCertificate::read(file) {
-            Some(certificate) => vec![certificate],
-            None => pem_blocks(file).filter_map(read_pem).collect(),
-        };
-        read.into_iter().map(TrustedCertificate::as_its_kind).collect()
+    /// All certificates in `file`, a system's store of them: one as DER or any number as PEM,
+    /// OpenSSL's with uses added (`BEGIN TRUSTED CERTIFICATE`) too. Each is to be trusted as what it
+    /// is (see [`TrustedCertificate::read_as_its_kind`]) and comes with what the file says about
+    /// trusting it. What can't be read is left out.
+    pub fn read_store(file: &[u8]) -> Vec<(TrustedCertificate, StoreMark)> {
+        let as_its_kind = |c: RawCertificate| TrustedCertificate { kind: own_kind(&c), certificate: Arc::new(c) };
+        if let Some(certificate) = RawCertificate::read(file) {
+            return vec![(as_its_kind(certificate), StoreMark::Unmarked)];
+        }
+        let plain = pem_blocks(file, &PEM).filter_map(read_pem).map(|c| (as_its_kind(c), StoreMark::Unmarked));
+        let marked =
+            pem_blocks(file, &TRUSTED_PEM).filter_map(read_trusted_pem).map(|(c, mark)| (as_its_kind(c), mark));
+        plain.chain(marked).collect()
     }
 
     /// The one certificate in `file`, DER or PEM, to be trusted as what it is: an issuer's if it's a
@@ -117,10 +130,6 @@ impl TrustedCertificate {
     pub fn read_as_its_kind(file: &[u8]) -> Result<TrustedCertificate, CertificateFileError> {
         let read = TrustedCertificate::read(file, TrustedKind::Signer)?;
         Ok(TrustedCertificate { kind: own_kind(&read.certificate), ..read })
-    }
-
-    fn as_its_kind(certificate: RawCertificate) -> TrustedCertificate {
-        TrustedCertificate { kind: own_kind(&certificate), certificate: Arc::new(certificate) }
     }
 
     pub fn kind(&self) -> TrustedKind {
@@ -165,6 +174,19 @@ impl TrustedCertificate {
         self.certificate.der == other.certificate.der
     }
 
+    /// Do the two have the same key? A reissued certificate has its predecessor's.
+    pub fn has_same_key(&self, other: &TrustedCertificate) -> bool {
+        let key =
+            |c: &TrustedCertificate| c.certificate.parsed.tbs_certificate().subject_public_key_info().to_der().ok();
+        key(self).is_some_and(|k| Some(k) == key(other))
+    }
+
+    /// Is it the one that `issuer` issued as number `serial`, both in DER?
+    pub fn is_issued_as(&self, issuer: &[u8], serial: &[u8]) -> bool {
+        let cert = self.certificate.parsed.tbs_certificate();
+        cert.issuer().to_der().is_ok_and(|i| i == issuer) && cert.serial_number().to_der().is_ok_and(|s| s == serial)
+    }
+
     /// A PEM file of it alone, whatever else the file had that it was read from (a private key).
     pub fn to_pem(&self) -> String {
         der::pem::encode_string("CERTIFICATE", der::pem::LineEnding::LF, &self.certificate.der)
@@ -177,31 +199,62 @@ fn own_kind(certificate: &RawCertificate) -> TrustedKind {
     if is_ca(&certificate.parsed) { TrustedKind::Issuer } else { TrustedKind::Signer }
 }
 
-const PEM_BEGIN: &[u8] = b"-----BEGIN CERTIFICATE-----";
-const PEM_END: &[u8] = b"-----END CERTIFICATE-----";
+/// The first and the last line of a certificate in a PEM file, and of one with OpenSSL's uses.
+const PEM: [&[u8]; 2] = [b"-----BEGIN CERTIFICATE-----", b"-----END CERTIFICATE-----"];
+const TRUSTED_PEM: [&[u8]; 2] = [b"-----BEGIN TRUSTED CERTIFICATE-----", b"-----END TRUSTED CERTIFICATE-----"];
 
 /// Where `what` starts in `bytes`.
 fn position_of(what: &[u8], bytes: &[u8]) -> Option<usize> {
     bytes.windows(what.len()).position(|w| w == what)
 }
 
-/// The certificates in PEM file `file`, each from its first line up to the next one's.
-fn pem_blocks(file: &[u8]) -> impl Iterator<Item = &[u8]> {
-    let mut rest = position_of(PEM_BEGIN, file).map(|from| &file[from..]);
+/// What's between `lines`, with them, wherever the first is in PEM file `file`; None if the last
+/// doesn't follow before the next first one.
+fn pem_blocks<'a>(file: &'a [u8], lines: &'static [&'static [u8]; 2]) -> impl Iterator<Item = Option<&'a [u8]>> {
+    let [begin, end] = *lines;
+    let mut rest = position_of(begin, file).map(|from| &file[from..]);
     std::iter::from_fn(move || {
         let block = rest?;
-        let next = position_of(PEM_BEGIN, &block[PEM_BEGIN.len()..]).map(|at| at + PEM_BEGIN.len());
+        let next = position_of(begin, &block[begin.len()..]).map(|at| at + begin.len());
         rest = next.map(|at| &block[at..]);
-        Some(&block[..next.unwrap_or(block.len())])
+        let block = &block[..next.unwrap_or(block.len())];
+        Some(position_of(end, block).map(|at| &block[..at + end.len()]))
     })
 }
 
-/// The certificate that `block`, one of [`pem_blocks`], starts with.
-fn read_pem(block: &[u8]) -> Option<RawCertificate> {
-    let end = position_of(PEM_END, block)? + PEM_END.len();
+/// The bytes that `block`, one of [`pem_blocks`], encodes.
+fn decode_pem(block: &[u8]) -> Option<Vec<u8>> {
     let mut der = Vec::new();
-    der::pem::Decoder::new_detect_wrap(&block[..end]).and_then(|mut d| d.decode_to_end(&mut der).map(|_| ())).ok()?;
-    RawCertificate::read(&der)
+    der::pem::Decoder::new_detect_wrap(block).and_then(|mut d| d.decode_to_end(&mut der).map(|_| ())).ok()?;
+    Some(der)
+}
+
+fn read_pem(block: Option<&[u8]>) -> Option<RawCertificate> {
+    RawCertificate::read(&decode_pem(block?)?)
+}
+
+/// The certificate in a block with OpenSSL's uses, which follow it, and whether they reject any: one
+/// rejected for some use, or with uses that can't be read, counts as rejected.
+fn read_trusted_pem(block: Option<&[u8]>) -> Option<(RawCertificate, StoreMark)> {
+    let der = decode_pem(block?)?;
+    let mut reader = SliceReader::new(&der).ok()?;
+    let certificate = RawCertificate::read(reader.tlv_bytes().ok()?)?;
+    // SEQUENCE { trusted uses SEQUENCE OPTIONAL, rejected uses [0] OPTIONAL, … }, or nothing.
+    let rejects = |mut reader: SliceReader| -> der::Result<bool> {
+        if reader.is_finished() {
+            return Ok(false);
+        }
+        let uses = AnyRef::decode(&mut reader)?;
+        let mut uses = SliceReader::new(uses.value())?;
+        while !uses.is_finished() {
+            if uses.tlv_bytes()?[0] == 0xa0 {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    };
+    let mark = if rejects(reader).unwrap_or(true) { StoreMark::Rejected } else { StoreMark::Trusted };
+    Some((certificate, mark))
 }
 
 /// Whether an intact signature's signer is who their certificate says.
@@ -1029,17 +1082,51 @@ mod tests {
     }
 
     #[test]
-    fn all_certificates_of_a_file_are_read_each_as_what_it_is() {
+    fn all_certificates_of_a_systems_store_are_read_each_as_what_it_is() {
         let (root, signer) = (Cert::root().make(), Cert::issued().make());
-        let (issuers, signers) = (trust(TrustedKind::Issuer, &root), trust(TrustedKind::Signer, &signer));
+        let unmarked = |kind, cert| (trust(kind, cert), StoreMark::Unmarked);
+        let both = [unmarked(TrustedKind::Issuer, &root), unmarked(TrustedKind::Signer, &signer)];
         let pem = pem_file(&root) + &pem_file(&signer);
-        assert_eq!(TrustedCertificate::read_all(&root.to_der().unwrap()), std::slice::from_ref(&issuers));
-        assert_eq!(TrustedCertificate::read_all(pem.as_bytes()), [issuers.clone(), signers.clone()]);
+        assert_eq!(TrustedCertificate::read_store(&root.to_der().unwrap()), both[..1]);
+        assert_eq!(TrustedCertificate::read_store(pem.as_bytes()), both);
         // One cut off or broken doesn't take the next one along.
         let cut = &pem_file(&root)[..200];
         let broken = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
-        assert_eq!(TrustedCertificate::read_all(format!("{cut}\n{broken}{pem}").as_bytes()), [issuers, signers]);
-        assert!(TrustedCertificate::read_all(b"hello").is_empty());
+        assert_eq!(TrustedCertificate::read_store(format!("{cut}\n{broken}{pem}").as_bytes()), both);
+        assert!(TrustedCertificate::read_store(b"hello").is_empty());
+    }
+
+    #[test]
+    fn openssls_certificates_with_uses_are_read_with_what_they_say() {
+        let root = Cert::root().make();
+        // clientAuth trusted; serverAuth rejected; a name alone; nothing; cut off.
+        let client = [0x30, 0x0a, 0x06, 8, 0x2b, 6, 1, 5, 5, 7, 3, 2];
+        let server = [0xa0, 0x0a, 0x06, 8, 0x2b, 6, 1, 5, 5, 7, 3, 1];
+        let uses = |parts: &[u8]| [&[0x30, parts.len() as u8][..], parts].concat();
+        for (uses, mark) in [
+            (uses(&client), StoreMark::Trusted),
+            (uses(&server), StoreMark::Rejected),
+            (uses(&[client, server].concat()), StoreMark::Rejected),
+            (uses(&[0x0c, 1, b'A']), StoreMark::Trusted),
+            (Vec::new(), StoreMark::Trusted),
+            (vec![0x30, 9, 1], StoreMark::Rejected),
+        ] {
+            let der = [root.to_der().unwrap(), uses].concat();
+            let pem = der::pem::encode_string("TRUSTED CERTIFICATE", der::pem::LineEnding::LF, &der).unwrap();
+            assert_eq!(TrustedCertificate::read_store(pem.as_bytes()), [(trust(TrustedKind::Issuer, &root), mark)]);
+        }
+    }
+
+    #[test]
+    fn a_reissued_certificate_has_the_same_key_but_another_number() {
+        let old = Cert { valid: (SIGNING_TIME - 2 * DAY, SIGNING_TIME - DAY), ..Cert::root() };
+        let (root, old, other) = (issuer(&Cert::root()), issuer(&old), issuer(&Cert::intermediate()));
+        assert!(root.has_same_key(&old) && !root.is_same_certificate(&old) && !root.has_same_key(&other));
+        let cert = Cert::root().make();
+        let cert = cert.tbs_certificate();
+        let (name, serial) = (cert.issuer().to_der().unwrap(), cert.serial_number().to_der().unwrap());
+        assert!(root.is_issued_as(&name, &serial));
+        assert!(!root.is_issued_as(&name, &[2, 2, 0x7f, 1]) && !root.is_issued_as(&serial, &serial));
     }
 
     #[test]
