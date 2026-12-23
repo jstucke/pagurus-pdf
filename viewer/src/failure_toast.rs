@@ -4,8 +4,7 @@
 //! attached, a copy of an attached file that couldn't be saved, a print: sent, or why not, a form
 //! that couldn't be mailed, a document that couldn't be repaired or that a repair found more
 //! pages in, a document signed, or why not, or a signer's certificate that couldn't be trusted. Each
-//! stays for [`TOAST_SECS`] unless
-//! closed first. Drawn by `view::failure_toast`.
+//! stays for [`TOAST_SECS`] unless closed first. Drawn by `view::failure_toast`.
 
 use std::time::Duration;
 
@@ -163,6 +162,13 @@ impl State {
     /// `title`, and `why`.
     pub(crate) fn show_print_unconfirmed(&mut self, title: &'static str, why: String) {
         self.show_toast(ToastContent::Print { title, why, failed: false });
+    }
+
+    /// Dismisses the toast of a signer's certificate that couldn't be trusted, after one is.
+    pub(crate) fn clear_trust_error(&mut self) {
+        if matches!(&self.failure_toast, Some(FailureToast { content: ToastContent::Trust(_), .. })) {
+            self.failure_toast = None;
+        }
     }
 
     /// Dismisses the toast of a copy that couldn't be saved, after one is.

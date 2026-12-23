@@ -25,7 +25,7 @@
 //! - "Settings": its sections (see `view::settings`), and Close (default), as every change takes
 //!   effect at once.
 //! - "Trust this certificate?": asks in its place before importing a certificate, and on its own
-//!   before trusting a signature's signer, with what to compare, Trust and Cancel (default).
+//!   before trusting the certificate of a signature's signer, with what to compare, Trust and Cancel (default).
 
 use std::time::SystemTime;
 
@@ -518,7 +518,7 @@ pub(super) fn sign_dialog(dialog: &SignDialog, k: &Kit, layer: &mut Vec<El>) {
 }
 
 /// Adds the question whether to trust `certificate`, to be imported in the Settings, to `layer`.
-fn import_dialog(certificate: &TrustedCertificate, k: &Kit, layer: &mut Vec<El>) {
+fn trust_import_dialog(certificate: &TrustedCertificate, k: &Kit, layer: &mut Vec<El>) {
     let means = match certificate.kind() {
         TrustedKind::Issuer => "Everyone with a certificate issued under it will show as verified.",
         TrustedKind::Signer => "It's a signer's certificate, not an issuer's: only its signer will show as verified.",
@@ -538,8 +538,8 @@ fn import_dialog(certificate: &TrustedCertificate, k: &Kit, layer: &mut Vec<El>)
 /// Adds the question whether to trust `certificate`, a signature's signer's, to `layer`.
 pub(super) fn trust_signer_dialog(certificate: &TrustedCertificate, k: &Kit, layer: &mut Vec<El>) {
     // It may be a CA's: then it still isn't trusted as an issuer's.
-    let means =
-        "Every signature made with it will show as verified, but not those made with certificates issued under it.";
+    let means = "Signatures made with it while it was valid will show as verified, but not those made with certificates \
+         issued under it.";
     trust_dialog(
         certificate,
         (means, k.c.text_base),
@@ -620,6 +620,8 @@ fn trust_dialog(
     Dialog::new("trust", "Trust this certificate?")
         .fit()
         .open(true)
+        // The second click of a double-click on what asked falls beside it.
+        .click_outside(false)
         .on_close(cancel)
         .child(popover::fit_scroll(body))
         .child(actions)
@@ -630,7 +632,7 @@ fn trust_dialog(
 /// place.
 pub(super) fn settings_dialog(dialog: &SettingsDialog, now: SystemTime, k: &Kit, layer: &mut Vec<El>) {
     if let Some(certificate) = dialog.asks_to_trust() {
-        return import_dialog(certificate, k, layer);
+        return trust_import_dialog(certificate, k, layer);
     }
     // One under the other while there's one; tabs of them once there are more.
     let sections = Section::ALL.map(|which| section(which, dialog, now, k));

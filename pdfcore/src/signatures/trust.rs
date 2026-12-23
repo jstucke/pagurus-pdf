@@ -55,7 +55,7 @@ pub enum TrustedKind {
     Issuer,
 }
 
-/// A certificate the reader trusts.
+/// A certificate the reader trusts, or is asked to.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrustedCertificate {
     kind: TrustedKind,

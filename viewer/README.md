@@ -99,8 +99,8 @@ cargo run --release -p pagurus-pdf              # then Open… or drop a file on
 - **Trust this certificate…**: a button under the details of an intact signature in the Signatures
   tab, if its signer isn't verified and trusting their certificate would verify them (not if it had
   expired at signing or isn't meant for signing, nor for a document timestamp). It asks as an
-  import does, Cancel being the default; "Trust" trusts that certificate alone, never as an issuer's, even a CA's, and checks the
-  document's signatures again. The Settings list it, and remove it.
+  import does, Cancel being the default; "Trust" trusts that certificate alone, never as an
+  issuer's, even a CA's, and checks the document's signatures again. The Settings list it, and remove it.
 - **Select text** (Select tool): drag (across columns and pages, auto-scrolling past the edge), double-click a
   word, triple-click a line, Shift+click to extend, Ctrl+A for everything, Esc to clear.
 - **Copy**: Ctrl+C, in reading order; lines end with a newline, blocks and pages with a blank line.

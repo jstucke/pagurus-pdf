@@ -11,7 +11,6 @@
 use pdfcore::TrustedCertificate;
 use rune::Tx;
 
-use crate::failure_toast::ToastContent;
 use crate::overlays::Modal;
 use crate::signature_list::LIST;
 use crate::state::State;
@@ -42,11 +41,7 @@ impl State {
         let Some(certificate) = self.overlays.close_trust_signer() else { return };
         let Some(folder) = self.settings_file.as_deref().map(trusted::folder) else { return };
         match trusted::add(&certificate, &folder) {
-            Ok(()) => {
-                if matches!(&self.failure_toast, Some(t) if matches!(t.content, ToastContent::Trust(_))) {
-                    self.failure_toast = None;
-                }
-            }
+            Ok(()) => self.clear_trust_error(),
             Err(e) => self.show_trust_error(format!("{}: {e}.", certificate.name())),
         }
         tx.focus(LIST, tx.by_keys());

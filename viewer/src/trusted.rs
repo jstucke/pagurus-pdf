@@ -3,8 +3,8 @@
 //! to the settings can lose them. The folder a file is in says what trusting it covers: `issuers`
 //! everyone with a certificate issued under it, `signers` that certificate alone. The Settings
 //! dialog puts them there and removes them (see `settings_dialog`), and a signature's signer's can be
-//! trusted from its row (see `trust_signer`); one put there by hand, DER or
-//! PEM, under any name, counts as well.
+//! trusted from its row (see `trust_signer`); one put there by hand, DER or PEM,
+//! under any name, counts as well.
 //!
 //! They're read at each signature check (see `worker`) and as the Settings dialog shows them. A
 //! file that isn't a certificate or can't be read trusts nothing; the dialog lists it with the
@@ -101,6 +101,10 @@ pub(crate) fn list(folder: &Path) -> TrustedFiles {
     listed
 }
 
+fn too_large() -> io::Error {
+    io::Error::other("it's too large for a certificate")
+}
+
 fn read_file(file: &Path) -> io::Result<Vec<u8>> {
     // Opening a pipe would wait for its other end.
     if !fs::metadata(file)?.is_file() {
@@ -109,7 +113,7 @@ fn read_file(file: &Path) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     File::open(file)?.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_BYTES {
-        return Err(io::Error::other("it's too large for a certificate"));
+        return Err(too_large());
     }
     Ok(bytes)
 }
@@ -131,8 +135,18 @@ pub(crate) fn position(files: &[TrustedFile], certificate: &TrustedCertificate) 
 /// Adds `certificate` to those in `folder`, which is made if need be: it alone, in a file named
 /// after it. Nothing happens if it's there by now.
 pub(crate) fn add(certificate: &TrustedCertificate, folder: &Path) -> io::Result<()> {
+    add_up_to(certificate, folder, MAX_BYTES)
+}
+
+/// [`add`] for one whose file has `most` bytes at most: a larger one, which a document may carry,
+/// wouldn't be read again.
+fn add_up_to(certificate: &TrustedCertificate, folder: &Path, most: u64) -> io::Result<()> {
     if position(&list(folder).files, certificate).is_some() {
         return Ok(());
+    }
+    let pem = certificate.to_pem();
+    if pem.len() as u64 > most {
+        return Err(too_large());
     }
     let folder = kind_folder(folder, certificate.kind());
     make_folder(&folder)?;
@@ -142,7 +156,7 @@ pub(crate) fn add(certificate: &TrustedCertificate, folder: &Path) -> io::Result
     let id = certificate.fingerprint().replace(':', "").to_lowercase();
     let name = format!("{}.pem", words.chain([&id[..16]]).collect::<Vec<_>>().join("-"));
     // What's there by that name is something else, or it would be trusted already.
-    write_atomic(&free_path(&folder, OsStr::new(&name))?, certificate.to_pem().as_bytes())
+    write_atomic(&free_path(&folder, OsStr::new(&name))?, pem.as_bytes())
 }
 
 /// What became of the file of a certificate no longer trusted.
@@ -234,6 +248,17 @@ mod tests {
             ("a folder", "it's not a file"),
         ];
         assert_eq!(wrong.collect::<Vec<_>>(), expected.map(|(name, why)| (name.to_string(), why)));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_certificate_too_large_to_be_read_again_isnt_added() {
+        let dir = std::env::temp_dir().join(format!("pagurus-trusted-large-{}", std::process::id()));
+        let certificate = TrustedCertificate::read(ROOT, TrustedKind::Signer).unwrap();
+        assert!(add_up_to(&certificate, &dir, 100).is_err());
+        assert!(list(&dir).files.is_empty());
+        add(&certificate, &dir).unwrap();
+        assert_eq!(list(&dir).files.len(), 1);
         fs::remove_dir_all(&dir).unwrap();
     }
 
