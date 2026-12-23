@@ -87,36 +87,40 @@ impl std::error::Error for CertificateFileError {}
 impl TrustedCertificate {
     /// The one certificate in `file`, DER or PEM, trusted as `kind` says.
     pub fn read(file: &[u8], kind: TrustedKind) -> Result<TrustedCertificate, CertificateFileError> {
-        const BEGIN: &[u8] = b"-----BEGIN CERTIFICATE-----";
-        const END: &[u8] = b"-----END CERTIFICATE-----";
-        let find =
-            |what: &[u8], from: usize| file[from..].windows(what.len()).position(|w| w == what).map(|i| i + from);
         // First as DER: a name or an extension in it may hold what looks like a PEM file.
-        if let Some(certificate) = RawCertificate::read(file) {
-            return Ok(TrustedCertificate { kind, certificate: Arc::new(certificate) });
-        }
-        let der = match find(BEGIN, 0) {
-            None => return Err(CertificateFileError::NoCertificate),
-            Some(from) if find(BEGIN, from + 1).is_some() => return Err(CertificateFileError::SeveralCertificates),
-            Some(from) => {
-                let to = find(END, from).ok_or(CertificateFileError::NoCertificate)? + END.len();
-                let mut der = Vec::new();
-                der::pem::Decoder::new_detect_wrap(&file[from..to])
-                    .and_then(|mut d| d.decode_to_end(&mut der).map(|_| ()))
-                    .map_err(|_| CertificateFileError::NoCertificate)?;
-                der
+        let certificate = match RawCertificate::read(file) {
+            Some(certificate) => certificate,
+            None => {
+                let mut blocks = pem_blocks(file);
+                let first = blocks.next().ok_or(CertificateFileError::NoCertificate)?;
+                if blocks.next().is_some() {
+                    return Err(CertificateFileError::SeveralCertificates);
+                }
+                read_pem(first).ok_or(CertificateFileError::NoCertificate)?
             }
         };
-        let certificate = RawCertificate::read(&der).ok_or(CertificateFileError::NoCertificate)?;
         Ok(TrustedCertificate { kind, certificate: Arc::new(certificate) })
+    }
+
+    /// All certificates in `file`, one as DER or any number as PEM, each to be trusted as what it is
+    /// (see [`TrustedCertificate::read_as_its_kind`]). What can't be read is left out.
+    pub fn read_all(file: &[u8]) -> Vec<TrustedCertificate> {
+        let read = match RawCertificate::read(file) {
+            Some(certificate) => vec![certificate],
+            None => pem_blocks(file).filter_map(read_pem).collect(),
+        };
+        read.into_iter().map(TrustedCertificate::as_its_kind).collect()
     }
 
     /// The one certificate in `file`, DER or PEM, to be trusted as what it is: an issuer's if it's a
     /// CA's that may issue certificates, else a signer's.
     pub fn read_as_its_kind(file: &[u8]) -> Result<TrustedCertificate, CertificateFileError> {
         let read = TrustedCertificate::read(file, TrustedKind::Signer)?;
-        let kind = if is_ca(&read.certificate.parsed) { TrustedKind::Issuer } else { TrustedKind::Signer };
-        Ok(TrustedCertificate { kind, ..read })
+        Ok(TrustedCertificate { kind: own_kind(&read.certificate), ..read })
+    }
+
+    fn as_its_kind(certificate: RawCertificate) -> TrustedCertificate {
+        TrustedCertificate { kind: own_kind(&certificate), certificate: Arc::new(certificate) }
     }
 
     pub fn kind(&self) -> TrustedKind {
@@ -166,6 +170,38 @@ impl TrustedCertificate {
         der::pem::encode_string("CERTIFICATE", der::pem::LineEnding::LF, &self.certificate.der)
             .expect("a certificate's length fits")
     }
+}
+
+/// What `certificate` is: an issuer's if it's a CA's that may issue certificates, else a signer's.
+fn own_kind(certificate: &RawCertificate) -> TrustedKind {
+    if is_ca(&certificate.parsed) { TrustedKind::Issuer } else { TrustedKind::Signer }
+}
+
+const PEM_BEGIN: &[u8] = b"-----BEGIN CERTIFICATE-----";
+const PEM_END: &[u8] = b"-----END CERTIFICATE-----";
+
+/// Where `what` starts in `bytes`.
+fn position_of(what: &[u8], bytes: &[u8]) -> Option<usize> {
+    bytes.windows(what.len()).position(|w| w == what)
+}
+
+/// The certificates in PEM file `file`, each from its first line up to the next one's.
+fn pem_blocks(file: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let mut rest = position_of(PEM_BEGIN, file).map(|from| &file[from..]);
+    std::iter::from_fn(move || {
+        let block = rest?;
+        let next = position_of(PEM_BEGIN, &block[PEM_BEGIN.len()..]).map(|at| at + PEM_BEGIN.len());
+        rest = next.map(|at| &block[at..]);
+        Some(&block[..next.unwrap_or(block.len())])
+    })
+}
+
+/// The certificate that `block`, one of [`pem_blocks`], starts with.
+fn read_pem(block: &[u8]) -> Option<RawCertificate> {
+    let end = position_of(PEM_END, block)? + PEM_END.len();
+    let mut der = Vec::new();
+    der::pem::Decoder::new_detect_wrap(&block[..end]).and_then(|mut d| d.decode_to_end(&mut der).map(|_| ())).ok()?;
+    RawCertificate::read(&der)
 }
 
 /// Whether an intact signature's signer is who their certificate says.
@@ -990,6 +1026,20 @@ mod tests {
         }
         assert_eq!(issuer(&Cert::root()).name(), "Test Root");
         assert_eq!(issuer(&Cert::root()).kind(), TrustedKind::Issuer);
+    }
+
+    #[test]
+    fn all_certificates_of_a_file_are_read_each_as_what_it_is() {
+        let (root, signer) = (Cert::root().make(), Cert::issued().make());
+        let (issuers, signers) = (trust(TrustedKind::Issuer, &root), trust(TrustedKind::Signer, &signer));
+        let pem = pem_file(&root) + &pem_file(&signer);
+        assert_eq!(TrustedCertificate::read_all(&root.to_der().unwrap()), std::slice::from_ref(&issuers));
+        assert_eq!(TrustedCertificate::read_all(pem.as_bytes()), [issuers.clone(), signers.clone()]);
+        // One cut off or broken doesn't take the next one along.
+        let cut = &pem_file(&root)[..200];
+        let broken = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
+        assert_eq!(TrustedCertificate::read_all(format!("{cut}\n{broken}{pem}").as_bytes()), [issuers, signers]);
+        assert!(TrustedCertificate::read_all(b"hello").is_empty());
     }
 
     #[test]

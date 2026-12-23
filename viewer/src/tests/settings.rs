@@ -13,7 +13,7 @@ use super::save::{TempDir, answer_file_dialog};
 use super::sign::{announced, focused};
 use super::signatures::{ISSUED, SIGNED, app_trusting, shown};
 use super::*;
-use crate::settings_dialog::LIST;
+use crate::settings_dialog::{LIST, SYSTEM_LIST};
 use crate::signature_list::{CheckState, is_verified};
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures");
@@ -73,8 +73,13 @@ fn names(rt: &Runtime<State>) -> Vec<String> {
 
 /// Which row is chosen, as assistive technology has it.
 fn chosen(rt: &Runtime<State>) -> Option<String> {
+    chosen_in(LIST, rt)
+}
+
+/// [`chosen`] in the list keyed `list`.
+fn chosen_in(list: &str, rt: &Runtime<State>) -> Option<String> {
     let tree = rt.accessibility_tree();
-    let (_, list) = tree.nodes.iter().find(|(_, n)| n.author_id() == Some(LIST))?;
+    let (_, list) = tree.nodes.iter().find(|(_, n)| n.author_id() == Some(list))?;
     let row = list.active_descendant()?;
     tree.nodes.iter().find(|(id, _)| *id == row)?.1.author_id().map(str::to_string)
 }
@@ -205,21 +210,6 @@ fn a_certificate_that_isnt_a_cas_is_imported_as_the_signers_without_its_key() {
     let written = fs::read_to_string(&files[0]).unwrap();
     assert!(written.starts_with("-----BEGIN CERTIFICATE-----") && !written.contains("PRIVATE"), "{written}");
 }
-
-/// A CA's certificate for web servers alone (`extendedKeyUsage=serverAuth`), made with OpenSSL.
-const WEB_CA: &str = "\
------BEGIN CERTIFICATE-----
-MIIBlzCCATygAwIBAgIUOe3PA7RcmMdRVsvPd6l7o8ZDjTowCgYIKoZIzj0EAwIw
-FjEUMBIGA1UEAwwLVGVzdCBXZWIgQ0EwHhcNMjYxMjIzMDk0NzQxWhcNMzYxMjIw
-MDk0NzQxWjAWMRQwEgYDVQQDDAtUZXN0IFdlYiBDQTBZMBMGByqGSM49AgEGCCqG
-SM49AwEHA0IABMbsNrbtRjH/dldnS61KaupuwWULFspgl0RgqiKf5nGvRvRBbOrW
-KVtn8TcxlpibnsePxVCycBb/ykZbm8/N2xijaDBmMB0GA1UdDgQWBBRuOzyeW2Qn
-HDjymaDRJzZtOUtRMTAfBgNVHSMEGDAWgBRuOzyeW2QnHDjymaDRJzZtOUtRMTAP
-BgNVHRMBAf8EBTADAQH/MBMGA1UdJQQMMAoGCCsGAQUFBwMBMAoGCCqGSM49BAMC
-A0kAMEYCIQDkdqha3X1yEfsRrLvkLuCEQfnfzuPg2fS+M4XmwIixsAIhALwobKf2
-n6xENe2FaggRUyUDu4/KEFGjCvipr+O7zRTe
------END CERTIFICATE-----
-";
 
 #[test]
 fn the_question_says_if_a_certificate_can_verify_nobody() {
@@ -561,4 +551,194 @@ fn the_focus_ring_stays_with_the_keys_and_goes_with_the_pointer() {
     assert_eq!((chosen(&rt).as_deref(), ring(&mut rt)), (Some("trusted1"), true), "an arrow");
     press_key(&mut rt, Key::Delete);
     assert_eq!((names(&rt).len(), ring(&mut rt)), (2, true), "Delete");
+}
+
+/// Is the list of the system's certificates showing, and nothing in its place?
+fn system_shown(rt: &Runtime<State>) -> bool {
+    overlay(rt, "system-dialog").is_some()
+}
+
+/// The names in the list of the system's certificates, each with what's said about it.
+fn system_rows(rt: &Runtime<State>) -> Vec<(String, String)> {
+    let row = |i| Some((says(rt, &format!("system{i}-name"))?, says(rt, &format!("system{i}-about"))?));
+    (0..).map_while(row).collect()
+}
+
+/// The Settings as [`settings_on`] has them, on a computer that `added` were added to, each a file's
+/// name and content.
+fn settings_with_system(dir: &TempDir, trusted: &[&str], added: &[(&str, &str)]) -> Runtime<State> {
+    let mut rt = settings_on(ISSUED, dir, trusted);
+    let folder = dir.path("system/usr/local/share/ca-certificates");
+    fs::create_dir_all(&folder).unwrap();
+    for (name, content) in added {
+        fs::write(folder.join(name), content).unwrap();
+    }
+    rt.state.system_root = Some(dir.path("system"));
+    rt
+}
+
+const ROOT: &str = include_str!("../../../fixtures/test-root.pem");
+
+#[test]
+fn an_issuers_certificate_is_imported_from_the_system_after_the_same_question() {
+    let dir = TempDir::new("system-import");
+    let mut rt = settings_with_system(&dir, &[], &[("root.crt", ROOT), ("web.crt", WEB_CA)]);
+    press(&mut rt, "trusted-import-system");
+    assert!(system_shown(&rt) && !settings_shown(&rt), "one dialog at a time");
+    assert!(rows(&rt).is_empty() && !verified(&rt), "none is trusted for being there");
+    let about = |name: &str, date: &str| (name.to_string(), format!("Issued by {name} · expires {date}"));
+    assert_eq!(system_rows(&rt), [about("Test Root", "11 Dec 2036"), about("Test Web CA", "20 Dec 2036")]);
+    press(&mut rt, "system-import");
+    assert!(asks(&rt) && !system_shown(&rt));
+    assert_eq!(says(&rt, "trust-fingerprint").as_deref(), Some(ROOT_FINGERPRINT));
+    assert_eq!(focused(&rt).as_deref(), Some("trust-cancel"));
+    // Cancel leads back to the list, with the same one chosen.
+    press_key(&mut rt, Key::Enter);
+    assert!(system_shown(&rt) && files_in(&dir, "issuers").is_empty());
+    press(&mut rt, "system1");
+    press(&mut rt, "system-import");
+    assert!(says(&rt, "trust-means").unwrap().starts_with("Trusting it will verify nobody"));
+    press_key(&mut rt, Key::Escape);
+    press(&mut rt, "system0");
+    press(&mut rt, "system-import");
+    press(&mut rt, "trust-confirm");
+    assert!(settings_shown(&rt) && !system_shown(&rt));
+    assert_eq!((names(&rt), chosen(&rt).as_deref()), (vec!["Test Root".to_string()], Some("trusted0")));
+    assert!(verified(&rt));
+    // It's a copy.
+    fs::remove_dir_all(dir.path("system")).unwrap();
+    press(&mut rt, "settings-close");
+    ctrl_comma(&mut rt);
+    assert_eq!(names(&rt), ["Test Root"]);
+}
+
+#[test]
+fn a_system_certificate_trusted_already_says_so_and_isnt_imported_again() {
+    let dir = TempDir::new("system-trusted");
+    let added = [("root.crt", ROOT), ("web.crt", WEB_CA)];
+    let mut rt = settings_with_system(&dir, &["issuers/test-root.pem"], &added);
+    press(&mut rt, "trusted-import-system");
+    let list = system_rows(&rt);
+    assert!(list[0].1.starts_with("Already trusted · ") && !list[1].1.contains("trusted"), "{list:?}");
+    assert!(!toolbar_button(&rt, "system-import").2, "the first that isn't is chosen");
+    press(&mut rt, "system0");
+    assert!(toolbar_button(&rt, "system-import").2);
+    press_key(&mut rt, Key::Enter);
+    assert!(system_shown(&rt) && !asks(&rt));
+    // Trusted as a signer's, it verifies nobody it issued a certificate for.
+    let mut rt = settings_with_system(&dir, &["signers/test-root.pem"], &added);
+    press(&mut rt, "trusted-import-system");
+    assert!(!system_rows(&rt)[0].1.contains("trusted"));
+}
+
+#[test]
+fn the_keys_choose_and_import_a_system_certificate_and_esc_goes_a_step_back() {
+    let dir = TempDir::new("system-keys");
+    let mut rt = settings_with_system(&dir, &[], &[("root.crt", ROOT), ("web.crt", WEB_CA)]);
+    rt.update(|_, tx| tx.focus("trusted-import-system", true));
+    settle(&mut rt);
+    let enter = || KeyEvent { key: Key::Enter, mods: Mods::default() };
+    rt.key(enter());
+    settle(&mut rt);
+    assert!(system_shown(&rt));
+    assert_eq!(focused(&rt).as_deref(), Some(SYSTEM_LIST));
+    rt.repeat_key(enter());
+    settle(&mut rt);
+    assert!(system_shown(&rt), "held, Enter asks nothing");
+    for (k, row) in [
+        (Key::Down, "system1"),
+        (Key::Down, "system1"),
+        (Key::Home, "system0"),
+        (Key::End, "system1"),
+        (Key::Up, "system0"),
+    ] {
+        press_key(&mut rt, k.clone());
+        assert_eq!(chosen_in(SYSTEM_LIST, &rt).as_deref(), Some(row), "{k:?}");
+    }
+    rt.key(enter());
+    settle(&mut rt);
+    assert!(asks(&rt));
+    rt.repeat_key(enter());
+    settle(&mut rt);
+    assert!(asks(&rt), "held, Enter doesn't answer");
+    press_key(&mut rt, Key::Escape);
+    assert!(system_shown(&rt));
+    rt.repeat_key(enter());
+    settle(&mut rt);
+    assert!(system_shown(&rt), "nor does it ask again");
+    assert_eq!(focused(&rt).as_deref(), Some(SYSTEM_LIST));
+    press_key(&mut rt, Key::Escape);
+    assert!(settings_shown(&rt));
+    press_key(&mut rt, Key::Escape);
+    assert!(!settings_shown(&rt));
+}
+
+#[test]
+fn a_double_click_on_import_from_the_system_answers_nothing() {
+    for size in [WINDOW, (480.0, 360.0)] {
+        let dir = TempDir::new("system-double-click");
+        let mut rt = settings_with_system(&dir, &[], &[("root.crt", ROOT)]);
+        resize(&mut rt, size.0, size.1);
+        let double = |rt: &mut Runtime<State>, key: &str| {
+            let [x, y, w, h] = rt.presented(key).unwrap().0;
+            // The dialog it opens is drawn between the two.
+            for count in [1, 2] {
+                click(rt, (x + w / 2.0, y + h / 2.0), count);
+                rt.frame(1.0 / 60.0);
+            }
+            settle(rt);
+        };
+        double(&mut rt, "trusted-import-system");
+        assert!(system_shown(&rt), "{size:?}");
+        double(&mut rt, "system-import");
+        assert!(asks(&rt) && files_in(&dir, "issuers").is_empty(), "{size:?}");
+    }
+}
+
+#[test]
+fn without_certificates_added_to_the_system_the_list_says_so_and_what_it_couldnt_read() {
+    let dir = TempDir::new("system-none");
+    let mut rt = settings_with_system(&dir, &[], &[]);
+    press(&mut rt, "trusted-import-system");
+    assert_eq!(says(&rt, "system-none").as_deref(), Some("No certificates were added to this computer"));
+    assert!(toolbar_button(&rt, "system-import").2);
+    assert_eq!(focused(&rt).as_deref(), Some("system-back"));
+    press_key(&mut rt, Key::Enter);
+    assert!(settings_shown(&rt));
+    let folder = dir.path("system/etc/pki/trust");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("anchors"), "not a folder").unwrap();
+    press(&mut rt, "trusted-import-system");
+    assert_eq!(says(&rt, "system-none"), None);
+    let texts = overlay_texts(&rt, "system-dialog");
+    assert!(texts.iter().any(|t| t.starts_with("Couldn't read ") && t.contains("anchors: ")), "{texts:?}");
+}
+
+#[test]
+fn many_system_certificates_scroll_within_the_smallest_window() {
+    let dir = TempDir::new("system-small");
+    let mut rt = settings_with_system(&dir, &[], &[("root.crt", ROOT), ("web.crt", WEB_CA)]);
+    for (w, h) in [WINDOW, (480.0, 360.0)] {
+        resize(&mut rt, w, h);
+        for button in ["trusted-import", "trusted-import-system", "trusted-remove"] {
+            let ([x, _, bw, _], [dx, _, dw, _]) =
+                (rt.presented(button).unwrap().0, rt.presented("settings-dialog").unwrap().0);
+            assert!(x >= dx && x + bw <= dx + dw, "{button} in {w}");
+        }
+        press(&mut rt, "trusted-import-system");
+        let place = |key: &str| rt.presented(key).unwrap_or_else(|| panic!("{key} drawn")).0;
+        let [x, y, dw, dh] = place("system-dialog");
+        assert!(x >= 0.0 && y >= 0.0 && x + dw <= w && y + dh <= h, "{w}");
+        let mut last = y;
+        for key in ["system-intro", SYSTEM_LIST, "system-import", "system-back"] {
+            let [_, top, _, height] = place(key);
+            assert!(top >= last - 0.5 && (key != SYSTEM_LIST || height >= 48.0), "{key} in {w}: {top}, {height}");
+            last = top + height;
+        }
+        assert!(last <= y + dh, "{w}");
+        press_key(&mut rt, Key::End);
+        let ([_, top, _, height], list) = (rt.presented("system1").unwrap().0, rt.presented(SYSTEM_LIST).unwrap().0);
+        assert!(top < list[1] + list[3] && top + height > list[1], "in view: {top} in {list:?}");
+        press_key(&mut rt, Key::Escape);
+    }
 }

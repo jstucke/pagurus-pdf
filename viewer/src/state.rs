@@ -279,6 +279,9 @@ pub(crate) struct State {
     pub(crate) last_dialog_number: u64,
     /// The settings file (see `settings`); None where there's no place for one.
     pub(crate) settings_file: Option<PathBuf>,
+    /// The folder the system's own are in, among them those of its certificates (see
+    /// `system_issuers`); None in tests, which set one of their own.
+    pub(crate) system_root: Option<PathBuf>,
     /// The time, for signing: now, unless a test sets another.
     pub(crate) clock: Clock,
     /// The comment whose card is open (see `comments`); None while none is.
@@ -395,6 +398,7 @@ pub(crate) fn new_state(headless: bool) -> State {
         placing_escaped: false,
         last_dialog_number: 0,
         settings_file: crate::settings::default_file(),
+        system_root: crate::system_issuers::default_root(),
         clock: crate::marks::now,
         overlays: Overlays::default(),
         form_effects: FormEffects::default(),

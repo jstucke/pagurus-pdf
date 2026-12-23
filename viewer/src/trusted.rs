@@ -106,16 +106,18 @@ fn too_large() -> io::Error {
 }
 
 fn read_file(file: &Path) -> io::Result<Vec<u8>> {
+    read_up_to(file, MAX_BYTES)?.ok_or_else(too_large)
+}
+
+/// What's in `file`; None if that's more than `most` bytes.
+pub(crate) fn read_up_to(file: &Path, most: u64) -> io::Result<Option<Vec<u8>>> {
     // Opening a pipe would wait for its other end.
     if !fs::metadata(file)?.is_file() {
         return Err(io::Error::other("it's not a file"));
     }
     let mut bytes = Vec::new();
-    File::open(file)?.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_BYTES {
-        return Err(too_large());
-    }
-    Ok(bytes)
+    File::open(file)?.take(most + 1).read_to_end(&mut bytes)?;
+    Ok((bytes.len() as u64 <= most).then_some(bytes))
 }
 
 /// The certificate in `file`, to be added to those in `folder`: an issuer's if it's a CA's, else a
