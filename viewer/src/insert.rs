@@ -61,7 +61,7 @@ impl State {
     /// PDFs `files` dropped onto the Pages tab: inserted at the slot dropped on (the end if the
     /// drop has no position), unless a dialog is open.
     pub(crate) fn drop_pdfs_on_thumbnails(&mut self, files: &[PathBuf], tx: &mut Tx) {
-        self.file_drop = None;
+        self.per_doc.file_drop = None;
         if self.dialog_open() {
             return;
         }
@@ -73,7 +73,7 @@ impl State {
     /// shows where its PDFs would go (not on a read-only document, which takes none).
     pub(crate) fn file_drop_move(&mut self, wx: f32, wy: f32) {
         let takes = self.page_edits_blocked().is_none() && !self.dialog_open();
-        self.file_drop = takes.then(|| self.drop_target_at(wx, wy));
+        self.per_doc.file_drop = takes.then(|| self.drop_target_at(wx, wy));
     }
 
     /// Inserts every page of PDFs `paths`, in order, before page `at`, as one edit; nothing if

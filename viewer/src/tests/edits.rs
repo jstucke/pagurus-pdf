@@ -69,7 +69,7 @@ fn the_action_strip_rotates_every_selected_page_and_keeps_the_selection_and_plac
     click_thumb(&mut rt, 4, shift());
     click_thumb(&mut rt, 0, ctrl());
     assert_eq!(selected(&rt), [0, 2, 3, 4]);
-    let page = rt.state.page;
+    let page = rt.state.per_doc.page;
     press(&mut rt, "rotate-left");
     let after = sizes(&rt);
     for i in 0..6 {
@@ -77,7 +77,7 @@ fn the_action_strip_rotates_every_selected_page_and_keeps_the_selection_and_plac
         assert_eq!(after[i], want, "page {}", i + 1);
     }
     assert_eq!(selected(&rt), [0, 2, 3, 4]);
-    assert_eq!(rt.state.page, page, "still on page {}", page + 1);
+    assert_eq!(rt.state.per_doc.page, page, "still on page {}", page + 1);
 }
 
 #[test]
@@ -173,12 +173,12 @@ fn rotating_the_page_above_the_one_the_reader_is_on_leaves_that_page_where_it_sh
     // Up a little: page 1's bottom shows at the top, page 2 is the one the reader is on.
     rt.update(|s, tx| s.scroll_by(-80.0, tx));
     settle(&mut rt);
-    assert_eq!(rt.state.page, 1);
+    assert_eq!(rt.state.per_doc.page, 1);
     let at = drawn(&rt, 1);
     // Page 1 turns landscape; page 2 is already, so the widest page and the zoom stay.
     right_click_thumb(&mut rt, 0);
     press(&mut rt, "thumbmenu-item1");
-    assert_eq!(rt.state.page, 1, "still on page 2");
+    assert_eq!(rt.state.per_doc.page, 1, "still on page 2");
     assert_eq!(drawn(&rt, 1)[1], at[1], "where it showed");
     assert_eq!(selected(&rt), [1]);
 }
@@ -439,7 +439,7 @@ fn undo_and_redo_keep_the_viewed_page_and_thumbnail_selection_in_place() {
     settle(&mut rt);
     rt.update(|s, tx| s.scroll_by(-80.0, tx));
     settle(&mut rt);
-    assert_eq!(rt.state.page, 1);
+    assert_eq!(rt.state.per_doc.page, 1);
     let at = drawn(&rt, 1);
     right_click_thumb(&mut rt, 0);
     press(&mut rt, "thumbmenu-item1");
@@ -447,12 +447,12 @@ fn undo_and_redo_keep_the_viewed_page_and_thumbnail_selection_in_place() {
     assert_eq!(selected(&rt), [1]);
 
     undo_key(&mut rt);
-    assert_eq!(rt.state.page, 1);
+    assert_eq!(rt.state.per_doc.page, 1);
     assert_eq!(drawn(&rt, 1)[1], at[1], "stayed after undo");
     assert_eq!(selected(&rt), [1]);
 
     redo_key(&mut rt);
-    assert_eq!(rt.state.page, 1);
+    assert_eq!(rt.state.per_doc.page, 1);
     assert_eq!(drawn(&rt, 1)[1], at[1], "stayed after redo");
     assert_eq!(selected(&rt), [1]);
 }

@@ -51,7 +51,7 @@ impl State {
     pub(crate) fn gesture_tool(&self) -> Tool {
         if self.panning() {
             Tool::Hand
-        } else if self.drag != DragMode::None {
+        } else if self.per_doc.drag != DragMode::None {
             Tool::Select
         } else {
             self.current_tool()

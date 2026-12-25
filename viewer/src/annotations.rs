@@ -92,7 +92,7 @@ impl State {
         let tolerance = self.stroke_tolerance();
         let comments = slot.comments.iter().filter(|c| c.contains(p, tolerance));
         let comments = comments.map(|c| (Some(c.order), AnnotationId::Comment(CommentId { page, order: c.order })));
-        let spots = self.signature_list.spots_on(page).into_iter().filter(|spot| spot.rect.contains(p));
+        let spots = self.per_doc.signature_list.spots_on(page).into_iter().filter(|spot| spot.rect.contains(p));
         let spots = spots.map(|spot| (spot.order, AnnotationId::SignatureField(spot.id)));
         links
             .chain(comments)
@@ -114,33 +114,33 @@ impl State {
     /// A drag on an element of annotation `element`, in doc points; `inside` when the pointer is
     /// over that element.
     pub(crate) fn on_annotation_drag(&mut self, element: AnnotationId, d: &mut Drag, inside: bool, tx: &mut Tx) {
-        match (d.phase, self.annotation_gesture) {
+        match (d.phase, self.per_doc.annotation_gesture) {
             (Phase::Down, _) => {
                 let Some(on) = self.annotation_at(d.x, d.y).filter(|&on| self.takes_clicks(on)) else {
                     // On the element but off any annotation, or on one a click does nothing on:
                     // the page's click or drag.
-                    self.annotation_gesture = None;
+                    self.per_doc.annotation_gesture = None;
                     return self.on_doc_drag(d, tx);
                 };
                 if tx.button() == PointerButton::Primary {
-                    self.annotation_gesture = Some(AnnotationGesture::Pressed { element, on, down: *d });
+                    self.per_doc.annotation_gesture = Some(AnnotationGesture::Pressed { element, on, down: *d });
                     return;
                 }
-                self.annotation_gesture = Some(AnnotationGesture::Dragging { element });
+                self.per_doc.annotation_gesture = Some(AnnotationGesture::Dragging { element });
             }
             (Phase::Move, Some(AnnotationGesture::Pressed { mut down, .. })) => {
                 if d.dx.hypot(d.dy) < DRAG_THRESHOLD {
                     return;
                 }
                 // Moved on: the tool's drag, from the press.
-                self.annotation_gesture = Some(AnnotationGesture::Dragging { element });
+                self.per_doc.annotation_gesture = Some(AnnotationGesture::Dragging { element });
                 self.on_doc_drag(&mut down, tx);
             }
             (Phase::Up, gesture) => {
                 // Rune presses the element after a release over it, but not after a cancel.
                 let released = inside && !d.cancelled();
                 self.note_canceled_drag(d);
-                self.annotation_gesture = released.then_some(AnnotationGesture::Released);
+                self.per_doc.annotation_gesture = released.then_some(AnnotationGesture::Released);
                 if let Some(AnnotationGesture::Pressed { on, .. }) = gesture {
                     if released {
                         self.activate(on, !tx.mods().primary(), tx);
@@ -156,8 +156,8 @@ impl State {
     /// Drops a [`AnnotationGesture::Released`] left after a frame's presses: Rune presses no
     /// element after a drag, and assistive technology's next press would be taken for that one.
     pub(crate) fn clear_released_annotation_gesture(&mut self) {
-        if matches!(self.annotation_gesture, Some(AnnotationGesture::Released)) {
-            self.annotation_gesture = None;
+        if matches!(self.per_doc.annotation_gesture, Some(AnnotationGesture::Released)) {
+            self.per_doc.annotation_gesture = None;
         }
     }
 
@@ -165,7 +165,7 @@ impl State {
     /// plain click does (a web address asks), or right after a pointer release, which
     /// [`State::on_annotation_drag`] has handled.
     pub(crate) fn press_annotation(&mut self, id: AnnotationId, tx: &mut Tx) {
-        if let Some(AnnotationGesture::Released) = self.annotation_gesture.take() {
+        if let Some(AnnotationGesture::Released) = self.per_doc.annotation_gesture.take() {
             return;
         }
         self.activate(id, true, tx);

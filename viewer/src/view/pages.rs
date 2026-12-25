@@ -35,7 +35,7 @@ pub(super) fn pages_tab(s: &State, width: f32, k: &Kit, t: &Theme, layer: &mut V
         .on_drop_move(|s: &mut State, p, _| s.file_drop_move(p.window_x, p.window_y))
         .on_drop_hover(|s: &mut State, over, _| {
             if !over {
-                s.file_drop = None;
+                s.per_doc.file_drop = None;
             }
         })
         .w_full()
@@ -150,7 +150,7 @@ fn thumbnails(s: &State, width: f32, k: &Kit, layer: &mut Vec<El>) -> El {
     let build = move |s: &State, r: usize| -> El {
         let drag = s.thumb_drag();
         // Where a thumbnail drag, or a drag of PDFs from another app, would drop.
-        let target = drag.and_then(|(_, t)| t).or(s.file_drop);
+        let target = drag.and_then(|(_, t)| t).or(s.per_doc.file_drop);
         let mut cells = row().w(grid_w).gap(CELL_GAP);
         for i in r * cols..((r + 1) * cols).min(s.page_count()) {
             let dimmed = drag.is_some_and(|(moving, _)| moving.contains(&i));
@@ -220,7 +220,7 @@ fn thumbnails(s: &State, width: f32, k: &Kit, layer: &mut Vec<El>) -> El {
         .role("listbox")
         .label("Pages")
         .focusable(true)
-        .active_descendant(format!("thumb{}", s.selected_pages.cursor()))
+        .active_descendant(format!("thumb{}", s.per_doc.selected_pages.cursor()))
         .on_key(|s: &mut State, e, tx| s.list_key(e, tx, State::pages_key))
         .w_full()
         .grow(1.0)
@@ -234,7 +234,7 @@ fn thumbnails(s: &State, width: f32, k: &Kit, layer: &mut Vec<El>) -> El {
 fn thumbnail(s: &State, i: usize, dimmed: bool, k: &Kit) -> El {
     let Some(doc) = &s.doc else { return el() };
     let page = &doc.pages[i];
-    let selected = s.selected_pages.contains(i);
+    let selected = s.per_doc.selected_pages.contains(i);
     let [w, h] = thumb_size(page.size);
     let mut image = el()
         .key(format!("thumbimage{i}"))
@@ -246,7 +246,7 @@ fn thumbnail(s: &State, i: usize, dimmed: bool, k: &Kit) -> El {
         image = image.outline(2.0, 1.0, k.c.border_focus);
     }
     let number = text(format!("{}", i + 1)).font(type_::BODY).h(NUMBER_H).a11y_hidden();
-    let number = if i == s.page {
+    let number = if i == s.per_doc.page {
         el().key("current").px(space::S2).radius(radius::SM).fill(k.c.bg_accent).child(number.color(Color::WHITE))
     } else {
         number.color(k.c.text_muted)

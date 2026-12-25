@@ -93,7 +93,7 @@ impl State {
 
     /// Is a comment card open whose comment is out of view?
     fn card_out_of_view(&self) -> bool {
-        self.card.is_some() && !self.card_shows()
+        self.per_doc.card.is_some() && !self.card_shows()
     }
 
     /// Esc in one of the sidebar's lists, which has the keys: closes the comment card (its typing
@@ -112,7 +112,7 @@ impl State {
         if tx.key_repeat() {
             return true;
         }
-        if self.card.is_some() {
+        if self.per_doc.card.is_some() {
             self.escape_card()
         } else {
             leave(self, tx)

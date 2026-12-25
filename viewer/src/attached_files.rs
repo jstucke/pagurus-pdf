@@ -133,7 +133,7 @@ impl State {
     /// Why Remove is disabled, if it is: the document's files can't change, or no file is
     /// selected.
     pub(crate) fn remove_file_blocked(&self) -> Option<&'static str> {
-        self.files_blocked().or(self.attached_files.selected.is_none().then_some(SELECT_TO_REMOVE))
+        self.files_blocked().or(self.per_doc.attached_files.selected.is_none().then_some(SELECT_TO_REMOVE))
     }
 
     /// Remove: takes the selected file out of the document as one edit, and selects the file
@@ -144,7 +144,9 @@ impl State {
         if self.remove_file_blocked().is_some() {
             return;
         }
-        let (Some(at), Some((_, place))) = (self.attached_files.selected, self.attached_files.selected_file()) else {
+        let (Some(at), Some((_, place))) =
+            (self.per_doc.attached_files.selected, self.per_doc.attached_files.selected_file())
+        else {
             return;
         };
         if self.asks_to_repair(State::remove_selected_file) {
@@ -153,7 +155,7 @@ impl State {
         if !self.edit_bringing(Edit::RemoveAttachedFile { index: place }, Vec::new(), tx) {
             return;
         }
-        let files = &mut self.attached_files;
+        let files = &mut self.per_doc.attached_files;
         files.selected = files.files.len().checked_sub(1).map(|last| at.min(last));
         if let Some(at) = files.selected {
             tx.scroll_into_view_in(LIST, row_key(at));
@@ -162,8 +164,8 @@ impl State {
 
     /// A press on the row of the file at `i`: selects it alone and gives the list the keys.
     pub(crate) fn press_file(&mut self, i: usize, tx: &mut Tx) {
-        if i < self.attached_files.files.len() {
-            self.attached_files.selected = Some(i);
+        if i < self.per_doc.attached_files.files.len() {
+            self.per_doc.attached_files.selected = Some(i);
         }
         self.focus_list(LIST, false, tx);
     }
@@ -179,7 +181,7 @@ impl State {
             return;
         }
         self.press_file(i, tx);
-        if self.attached_files.selected == Some(i) {
+        if self.per_doc.attached_files.selected == Some(i) {
             self.overlays.file_menu = Some(at);
         }
     }
@@ -188,7 +190,7 @@ impl State {
     /// be read. Nothing without a selected file.
     pub(crate) fn save_file_copy(&mut self, tx: &mut Tx) {
         self.overlays.file_menu = None;
-        let (Some((file, place)), Some(doc)) = (self.attached_files.selected_file(), &self.doc) else { return };
+        let (Some((file, place)), Some(doc)) = (self.per_doc.attached_files.selected_file(), &self.doc) else { return };
         let name = file.name.clone();
         let data = Document::open_with_password(doc.bytes.clone(), doc.password.as_str())
             .ok()
@@ -237,7 +239,7 @@ impl State {
             // Backspace too, as in the Pages list (it's Delete on a Mac keyboard).
             Key::Delete | Key::Backspace => self.remove_selected_file(tx),
             _ => {
-                let files = &mut self.attached_files;
+                let files = &mut self.per_doc.attached_files;
                 let Some(to) = list_move(&e.key, files.selected, files.files.len()) else { return false };
                 if let Some(to) = to {
                     files.selected = Some(to);

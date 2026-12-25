@@ -44,8 +44,9 @@ pub(crate) fn page_range(page: usize, a: Caret, b: Caret, len: usize) -> std::op
     start..end.max(start)
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub(crate) enum DragMode {
+    #[default]
     None,
     /// A drag from a single click: the selection follows the pointer glyph by glyph.
     Chars,
@@ -59,47 +60,47 @@ impl State {
     }
 
     pub(crate) fn on_drag(&mut self, d: &mut Drag, tx: &mut Tx) {
-        if d.phase != Phase::Up && self.drag != DragMode::Fixed {
+        if d.phase != Phase::Up && self.per_doc.drag != DragMode::Fixed {
             self.scroll_towards(d.x, d.y, tx);
         }
         let Some((page, p)) = self.hit(d.x, d.y) else { return };
         match d.phase {
             Phase::Down => {
                 let Some(caret) = self.caret(page, p) else {
-                    self.sel = None;
-                    self.drag = DragMode::Chars;
+                    self.per_doc.sel = None;
+                    self.per_doc.drag = DragMode::Chars;
                     return;
                 };
                 if d.clicks >= 2
                     && let Some((text, glyph)) = self.page_text(page).and_then(|t| t.glyph_at(p).map(|g| (t, g)))
                 {
                     let r = if d.clicks == 2 { text.word_at(glyph) } else { text.line_at(glyph) };
-                    self.sel =
+                    self.per_doc.sel =
                         Some(Selection { anchor: Caret { page, idx: r.start }, focus: Caret { page, idx: r.end } });
-                    self.drag = DragMode::Fixed;
+                    self.per_doc.drag = DragMode::Fixed;
                     return;
                 }
-                self.sel = match self.sel {
+                self.per_doc.sel = match self.per_doc.sel {
                     Some(sel) if tx.mods().shift => Some(Selection { anchor: sel.anchor, focus: caret }),
                     _ => Some(Selection { anchor: caret, focus: caret }),
                 };
-                self.drag = DragMode::Chars;
+                self.per_doc.drag = DragMode::Chars;
             }
             Phase::Move => {
-                if self.drag == DragMode::Chars
+                if self.per_doc.drag == DragMode::Chars
                     && let Some(caret) = self.caret(page, p)
                 {
-                    match &mut self.sel {
+                    match &mut self.per_doc.sel {
                         Some(sel) => sel.focus = caret,
-                        None => self.sel = Some(Selection { anchor: caret, focus: caret }),
+                        None => self.per_doc.sel = Some(Selection { anchor: caret, focus: caret }),
                     }
                 }
             }
             Phase::Up => {
-                if self.sel.is_some_and(|s| s.is_empty()) {
-                    self.sel = None;
+                if self.per_doc.sel.is_some_and(|s| s.is_empty()) {
+                    self.per_doc.sel = None;
                 }
-                self.drag = DragMode::None;
+                self.per_doc.drag = DragMode::None;
             }
         }
     }
@@ -149,15 +150,15 @@ impl State {
         let over_annotation = at.is_some_and(|(x, y)| self.annotation_at(x, y).is_some_and(|id| self.takes_clicks(id)));
         let over_place = at.is_some_and(|(x, y)| self.places_at(x, y));
         let over = (over_text, over_annotation, over_place);
-        let changed = over != (self.over_text, self.over_annotation, self.over_place);
-        (self.over_text, self.over_annotation, self.over_place) = over;
+        let changed = over != (self.per_doc.over_text, self.per_doc.over_annotation, self.per_doc.over_place);
+        (self.per_doc.over_text, self.per_doc.over_annotation, self.per_doc.over_place) = over;
         changed
     }
 
     /// The Select tool's cursor: the I-beam over text lines and during a select drag, else
     /// the arrow.
     pub(crate) fn select_cursor(&self) -> Cursor {
-        if self.over_text || self.drag != DragMode::None { Cursor::Text } else { Cursor::Default }
+        if self.per_doc.over_text || self.per_doc.drag != DragMode::None { Cursor::Text } else { Cursor::Default }
     }
 
     pub(crate) fn select_all(&mut self) {
@@ -166,12 +167,13 @@ impl State {
         }
         let Some(last) = self.doc.as_ref().map(|d| d.pages.len() - 1) else { return };
         // `usize::MAX` is the end of the page, whatever its length: no need to extract it now.
-        self.sel = Some(Selection { anchor: Caret { page: 0, idx: 0 }, focus: Caret { page: last, idx: usize::MAX } });
+        self.per_doc.sel =
+            Some(Selection { anchor: Caret { page: 0, idx: 0 }, focus: Caret { page: last, idx: usize::MAX } });
     }
 
     /// Pages of the selection whose text isn't extracted yet (and hasn't failed).
     pub(crate) fn missing_text(&self) -> Vec<usize> {
-        let (Some(sel), Some(doc)) = (self.sel, &self.doc) else { return Vec::new() };
+        let (Some(sel), Some(doc)) = (self.per_doc.sel, &self.doc) else { return Vec::new() };
         let (a, b) = sel.ordered();
         (a.page..=b.page).filter(|&p| doc.pages[p].text.is_none() && !doc.pages[p].text_failed).collect()
     }
@@ -179,21 +181,21 @@ impl State {
     /// Ctrl+C: copy now if every selected page's text is there, else have the workers extract the
     /// rest and copy from `poll` when they're done (a select-all on a long document).
     pub(crate) fn copy(&mut self, tx: &mut Tx) {
-        if self.sel.is_none_or(|s| s.is_empty()) {
+        if self.per_doc.sel.is_none_or(|s| s.is_empty()) {
             return;
         }
         if self.missing_text().is_empty() {
             self.copy_now(tx);
         } else {
-            self.copy_pending = true;
-            self.submitted.clear();
+            self.per_doc.copy_pending = true;
+            self.per_doc.submitted.clear();
         }
     }
 
     /// Copy the selection, skipping pages whose text extraction failed.
     pub(crate) fn copy_now(&mut self, tx: &mut Tx) {
-        self.copy_pending = false;
-        let (Some(sel), Some(doc)) = (self.sel, &self.doc) else { return };
+        self.per_doc.copy_pending = false;
+        let (Some(sel), Some(doc)) = (self.per_doc.sel, &self.doc) else { return };
         let (a, b) = sel.ordered();
         let mut out = String::new();
         for (page, slot) in doc.pages.iter().enumerate().take(b.page + 1).skip(a.page) {

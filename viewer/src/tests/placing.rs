@@ -183,7 +183,7 @@ fn a_dragged_box_is_where_the_signature_shows_on_either_page_whichever_way_its_d
             drag_on(&mut rt, page, from, to);
             assert_eq!(visible(&rt), (page, [100, 300, 300, 400]), "{from:?} to {to:?}");
             assert_eq!(hint(&rt), None);
-            assert!(rt.state.sel.is_none(), "nothing selected");
+            assert!(rt.state.per_doc.sel.is_none(), "nothing selected");
         }
     }
 }
@@ -320,7 +320,7 @@ fn a_press_beside_the_pages_does_nothing() {
     click(&mut rt, gap, 1);
     settle(&mut rt);
     assert!(still_placing(&rt));
-    assert!(rt.state.sel.is_none() && !shown(&rt, "placing-box"));
+    assert!(rt.state.per_doc.sel.is_none() && !shown(&rt, "placing-box"));
     assert_eq!(cursor_at(&mut rt, to), Cursor::Crosshair, "over a page");
 }
 
@@ -330,11 +330,11 @@ fn links_take_no_clicks_or_drags() {
     let at = over_link(&rt, 0, 0.5);
     assert_eq!(cursor_at(&mut rt, at), Cursor::Crosshair);
     assert_eq!(super::tooltip_at(&mut rt, at), None);
-    let page = rt.state.page;
+    let page = rt.state.per_doc.page;
     click(&mut rt, at, 1);
     settle(&mut rt);
     assert_eq!(rt.state.signing_place(), Some(&SignaturePlace::Invisible { page: 0 }));
-    assert_eq!(rt.state.page, page, "not followed");
+    assert_eq!(rt.state.per_doc.page, page, "not followed");
     assert!(!dialog_open(&rt));
     let mut rt = placing_on(SAMPLE);
     drag(&mut rt, at, &[(at.0 + 40.0, at.1 + 40.0), (at.0 + 150.0, at.1 + 100.0)]);
@@ -346,16 +346,16 @@ fn links_take_no_clicks_or_drags() {
 fn comments_take_no_clicks_and_open_no_menu_and_an_open_card_closes() {
     let mut rt = comments_doc();
     click_comment(&mut rt, 1, 0);
-    assert!(rt.state.card.is_some());
+    assert!(rt.state.per_doc.card.is_some());
     press(&mut rt, "sign");
-    assert_eq!(rt.state.card, None);
+    assert_eq!(rt.state.per_doc.card, None);
     let at = over_comment(&rt, 1, 0, 0);
     assert_eq!(tooltip_at(&mut rt, at), None);
     right_click(&mut rt, at);
     assert!(rt.state.overlays.comment_menu.is_none());
     click(&mut rt, at, 1);
     settle(&mut rt);
-    assert_eq!(rt.state.card, None);
+    assert_eq!(rt.state.per_doc.card, None);
     assert_eq!(rt.state.signing_place(), Some(&SignaturePlace::Invisible { page: 1 }));
 }
 
@@ -406,17 +406,17 @@ fn esc_leaves_placing_mode_before_it_does_anything_else() {
     press(&mut rt, "sign");
     press_key(&mut rt, Key::Escape);
     assert!(!rt.state.is_placing() && rt.state.signing_place().is_none());
-    assert!(rt.state.sel.is_some(), "the selection stays");
+    assert!(rt.state.per_doc.sel.is_some(), "the selection stays");
     rt.repeat_key(KeyEvent { key: Key::Escape, mods: Mods::default() });
     settle(&mut rt);
-    assert!(rt.state.sel.is_some(), "also while it's held");
+    assert!(rt.state.per_doc.sel.is_some(), "also while it's held");
     press_key(&mut rt, Key::Escape);
-    assert!(rt.state.sel.is_none(), "the next one clears it");
+    assert!(rt.state.per_doc.sel.is_none(), "the next one clears it");
     // Placing mode aside, a held Esc is as before.
     select_on(&mut rt, 0, "Signature fields");
     rt.repeat_key(KeyEvent { key: Key::Escape, mods: Mods::default() });
     settle(&mut rt);
-    assert!(rt.state.sel.is_none());
+    assert!(rt.state.per_doc.sel.is_none());
 }
 
 #[test]
@@ -471,7 +471,7 @@ fn esc_during_a_drag_drops_the_box_and_leaves_placing_mode() {
         settle(&mut rt);
         assert!(!rt.state.is_placing() && rt.state.signing_place().is_none());
         assert!(overlay(&rt, "placing-box").is_none());
-        assert!(rt.state.sel.is_none());
+        assert!(rt.state.per_doc.sel.is_none());
     }
 }
 
@@ -485,7 +485,7 @@ fn where_only_empty_fields_can_be_signed_the_hint_says_so_and_the_page_takes_not
     drag_on(&mut rt, 0, (100.0, 300.0), (300.0, 400.0));
     drag_on(&mut rt, 0, (320.0, 210.0), (420.0, 300.0));
     assert!(still_placing(&rt));
-    assert!(rt.state.sel.is_none());
+    assert!(rt.state.per_doc.sel.is_none());
     let at = over_spot(&rt, RowId::EmptyField(0));
     assert_eq!(cursor_at(&mut rt, at), Cursor::Pointer);
     click(&mut rt, at, 1);
@@ -546,7 +546,7 @@ fn where_only_empty_fields_can_be_signed_and_none_shows_sign_opens_the_tab_at_th
     assert!(!rt.state.is_placing() && rt.state.signing_place().is_none());
     assert!(rt.state.sidebar_shown());
     assert_eq!(rt.state.sidebar_tab(), SidebarTab::Signatures);
-    assert_eq!(rt.state.signature_list.selected(), Some(RowId::EmptyField(0)));
+    assert_eq!(rt.state.per_doc.signature_list.selected(), Some(RowId::EmptyField(0)));
     assert!(list_has_keys(&rt) && shown(&rt, "empty-field0-sign"));
 }
 
@@ -661,7 +661,7 @@ fn in_single_page_a_box_works_and_a_page_turn_during_a_drag_drops_it() {
     press(&mut rt, "sign");
     let (x, y) = hold_drag(&mut rt, (100.0, 300.0), (300.0, 400.0));
     press_key(&mut rt, Key::Right);
-    assert_eq!(rt.state.page, 1);
+    assert_eq!(rt.state.per_doc.page, 1);
     assert!(overlay(&rt, "placing-box").is_none());
     press_key(&mut rt, Key::Left);
     assert!(overlay(&rt, "placing-box").is_none(), "for good");
@@ -693,7 +693,7 @@ fn placing_mode_ends_once_no_place_is_left() {
     let fields = crate::signature_list::SignatureFields::read(
         &pdfcore::Document::open(Arc::new(std::fs::read(SAMPLE).unwrap())).unwrap(),
     );
-    rt.update(|s, _| s.signature_list.set_fields(fields));
+    rt.update(|s, _| s.per_doc.signature_list.set_fields(fields));
     settle(&mut rt);
     assert!(!rt.state.is_placing());
     assert_eq!(hint(&rt), None);

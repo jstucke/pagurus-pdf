@@ -177,10 +177,10 @@ impl State {
     /// Selects comment `id` in the list, jumps to it (see the module's doc) as part of a run of
     /// tree jumps, and opens its card. False if the list hasn't got it.
     pub(crate) fn open_listed_comment(&mut self, id: CommentId, tx: &mut Tx) -> bool {
-        if self.no_pages() || self.comment_list.row(id).is_none() {
+        if self.no_pages() || self.per_doc.comment_list.row(id).is_none() {
             return false;
         }
-        self.comment_list.selected = Some(id);
+        self.per_doc.comment_list.selected = Some(id);
         self.remember_tree_jump(tx, |s, tx| s.show_comment(id, tx));
         self.take_listed_comments(id.page);
         self.open_card(id, tx);
@@ -191,7 +191,7 @@ impl State {
     /// else the one before, scrolled into view, without a jump or its card. After the last one,
     /// the keys go back to the document.
     pub(crate) fn delete_listed_comment(&mut self, id: CommentId, tx: &mut Tx) {
-        let Some(at) = self.comment_list.rows.iter().position(|r| r.id == id) else { return };
+        let Some(at) = self.per_doc.comment_list.rows.iter().position(|r| r.id == id) else { return };
         if self.comment_edits_blocked().is_none() && self.asks_to_repair(move |s, tx| s.delete_listed_comment(id, tx)) {
             return;
         }
@@ -200,9 +200,9 @@ impl State {
             return;
         }
         // One row went (a group and replies are in their head's row), so the next is at `at`.
-        let rows = &self.comment_list.rows;
+        let rows = &self.per_doc.comment_list.rows;
         let next = rows.get(at).or_else(|| rows.get(at.checked_sub(1)?)).map(|r| r.id);
-        self.comment_list.selected = next;
+        self.per_doc.comment_list.selected = next;
         match next {
             Some(next) => tx.scroll_into_view_in(LIST, row_key(next)),
             // The list goes, and the keys with it to the document (not to whatever's near it).
@@ -215,11 +215,11 @@ impl State {
     /// card's typing is committed first, as on the page (see `comments`).
     pub(crate) fn open_comment_row_menu(&mut self, id: CommentId, at: PointerPress, tx: &mut Tx) {
         // The menu doesn't open over "Repair file?", nor late, after it.
-        if self.comment_list.row(id).is_none() || self.typing_asks_to_repair(State::commit_card_text) {
+        if self.per_doc.comment_list.row(id).is_none() || self.typing_asks_to_repair(State::commit_card_text) {
             return;
         }
         self.commit_card_text(tx);
-        self.comment_list.selected = Some(id);
+        self.per_doc.comment_list.selected = Some(id);
         self.take_listed_comments(id.page);
         self.focus_list(LIST, false, tx);
         if self.comment(id).is_some() {
@@ -239,13 +239,13 @@ impl State {
         match e.key {
             // Backspace too, as in the Files list.
             Key::Delete | Key::Backspace => {
-                if let Some(id) = self.comment_list.selected {
+                if let Some(id) = self.per_doc.comment_list.selected {
                     self.delete_listed_comment(id, tx);
                 }
             }
             _ => {
-                let rows = &self.comment_list.rows;
-                let at = self.comment_list.selected.and_then(|id| rows.iter().position(|r| r.id == id));
+                let rows = &self.per_doc.comment_list.rows;
+                let at = self.per_doc.comment_list.selected.and_then(|id| rows.iter().position(|r| r.id == id));
                 let Some(to) = list_move(&e.key, at, rows.len()) else { return false };
                 if let Some(to) = to {
                     self.choose_comment(rows[to].id, tx);
@@ -259,7 +259,7 @@ impl State {
     /// beside as the anchor: the card shows only while that does (see [`State::card_shows`]). A
     /// comment without an area: its page.
     fn show_comment(&mut self, id: CommentId, tx: &mut Tx) {
-        match self.comment_list.row(id).and_then(|r| Some((bounds(&r.comment)?, card_anchor(&r.comment)?))) {
+        match self.per_doc.comment_list.row(id).and_then(|r| Some((bounds(&r.comment)?, card_anchor(&r.comment)?))) {
             Some((area, anchor)) => self.show_area(id.page, area, anchor, tx),
             None => self.go_to_page(id.page, tx),
         }
@@ -268,7 +268,7 @@ impl State {
     /// Page `page`'s comments, taken from the list where they aren't read yet (they come with the
     /// page's text), so a card, a comment's menu or a delete can act on them there.
     fn take_listed_comments(&mut self, page: usize) {
-        let comments = self.comment_list.comments_on(page);
+        let comments = self.per_doc.comment_list.comments_on(page);
         if let Some(p) = self.doc.as_mut().and_then(|d| d.pages.get_mut(page))
             && p.comments.is_empty()
         {
@@ -279,9 +279,9 @@ impl State {
     /// While the sidebar shows the Comments tab, the open card's row is selected and scrolled
     /// into view.
     pub(crate) fn list_follows_card(&mut self, tx: &mut Tx) {
-        let Some(id) = self.card.filter(|&id| self.comment_list.row(id).is_some()) else { return };
+        let Some(id) = self.per_doc.card.filter(|&id| self.per_doc.comment_list.row(id).is_some()) else { return };
         if self.sidebar_shown() && self.sidebar_tab() == SidebarTab::Comments {
-            self.comment_list.selected = Some(id);
+            self.per_doc.comment_list.selected = Some(id);
             tx.scroll_into_view_in(LIST, row_key(id));
         }
     }

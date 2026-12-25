@@ -75,7 +75,7 @@ fn asks(rt: &Runtime<State>) -> bool {
 
 /// Whether each signature's signer is verified.
 fn verified(rt: &Runtime<State>) -> Vec<bool> {
-    rt.state.signature_list.rows().iter().map(|r| is_verified(&r.signature)).collect()
+    rt.state.per_doc.signature_list.rows().iter().map(|r| is_verified(&r.signature)).collect()
 }
 
 #[test]
@@ -116,7 +116,7 @@ fn trusting_a_signers_certificate_verifies_all_their_signatures_at_once_and_nobo
     press(&mut rt, "trust-confirm");
     assert!(!asks(&rt) && list_has_keys(&rt));
     assert_eq!(verified(&rt), [false, true, true], "without opening the document again");
-    assert_eq!(rt.state.signature_list.selected(), Some(RowId::Signature(1)));
+    assert_eq!(rt.state.per_doc.signature_list.selected(), Some(RowId::Signature(1)));
     assert_eq!(statements(&rt, "signature1")[1], ("Signer verified".into(), "check"));
     let texts = row_texts(&rt, RowId::Signature(1));
     assert!(texts.iter().any(|t| t == "Trusted through the signer's own certificate"), "{texts:?}");
@@ -241,7 +241,7 @@ fn a_comment_card_out_of_view_doesnt_take_the_keys_back_later() {
     click(&mut rt, (x + w / 2.0, y + h / 2.0), 1);
     rt.update(|s, tx| s.go_to_page(3, tx));
     settle(&mut rt);
-    assert!(!shown(&rt, "card-text") && rt.state.card_text.focused);
+    assert!(!shown(&rt, "card-text") && rt.state.per_doc.card_text.focused);
     press(&mut rt, &button(0));
     press_key(&mut rt, Key::Escape);
     rt.update(|s, tx| s.go_to_page(0, tx));
@@ -271,7 +271,7 @@ fn a_double_click_whose_second_click_lands_on_the_button_is_its_rows() {
         click(&mut rt, at, 1);
         settle(&mut rt);
         assert!(!asks(&rt), "{down} points down");
-        assert_eq!(rt.state.signature_list.selected(), Some(RowId::Signature(1)), "{down} points down");
+        assert_eq!(rt.state.per_doc.signature_list.selected(), Some(RowId::Signature(1)), "{down} points down");
     }
     assert!(landed, "a second click on the button");
 }
@@ -344,8 +344,8 @@ fn typing_in_a_comment_card_is_committed_before_the_question() {
     wait(&mut rt, 1.0);
     press(&mut rt, &button(0));
     assert!(asks(&rt) && rt.state.can_undo(), "one edit, not lost behind the question");
-    let text = rt.state.card_text.text.clone();
+    let text = rt.state.per_doc.card_text.text.clone();
     type_key(&mut rt, "x", Mods::default());
     settle(&mut rt);
-    assert_eq!(rt.state.card_text.text, text, "the question has the keys");
+    assert_eq!(rt.state.per_doc.card_text.text, text, "the question has the keys");
 }

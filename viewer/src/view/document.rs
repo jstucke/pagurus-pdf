@@ -36,15 +36,15 @@ const BOX_BORDER: Color = Color { a: 1.0, ..HIGHLIGHT };
 pub(super) fn document(s: &State, doc: &Doc, k: &Kit, layer: &mut Vec<El>) -> El {
     let lay = s.layout().expect("a document has a layout");
     let visible = s.visible().unwrap_or((0, 0));
-    let sel = s.sel.filter(|x| !x.is_empty()).map(|x| x.ordered());
+    let sel = s.per_doc.sel.filter(|x| !x.is_empty()).map(|x| x.ordered());
     let cursor = if s.panning() {
         Cursor::Grabbing
     } else if s.presses_place() {
         Cursor::Crosshair
-    } else if s.over_annotation && s.drag == DragMode::None {
+    } else if s.per_doc.over_annotation && s.per_doc.drag == DragMode::None {
         Cursor::Pointer
-    } else if s.is_placing() && s.drag == DragMode::None {
-        match (s.hand_drags(), s.over_place) {
+    } else if s.is_placing() && s.per_doc.drag == DragMode::None {
+        match (s.hand_drags(), s.per_doc.over_place) {
             (true, _) => Cursor::Grab,
             (false, true) => Cursor::Crosshair,
             (false, false) => Cursor::Default,
@@ -69,7 +69,7 @@ pub(super) fn document(s: &State, doc: &Doc, k: &Kit, layer: &mut Vec<El>) -> El
         .on_secondary_press_local(|s: &mut State, p, tx| {
             s.open_menu_at(p.x, p.y, p.window(), tx);
         });
-    let pressed = s.annotation_gesture.and_then(|g| g.element());
+    let pressed = s.per_doc.annotation_gesture.and_then(|g| g.element());
     for i in lay.shown.clone() {
         let slot = &doc.pages[i];
         let [x, y, w, h] = lay.rects[i];
@@ -112,7 +112,7 @@ pub(super) fn document(s: &State, doc: &Doc, k: &Kit, layer: &mut Vec<El>) -> El
         for comment in &slot.comments {
             let id = CommentId { page: i, order: comment.order };
             let mut els = Vec::new();
-            if let (true, Some(anchor)) = (near && s.card == Some(id), comments::card_anchor(comment)) {
+            if let (true, Some(anchor)) = (near && s.per_doc.card == Some(id), comments::card_anchor(comment)) {
                 els.push(card_anchor_el(s, id, anchor));
             }
             if reacts(AnnotationId::Comment(id)) {
@@ -121,7 +121,7 @@ pub(super) fn document(s: &State, doc: &Doc, k: &Kit, layer: &mut Vec<El>) -> El
             }
             annots.push((Some(comment.order), els));
         }
-        for spot in s.signature_list.spots_on(i) {
+        for spot in s.per_doc.signature_list.spots_on(i) {
             if reacts(AnnotationId::SignatureField(spot.id)) {
                 annots.push((spot.order, vec![signature_field_el(s, spot)]));
             }
@@ -204,7 +204,7 @@ fn comment_el(s: &State, id: CommentId, comment: &Comment, k: usize, bounds: Rec
         (0, None) => e.role("button").label(comments::name(comment)),
         _ => e.a11y_hidden(),
     };
-    if s.card == Some(id) {
+    if s.per_doc.card == Some(id) {
         return e;
     }
     with_tooltip(e, comments::tooltip_rows(comment))
@@ -219,7 +219,7 @@ fn signature_field_el(s: &State, spot: PageSpot) -> El {
     let i = match spot.id.row {
         RowId::Signature(i) => i,
         RowId::EmptyField(i) => {
-            let Some(field) = s.signature_list.empty_fields().get(i) else { return e };
+            let Some(field) = s.per_doc.signature_list.empty_fields().get(i) else { return e };
             let blocked = s.field_signing_blocked();
             return e
                 .role("button")
@@ -229,7 +229,7 @@ fn signature_field_el(s: &State, spot: PageSpot) -> El {
                 .help(empty_fields::tooltip(blocked));
         }
     };
-    let Some(row) = s.signature_list.rows().get(i) else { return e };
+    let Some(row) = s.per_doc.signature_list.rows().get(i) else { return e };
     let e = e.role("button").label(signed_by(&row.signature)).description(signature_spots::description(row));
     with_tooltip(e, signature_spots::tooltip_rows(row))
 }

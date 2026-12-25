@@ -45,14 +45,14 @@ pub(super) fn signatures_tab(s: &State, k: &Kit, t: &Theme) -> El {
         .grow(1.0)
         .min_h(0.0)
         .on_key(|s: &mut State, e, tx| s.list_key(e, tx, State::signature_list_key));
-    let (signatures, empty) = (s.signature_list.rows(), s.signature_list.empty_fields());
-    let status = match s.signature_list.checked() {
+    let (signatures, empty) = (s.per_doc.signature_list.rows(), s.per_doc.signature_list.empty_fields());
+    let status = match s.per_doc.signature_list.checked() {
         CheckState::Checking => Some("Checking signatures…"),
         CheckState::Failed => Some("The signatures couldn't be checked"),
         CheckState::Done(_) if signatures.is_empty() && empty.is_empty() => Some("No signatures"),
         CheckState::Done(_) => None,
     };
-    let selected = s.signature_list.selected();
+    let selected = s.per_doc.signature_list.selected();
     let is_selected = |id| selected == Some(id);
     let blocked = s.field_signing_blocked();
     let signatures =
@@ -71,12 +71,12 @@ pub(super) fn signatures_tab(s: &State, k: &Kit, t: &Theme) -> El {
         // Not on the list itself, which couldn't have the keys then.
         .on_background_press_tx(|s: &mut State, tx| s.press_beside_signature_rows(tx))
         .on_wheel(|s: &mut State, _, _| {
-            s.signature_list.forget_click();
+            s.per_doc.signature_list.forget_click();
             false
         })
         .child(col().w_full().children(rows));
     // A signature's row is gone while a check runs, though it stays selected.
-    let list = match selected.filter(|&id| s.signature_list.row_ids().any(|r| r == id)) {
+    let list = match selected.filter(|&id| s.per_doc.signature_list.row_ids().any(|r| r == id)) {
         Some(id) => list.active_descendant(row_key(id)),
         None => list,
     };

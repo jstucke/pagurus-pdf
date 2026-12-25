@@ -148,7 +148,7 @@ pub(super) fn card(rt: &Runtime<State>) -> Option<(String, String)> {
 pub(super) fn leave_card_text(rt: &mut Runtime<State>) {
     click_on(rt, "card-header");
     settle(rt);
-    assert!(!rt.state.card_text.focused, "the field gave up focus");
+    assert!(!rt.state.per_doc.card_text.focused, "the field gave up focus");
 }
 
 /// The text in the open card: in its field (its editor, keyed `input` by rune-kit, inside
@@ -222,14 +222,14 @@ fn esc_closes_the_card_before_it_clears_the_selection() {
     let mut rt = comments_app();
     command(&mut rt, 'a');
     click_comment(&mut rt, 0, ANNAS_NOTE);
-    assert!(rt.state.sel.is_some(), "a click on a comment leaves the selection");
+    assert!(rt.state.per_doc.sel.is_some(), "a click on a comment leaves the selection");
     key(&mut rt, Key::Escape);
     settle(&mut rt);
     assert_eq!(card(&rt), None);
-    assert!(rt.state.sel.is_some(), "the first Esc only closes the card");
+    assert!(rt.state.per_doc.sel.is_some(), "the first Esc only closes the card");
     key(&mut rt, Key::Escape);
     rt.frame(1.0 / 60.0);
-    assert!(rt.state.sel.is_none());
+    assert!(rt.state.per_doc.sel.is_none());
 }
 
 #[test]
@@ -1012,9 +1012,9 @@ fn a_held_esc_in_the_pages_list_closes_the_card_and_keeps_the_selected_pages_and
     pages::click_thumb(&mut rt, 0, Mods::default());
     pages::click_thumb(&mut rt, 1, pages::shift());
     assert_eq!(pages::selected(&rt), [0, 1]);
-    assert!(rt.state.card.is_some(), "the card stays open");
+    assert!(rt.state.per_doc.card.is_some(), "the card stays open");
     hold_key(&mut rt, Key::Escape);
-    assert_eq!(rt.state.card, None, "the card closes");
+    assert_eq!(rt.state.per_doc.card, None, "the card closes");
     assert_eq!(pages::selected(&rt), [0, 1], "the pages stay selected");
     assert_eq!(focused(&rt).as_deref(), Some("thumbnails"), "the repeats don't leave the list");
     // The next one clears the selection, but goes no further while it's held.
@@ -1031,9 +1031,9 @@ fn a_held_esc_in_the_outline_closes_the_card_and_stays_in_the_outline() {
     open_outline(&mut rt);
     click_comment(&mut rt, 0, ZOES_NOTE);
     click_entry(&mut rt, "Comments");
-    assert!(rt.state.card.is_some(), "the card stays open");
+    assert!(rt.state.per_doc.card.is_some(), "the card stays open");
     hold_key(&mut rt, Key::Escape);
-    assert_eq!(rt.state.card, None, "the card closes");
+    assert_eq!(rt.state.per_doc.card, None, "the card closes");
     assert_eq!(focused(&rt).as_deref(), Some("outline"), "the repeats don't leave the outline");
     press_key(&mut rt, Key::Escape);
     assert_eq!(focused(&rt), None, "back to the document");
@@ -1042,10 +1042,10 @@ fn a_held_esc_in_the_outline_closes_the_card_and_stays_in_the_outline() {
 /// Opens Zoë's note's card, its field focused, and scrolls it out of view.
 fn leave_a_card_behind(rt: &mut Runtime<State>) {
     click_comment(rt, 0, ZOES_NOTE);
-    assert!(rt.state.card_text.focused, "ready for typing");
+    assert!(rt.state.per_doc.card_text.focused, "ready for typing");
     rt.update(|s, tx| s.go_to_page(3, tx));
     settle(rt);
-    assert!(rt.state.card.is_some() && !rt.state.card_shows(), "the card's comment is out of view");
+    assert!(rt.state.per_doc.card.is_some() && !rt.state.card_shows(), "the card's comment is out of view");
 }
 
 /// Scrolls back to the card [`leave_a_card_behind`] left; what has the keys then.
@@ -1103,7 +1103,7 @@ fn a_click_in_the_sidebar_commits_the_typing_in_a_card_out_of_view() {
     let mut rt = comments_app();
     pages::open_pages(&mut rt);
     click_comment(&mut rt, 0, ZOES_NOTE);
-    let id = rt.state.card.expect("its card");
+    let id = rt.state.per_doc.card.expect("its card");
     command(&mut rt, 'a');
     type_key(&mut rt, "Typed, then left.", Mods::default());
     rt.update(|s, tx| s.go_to_page(3, tx));

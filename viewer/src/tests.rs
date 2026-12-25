@@ -49,6 +49,7 @@ mod form_view;
 mod insert;
 mod mark_control;
 mod marks;
+mod opening;
 mod pages;
 mod password;
 mod placing;
@@ -239,7 +240,7 @@ fn ctrl_plus_zooms_in_and_rerenders_sharp() {
     }
     let s = &rt.state;
     assert!(s.zoom > before && s.fit.is_none(), "{before} -> {}", s.zoom);
-    let slot = &s.doc.as_ref().unwrap().pages[s.page];
+    let slot = &s.doc.as_ref().unwrap().pages[s.per_doc.page];
     assert!(
         (slot.rendered_scale() - s.zoom * 2.0).abs() / (s.zoom * 2.0) < 0.15,
         "re-rendered: {} vs {}",
@@ -361,7 +362,7 @@ fn next_page_twice_in_a_row_moves_two_pages() {
     rt.frame(1.0 / 60.0);
     key(&mut rt, Key::Right);
     settle(&mut rt);
-    assert_eq!(rt.state.page, 2);
+    assert_eq!(rt.state.per_doc.page, 2);
     // The last page is short, so the view stops at the end with it in the upper part.
     let top = drawn(&rt, 2)[1];
     let v = rect(&rt, "viewport");
@@ -371,7 +372,7 @@ fn next_page_twice_in_a_row_moves_two_pages() {
 #[test]
 fn a_zoom_during_a_render_rerenders_once_that_render_finishes() {
     let mut rt = app();
-    let page = rt.state.page;
+    let page = rt.state.per_doc.page;
     rt.state.workers.as_ref().unwrap().start_render_for_test(page);
     // Two steps (121% -> 150%): enough change to need a sharper render.
     command(&mut rt, '=');
@@ -866,12 +867,12 @@ fn the_cursor_follows_the_content_that_moves_under_a_resting_pointer() {
     // The second page's text ends near its top: below that, the pointer rests on blank paper.
     key(&mut rt, Key::Right);
     settle(&mut rt);
-    assert_eq!(rt.state.page, 1);
+    assert_eq!(rt.state.per_doc.page, 1);
     assert_eq!(rt.cursor(), Cursor::Default, "after scrolling to the second page");
     // Opening a document shows its first page, with the same line under the pointer.
     rt.drop_files(vec![SAMPLE.into()], Some(p));
     settle(&mut rt);
-    assert_eq!(rt.state.page, 0);
+    assert_eq!(rt.state.per_doc.page, 0);
     assert_eq!(rt.cursor(), Cursor::Text, "after opening the document again");
 }
 
@@ -889,7 +890,7 @@ fn the_i_beam_shows_once_the_text_under_a_resting_pointer_arrives() {
     assert_eq!(cursor_at(&mut rt, word), Cursor::Default, "no text yet");
     // Now the workers extract it, while the pointer rests.
     rt.state.doc.as_mut().unwrap().pages[0].text_failed = false;
-    rt.state.submitted.clear();
+    rt.state.per_doc.submitted.clear();
     settle(&mut rt);
     assert!(rt.state.doc.as_ref().unwrap().pages[0].text.is_some(), "the text arrived");
     assert_eq!(rt.cursor(), Cursor::Text);
@@ -3050,7 +3051,7 @@ fn another_failure_replaces_the_toast_and_starts_its_time_again() {
 #[test]
 fn presses_on_the_toast_stay_with_it() {
     let mut rt = app_failing(OpenFailure::NoApp);
-    rt.state.sel = None;
+    rt.state.per_doc.sel = None;
     with_ctrl(&mut rt, |rt| click_link(rt, TO_THE_WEB));
     let [x, y, w, _] = rt.presented("linkfailed").expect("the toast drawn").0;
     // On the toast's own surface, beside its title: a drag selects nothing behind it.
@@ -3061,7 +3062,7 @@ fn presses_on_the_toast_stay_with_it() {
     rt.pointer_move(at.0 - 300.0, at.1 - 200.0);
     rt.pointer_up(at.0 - 300.0, at.1 - 200.0);
     settle(&mut rt);
-    assert!(rt.state.sel.is_none(), "no selection behind the toast");
+    assert!(rt.state.per_doc.sel.is_none(), "no selection behind the toast");
     assert!(toast_open(&rt));
 }
 
@@ -3171,7 +3172,7 @@ fn a_jump_to_where_the_view_already_is_adds_nothing() {
     // One step back: to where the first Home left; the second landed where it was.
     alt(&mut rt, Key::Left);
     assert_eq!(rt.state.scroll.get()[1], 300.0);
-    assert!(!rt.state.history.can_go_back());
+    assert!(!rt.state.per_doc.history.can_go_back());
 }
 
 #[test]
@@ -3179,10 +3180,10 @@ fn a_new_jump_after_back_drops_the_way_forward() {
     let mut rt = scrolled_in();
     click_link(&mut rt, TO_PAGE_2);
     alt(&mut rt, Key::Left);
-    assert!(rt.state.history.can_go_forward());
+    assert!(rt.state.per_doc.history.can_go_forward());
     key(&mut rt, Key::End);
     settle(&mut rt);
-    assert!(!rt.state.history.can_go_forward());
+    assert!(!rt.state.per_doc.history.can_go_forward());
 }
 
 #[test]
@@ -3195,7 +3196,7 @@ fn back_remembers_the_last_100_jumps() {
         rt.frame(1.0 / 60.0);
     }
     let mut steps = 0;
-    while rt.state.history.can_go_back() {
+    while rt.state.per_doc.history.can_go_back() {
         alt(&mut rt, Key::Left);
         steps += 1;
         assert!(steps <= 100, "more than 100 steps back");
@@ -3231,10 +3232,10 @@ fn back_returns_to_the_same_page_point_after_a_zoom_or_a_view_mode_change() {
 fn opening_a_document_starts_the_history_empty() {
     let mut rt = scrolled_in();
     click_link(&mut rt, TO_PAGE_2);
-    assert!(rt.state.history.can_go_back());
+    assert!(rt.state.per_doc.history.can_go_back());
     rt.state.open(Path::new(SAMPLE), None);
     settle(&mut rt);
-    assert!(!rt.state.history.can_go_back());
+    assert!(!rt.state.per_doc.history.can_go_back());
 }
 
 #[test]
@@ -3613,9 +3614,9 @@ fn an_entry_that_leads_nowhere_only_selects() {
     open_outline(&mut rt);
     let scroll = rt.state.scroll.get();
     click_entry(&mut rt, "Appendix");
-    assert_eq!(rt.state.outline.cursor(), Some("2"), "selected");
+    assert_eq!(rt.state.per_doc.outline.cursor(), Some("2"), "selected");
     assert_eq!(rt.state.scroll.get(), scroll, "no jump");
-    assert!(!rt.state.history.can_go_back());
+    assert!(!rt.state.per_doc.history.can_go_back());
 }
 
 #[test]
@@ -3650,7 +3651,7 @@ fn up_and_down_move_through_the_tree_and_jump_and_one_back_returns_to_before_the
     let browsed = rt.state.scroll.get();
     alt(&mut rt, Key::Left);
     assert_eq!(rt.state.scroll.get(), before, "one Back to before the browse");
-    assert!(!rt.state.history.can_go_back());
+    assert!(!rt.state.per_doc.history.can_go_back());
     alt(&mut rt, Key::Right);
     assert_eq!(rt.state.scroll.get(), browsed);
 }
@@ -3696,11 +3697,11 @@ fn right_and_left_open_and_close_entries_and_home_end_and_typing_move_far() {
     press_key(&mut rt, Key::Left);
     assert_eq!(tree_rows(&rt), STARTING_ROWS, "closed");
     press_key(&mut rt, Key::End);
-    assert_eq!(rt.state.outline.cursor(), Some("2.1"), "End: the last entry");
+    assert_eq!(rt.state.per_doc.outline.cursor(), Some("2.1"), "End: the last entry");
     assert_eq!(shown_text(&rt, "pageno"), "2 / 3", "a web address: no jump");
     assert!(!dialog_open(&rt), "and no asking");
     press_key(&mut rt, Key::Home);
-    assert_eq!(rt.state.outline.cursor(), Some("0"), "Home: the first entry");
+    assert_eq!(rt.state.per_doc.outline.cursor(), Some("0"), "Home: the first entry");
     type_key(&mut rt, "1", Mods::default());
     settle(&mut rt);
     assert!(below_view_top(&rt, 0, 176.0).abs() < 1.0, "typing 1 goes to 1 Introduction");
@@ -3719,14 +3720,14 @@ fn page_down_and_page_up_move_by_a_screen_of_rows() {
     open_outline(&mut rt);
     click_entry(&mut rt, "Viewer Test Document");
     press_key(&mut rt, Key::PageDown);
-    assert_eq!(rt.state.outline.cursor(), Some("1"), "2 Second Page, two rows down");
+    assert_eq!(rt.state.per_doc.outline.cursor(), Some("1"), "2 Second Page, two rows down");
     assert_eq!(shown_text(&rt, "pageno"), "2 / 3", "and jumped there");
     press_key(&mut rt, Key::PageDown);
     press_key(&mut rt, Key::PageDown);
-    assert_eq!(rt.state.outline.cursor(), Some("2.1"), "no further than the last row");
+    assert_eq!(rt.state.per_doc.outline.cursor(), Some("2.1"), "no further than the last row");
     assert!(!dialog_open(&rt), "the web address there doesn't ask");
     press_key(&mut rt, Key::PageUp);
-    assert_eq!(rt.state.outline.cursor(), Some("2"));
+    assert_eq!(rt.state.per_doc.outline.cursor(), Some("2"));
 }
 
 #[test]
@@ -3736,14 +3737,14 @@ fn the_tree_keeps_the_keys_until_esc() {
     click_entry(&mut rt, "Viewer Test Document");
     let scroll = rt.state.scroll.get();
     press_key(&mut rt, Key::Down);
-    assert_eq!(rt.state.outline.cursor(), Some("0.0"), "Down moves in the tree");
+    assert_eq!(rt.state.per_doc.outline.cursor(), Some("0.0"), "Down moves in the tree");
     type_key(&mut rt, "h", Mods::default());
     assert_eq!(rt.state.tool, Tool::Select, "tool keys pause in the tree");
     press_key(&mut rt, Key::Escape);
     let landed = rt.state.scroll.get();
     assert_ne!(landed, scroll);
     press_key(&mut rt, Key::Down);
-    assert_eq!(rt.state.outline.cursor(), Some("0.0"), "the tree has let go");
+    assert_eq!(rt.state.per_doc.outline.cursor(), Some("0.0"), "the tree has let go");
     assert!(rt.state.scroll.get()[1] > landed[1], "Down scrolls the document");
     type_key(&mut rt, "h", Mods::default());
     assert_eq!(rt.state.tool, Tool::Hand);
@@ -3759,14 +3760,14 @@ fn a_click_on_a_page_takes_the_keys_back_from_the_tree() {
     settle(&mut rt);
     let scroll = rt.state.scroll.get();
     press_key(&mut rt, Key::Down);
-    assert_eq!(rt.state.outline.cursor(), Some("0"));
+    assert_eq!(rt.state.per_doc.outline.cursor(), Some("0"));
     assert!(rt.state.scroll.get()[1] > scroll[1], "Down scrolls the document");
     // And a click on a link, which jumps.
     click_entry(&mut rt, "Viewer Test Document");
     click_link(&mut rt, TO_PAGE_2);
     let scroll = rt.state.scroll.get();
     press_key(&mut rt, Key::Down);
-    assert_eq!(rt.state.outline.cursor(), Some("0"));
+    assert_eq!(rt.state.per_doc.outline.cursor(), Some("0"));
     assert!(rt.state.scroll.get()[1] > scroll[1], "Down scrolls the document");
 }
 
@@ -3805,7 +3806,7 @@ fn space_in_the_tree_is_the_trees_even_with_no_entry_chosen() {
     // The triangle focuses the tree without choosing an entry (rune-kit's model passes Space on
     // then; it doesn't reach the window's keys).
     click_triangle(&mut rt, "2 Second Page");
-    assert_eq!(rt.state.outline.cursor(), None);
+    assert_eq!(rt.state.per_doc.outline.cursor(), None);
     type_key(&mut rt, " ", Mods::default());
     assert!(!rt.state.space_held, "Space doesn't take the Hand tool");
     assert_eq!(rt.state.current_tool(), Tool::Select);
@@ -3838,7 +3839,7 @@ fn another_documents_tree_starts_with_its_own_open_entries() {
     click_entry(&mut rt, "3 Conclusions");
     open_document(&mut rt, Path::new(SAMPLE));
     assert_eq!(tree_rows(&rt), STARTING_ROWS);
-    assert_eq!(rt.state.outline.cursor(), None);
+    assert_eq!(rt.state.per_doc.outline.cursor(), None);
 }
 
 #[test]
@@ -4080,7 +4081,7 @@ fn a_click_on_a_web_address_entry_asks_before_opening_it() {
     assert_eq!(dialog_texts(&rt)[1], WEB_ENTRY_ADDRESS);
     assert!(opened.borrow().is_empty());
     assert_eq!(rt.state.scroll.get(), scroll, "the view stays");
-    assert_eq!(rt.state.outline.cursor(), Some("2.1"), "the entry is selected");
+    assert_eq!(rt.state.per_doc.outline.cursor(), Some("2.1"), "the entry is selected");
     key(&mut rt, Key::Enter);
     settle(&mut rt);
     assert_eq!(*opened.borrow(), [WEB_ENTRY_ADDRESS], "Open opens it");
@@ -4118,12 +4119,12 @@ fn moving_onto_a_web_address_entry_with_the_keys_opens_nothing_and_doesnt_jump()
     click_entry(&mut rt, "3 Conclusions");
     let scroll = rt.state.scroll.get();
     press_key(&mut rt, Key::Down);
-    assert_eq!(rt.state.outline.cursor(), Some("2.1"));
+    assert_eq!(rt.state.per_doc.outline.cursor(), Some("2.1"));
     press_key(&mut rt, Key::Up);
     press_key(&mut rt, Key::End);
     press_key(&mut rt, Key::Home);
     press_key(&mut rt, Key::End);
-    assert_eq!(rt.state.outline.cursor(), Some("2.1"));
+    assert_eq!(rt.state.per_doc.outline.cursor(), Some("2.1"));
     assert!(!dialog_open(&rt));
     assert!(opened.borrow().is_empty());
     assert_ne!(rt.state.scroll.get(), scroll, "Home jumped");
@@ -4168,7 +4169,7 @@ fn enter_or_space_on_a_web_address_entry_with_entries_under_it_asks_too() {
         let child = pdfcore::OutlineEntry { title: "Under it".into(), open: false, action: None, children: Vec::new() };
         let entry =
             pdfcore::OutlineEntry { title: "A site".into(), open: true, action: Some(site), children: vec![child] };
-        rt.update(|s, _| s.outline = crate::outline::tree(vec![entry]));
+        rt.update(|s, _| s.per_doc.outline = crate::outline::tree(vec![entry]));
         settle(&mut rt);
         click_entry(&mut rt, "Under it");
         press_key(&mut rt, Key::Up);

@@ -106,7 +106,7 @@ fn setup(s: &mut State, waker: Waker) {
     s.workers = Some(workers);
     // The document opened before the workers were there to check its signatures.
     if let Some(bytes) = s.doc.as_ref().map(|d| d.base_bytes.clone()) {
-        s.check_signatures(bytes, true);
+        s.check_signatures(bytes);
     }
 }
 
@@ -149,7 +149,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     changed |= s.poll_form_effects(tx);
     s.overlays.forget_late_typing();
-    if s.copy_pending && s.missing_text().is_empty() {
+    if s.per_doc.copy_pending && s.missing_text().is_empty() {
         s.copy_now(tx);
         changed = true;
     }
@@ -163,12 +163,12 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     // So may the open card's comment, into the view or out of it.
     changed |= s.update_card_shows();
     let page = s.current_page();
-    if page != s.page {
-        s.page = page;
+    if page != s.per_doc.page {
+        s.per_doc.page = page;
         changed = true;
     }
     // Moved by a scroll, or a page key or link that set it.
-    changed |= s.follow_page(s.page);
+    changed |= s.follow_page(s.per_doc.page);
     // Seen every frame, so a move away and back between two wheel events counts too.
     s.drop_stale_wheel_build();
     // Clear any leftover thumbnail-release marker after the frame's press queue has drained.
@@ -200,7 +200,7 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     }
     // Esc closes the comment card before it does anything else (its typing first, there while
     // its comment is out of view).
-    if e.key == Key::Escape && s.card.is_some() {
+    if e.key == Key::Escape && s.per_doc.card.is_some() {
         s.escape_card();
         return true;
     }
@@ -260,7 +260,7 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     } else {
         let single = s.view_mode == ViewMode::SinglePage;
         match e.key {
-            Key::Escape if s.sel.is_some() => s.sel = None,
+            Key::Escape if s.per_doc.sel.is_some() => s.per_doc.sel = None,
             Key::Escape if s.clear_selected_pages() => {}
             // Checked before the plain Left and Right page keys.
             Key::Left if e.mods.alt => s.go_back(tx),
@@ -279,8 +279,8 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
             Key::PageUp => s.scroll_by(-s.viewport[1] * 0.9, tx),
             Key::Down => s.scroll_by(60.0, tx),
             Key::Up => s.scroll_by(-60.0, tx),
-            Key::Right => s.go_to_page(s.page + 1, tx),
-            Key::Left => s.go_to_page(s.page.saturating_sub(1), tx),
+            Key::Right => s.go_to_page(s.per_doc.page + 1, tx),
+            Key::Left => s.go_to_page(s.per_doc.page.saturating_sub(1), tx),
             _ => return false,
         }
     }

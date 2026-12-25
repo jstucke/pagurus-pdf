@@ -275,42 +275,42 @@ impl State {
             return;
         }
         self.commit_card_text(tx);
-        self.card = Some(id);
+        self.per_doc.card = Some(id);
         self.take_card_text();
-        self.card_text.focused = self.comment_edits_blocked().is_none();
+        self.per_doc.card_text.focused = self.comment_edits_blocked().is_none();
         self.list_follows_card(tx);
     }
 
     /// The card's field takes its comment's text as the document has it, dropping any typing.
     fn take_card_text(&mut self) {
-        let text = self.card.and_then(|id| self.comment(id)).and_then(|c| c.text.clone()).unwrap_or_default();
-        self.card_text.replace_text(text.clone());
-        self.card_text_from = text;
+        let text = self.per_doc.card.and_then(|id| self.comment(id)).and_then(|c| c.text.clone()).unwrap_or_default();
+        self.per_doc.card_text.replace_text(text.clone());
+        self.per_doc.card_text_from = text;
     }
 
     /// The open card's typing to commit: its field's text, without spaces around it, where that
     /// isn't its comment's text.
     pub(crate) fn card_typing(&self) -> Option<&str> {
-        self.card?;
-        let typed = self.card_text.text.trim();
-        (typed != self.card_text_from).then_some(typed)
+        self.per_doc.card?;
+        let typed = self.per_doc.card_text.text.trim();
+        (typed != self.per_doc.card_text_from).then_some(typed)
     }
 
     /// Commits the open card's typing, if there is any, as one edit setting its comment's text;
     /// the card stays open on it.
     pub(crate) fn commit_card_text(&mut self, tx: &mut Tx) {
-        let (Some(id), Some(text)) = (self.card, self.card_typing().map(str::to_string)) else { return };
+        let (Some(id), Some(text)) = (self.per_doc.card, self.card_typing().map(str::to_string)) else { return };
         // Taken already, so that the rebuild leaves the field, its caret and its undo as they are.
-        let from = std::mem::replace(&mut self.card_text_from, text.clone());
+        let from = std::mem::replace(&mut self.per_doc.card_text_from, text.clone());
         if !self.edit(Edit::SetText { page: id.page, order: id.order, text, time: now() }, tx) {
-            self.card_text_from = from;
+            self.per_doc.card_text_from = from;
         }
     }
 
     /// The swatches the open card shows: for a text mark, where the document takes comment
     /// edits, the one its color is (None if no swatch is); None if it shows none.
     pub(crate) fn card_swatches(&self) -> Option<Option<Swatch>> {
-        self.mark_swatch_of(self.card?)
+        self.mark_swatch_of(self.per_doc.card?)
     }
 
     /// The swatch text mark `id` is in, where the document takes comment edits: `Some(None)` for
@@ -325,7 +325,7 @@ impl State {
 
     /// A swatch pressed in the open card: recolors its text mark (see [`State::set_color`]).
     pub(crate) fn set_card_color(&mut self, swatch: Swatch, tx: &mut Tx) {
-        if let Some(id) = self.card {
+        if let Some(id) = self.per_doc.card {
             self.set_color(id, swatch, tx);
         }
     }
@@ -361,7 +361,7 @@ impl State {
 
     /// The card's Delete button: deletes its comment.
     pub(crate) fn delete_card_comment(&mut self, tx: &mut Tx) {
-        if let Some(id) = self.card {
+        if let Some(id) = self.per_doc.card {
             self.delete_comment(id, tx);
         }
     }
@@ -426,7 +426,7 @@ impl State {
     /// there then, and would take the keys back as it shows again.
     pub(crate) fn leave_card_field(&mut self, tx: &mut Tx) {
         self.commit_card_text(tx);
-        self.card_text.focused = false;
+        self.per_doc.card_text.focused = false;
     }
 
     /// Esc with the card open: throws its typing away, or with none closes the card.
@@ -441,8 +441,8 @@ impl State {
     /// After an edit, undo or redo: the open card's field takes its comment's text again if that
     /// changed, and keeps any typing otherwise.
     pub(crate) fn card_text_follows(&mut self) {
-        let text = self.card.and_then(|id| self.comment(id)).map(|c| c.text.clone().unwrap_or_default());
-        if text.is_some_and(|t| t != self.card_text_from) {
+        let text = self.per_doc.card.and_then(|id| self.comment(id)).map(|c| c.text.clone().unwrap_or_default());
+        if text.is_some_and(|t| t != self.per_doc.card_text_from) {
             self.take_card_text();
         }
     }
@@ -450,21 +450,21 @@ impl State {
     /// Throws the open card's typing away, if there is any; the card stays.
     pub(crate) fn drop_card_typing(&mut self) {
         if self.card_typing().is_some() {
-            self.card_text.replace_text(self.card_text_from.clone());
+            self.per_doc.card_text.replace_text(self.per_doc.card_text_from.clone());
         }
     }
 
     /// Closes the comment card, if one is open, dropping any typing in it.
     pub(crate) fn close_card(&mut self) {
-        self.card = None;
-        self.card_text.focused = false;
+        self.per_doc.card = None;
+        self.per_doc.card_text.focused = false;
     }
 
     /// The open card shows: its comment's top (that of its [`card_anchor`]) is in the viewport. Out
     /// of it, Rune would keep the card at the window's edge, over the toolbar and over pages it
     /// isn't about; it stays open and shows again when its comment scrolls back.
     pub(crate) fn card_shows(&self) -> bool {
-        let Some(id) = self.card else { return false };
+        let Some(id) = self.per_doc.card else { return false };
         let Some(top) = self.comment(id).and_then(card_anchor) else { return false };
         let at = |x: f64| self.viewport_point(Position { page: id.page, point: Point::new(x, top.y0) });
         let (Some([x0, y]), Some([x1, _])) = (at(top.x0), at(top.x1)) else { return false };
@@ -476,8 +476,8 @@ impl State {
     /// without a handler of ours hearing it. True if that changed, so the view is built again.
     pub(crate) fn update_card_shows(&mut self) -> bool {
         let shows = self.card_shows();
-        let changed = shows != self.card_showed;
-        self.card_showed = shows;
+        let changed = shows != self.per_doc.card_showed;
+        self.per_doc.card_showed = shows;
         changed
     }
 }

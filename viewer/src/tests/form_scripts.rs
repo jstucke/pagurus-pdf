@@ -134,7 +134,7 @@ fn add_file_asked_for_with_a_message_opens_once_the_message_is_closed() {
     // As a script that shows a message and asks for Add file… leaves them.
     let message = xfa::Message { title: String::new(), text: "Attach the receipts.".into() };
     rt.update(|s, _| {
-        s.form_effects.enqueue(vec![message.clone()], vec![xfa::Request::AddFileAttachment]);
+        s.per_doc.form_effects.enqueue(vec![message.clone()], vec![xfa::Request::AddFileAttachment]);
     });
     settle(&mut rt);
     assert!(rt.file_dialog().is_none(), "not over the message");
@@ -246,7 +246,7 @@ fn mailing_waits_for_the_scripts_messages_to_close() {
     rt.state.mail_root = dir.path("mail");
     let message = xfa::Message { title: String::new(), text: "Check the dates.".into() };
     rt.update(|s, _| {
-        s.form_effects.enqueue(
+        s.per_doc.form_effects.enqueue(
             vec![message.clone()],
             vec![xfa::Request::MailDoc(xfa::Mail { subject: "Trip".into(), ..Default::default() })],
         );
@@ -282,7 +282,7 @@ fn mailing_waits_for_an_add_file_the_script_asked_for_too() {
     let mut rt = app_on(FORM);
     rt.state.mail_root = dir.path("mail");
     rt.update(|s, _| {
-        s.form_effects.enqueue(
+        s.per_doc.form_effects.enqueue(
             Vec::new(),
             vec![
                 xfa::Request::AddFileAttachment,
@@ -304,7 +304,7 @@ fn opening_another_document_drops_an_email_still_waiting() {
     let mut rt = app_on(FORM);
     let message = xfa::Message { title: String::new(), text: "Check the dates.".into() };
     rt.update(|s, _| {
-        s.form_effects.enqueue(
+        s.per_doc.form_effects.enqueue(
             vec![message.clone()],
             vec![xfa::Request::MailDoc(xfa::Mail { subject: "Trip".into(), ..Default::default() })],
         );
@@ -312,7 +312,7 @@ fn opening_another_document_drops_an_email_still_waiting() {
     settle(&mut rt);
     rt.update(|s, _| s.open(std::path::Path::new(SAMPLE), None));
     settle(&mut rt);
-    assert!(rt.state.form_effects.current_message().is_none(), "its message went with it");
+    assert!(rt.state.per_doc.form_effects.current_message().is_none(), "its message went with it");
     assert!(rt.print_request().is_none(), "nothing mailed for the new one");
 }
 
@@ -328,7 +328,7 @@ fn an_add_file_answer_for_a_document_since_closed_doesnt_let_the_new_ones_email_
     rt.update(|s, tx| {
         s.open(std::path::Path::new(FORM), Some(&mut *tx));
         let mail = xfa::Mail { subject: "Trip".into(), ..Default::default() };
-        s.form_effects.enqueue(Vec::new(), vec![xfa::Request::AddFileAttachment, xfa::Request::MailDoc(mail)]);
+        s.per_doc.form_effects.enqueue(Vec::new(), vec![xfa::Request::AddFileAttachment, xfa::Request::MailDoc(mail)]);
         s.poll_form_effects(tx);
     });
     settle(&mut rt);
@@ -346,7 +346,7 @@ fn a_save_prompt_shows_alone_and_the_scripts_message_after_it() {
     key(&mut rt, Key::Tab);
     settle(&mut rt);
     let message = xfa::Message { title: String::new(), text: "Check the dates.".into() };
-    rt.update(|s, _| s.form_effects.enqueue(vec![message], Vec::new()));
+    rt.update(|s, _| s.per_doc.form_effects.enqueue(vec![message], Vec::new()));
     settle(&mut rt);
     assert!(overlay(&rt, "formmessage-dialog").is_some());
     assert!(!super::save::simulate_close_request(&mut rt), "unsaved changes");
@@ -365,7 +365,7 @@ fn mailing_waits_for_the_reader_to_agree_to_attach_a_big_file_the_script_asked_f
     rt.state.mail_root = dir.path("mail");
     rt.update(|s, _| {
         let mail = xfa::Mail { subject: "Trip".into(), ..Default::default() };
-        s.form_effects.enqueue(Vec::new(), vec![xfa::Request::AddFileAttachment, xfa::Request::MailDoc(mail)]);
+        s.per_doc.form_effects.enqueue(Vec::new(), vec![xfa::Request::AddFileAttachment, xfa::Request::MailDoc(mail)]);
     });
     settle(&mut rt);
     answer_add_file(&mut rt, Some(big));
@@ -386,7 +386,7 @@ fn where_files_cant_change_the_email_asked_with_add_file_goes_at_once() {
     // One update, as one poll: nothing wakes the window again (the toast's timer starts earlier).
     rt.update(|s, tx| {
         let mail = xfa::Mail { subject: "Trip".into(), ..Default::default() };
-        s.form_effects.enqueue(Vec::new(), vec![xfa::Request::AddFileAttachment, xfa::Request::MailDoc(mail)]);
+        s.per_doc.form_effects.enqueue(Vec::new(), vec![xfa::Request::AddFileAttachment, xfa::Request::MailDoc(mail)]);
         s.poll_form_effects(tx);
     });
     let (message, _) = email_asked(&rt);

@@ -86,13 +86,13 @@ pub(crate) struct LayoutKey {
 impl State {
     pub(crate) fn layout(&self) -> Option<Rc<Layout>> {
         let doc = self.doc.as_ref()?;
-        let single = (self.view_mode == ViewMode::SinglePage).then(|| (self.page, self.viewport[1].to_bits()));
+        let single = (self.view_mode == ViewMode::SinglePage).then(|| (self.per_doc.page, self.viewport[1].to_bits()));
         let key = LayoutKey { doc: doc.id, zoom: self.zoom.to_bits(), viewport_w: self.viewport[0].to_bits(), single };
         let mut cache = self.layout_cache.borrow_mut();
         match &*cache {
             Some((k, lay)) if *k == key => Some(lay.clone()),
             _ => {
-                let lay = Rc::new(layout(doc, self.zoom, self.viewport, self.view_mode, self.page));
+                let lay = Rc::new(layout(doc, self.zoom, self.viewport, self.view_mode, self.per_doc.page));
                 *cache = Some((key, lay.clone()));
                 Some(lay)
             }
@@ -135,7 +135,7 @@ impl State {
     /// upper third of the viewport; without pages (`State::no_pages`), the one it was on.
     pub(crate) fn current_page(&self) -> usize {
         if self.view_mode == ViewMode::SinglePage || self.no_pages() {
-            return self.page;
+            return self.per_doc.page;
         }
         let Some(lay) = self.layout() else { return 0 };
         let line = self.scroll.get()[1] + self.viewport[1] / 3.0;

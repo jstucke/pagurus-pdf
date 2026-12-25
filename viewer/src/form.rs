@@ -639,7 +639,7 @@ impl State {
 
     /// Closes the message a form's script showed; the next one, if any, shows.
     pub(crate) fn close_form_message(&mut self) {
-        self.form_effects.dismiss_message();
+        self.per_doc.form_effects.dismiss_message();
     }
 
     /// Commits the typing in every form field (see [`State::commit_form_text`]).
@@ -743,7 +743,7 @@ impl State {
         let made = outcome.changed && self.fill_edit(before, tx);
         // No requests after an edit that couldn't be made: the form went back.
         let requests = if made || !outcome.changed { outcome.requests } else { Vec::new() };
-        self.form_effects.enqueue(outcome.messages, requests);
+        self.per_doc.form_effects.enqueue(outcome.messages, requests);
         made
     }
 

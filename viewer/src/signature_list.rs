@@ -186,7 +186,7 @@ struct FirstClick {
 /// The open document's signatures and empty signature fields, as the Signatures tab lists them.
 #[derive(Default)]
 pub(crate) struct SignatureList {
-    /// The number of the check it waits for or shows; every check asked for gets a new one.
+    /// The number of the check it waits for or shows (see [`State::last_signature_check`]).
     check: u64,
     checked: CheckState,
     /// What it checked, to check it again; None if there's no signature in it.
@@ -202,6 +202,12 @@ pub(crate) struct SignatureList {
 }
 
 impl SignatureList {
+    /// The list of a document that opens with signature fields `fields`, whose signatures are to be
+    /// checked (see [`State::check_signatures`]).
+    pub(crate) fn new(fields: SignatureFields) -> SignatureList {
+        SignatureList { fields, ..SignatureList::default() }
+    }
+
     /// What it knows.
     pub(crate) fn checked(&self) -> &CheckState {
         &self.checked
@@ -251,7 +257,7 @@ impl SignatureList {
         self.first_click = None;
     }
 
-    /// The document's signature fields are `fields` now: it opened, or an edit. The row of an
+    /// The document's signature fields are `fields` now, after an edit. The row of an
     /// empty field stays selected if it's still the same field's.
     pub(crate) fn set_fields(&mut self, fields: SignatureFields) {
         if let Some(RowId::EmptyField(i)) = self.selected {
@@ -306,18 +312,13 @@ impl State {
     /// Checks the signatures of `bytes`, the open document's as opened or as saved, in the
     /// background: the tab says it's checking until the result comes ([`State::apply_signatures`]).
     /// Without workers yet (the document opened before the window did), `setup` asks again.
-    /// `fresh`: another document's (or the same opened again), so nothing of the last list
-    /// stays, and the signature bar shows again.
-    pub(crate) fn check_signatures(&mut self, bytes: Bytes, fresh: bool) {
-        let list = &mut self.signature_list;
-        list.check += 1;
+    pub(crate) fn check_signatures(&mut self, bytes: Bytes) {
+        self.last_signature_check += 1;
+        let list = &mut self.per_doc.signature_list;
+        list.check = self.last_signature_check;
         list.checked = CheckState::Checking;
         list.bytes = Some(bytes.clone());
         list.forget_click();
-        if fresh {
-            list.selected = None;
-            list.bar_closed = false;
-        }
         if let (Some(w), Some(doc)) = (&self.workers, &self.doc) {
             let trusted = self.settings_file.as_deref().map(trusted::folder);
             let password = doc.password.clone();
@@ -327,8 +328,8 @@ impl State {
 
     /// Checks the signatures again, if there are any: the reader's trusted certificates changed.
     pub(crate) fn recheck_signatures(&mut self) {
-        if let Some(bytes) = self.signature_list.bytes.clone() {
-            self.check_signatures(bytes, false);
+        if let Some(bytes) = self.per_doc.signature_list.bytes.clone() {
+            self.check_signatures(bytes);
         }
     }
 
@@ -338,7 +339,7 @@ impl State {
         let Some(w) = &self.workers else { return false };
         let mut changed = false;
         for done in w.take_signatures() {
-            changed |= self.signature_list.accept(done);
+            changed |= self.per_doc.signature_list.accept(done);
         }
         changed
     }
@@ -348,7 +349,7 @@ impl State {
     /// another reason since. Assistive technology's presses and the keys' are no clicks. Forgets
     /// that click.
     fn second_click_of(&mut self, tx: &Tx) -> Option<RowId> {
-        let first = self.signature_list.first_click.take()?;
+        let first = self.per_doc.signature_list.first_click.take()?;
         let p = tx.press_point()?;
         let near =
             (p.window_x - first.point[0]).abs() <= CLICK_SLOP && (p.window_y - first.point[1]).abs() <= CLICK_SLOP;
@@ -363,7 +364,7 @@ impl State {
             Some(_) => self.choose_signature_row(id, tx),
             None => {
                 let click = |p: PointerEvent| FirstClick { row: id, at: self.now, point: [p.window_x, p.window_y] };
-                self.signature_list.first_click = tx.press_point().map(click);
+                self.per_doc.signature_list.first_click = tx.press_point().map(click);
                 self.choose_signature_row(id, tx);
             }
         }
@@ -397,7 +398,7 @@ impl State {
             return self.jump_to_signature_row(first, tx);
         }
         self.focus_list(LIST, tx.by_keys(), tx);
-        let certificate = self.signature_list.rows().get(i).and_then(|r| r.signature.to_trust.clone());
+        let certificate = self.per_doc.signature_list.rows().get(i).and_then(|r| r.signature.to_trust.clone());
         if let Some(certificate) = certificate {
             self.ask_to_trust_signer(certificate, tx);
         }
@@ -415,8 +416,8 @@ impl State {
 
     /// Selects row `id`, showing its details, and gives the list the keys.
     pub(crate) fn choose_signature_row(&mut self, id: RowId, tx: &mut Tx) {
-        if self.signature_list.row_ids().any(|r| r == id) {
-            self.signature_list.selected = Some(id);
+        if self.per_doc.signature_list.row_ids().any(|r| r == id) {
+            self.per_doc.signature_list.selected = Some(id);
             tx.scroll_into_view_in(LIST, row_key(id));
         }
         self.focus_list(LIST, false, tx);
@@ -426,7 +427,7 @@ impl State {
     /// field's spot on its page, where that is now, if it has a visible one and pages show.
     pub(crate) fn jump_to_signature_row(&mut self, id: RowId, tx: &mut Tx) {
         self.choose_signature_row(id, tx);
-        let Some(spot) = self.signature_list.spot(id) else { return };
+        let Some(spot) = self.per_doc.signature_list.spot(id) else { return };
         let (Some(page), Some(rect)) = (spot.page, spot.rect) else { return };
         if self.no_pages() || page >= self.page_count() {
             return;
@@ -437,7 +438,7 @@ impl State {
     /// A key in the list, which has the focus. True if the list used it; the rest go on to the
     /// window's keys.
     pub(crate) fn signature_list_key(&mut self, e: &KeyEvent, tx: &mut Tx) -> bool {
-        self.signature_list.forget_click();
+        self.per_doc.signature_list.forget_click();
         if e.mods != Mods::default() {
             return false;
         }
@@ -445,15 +446,15 @@ impl State {
             return true;
         }
         match e.key {
-            Key::Enter => match self.signature_list.selected {
+            Key::Enter => match self.per_doc.signature_list.selected {
                 Some(id @ RowId::Signature(_)) => self.jump_to_signature_row(id, tx),
                 // A held Enter's repeats don't ask to sign again.
                 Some(RowId::EmptyField(i)) if !tx.key_repeat() => self.sign_in_field(i, tx),
                 _ => {}
             },
             _ => {
-                let rows: Vec<RowId> = self.signature_list.row_ids().collect();
-                let selected = self.signature_list.selected;
+                let rows: Vec<RowId> = self.per_doc.signature_list.row_ids().collect();
+                let selected = self.per_doc.signature_list.selected;
                 let at = rows.iter().position(|&r| Some(r) == selected);
                 let Some(to) = list_move(&e.key, at, rows.len()) else { return false };
                 // A selected signature has no row while a check runs: it stays selected for after.
@@ -683,6 +684,19 @@ pub(crate) mod tests {
             page: None,
             rect: None,
         }
+    }
+
+    #[test]
+    fn a_check_of_the_document_open_before_isnt_taken_for_the_open_ones() {
+        let mut s = crate::state::new_state(true);
+        let signed = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-signed.pdf"));
+        s.open(signed, None);
+        let before = s.per_doc.signature_list.check;
+        s.open(signed, None);
+        let done = |check| SignaturesDone { check, signatures: Some(vec![bare()]) };
+        assert!(!s.per_doc.signature_list.accept(done(before)));
+        let check = s.per_doc.signature_list.check;
+        assert!(s.per_doc.signature_list.accept(done(check)));
     }
 
     #[test]

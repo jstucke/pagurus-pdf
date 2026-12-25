@@ -42,7 +42,7 @@ pub(super) fn select(rt: &mut Runtime<State>, (page_a, from): (usize, &str), (pa
     let doc = reopened(rt);
     let anchor = Caret { page: page_a, idx: glyphs(&doc, page_a, from).start };
     let focus = Caret { page: page_b, idx: glyphs(&doc, page_b, to).end };
-    rt.update(|s, _| s.sel = Some(Selection { anchor, focus }));
+    rt.update(|s, _| s.per_doc.sel = Some(Selection { anchor, focus }));
     rt.frame(1.0 / 60.0);
 }
 
@@ -94,7 +94,7 @@ fn ctrl_h_highlights_the_selection_line_by_line_in_yellow_and_clears_it() {
     assert!(highlighted(&rt, 2, FIRST), "the first line");
     assert!(highlighted(&rt, 2, FIRST_END), "the second line");
     assert!(!highlighted(&rt, 2, SECOND), "only what was selected");
-    assert!(rt.state.sel.is_none(), "the selection cleared");
+    assert!(rt.state.per_doc.sel.is_none(), "the selection cleared");
     assert_eq!(rt.state.window_title().as_deref(), Some("• viewer-test-comments.pdf – Pagurus PDF"));
     let bytes = rt.state.doc.as_ref().unwrap().bytes.clone();
     assert!(String::from_utf8_lossy(&bytes).contains("/T (Test Reader)"), "by the reader");
@@ -197,7 +197,7 @@ fn ctrl_h_marks_nothing_where_comments_cant_change() {
         select_on(&mut rt, 0, &first);
         ctrl_h(&mut rt);
         assert!(!rt.state.dirty(), "{path}: nothing marked");
-        assert!(rt.state.sel.is_some(), "{path}: the selection stays");
+        assert!(rt.state.per_doc.sel.is_some(), "{path}: the selection stays");
     }
 }
 
@@ -221,7 +221,7 @@ fn select_all_then_ctrl_h_waits_for_every_pages_text_and_highlights_them_all_as_
     rt.state.doc.as_mut().unwrap().pages.iter_mut().for_each(|p| p.text = None);
     command(&mut rt, 'a');
     ctrl_h(&mut rt);
-    assert!(rt.state.mark_pending.is_none());
+    assert!(rt.state.per_doc.mark_pending.is_none());
     assert!(highlighted(&rt, 2, SECOND) && highlighted(&rt, 5, "Page 6 is here"), "far pages too");
     undo_key(&mut rt);
     assert!(!rt.state.can_undo(), "one step");
@@ -253,17 +253,17 @@ fn a_highlight_waiting_for_text_is_dropped_when_the_selection_changes() {
     let words = glyphs(&reopened(&rt), 0, "An underlined phrase");
     let other = Selection { anchor: Caret { page: 0, idx: words.start }, focus: Caret { page: 0, idx: words.end } };
     rt.update(|s, _| {
-        s.mark_pending = Some(crate::marks::PendingMark {
+        s.per_doc.mark_pending = Some(crate::marks::PendingMark {
             sel: everything,
             kind: pdfcore::TextMarkKind::Highlight,
             swatch: crate::marks::Swatch::Yellow,
         });
-        s.sel = Some(other);
+        s.per_doc.sel = Some(other);
     });
     settle(&mut rt);
     assert!(!rt.state.dirty(), "the new selection isn't marked");
-    assert!(rt.state.mark_pending.is_none(), "the wait is over");
-    assert!(rt.state.sel.is_some(), "the new selection stays");
+    assert!(rt.state.per_doc.mark_pending.is_none(), "the wait is over");
+    assert!(rt.state.per_doc.sel.is_some(), "the new selection stays");
 }
 
 #[test]
@@ -273,8 +273,8 @@ fn the_frame_a_waiting_highlight_lands_in_renders_its_page_again() {
     let sel = Selection { anchor: Caret { page: 0, idx: words.start }, focus: Caret { page: 0, idx: words.end } };
     // Its text has just arrived: the next poll makes the highlight.
     rt.update(|s, _| {
-        s.sel = Some(sel);
-        s.mark_pending = Some(crate::marks::PendingMark {
+        s.per_doc.sel = Some(sel);
+        s.per_doc.mark_pending = Some(crate::marks::PendingMark {
             sel,
             kind: pdfcore::TextMarkKind::Highlight,
             swatch: crate::marks::Swatch::Yellow,
@@ -302,11 +302,11 @@ fn the_card_stays_on_its_comment_after_a_mark_on_its_page_and_a_page_reorder() {
     click_comment(&mut rt, 1, 0);
     let open = card(&rt).expect("the highlight's card");
     leave_card_text(&mut rt);
-    let id = rt.state.card;
+    let id = rt.state.per_doc.card;
     select_on(&mut rt, 1, "Plain words");
     ctrl_h(&mut rt);
     assert_eq!(rt.state.doc.as_ref().unwrap().pages[1].comments.len(), 2, "the mark is a comment too");
-    assert_eq!((rt.state.card, card(&rt)), (id, Some(open.clone())), "the card stayed on the highlight");
+    assert_eq!((rt.state.per_doc.card, card(&rt)), (id, Some(open.clone())), "the card stayed on the highlight");
     // Page 2 first: the card goes with it.
     let n = rt.state.page_count();
     let mut order: Vec<usize> = (0..n).collect();
@@ -315,7 +315,7 @@ fn the_card_stays_on_its_comment_after_a_mark_on_its_page_and_a_page_reorder() {
         s.reorder_pages(order, tx);
     });
     settle(&mut rt);
-    assert_eq!(rt.state.card.map(|c| c.page), Some(0));
+    assert_eq!(rt.state.per_doc.card.map(|c| c.page), Some(0));
     assert_eq!(card(&rt), Some(open.clone()), "on its page, moved");
     // Its page turned: it stays, over the comment as it now shows.
     rt.update(|s, tx| s.rotate_pages(vec![0], crate::edit::Rotation::Right, tx));
@@ -325,7 +325,7 @@ fn the_card_stays_on_its_comment_after_a_mark_on_its_page_and_a_page_reorder() {
     undo_key(&mut rt);
     undo_key(&mut rt);
     undo_key(&mut rt);
-    assert_eq!((rt.state.card, card(&rt)), (id, Some(open)));
+    assert_eq!((rt.state.per_doc.card, card(&rt)), (id, Some(open)));
 }
 
 #[test]
@@ -342,7 +342,7 @@ fn the_card_on_a_new_mark_closes_when_an_undo_takes_the_mark_away() {
     assert!(byline.starts_with("Test Reader · "), "author and date: {byline}");
     leave_card_text(&mut rt);
     undo_key(&mut rt);
-    assert_eq!((rt.state.card, rt.presented("card")), (None, None), "the mark is gone, and so is its card");
+    assert_eq!((rt.state.per_doc.card, rt.presented("card")), (None, None), "the mark is gone, and so is its card");
     // Redone, the mark is back, its card still closed.
     redo_key(&mut rt);
     assert_eq!(rt.state.doc.as_ref().unwrap().pages[1].comments.len(), 2);

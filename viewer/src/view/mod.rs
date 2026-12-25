@@ -116,7 +116,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         Some(Modal::Settings(dialog)) => settings_dialog(dialog, (s.clock)().time, &k, &mut layer),
         Some(Modal::TrustSigner(certificate)) => trust_signer_dialog(certificate, &k, &mut layer),
         None => {
-            if let Some(message) = s.form_effects.current_message() {
+            if let Some(message) = s.per_doc.form_effects.current_message() {
                 form_message_dialog(message, &k, &mut layer);
             }
         }

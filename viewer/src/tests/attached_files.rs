@@ -454,7 +454,7 @@ fn a_file_of_a_name_already_there_goes_alongside_selected_and_in_view() {
     fs::write(&report, "%PDF-1.7 the third one").unwrap();
     let mut rt = small_app_on(ATTACHED);
     open_files(&mut rt);
-    let page = rt.state.page;
+    let page = rt.state.per_doc.page;
     let scroll = rt.state.scroll.get();
     add_file(&mut rt, &report);
     assert_eq!(names(&rt).iter().filter(|n| n.starts_with("report.pdf")).count(), 3);
@@ -464,7 +464,7 @@ fn a_file_of_a_name_already_there_goes_alongside_selected_and_in_view() {
     let [_, vy, _, vh] = rt.presented("files-scroll").unwrap().0;
     let [_, y, _, h] = rt.presented(&format!("file{selected}")).unwrap().0;
     assert!(y >= vy - 0.5 && y + h <= vy + vh + 0.5, "in view");
-    assert_eq!((rt.state.page, rt.state.scroll.get()), (page, scroll), "the reading view stays put");
+    assert_eq!((rt.state.per_doc.page, rt.state.scroll.get()), (page, scroll), "the reading view stays put");
 }
 
 #[test]
@@ -515,7 +515,7 @@ fn add_file_in_the_empty_list_says_why_its_disabled() {
     let why = "The document's signature doesn't allow changes to attached files";
     let mut rt = app_on(CERTIFIED);
     // The certified fixture has a file: the list as for one without.
-    rt.update(|s, _| s.attached_files = Default::default());
+    rt.update(|s, _| s.per_doc.attached_files = Default::default());
     open_files(&mut rt);
     assert!(names(&rt).is_empty());
     assert_eq!(toolbar_button(&rt, "add-file"), (Role::Button, "Add file…".into(), true));
@@ -581,7 +581,7 @@ fn a_pdf_dropped_on_the_reading_view_or_pages_still_opens_or_inserts_with_files_
     rt.drop_files(vec![ATTACHED_OPEN.into()], Some((x + w / 2.0, y + h / 2.0)));
     settle(&mut rt);
     assert_eq!(rt.state.page_count(), 2, "inserted");
-    assert_eq!(rt.state.attached_files.files().len(), 6, "not attached");
+    assert_eq!(rt.state.per_doc.attached_files.files().len(), 6, "not attached");
 }
 
 #[test]
@@ -609,13 +609,13 @@ fn a_drop_on_a_document_whose_files_cant_change_adds_none_and_says_why() {
     ] {
         let mut rt = app_on(fixture);
         open_files(&mut rt);
-        let before = rt.state.attached_files.files().len();
+        let before = rt.state.per_doc.attached_files.files().len();
         let [x, y, w, h] = rt.presented("files-tab").unwrap().0;
         rt.drop_files(vec![pdf.clone()], Some((x + w / 2.0, y + h / 2.0)));
         settle(&mut rt);
         let doc = rt.state.doc.as_ref().unwrap();
         assert!(fixture.ends_with(&doc.name), "{fixture}: not opened");
-        assert_eq!(rt.state.attached_files.files().len(), before, "{fixture}: none added");
+        assert_eq!(rt.state.per_doc.attached_files.files().len(), before, "{fixture}: none added");
         assert!(add_toast(&rt).join(" ").contains(why), "{fixture}");
     }
 }
@@ -649,7 +649,7 @@ fn a_drop_of_more_than_50_mb_asks_first_and_cancel_adds_nothing() {
     assert!(texts.iter().any(|t| t == "Attach 3 files (180 MB)?"), "{texts:?}");
     assert!(texts.iter().any(|t| t == "The document will grow by about that much."), "{texts:?}");
     // Read from the state: the modal hides the list from the accessibility tree.
-    assert_eq!(rt.state.attached_files.files().len(), 6, "nothing added while it asks");
+    assert_eq!(rt.state.per_doc.attached_files.files().len(), 6, "nothing added while it asks");
     press(&mut rt, "attachprompt-cancel");
     settle(&mut rt);
     assert!(attach_prompt(&rt).is_empty());
@@ -754,7 +754,7 @@ fn an_add_file_answer_while_a_dialog_is_open_does_nothing() {
     settle(&mut rt);
     assert!(attach_prompt(&rt).is_empty(), "no second dialog");
     assert!(save_prompt_texts(&rt).iter().any(|t| t == "Save changes?"));
-    assert_eq!(rt.state.attached_files.files().len(), 7, "nothing added behind it");
+    assert_eq!(rt.state.per_doc.attached_files.files().len(), 7, "nothing added behind it");
 }
 
 #[test]
@@ -835,7 +835,7 @@ fn remove_is_disabled_on_documents_whose_files_cant_change() {
     ] {
         let mut rt = app_on(fixture);
         open_files(&mut rt);
-        let before = rt.state.attached_files.files().len();
+        let before = rt.state.per_doc.attached_files.files().len();
         assert!(before > 0, "{fixture} has a file to remove");
         click_on(&mut rt, "file0");
         settle(&mut rt);
@@ -846,7 +846,7 @@ fn remove_is_disabled_on_documents_whose_files_cant_change() {
         right_click_file(&mut rt, 0);
         assert!(menu_entries(&rt).contains(&("Remove".to_string(), Some(why.to_string()), true)), "{fixture}");
         press(&mut rt, "filemenu-item1");
-        assert_eq!(rt.state.attached_files.files().len(), before, "{fixture}: nothing removed");
+        assert_eq!(rt.state.per_doc.attached_files.files().len(), before, "{fixture}: nothing removed");
         assert!(!rt.state.dirty());
     }
 }
@@ -873,7 +873,7 @@ fn files_beside_a_card() -> Runtime<State> {
     let mut rt = app_on(REMOVAL);
     open_files(&mut rt);
     click_comment(&mut rt, 0, 0);
-    assert!(rt.state.card.is_some() && rt.state.card_text.focused, "ready for typing");
+    assert!(rt.state.per_doc.card.is_some() && rt.state.per_doc.card_text.focused, "ready for typing");
     rt
 }
 
@@ -883,7 +883,7 @@ fn a_held_esc_closes_the_card_and_stays_in_the_list() {
     click_on(&mut rt, "file0");
     settle(&mut rt);
     hold_key(&mut rt, Key::Escape);
-    assert_eq!(rt.state.card, None, "the card closes");
+    assert_eq!(rt.state.per_doc.card, None, "the card closes");
     assert_eq!(focused(&rt).as_deref(), Some(LIST), "the repeats don't leave the list");
     press_key(&mut rt, Key::Escape);
     assert_eq!(focused(&rt), None, "another Esc goes back to the document");

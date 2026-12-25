@@ -37,13 +37,13 @@ const ESTIMATED_ROW_H: f32 = 72.0;
 /// The Comments tab. A row's open menu goes in `layer`.
 pub(super) fn comments_tab(s: &State, k: &Kit, t: &Theme, layer: &mut Vec<El>) -> El {
     let tab = col().key("comments-tab").w_full().grow(1.0).min_h(0.0);
-    if s.comment_list.rows().is_empty() {
+    if s.per_doc.comment_list.rows().is_empty() {
         return tab.child(empty(s, k));
     }
     let kit = Rc::new(k.clone());
     let ink = t.text;
     let line = move |s: &State, i: usize| -> El {
-        let list = &s.comment_list;
+        let list = &s.per_doc.comment_list;
         match list.lines().get(i) {
             Some(Line::Page(page)) => page_heading(*page, &kit),
             Some(&Line::Comment(r)) => {
@@ -54,16 +54,16 @@ pub(super) fn comments_tab(s: &State, k: &Kit, t: &Theme, layer: &mut Vec<El>) -
         }
     };
     let lines = col().key("comment-lines").w_full().growth(GrowthSpec::default()).virtual_rows(
-        s.comment_list.lines().len(),
+        s.per_doc.comment_list.lines().len(),
         ESTIMATED_ROW_H,
-        |s: &State, i| Cow::Owned(s.comment_list.line_key(i)),
+        |s: &State, i| Cow::Owned(s.per_doc.comment_list.line_key(i)),
         line,
     );
     let viewport =
         col().key(SCROLL).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(lines);
     // Focus stays on the list; the selected row is what a screen reader follows.
     let mut list = col().key(LIST).role("listbox").label("Comments").focusable(true).w_full().grow(1.0).min_h(0.0);
-    if let Some(id) = s.comment_list.selected() {
+    if let Some(id) = s.per_doc.comment_list.selected() {
         list = list.active_descendant(row_key(id));
     }
     let list = list.on_key(|s: &mut State, e, tx| s.list_key(e, tx, State::comment_list_key)).child(viewport);

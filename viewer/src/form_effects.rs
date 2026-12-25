@@ -33,6 +33,11 @@ pub(crate) struct FormEffects {
 }
 
 impl FormEffects {
+    /// Those of a document that opens with `messages` of its form's scripts.
+    pub(crate) fn new(messages: Vec<Message>) -> FormEffects {
+        FormEffects { messages: messages.into(), ..FormEffects::default() }
+    }
+
     /// Queues `messages` and `requests`, in order, after those still waiting.
     pub(crate) fn enqueue(&mut self, messages: Vec<Message>, requests: Vec<Request>) {
         self.messages.extend(messages);
@@ -83,11 +88,6 @@ impl FormEffects {
             self.adding_file_for = None;
         }
     }
-
-    /// Drops everything waiting: another document opened.
-    pub(crate) fn reset(&mut self) {
-        *self = FormEffects::default();
-    }
 }
 
 impl State {
@@ -97,11 +97,11 @@ impl State {
     pub(crate) fn poll_form_effects(&mut self, tx: &mut Tx) -> bool {
         let Some(opened) = self.doc.as_ref().map(|d| d.opened_id) else { return false };
         let mut did = false;
-        while let Some(action) = self.form_effects.next_action(opened, self.dialog_open()) {
+        while let Some(action) = self.per_doc.form_effects.next_action(opened, self.dialog_open()) {
             match action {
                 FormAction::AddFile => {
                     if !self.ask_add_file_for_form(tx) {
-                        self.form_effects.finish_add_file(opened);
+                        self.per_doc.form_effects.finish_add_file(opened);
                     }
                 }
                 FormAction::Mail(mail) => self.mail_form(mail, tx),
@@ -160,26 +160,14 @@ mod tests {
 
     #[test]
     fn an_add_file_answer_for_a_document_since_closed_changes_nothing() {
-        let mut fx = FormEffects::default();
-        fx.enqueue(Vec::new(), vec![Request::AddFileAttachment]);
-        assert_eq!(fx.next_action(1, false), Some(FormAction::AddFile));
-        // Document 2 opens while document 1's dialog shows; its script asks again.
-        fx.reset();
+        // Document 2 opened while document 1's dialog showed; its script asks too.
+        let mut fx = FormEffects::new(Vec::new());
         fx.enqueue(Vec::new(), vec![Request::AddFileAttachment, mail("Trip")]);
         assert_eq!(fx.next_action(2, false), Some(FormAction::AddFile));
         fx.finish_add_file(1);
         assert_eq!(fx.next_action(2, false), None, "document 2's dialog still shows");
         fx.finish_add_file(2);
         assert!(matches!(fx.next_action(2, false), Some(FormAction::Mail(_))));
-    }
-
-    #[test]
-    fn a_reset_drops_everything_waiting() {
-        let mut fx = FormEffects::default();
-        fx.enqueue(vec![message("one")], vec![Request::AddFileAttachment, mail("Trip")]);
-        fx.reset();
-        assert!(fx.current_message().is_none());
-        assert_eq!(fx.next_action(1, false), None);
     }
 
     #[test]

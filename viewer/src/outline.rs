@@ -53,7 +53,7 @@ impl State {
     /// open or closed and its cursor where they were.
     pub(crate) fn refresh_outline(&mut self, entries: Vec<OutlineEntry>) {
         let mut model = tree(entries);
-        let old = &self.outline;
+        let old = &self.per_doc.outline;
         // Every entry, those under closed ones too.
         let mut todo: Vec<&str> = old.children(None).collect();
         while let Some(id) = todo.pop() {
@@ -63,23 +63,23 @@ impl State {
         if let Some(cursor) = old.cursor() {
             model.select(cursor);
         }
-        self.outline = model;
+        self.per_doc.outline = model;
     }
 
     /// Does the open document have an outline?
     pub(crate) fn has_outline(&self) -> bool {
-        self.doc.is_some() && !self.outline.is_empty()
+        self.doc.is_some() && !self.per_doc.outline.is_empty()
     }
 
     /// A pointer gesture on entry `id`'s row: notes a release over it, which Rune presses
     /// next (see [`State::press_outline_entry`]).
     pub(crate) fn outline_row_drag(&mut self, id: &str, d: &Drag) {
         match d.phase {
-            Phase::Down => self.outline_released = None,
+            Phase::Down => self.per_doc.outline_released = None,
             Phase::Move => {}
             Phase::Up => {
                 let inside = (0.0..=d.w).contains(&d.x) && (0.0..=d.h).contains(&d.y);
-                self.outline_released = (inside && !d.cancelled()).then(|| id.to_owned());
+                self.per_doc.outline_released = (inside && !d.cancelled()).then(|| id.to_owned());
             }
         }
     }
@@ -88,9 +88,9 @@ impl State {
     /// unless a pointer pressed it with Ctrl held; assistive technology's press is a plain
     /// click, whatever keys are held.
     pub(crate) fn press_outline_entry(&mut self, id: &str, tx: &mut Tx) {
-        let by_pointer = self.outline_released.take().is_some_and(|r| r == id);
+        let by_pointer = self.per_doc.outline_released.take().is_some_and(|r| r == id);
         let mods = if by_pointer { tx.mods() } else { rune::Mods::default() };
-        self.outline.click(id, mods);
+        self.per_doc.outline.click(id, mods);
         self.focus_list(TREE, false, tx);
         self.choose_outline_entry(id, !mods.primary(), tx);
     }
@@ -98,7 +98,7 @@ impl State {
     /// Does what entry `id` does: jumps to its destination, as part of a run of tree jumps, or
     /// asks about its web address (opens it at once if `ask` is false).
     fn choose_outline_entry(&mut self, id: &str, ask: bool, tx: &mut Tx) {
-        match self.outline.get(id).and_then(|e| e.action.clone()) {
+        match self.per_doc.outline.get(id).and_then(|e| e.action.clone()) {
             Some(Action::Jump(dest)) => self.tree_jump(dest, tx),
             Some(Action::Open(address)) => {
                 // "Open link?" would go in the place of "Repair file?".
@@ -118,7 +118,7 @@ impl State {
     /// The tree's cursor moved onto entry `id` with the keys: jumps to its destination, if it
     /// has one. A web address doesn't open (or ask) from moving onto it.
     fn moved_onto_outline_entry(&mut self, id: &str, tx: &mut Tx) {
-        if let Some(Entry { action: Some(Action::Jump(dest)), .. }) = self.outline.get(id) {
+        if let Some(Entry { action: Some(Action::Jump(dest)), .. }) = self.per_doc.outline.get(id) {
             self.tree_jump(*dest, tx);
         }
     }
@@ -130,7 +130,7 @@ impl State {
 
     /// Is the tree's cursor on an entry that leads to a web address?
     fn cursor_on_web_address(&self) -> bool {
-        let entry = self.outline.cursor().and_then(|id| self.outline.get(id));
+        let entry = self.per_doc.outline.cursor().and_then(|id| self.per_doc.outline.get(id));
         matches!(entry, Some(Entry { action: Some(Action::Open(_)), .. }))
     }
 
@@ -152,11 +152,11 @@ impl State {
             }
             _ => {}
         }
-        let before = self.outline.cursor().map(str::to_owned);
-        match self.outline.handle_key(e, |entry| &entry.title, tx) {
+        let before = self.per_doc.outline.cursor().map(str::to_owned);
+        match self.per_doc.outline.handle_key(e, |entry| &entry.title, tx) {
             TreeKey::Ignored => false,
             TreeKey::Handled => {
-                let after = self.outline.cursor().map(str::to_owned);
+                let after = self.per_doc.outline.cursor().map(str::to_owned);
                 if let Some(id) = after.filter(|a| before.as_ref() != Some(a)) {
                     self.moved_onto_outline_entry(&id, tx);
                 }
@@ -173,7 +173,7 @@ impl State {
     /// Enter or Space on the entry under the tree's cursor: does what it does; a web address
     /// asks.
     fn choose_cursor_entry(&mut self, tx: &mut Tx) -> bool {
-        if let Some(id) = self.outline.cursor().map(str::to_owned) {
+        if let Some(id) = self.per_doc.outline.cursor().map(str::to_owned) {
             self.choose_outline_entry(&id, true, tx);
         }
         true
@@ -182,20 +182,20 @@ impl State {
     /// PageUp (back) or PageDown (forward) in the tree: moves the cursor by a screen of rows,
     /// as the kit's own tree does, and jumps there.
     fn outline_page(&mut self, direction: Direction, tx: &mut Tx) -> bool {
-        let len = self.outline.visible_len();
+        let len = self.per_doc.outline.visible_len();
         if len == 0 {
             return false;
         }
         let page = self.outline_page_rows.max(1);
-        let at = self.outline.cursor().and_then(|c| self.outline.visible_row(c));
+        let at = self.per_doc.outline.cursor().and_then(|c| self.per_doc.outline.visible_row(c));
         let row = match (at, direction) {
             (None, _) => 0,
             (Some(r), Direction::Forward) => (r + page).min(len - 1),
             (Some(r), Direction::Back) => r.saturating_sub(page),
         };
-        let Some(id) = self.outline.visible_id(row).map(str::to_owned) else { return false };
+        let Some(id) = self.per_doc.outline.visible_id(row).map(str::to_owned) else { return false };
         if at != Some(row) {
-            self.outline.select(&id);
+            self.per_doc.outline.select(&id);
             tx.scroll_into_view_in(TREE, id.clone());
             self.moved_onto_outline_entry(&id, tx);
         }

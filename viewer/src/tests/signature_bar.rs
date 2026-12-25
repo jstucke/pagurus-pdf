@@ -248,7 +248,7 @@ fn the_bar_says_its_checking_until_the_check_is_done() {
     let mut rt = app_on(SIGNED);
     rt.poll = None;
     let bytes = rt.state.doc.as_ref().unwrap().bytes.clone();
-    rt.update(|s, _| s.check_signatures(bytes, false));
+    rt.update(|s, _| s.check_signatures(bytes));
     rt.frame(1.0 / 60.0);
     assert_eq!(bar_text(&rt).as_deref(), Some(CHECKING));
     rt.poll = Some(poll);
@@ -258,7 +258,7 @@ fn the_bar_says_its_checking_until_the_check_is_done() {
     rt.poll = None;
     rt.update(|s, tx| s.open(Path::new(SAMPLE), Some(tx)));
     rt.frame(1.0 / 60.0);
-    assert!(matches!(rt.state.signature_list.checked(), crate::signature_list::CheckState::Checking));
+    assert!(matches!(rt.state.per_doc.signature_list.checked(), crate::signature_list::CheckState::Checking));
     assert!(!showing(&rt, BAR));
     // One with them shows "Checking signatures…" as it opens.
     rt.update(|s, tx| s.open(Path::new(TWICE), Some(tx)));
@@ -320,7 +320,7 @@ fn the_signatures_button_takes_the_keys_from_a_comment_card_out_of_view() {
     select_on(&mut rt, 0, "Certified");
     press(&mut rt, "mark");
     click_comment(&mut rt, 0, 0);
-    assert!(rt.state.card_text.focused, "the card's field has the keys");
+    assert!(rt.state.per_doc.card_text.focused, "the card's field has the keys");
     rt.update(|s, tx| s.go_to_page(1, tx));
     settle(&mut rt);
     assert!(!rt.state.card_shows(), "the card's comment is out of view");
@@ -337,7 +337,7 @@ fn assistive_technology_hears_the_summary_as_a_status_and_not_the_buttons() {
     let mut rt = app_on(SIGNED);
     rt.poll = None;
     let bytes = rt.state.doc.as_ref().unwrap().bytes.clone();
-    rt.update(|s, _| s.check_signatures(bytes, false));
+    rt.update(|s, _| s.check_signatures(bytes));
     rt.frame(1.0 / 60.0);
     let live = |rt: &Runtime<State>| -> Vec<(Role, String)> {
         let tree = rt.accessibility_tree();
@@ -365,12 +365,12 @@ fn assistive_technology_hears_the_summary_as_a_status_and_not_the_buttons() {
 #[test]
 fn a_check_that_fails_says_so_on_a_signed_document_and_nothing_on_another() {
     let mut rt = app_on(SIGNED);
-    rt.update(|s, _| s.check_signatures(std::sync::Arc::new(b"not a PDF".to_vec()), false));
+    rt.update(|s, _| s.check_signatures(std::sync::Arc::new(b"not a PDF".to_vec())));
     settle(&mut rt);
     assert_eq!(bar_text(&rt).as_deref(), Some(FAILED));
     assert!(showing(&rt, "signature-bar-phosphor-question"));
     let mut rt = app_on(SAMPLE);
-    rt.update(|s, _| s.check_signatures(std::sync::Arc::new(b"not a PDF".to_vec()), false));
+    rt.update(|s, _| s.check_signatures(std::sync::Arc::new(b"not a PDF".to_vec())));
     settle(&mut rt);
     assert!(!showing(&rt, BAR));
 }

@@ -61,7 +61,7 @@ fn delete_takes_the_comment_and_its_replies_away_closes_the_card_and_undoes() {
     let before = texts(&rt);
     click_comment(&mut rt, 0, ANNAS_NOTE);
     press(&mut rt, "card-delete");
-    assert_eq!((rt.state.card, rt.presented("card")), (None, None), "the card closes");
+    assert_eq!((rt.state.per_doc.card, rt.presented("card")), (None, None), "the card closes");
     assert_eq!(texts(&rt), before[1..], "the note is gone");
     assert!(rt.state.dirty());
     undo_key(&mut rt);
@@ -81,7 +81,7 @@ fn a_card_opened_on_the_comment_an_undo_brought_back_closes_as_the_redo_takes_it
     assert!(rt.presented("card").is_some(), "its card again");
     super::comments::leave_card_text(&mut rt);
     redo_key(&mut rt);
-    assert_eq!((rt.state.card, rt.presented("card")), (None, None));
+    assert_eq!((rt.state.per_doc.card, rt.presented("card")), (None, None));
 }
 
 #[test]
@@ -143,7 +143,7 @@ fn a_right_click_on_a_comment_offers_edit_its_colors_if_a_mark_and_delete() {
     right_click_comment(&mut rt, UNDERLINE);
     click_on(&mut rt, "commentmenu-edit");
     settle(&mut rt);
-    assert_eq!(rt.state.card.map(|c| c.order), Some(order));
+    assert_eq!(rt.state.per_doc.card.map(|c| c.order), Some(order));
     assert!(rt.presented("card").is_some());
 }
 

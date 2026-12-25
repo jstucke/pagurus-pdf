@@ -32,7 +32,7 @@ impl State {
     /// The position of viewport point `at` on page `page`, even where another page is nearer
     /// (in Single page, `page` must be the shown one). None without a document.
     pub(crate) fn position_on(&self, page: usize, at: [f32; 2]) -> Option<Position> {
-        debug_assert!(self.view_mode == ViewMode::Continuous || page == self.page, "page {page} isn't shown");
+        debug_assert!(self.view_mode == ViewMode::Continuous || page == self.per_doc.page, "page {page} isn't shown");
         let lay = self.layout()?;
         let page = page.min(lay.rects.len() - 1);
         let [sx, sy] = self.scroll.get();
@@ -72,7 +72,7 @@ impl State {
     /// the shown one; otherwise Single page's with `page` shown instead.
     fn layout_showing(&self, page: usize) -> Option<Rc<Layout>> {
         let doc = self.doc.as_ref()?;
-        if self.view_mode == ViewMode::Continuous || page == self.page {
+        if self.view_mode == ViewMode::Continuous || page == self.per_doc.page {
             return self.layout();
         }
         Some(Rc::new(layout(doc, self.zoom, self.viewport, self.view_mode, page)))

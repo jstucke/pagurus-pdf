@@ -26,7 +26,7 @@ pub(super) fn tree(s: &State, k: &Kit) -> El {
     let kit = Rc::new(k.clone());
     let dimmed = k.c.text_muted;
     let row = move |s: &State, i: usize| -> El {
-        let Some((item, r)) = s.outline.row(i) else { return el() };
+        let Some((item, r)) = s.per_doc.outline.row(i) else { return el() };
         let mut look = TreeItem::new(item.title.clone());
         if item.action.is_none() {
             look = look.label_color(dimmed);
@@ -56,7 +56,7 @@ pub(super) fn tree(s: &State, k: &Kit) -> El {
                     .pin(Some(x), Some(0.0), None, Some(0.0))
                     .w(16.0)
                     .a11y_hidden()
-                    .on_press(move |s: &mut State| s.outline.toggle(&toggled)),
+                    .on_press(move |s: &mut State| s.per_doc.outline.toggle(&toggled)),
             );
         }
         // A pointer's press comes through both: the drag tells it from assistive technology's.
@@ -65,9 +65,9 @@ pub(super) fn tree(s: &State, k: &Kit) -> El {
             .on_press_tx(move |s: &mut State, tx| s.press_outline_entry(&id, tx))
     };
     let rows = col().key("outline-rows").w_full().growth(GrowthSpec::default()).virtual_rows(
-        s.outline.visible_len(),
+        s.per_doc.outline.visible_len(),
         style.row_height,
-        |s: &State, i| Cow::Borrowed(s.outline.visible_id(i).unwrap_or_default()),
+        |s: &State, i| Cow::Borrowed(s.per_doc.outline.visible_id(i).unwrap_or_default()),
         row,
     );
     let viewport = col()
@@ -84,7 +84,7 @@ pub(super) fn tree(s: &State, k: &Kit) -> El {
         .child(rows);
     let mut root = col().key(TREE).role("tree").label("Outline").focusable(true).w_full().grow(1.0).min_h(0.0);
     // Focus stays on the tree; the row under the cursor is what a screen reader follows.
-    if let Some(id) = s.outline.cursor() {
+    if let Some(id) = s.per_doc.outline.cursor() {
         root = root.active_descendant(id);
     }
     root.on_key(|s: &mut State, e, tx| s.list_key(e, tx, State::outline_key)).child(viewport)

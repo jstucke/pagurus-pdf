@@ -59,7 +59,7 @@ impl State {
         if self.field_signing_blocked().is_some() {
             return;
         }
-        let Some(EmptySignatureField { spot, .. }) = self.signature_list.empty_fields().get(i) else { return };
+        let Some(EmptySignatureField { spot, .. }) = self.per_doc.signature_list.empty_fields().get(i) else { return };
         let (field, field_order) = (spot.field.clone(), spot.field_order);
         self.sign_at(SignaturePlace::EmptyField { field, field_order }, tx);
     }

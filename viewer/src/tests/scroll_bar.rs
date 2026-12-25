@@ -69,7 +69,7 @@ fn dragging_the_thumb_scrolls_without_selecting() {
     // The thumb moves over the track as the view moves over the content.
     let expected = 200.0 * (content - v) / (v - 4.0 - thumb(&rt, THUMB).unwrap()[3]);
     assert!((sy - expected).abs() < 0.05 * expected, "scrolled {sy}, expected about {expected}");
-    assert!(rt.state.sel.is_none(), "no selection");
+    assert!(rt.state.per_doc.sel.is_none(), "no selection");
     let moved = thumb(&rt, THUMB).unwrap();
     assert!((moved[1] - (y - moved[3] / 2.0 + 200.0)).abs() < 2.0, "the thumb followed the pointer: {moved:?}");
 }
@@ -83,7 +83,7 @@ fn pressing_the_track_below_the_thumb_pages_down_without_selecting() {
     settle(&mut rt);
     let sy = rt.state.scroll.get()[1];
     assert!(sy > v[3] / 2.0 && sy <= v[3], "one page of the view down: {sy}");
-    assert!(rt.state.sel.is_none(), "no selection");
+    assert!(rt.state.per_doc.sel.is_none(), "no selection");
 }
 
 #[test]

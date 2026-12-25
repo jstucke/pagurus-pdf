@@ -82,18 +82,18 @@ fn empty_fields_show_whatever_the_check_says() {
     // A check whose result isn't taken yet: no polling for a frame.
     rt.poll = None;
     let bytes = rt.state.doc.as_ref().unwrap().bytes.clone();
-    rt.update(|s, _| s.check_signatures(bytes, false));
+    rt.update(|s, _| s.check_signatures(bytes));
     rt.frame(1.0 / 60.0);
     assert_eq!(tab_texts(&rt)[..2], ["Checking signatures…", "Empty signature field"]);
-    assert_eq!(rt.state.signature_list.selected(), Some(BUYER), "the same field stays chosen");
+    assert_eq!(rt.state.per_doc.signature_list.selected(), Some(BUYER), "the same field stays chosen");
     assert!(list_has_keys(&rt));
     press_key(&mut rt, Key::Down);
-    assert_eq!(rt.state.signature_list.selected(), Some(WITNESS), "the keys go on working");
+    assert_eq!(rt.state.per_doc.signature_list.selected(), Some(WITNESS), "the keys go on working");
     let at = over_spot(&rt, BUYER);
     assert_eq!(cursor_at(&mut rt, at), Cursor::Pointer, "and so does its spot");
     rt.poll = Some(poll);
     settle(&mut rt);
-    assert_eq!(rt.state.signature_list.selected(), Some(WITNESS));
+    assert_eq!(rt.state.per_doc.signature_list.selected(), Some(WITNESS));
     assert!(shown(&rt, "signature0"));
 }
 
@@ -102,15 +102,15 @@ fn the_keys_go_through_both_kinds_of_rows() {
     let mut rt = on_signatures(FIELDS);
     click_row(&mut rt, BUYER, 1);
     press_key(&mut rt, Key::Up);
-    assert_eq!(rt.state.signature_list.selected(), Some(RowId::Signature(0)));
+    assert_eq!(rt.state.per_doc.signature_list.selected(), Some(RowId::Signature(0)));
     press_key(&mut rt, Key::Down);
-    assert_eq!(rt.state.signature_list.selected(), Some(BUYER));
+    assert_eq!(rt.state.per_doc.signature_list.selected(), Some(BUYER));
     press_key(&mut rt, Key::End);
-    assert_eq!(rt.state.signature_list.selected(), Some(APPROVER));
+    assert_eq!(rt.state.per_doc.signature_list.selected(), Some(APPROVER));
     press_key(&mut rt, Key::Down);
-    assert_eq!(rt.state.signature_list.selected(), Some(APPROVER), "stops at the end");
+    assert_eq!(rt.state.per_doc.signature_list.selected(), Some(APPROVER), "stops at the end");
     press_key(&mut rt, Key::Home);
-    assert_eq!(rt.state.signature_list.selected(), Some(RowId::Signature(0)));
+    assert_eq!(rt.state.per_doc.signature_list.selected(), Some(RowId::Signature(0)));
     assert_eq!(signing(&rt), None, "choosing a row asks for nothing");
 }
 
@@ -139,7 +139,7 @@ fn enter_on_an_empty_fields_row_signs_in_it_and_a_double_click_jumps_to_its_spot
     rt.state.cancel_signing();
     click_row(&mut rt, APPROVER, 2);
     assert!(spot_in_view(&rt, APPROVER));
-    assert!(rt.state.history.can_go_back());
+    assert!(rt.state.per_doc.history.can_go_back());
     assert_eq!(signing(&rt), None, "a double-click doesn't sign");
     // An invisible field has no spot, but signs all the same.
     let before = rt.state.scroll.get();
@@ -159,13 +159,13 @@ fn rows_and_spots_follow_page_edits() {
     settle(&mut rt);
     assert_eq!(row_texts(&rt, APPROVER)[1], "Approver · page 1");
     assert_eq!(row_texts(&rt, BUYER)[1], "Buyer · page 2");
-    assert_eq!(rt.state.signature_list.selected(), Some(APPROVER), "still the chosen row");
+    assert_eq!(rt.state.per_doc.signature_list.selected(), Some(APPROVER), "still the chosen row");
     assert!(rt.presented(&element_key(SpotId { page: 0, row: APPROVER })).is_some());
     rt.update(|s, tx| s.delete_pages(vec![0], tx));
     settle(&mut rt);
     assert_eq!(row_texts(&rt, APPROVER)[1], "Approver", "on no page");
     assert_eq!(row_texts(&rt, BUYER)[1], "Buyer · page 1");
-    let spots = rt.state.signature_list.spots_on(0).into_iter().map(|s| s.id.row).collect::<Vec<_>>();
+    let spots = rt.state.per_doc.signature_list.spots_on(0).into_iter().map(|s| s.id.row).collect::<Vec<_>>();
     assert_eq!(spots, [RowId::Signature(0), BUYER]);
 }
 
@@ -196,7 +196,7 @@ fn a_click_on_an_empty_field_signs_in_it_with_either_tool_and_a_drag_is_the_tool
         settle(&mut rt);
         assert_eq!(signing(&rt), None, "tool {tool}: a drag doesn't sign");
         assert_eq!(rt.state.scroll.get() != before, tool == "h", "the Hand tool panned");
-        assert_eq!(rt.state.sel.is_some(), tool == "v", "the Select tool selected");
+        assert_eq!(rt.state.per_doc.sel.is_some(), tool == "v", "the Select tool selected");
         let at = over_spot(&rt, BUYER);
         click(&mut rt, at, 1);
         settle(&mut rt);
@@ -216,7 +216,7 @@ fn a_click_on_an_empty_field_commits_the_typing_and_closes_a_comment_card() {
     let id = AnnotationId::SignatureField(SpotId { page: 0, row: BUYER });
     rt.update(|s, tx| s.press_annotation(id, tx));
     settle(&mut rt);
-    assert_eq!(rt.state.card, None);
+    assert_eq!(rt.state.per_doc.card, None);
     let text = rt.state.doc.as_ref().unwrap().pages[0].comments.first().and_then(|c| c.text.clone());
     assert_eq!(text.as_deref(), Some("Typed before the click."));
     assert_eq!(signing(&rt), Some(("Buyer", 0)));
@@ -279,7 +279,7 @@ fn a_double_click_jumps_to_its_row_although_the_rows_move_between_its_clicks() {
             let [x, y, _, _] = rt.presented(&row_key(row)).expect("the row shows").0;
             slow_double_click(&mut rt, (x + 50.0, y + down));
             let case = format!("{row:?} of {path}, {above:?} expanded, {down} points down");
-            assert_eq!(rt.state.signature_list.selected(), Some(row), "{case}");
+            assert_eq!(rt.state.per_doc.signature_list.selected(), Some(row), "{case}");
             assert!(spot_in_view(&rt, row), "{case}");
             assert_eq!(signing(&rt), None, "{case}");
             assert!(list_has_keys(&rt), "{case}");
@@ -325,7 +325,7 @@ fn a_click_under_the_rows_gives_the_list_the_keys_and_chooses_nothing() {
     click(&mut rt, (x + w / 2.0, y + h - 10.0), 1);
     settle(&mut rt);
     assert!(list_has_keys(&rt));
-    assert_eq!(rt.state.signature_list.selected(), None);
+    assert_eq!(rt.state.per_doc.signature_list.selected(), None);
 }
 
 #[test]
@@ -339,7 +339,7 @@ fn a_click_after_the_rows_moved_for_another_reason_is_a_first_one() {
         }),
         ("a check", |rt| {
             let bytes = rt.state.doc.as_ref().unwrap().bytes.clone();
-            rt.update(|s, _| s.check_signatures(bytes, false));
+            rt.update(|s, _| s.check_signatures(bytes));
         }),
         ("an edit", |rt| {
             rt.update(|s, tx| s.rotate_pages(vec![0], crate::edit::Rotation::Right, tx));
@@ -361,9 +361,9 @@ fn a_click_after_the_rows_moved_for_another_reason_is_a_first_one() {
         click(&mut rt, at, 1);
         settle(&mut rt);
         assert_eq!(rt.state.scroll.get(), before, "{what}: no jump");
-        assert!(!rt.state.history.can_go_back(), "{what}: no jump");
+        assert!(!rt.state.per_doc.history.can_go_back(), "{what}: no jump");
         match what {
-            "a key" => assert_eq!(rt.state.signature_list.selected(), Some(RowId::Signature(0)), "{what}"),
+            "a key" => assert_eq!(rt.state.per_doc.signature_list.selected(), Some(RowId::Signature(0)), "{what}"),
             _ => assert_eq!(signing(&rt), Some(("Approver", 2)), "{what}: the button signs"),
         }
     }
@@ -390,11 +390,11 @@ fn a_held_enter_asks_to_sign_once() {
 fn a_click_on_a_field_that_cant_be_signed_is_the_pages() {
     let mut rt = app_on(FINAL);
     select_on(&mut rt, 0, "Signature fields");
-    assert!(rt.state.sel.is_some());
+    assert!(rt.state.per_doc.sel.is_some());
     let at = over_spot(&rt, BUYER);
     click(&mut rt, at, 1);
     settle(&mut rt);
-    assert!(rt.state.sel.is_none(), "it clears the selection, as anywhere on the page");
+    assert!(rt.state.per_doc.sel.is_none(), "it clears the selection, as anywhere on the page");
     assert_eq!(signing(&rt), None);
 }
 
@@ -417,7 +417,7 @@ fn a_document_with_only_empty_fields_has_no_bar_and_doesnt_say_it_has_no_signatu
     assert_eq!(tab_texts(&rt)[..2], ["Empty signature field", "Seller · page 1"]);
     // Nor while a check runs, or after one that failed.
     rt.poll = None;
-    rt.update(|s, _| s.check_signatures(Arc::new(b"not a PDF".to_vec()), false));
+    rt.update(|s, _| s.check_signatures(Arc::new(b"not a PDF".to_vec())));
     rt.frame(1.0 / 60.0);
     assert!(no_bar(&rt));
     assert_eq!(tab_texts(&rt)[0], "Checking signatures…");
@@ -433,7 +433,7 @@ fn in_the_form_view_a_row_says_that_it_cant_be_signed_yet() {
     let mut rt = on_signatures(FORM);
     // As if the form had the other document's fields.
     let fields = SignatureFields::read(&pdfcore::Document::open(Arc::new(std::fs::read(FIELDS).unwrap())).unwrap());
-    rt.update(|s, _| s.signature_list.set_fields(fields));
+    rt.update(|s, _| s.per_doc.signature_list.set_fields(fields));
     settle(&mut rt);
     click_row(&mut rt, BUYER, 2);
     assert_eq!(row_texts(&rt, BUYER)[2], "Forms shown in the form view can't be signed yet");
@@ -447,13 +447,13 @@ fn a_chosen_signature_stays_chosen_through_a_check_whatever_the_keys() {
     click_row(&mut rt, RowId::Signature(0), 1);
     rt.poll = None;
     let bytes = rt.state.doc.as_ref().unwrap().bytes.clone();
-    rt.update(|s, _| s.check_signatures(bytes, false));
+    rt.update(|s, _| s.check_signatures(bytes));
     rt.frame(1.0 / 60.0);
     key(&mut rt, Key::Down);
     rt.frame(1.0 / 60.0);
     rt.poll = Some(poll);
     settle(&mut rt);
-    assert_eq!(rt.state.signature_list.selected(), Some(RowId::Signature(0)));
+    assert_eq!(rt.state.per_doc.signature_list.selected(), Some(RowId::Signature(0)));
     assert!(list_has_keys(&rt));
 }
 
@@ -465,6 +465,6 @@ fn another_document_forgets_the_empty_fields_and_the_signature_asked_for() {
     assert!(signing(&rt).is_some());
     open_document(&mut rt, Path::new(FORM));
     assert_eq!(signing(&rt), None);
-    assert_eq!(rt.state.signature_list.selected(), None);
+    assert_eq!(rt.state.per_doc.signature_list.selected(), None);
     assert_eq!(tab_texts(&rt), ["No signatures"]);
 }

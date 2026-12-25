@@ -134,7 +134,7 @@ fn inserting_and_attaching_finish_after_the_repair_without_an_error_first() {
     settle(&mut rt);
     assert!(asks(&rt) && rt.state.failure_toast.is_none());
     press(&mut rt, "repairprompt-repair");
-    let files: Vec<&str> = rt.state.attached_files.files().iter().map(|f| f.name.as_str()).collect();
+    let files: Vec<&str> = rt.state.per_doc.attached_files.files().iter().map(|f| f.name.as_str()).collect();
     assert_eq!(files, ["new.txt"]);
 }
 
@@ -156,7 +156,7 @@ fn typing_in_the_card_waits_for_the_repair_also_when_the_window_closes() {
     assert!(asks(&rt));
     press(&mut rt, "repairprompt-repair");
     assert_eq!(note(&rt), "Kept.");
-    assert_eq!(rt.state.card_text.text, "Kept.");
+    assert_eq!(rt.state.per_doc.card_text.text, "Kept.");
 
     let mut rt = typing("Not lost.");
     assert!(!simulate_close_request(&mut rt), "the window stays");
@@ -169,7 +169,7 @@ fn typing_in_the_card_waits_for_the_repair_also_when_the_window_closes() {
     assert!(!simulate_close_request(&mut rt));
     assert!(!simulate_close_request(&mut rt) && asks(&rt), "nor at a second try");
     press(&mut rt, "repairprompt-cancel");
-    assert_eq!(rt.state.card_text.text, "Please check this sentence.");
+    assert_eq!(rt.state.per_doc.card_text.text, "Please check this sentence.");
     assert!(simulate_close_request(&mut rt), "nothing left to keep");
 }
 
@@ -186,7 +186,7 @@ fn a_repair_that_finds_more_pages_shows_them_and_doesnt_make_the_change() {
     let says = "The repair found 1 page that was missing. Your change wasn't made: make it again.";
     assert!(texts.iter().any(|t| t == says), "{texts:?}");
     assert!(rt.state.dirty() && !rt.state.can_undo());
-    assert_eq!(selected(&rt), [rt.state.page]);
+    assert_eq!(selected(&rt), [rt.state.per_doc.page]);
     rotate_page_1(&mut rt);
     assert!(!asks(&rt) && rt.state.can_undo());
 }
@@ -404,10 +404,10 @@ fn an_outline_or_form_that_didnt_show_does_after_the_repair() {
         doc.is_ok_and(|d| d.outline().is_empty() && d.damage() == pdfcore::Damage::Repairable)
     });
     let (mut rt, _) = app_with(&dir, "outline.pdf", &missing.expect("no outline"));
-    assert!(rt.state.outline.is_empty());
+    assert!(rt.state.per_doc.outline.is_empty());
     rotate_page_1(&mut rt);
     press(&mut rt, "repairprompt-repair");
-    assert!(!rt.state.outline.is_empty() && rt.state.can_undo());
+    assert!(!rt.state.per_doc.outline.is_empty() && rt.state.can_undo());
 
     let missing = (1..20).map(|n| damaged_form(n, false)).find(|pdf| {
         let doc = pdfcore::Document::open(pdf.clone().into());
@@ -472,7 +472,7 @@ fn a_right_click_in_the_sidebar_asks_about_typing_out_of_view_and_opens_no_menu(
     // A file's row.
     let mut rt = typing_out_of_view(&dir, "Files");
     let file = pdfcore::AttachedFile { name: "a.txt".into(), description: None, size: None, modified: None };
-    rt.update(|s, _| s.attached_files = crate::attached_files::AttachedFiles::new(vec![file]));
+    rt.update(|s, _| s.per_doc.attached_files = crate::attached_files::AttachedFiles::new(vec![file]));
     settle(&mut rt);
     let [x, y, w, h] = rt.presented("file0").expect("the row drawn").0;
     super::mark_control::right_click(&mut rt, (x + w / 2.0, y + h / 2.0));
@@ -493,10 +493,10 @@ fn a_web_address_in_the_outline_waits_for_the_question_about_typing_out_of_view(
     for by_key in [false, true] {
         let mut rt = typing_out_of_view(&dir, "Outline");
         let entry = site.clone();
-        rt.update(|s, _| s.outline = crate::outline::tree(vec![entry]));
+        rt.update(|s, _| s.per_doc.outline = crate::outline::tree(vec![entry]));
         settle(&mut rt);
         if by_key {
-            rt.state.outline.click("0", Mods::default());
+            rt.state.per_doc.outline.click("0", Mods::default());
             rt.update(|_, tx| tx.focus("outline", false));
             press_key(&mut rt, Key::Enter);
         } else {
