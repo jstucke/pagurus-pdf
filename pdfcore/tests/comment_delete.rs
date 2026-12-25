@@ -1,41 +1,19 @@
 //! Round trips of `Edit::DeleteComment`: the comment goes with its replies, popup and group, the
 //! result reopened and its comments read, on both xref kinds.
 
-use std::sync::Arc;
-use std::time::{Duration, UNIX_EPOCH};
-
 mod common;
 
-use pdfcore::{
-    Bytes, Color, Document, Edit, EditError, EditRestrictions, LocalTime, Point, TextMark, TextMarkKind, apply_edits,
-};
-
-fn fixture(name: &str) -> Bytes {
-    let path = format!("{}/../fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
-    Arc::new(
-        std::fs::read(&path)
-            .unwrap_or_else(|e| panic!("{path}: {e} (run `cargo run -p pdfcore --example make_fixture`)")),
-    )
-}
+use common::{after, assert_follows_the_comments_restriction, by_text, fixture, now};
+use pdfcore::{Color, Document, Edit, EditError, Point, TextMark, TextMarkKind, apply_edits};
 
 /// The comments fixture.
 const COMMENTS: &str = "viewer-test-comments.pdf";
 /// The xref stream fixture, its objects compressed.
 const STREAM: &str = "viewer-test-xref-stream.pdf";
 
-/// 2026-11-29 09:00 UTC.
-fn now() -> LocalTime {
-    LocalTime { time: UNIX_EPOCH + Duration::from_secs(1_795_942_800), utc_offset_minutes: 60 }
-}
-
 /// Deleting the comment on page `page` at place `order`.
 fn delete(page: usize, order: usize) -> Edit {
     Edit::DeleteComment { page, order }
-}
-
-/// `bytes` with `edits` applied, reopened.
-fn after(bytes: &Bytes, edits: &[Edit]) -> Document {
-    Document::open(apply_edits(bytes, edits).unwrap()).unwrap()
 }
 
 /// The texts of page `page`'s comments, in order (`-` for one without).
@@ -45,11 +23,7 @@ fn texts(doc: &Document, page: usize) -> Vec<String> {
 
 /// The place of the comment on page 1 of `doc` whose text starts with `start`.
 fn order_of(doc: &Document, start: &str) -> usize {
-    doc.comments(0)
-        .into_iter()
-        .find(|c| c.text.as_deref().is_some_and(|t| t.starts_with(start)))
-        .unwrap_or_else(|| panic!("no comment saying {start:?}"))
-        .order
+    by_text(doc, 0, start).order
 }
 
 #[test]
@@ -143,16 +117,7 @@ fn a_comment_the_page_doesnt_have_is_an_error() {
 fn deleting_changes_only_its_page_and_follows_the_comments_restriction() {
     let edit = delete(2, 0);
     assert_eq!(edit.changed_pages(), [2]);
-    for r in [
-        EditRestrictions::None,
-        EditRestrictions::Encrypted { fill_forms: true, attach_files: false, approval_signed: false },
-        EditRestrictions::CertifiedDocMdp { p: 1 },
-        EditRestrictions::CertifiedDocMdp { p: 3 },
-        EditRestrictions::HasApprovalSignature,
-        EditRestrictions::UsageRights,
-    ] {
-        assert_eq!(edit.allowed_by(r), r.can_edit_comments(), "{r:?}");
-    }
+    assert_follows_the_comments_restriction(&edit);
 }
 
 #[test]

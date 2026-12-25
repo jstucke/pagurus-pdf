@@ -6,16 +6,8 @@ use std::sync::Arc;
 
 mod common;
 
-use common::qpdf_check;
+use common::{fixture, qpdf_check};
 use pdfcore::{Bytes, Document, Edit, EditError, NewFile, apply_edits};
-
-fn fixture(name: &str) -> Bytes {
-    let path = format!("{}/../fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
-    Arc::new(
-        std::fs::read(&path)
-            .unwrap_or_else(|e| panic!("{path}: {e} (run `cargo run -p pdfcore --example make_fixture`)")),
-    )
-}
 
 /// The main fixture: an xref table, three pages (612 x 792, 612 x 792 cropped to 512 x 692,
 /// and 792 x 612 by `/Rotate 90`).

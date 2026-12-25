@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 mod common;
 
-use common::{content, qpdf_check, table_of, without_entries};
+use common::{content, fixture, qpdf_check, table_of, without_entries};
 use pdfcore::{
     Bytes, CantSign, Damage, Document, Edit, EditError, NewFile, PrintError, SaveOutcome, apply_edits, pages_to_print,
     prepare_save, repair,
@@ -16,11 +16,6 @@ use pdfcore::{
 
 const PLAIN: &str = "viewer-test.pdf";
 const COMMENTS: &str = "viewer-test-comments.pdf";
-
-fn fixture(name: &str) -> Bytes {
-    let path = format!("{}/../fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
-    Arc::new(std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}")))
-}
 
 fn damage(pdf: &Bytes) -> Damage {
     Document::open(pdf.clone()).unwrap().damage()

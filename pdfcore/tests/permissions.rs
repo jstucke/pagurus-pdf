@@ -7,16 +7,8 @@ use std::sync::Arc;
 
 mod common;
 
-use common::qpdf_check_with_password;
+use common::{fixture, qpdf_check_with_password};
 use pdfcore::{Bytes, Document, Edit, NewFile, apply_edits_with_password};
-
-fn fixture(name: &str) -> Bytes {
-    let path = format!("{}/../fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
-    Arc::new(
-        std::fs::read(&path)
-            .unwrap_or_else(|e| panic!("{path}: {e} (run `cargo run -p pdfcore --example make_fixture`)")),
-    )
-}
 
 /// The position of the first `needle` in `bytes` from `from` on.
 fn find(bytes: &[u8], needle: &[u8], from: usize) -> usize {

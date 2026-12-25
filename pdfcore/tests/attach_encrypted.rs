@@ -7,16 +7,8 @@ use std::sync::Arc;
 
 mod common;
 
-use common::{qpdf_check_with_password, qpdf_decrypted};
-use pdfcore::{Bytes, Document, Edit, EditError, NewFile, apply_edits_with_password};
-
-fn fixture(name: &str) -> Bytes {
-    let path = format!("{}/../fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
-    Arc::new(
-        std::fs::read(&path)
-            .unwrap_or_else(|e| panic!("{path}: {e} (run `cargo run -p pdfcore --example make_fixture`)")),
-    )
-}
+use common::{fixture, qpdf_check_with_password, qpdf_decrypted};
+use pdfcore::{Document, Edit, EditError, NewFile, apply_edits_with_password};
 
 /// The data of the file the tests attach: long enough that the compressed stream isn't text.
 const DATA: &[u8] = b"Receipts, kept with the form: 12 km, 3.60 EUR. Receipts, kept with the form: 12 km, 3.60 EUR.";

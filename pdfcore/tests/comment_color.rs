@@ -1,23 +1,10 @@
 //! Round trips of a text mark's color set with `Edit::SetColor`: the result reopened, its
 //! comments read and its pages drawn, on both xref kinds.
 
-use std::sync::Arc;
-use std::time::{Duration, UNIX_EPOCH};
-
 mod common;
 
-use pdfcore::{
-    Bytes, Color, Comment, CommentKind, Document, Edit, EditError, EditRestrictions, LocalTime, Point, TextMark,
-    TextMarkKind, apply_edits,
-};
-
-fn fixture(name: &str) -> Bytes {
-    let path = format!("{}/../fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
-    Arc::new(
-        std::fs::read(&path)
-            .unwrap_or_else(|e| panic!("{path}: {e} (run `cargo run -p pdfcore --example make_fixture`)")),
-    )
-}
+use common::{after, assert_follows_the_comments_restriction, at, by_text, fixture, now};
+use pdfcore::{Color, Comment, CommentKind, Document, Edit, EditError, Point, TextMark, TextMarkKind, apply_edits};
 
 /// The comments fixture.
 const COMMENTS: &str = "viewer-test-comments.pdf";
@@ -31,35 +18,9 @@ const BLUE: Color = Color { r: 80, g: 170, b: 255 };
 /// The palette's red.
 const RED: Color = Color { r: 235, g: 50, b: 50 };
 
-/// 2026-11-29 09:00 UTC.
-const TIMESTAMP: u64 = 1_795_942_800;
-
-/// [`TIMESTAMP`] in a time zone an hour ahead of UTC: 10:00 there.
-fn now() -> LocalTime {
-    LocalTime { time: UNIX_EPOCH + Duration::from_secs(TIMESTAMP), utc_offset_minutes: 60 }
-}
-
-/// The comment on page `page` of `doc` whose text starts with `start`.
-fn by_text(doc: &Document, page: usize, start: &str) -> Comment {
-    doc.comments(page)
-        .into_iter()
-        .find(|c| c.text.as_deref().is_some_and(|t| t.starts_with(start)))
-        .unwrap_or_else(|| panic!("no comment saying {start:?} on page {page}"))
-}
-
-/// The comment at place `order` on page `page` of `doc`.
-fn at(doc: &Document, page: usize, order: usize) -> Comment {
-    doc.comments(page).into_iter().find(|c| c.order == order).unwrap_or_else(|| panic!("no comment {order}"))
-}
-
 /// Setting the color of the text mark on page `page` at place `order` to `color`, now.
 fn set_color(page: usize, order: usize, color: Color) -> Edit {
     Edit::SetColor { page, order, color, time: now() }
-}
-
-/// `bytes` with `edits` applied, reopened.
-fn after(bytes: &Bytes, edits: &[Edit]) -> Document {
-    Document::open(apply_edits(bytes, edits).unwrap()).unwrap()
 }
 
 #[test]
@@ -154,16 +115,7 @@ fn only_a_text_mark_takes_a_color() {
 fn setting_a_color_changes_only_its_page_and_follows_the_comments_restriction() {
     let edit = set_color(2, 0, RED);
     assert_eq!(edit.changed_pages(), [2]);
-    for r in [
-        EditRestrictions::None,
-        EditRestrictions::Encrypted { fill_forms: true, attach_files: false, approval_signed: false },
-        EditRestrictions::CertifiedDocMdp { p: 1 },
-        EditRestrictions::CertifiedDocMdp { p: 3 },
-        EditRestrictions::HasApprovalSignature,
-        EditRestrictions::UsageRights,
-    ] {
-        assert_eq!(edit.allowed_by(r), r.can_edit_comments(), "{r:?}");
-    }
+    assert_follows_the_comments_restriction(&edit);
 }
 
 #[test]

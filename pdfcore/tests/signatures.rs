@@ -5,16 +5,16 @@
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
+mod common;
+
+use common::fixture;
 use pdfcore::{
     BrokenReason, CantCheckReason, Document, Edit, LocalTime, Rect, Signature, SignatureKind, SignatureOutcome,
     SigningTime, TimeSource,
 };
 
 fn signatures(name: &str) -> Vec<Signature> {
-    let path = format!("{}/../fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
-    let bytes = std::fs::read(&path)
-        .unwrap_or_else(|e| panic!("{path}: {e} (run `cargo run -p pdfcore --example make_fixture`)"));
-    Document::open(Arc::new(bytes)).expect("opens").signatures(&[])
+    Document::open(fixture(name)).expect("opens").signatures(&[])
 }
 
 /// 2026-12-14 09:30:00 UTC, when the fixtures' first signatures were made, and `hours` after.
@@ -112,8 +112,7 @@ fn documents_without_signatures_have_none_and_usage_rights_arent_one() {
 
 #[test]
 fn an_encrypted_signed_document_whose_byte_range_is_broken_still_tells_its_signer() {
-    let path = format!("{}/../fixtures/viewer-test-signed-encrypted.pdf", env!("CARGO_MANIFEST_DIR"));
-    let mut bytes = std::fs::read(path).unwrap();
+    let mut bytes = fixture("viewer-test-signed-encrypted.pdf").to_vec();
     let at = bytes.windows(13).position(|w| w == b"/ByteRange [0").unwrap();
     bytes[at + 12] = b'1';
     let [s] = &Document::open(Arc::new(bytes)).unwrap().signatures(&[])[..] else { panic!("one signature") };
@@ -123,8 +122,7 @@ fn an_encrypted_signed_document_whose_byte_range_is_broken_still_tells_its_signe
 
 #[test]
 fn a_signatures_spot_is_read_without_checking_it_where_its_field_is_now() {
-    let path = format!("{}/../fixtures/viewer-test-signed-twice.pdf", env!("CARGO_MANIFEST_DIR"));
-    let bytes = Arc::new(std::fs::read(path).unwrap());
+    let bytes = fixture("viewer-test-signed-twice.pdf");
     let document = Document::open(bytes.clone()).unwrap();
     let spots = document.signature_spots();
     let checked = document.signatures(&[]);
@@ -142,8 +140,7 @@ fn a_signatures_spot_is_read_without_checking_it_where_its_field_is_now() {
 
 #[test]
 fn each_signature_and_spot_knows_its_fields_place_in_the_field_tree() {
-    let path = format!("{}/../fixtures/viewer-test-signed-twice.pdf", env!("CARGO_MANIFEST_DIR"));
-    let document = Document::open(Arc::new(std::fs::read(path).unwrap())).unwrap();
+    let document = Document::open(fixture("viewer-test-signed-twice.pdf")).unwrap();
     let mut checked: Vec<(String, usize)> =
         document.signatures(&[]).into_iter().map(|s| (s.field, s.field_order)).collect();
     let mut spots: Vec<(String, usize)> =

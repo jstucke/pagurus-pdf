@@ -7,16 +7,8 @@ use std::sync::Arc;
 
 mod common;
 
-use common::{qpdf_check, qpdf_check_with_password, qpdf_decrypted};
+use common::{fixture, qpdf_check, qpdf_check_with_password, qpdf_decrypted};
 use pdfcore::{Bytes, Document, Edit, EditError, EditRestrictions, apply_edits, apply_edits_with_password};
-
-fn fixture(name: &str) -> Bytes {
-    let path = format!("{}/../fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
-    Arc::new(
-        std::fs::read(&path)
-            .unwrap_or_else(|e| panic!("{path}: {e} (run `cargo run -p pdfcore --example make_fixture`)")),
-    )
-}
 
 fn fill(datasets: &str) -> Edit {
     Edit::FillForm { datasets: Arc::new(datasets.as_bytes().to_vec()), form: Arc::new(NEW_FORM.as_bytes().to_vec()) }
