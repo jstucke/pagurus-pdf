@@ -801,8 +801,8 @@ impl State {
         self.scroll.set([x, y]);
     }
 
-    /// The form view's keys that move through it: up and down, a screen at a time, to the top
-    /// and the end, with no modifier held. Returns whether `e` was one.
+    /// The form view's keys that move through it: up, down and sideways, a screen at a time, to
+    /// the top and the end, with no modifier held. Returns whether `e` was one.
     pub(crate) fn form_key(&mut self, e: &rune::KeyEvent, tx: &mut Tx) -> bool {
         use rune::Key;
         let m = e.mods;

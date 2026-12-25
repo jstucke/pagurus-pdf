@@ -1,5 +1,6 @@
-//! Pagurus PDF, a PDF viewer, first version: open (dialog, drag and drop, command line),
-//! scroll, zoom, and select and copy text.
+//! Pagurus PDF, a PDF viewer: what it does is in the repository's README ("Features"), how each
+//! part of it behaves in that part's module and its items. Here they're wired together: the
+//! window, what runs before each frame ([`poll`]) and the keyboard shortcuts ([`on_key`]).
 //!
 //! `cargo run -p pagurus-pdf -- file.pdf`. Headless: `pagurus-pdf file.pdf --snap out.png`.
 //!
@@ -181,6 +182,11 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed
 }
 
+/// The window's keyboard shortcuts: keys nothing with the focus used. Besides the commands' own
+/// (Ctrl+O, Ctrl+S, ...): Ctrl+= and Ctrl+- zoom, Ctrl+0 is Fit width; Left and Right go to the
+/// previous and next page, Home and End to the first and last; Up, Down, PageUp and PageDown scroll,
+/// but in Single page PageUp and PageDown turn the page, as Up and Down do at its edge. The form view
+/// has its own for moving (see [`State::form_key`]).
 fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     // Where nothing has the focus; the window's root asks first where something does.
     if s.placing_key(e, tx) {

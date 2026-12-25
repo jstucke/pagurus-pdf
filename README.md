@@ -9,8 +9,11 @@ A fast, native PDF viewer for Linux, written purely in Rust: view, comment on an
 
 ## Features
 
+- **Opening** a PDF from the toolbar (Ctrl+O), by dropping it on the window, or from the command
+  line.
 - **Text selection that follows the reading order**: across columns and pages; double-click a
-  word, triple-click a line; copy with line and paragraph breaks intact.
+  word, triple-click a line, Shift+click to extend, Ctrl+A for everything; copy with line and
+  paragraph breaks intact.
 - **Comments**: highlight, underline, squiggly and strike-out marks in five colors; read
   comments and their replies; add, edit, recolor and delete comments; list them all in the
   sidebar, page by page, jump to them from there with a click or the arrow keys, and edit,
@@ -52,10 +55,14 @@ A fast, native PDF viewer for Linux, written purely in Rust: view, comment on an
   as it was. If content you deleted could still be recovered from the signed copy, it asks first.
   The file's path, the reason and the location are remembered for the next signature, the password
   never.
-- **Navigation**: the document's outline, links (web links ask before opening), Back and Forward
-  after a jump.
-- **Views**: continuous or single page, fit width, height or page, zoom with Ctrl+wheel or
-  pinch, scroll bars shown whenever the pages don't fit the window.
+- **Navigation**: the document's outline in the sidebar (which F9 shows and hides), links (web links
+  ask before opening), ←/→ for the previous and next page, Home and End for the first and last, Back
+  and Forward after a jump (Alt+Left and Alt+Right, or the mouse's buttons).
+- **Tools**: the Select tool (V) selects text, the Hand tool (H, or Space while it's held) moves the
+  page along with the pointer, as a drag with the middle button always does.
+- **Views**: continuous or single page, fit width (Ctrl+0), height or page, zoom with Ctrl+wheel or
+  Ctrl+= and Ctrl+-, scroll bars shown whenever the pages don't fit the window. In a narrow window,
+  toolbar buttons that don't fit move into its More menu.
 - **Dynamic forms** (forms that lay themselves out in Adobe Reader, which most other viewers show as
   a "Please wait…" page) show in a form view: their fields with their values, text, images and
   sections in the form's own flow, the first page's header at the top, in its text and field colors;
@@ -171,6 +178,8 @@ has the details, the tests, and how the code is laid out.
   then on, can only be signed in an empty signature field it has: Acrobat wouldn't show a
   signature anywhere else in it.
 - Scanned pages without OCR text have nothing to select.
+- A page is drawn at most 8,192 pixels wide or high, so at high zoom a large page looks soft; on a
+  high-resolution screen (200 %) that's an A4 page from about 490 % on.
 
 ## License
 

@@ -122,7 +122,8 @@ use writer::{BaseXref, WriteError};
 /// A whole PDF file in memory, shared between the UI and render threads.
 pub type Bytes = Arc<Vec<u8>>;
 
-/// The largest pixel size of either side of a rendered page.
+/// The largest pixel size of either side of a rendered page, which is one image: at high zoom a large
+/// page gets soft. Sharp ones would need tiles.
 pub const MAX_RENDER_SIDE: u32 = 8192;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
