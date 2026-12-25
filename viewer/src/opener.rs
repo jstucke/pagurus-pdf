@@ -4,7 +4,7 @@
 //! waits for it and only prints failures, so that the reader can be told why a link didn't open.
 //! It sits behind [`Opener`], so tests record what would open instead, and fail as they choose.
 //! An opener reports a failure through a [`Report`], from any thread, into [`FailedOpens`];
-//! `poll` takes it from there for the toast (see `failure_toast`).
+//! `poll` takes it from there for the toast (see `toast`).
 
 use std::sync::mpsc::{Receiver, Sender, TryIter, channel};
 

@@ -88,7 +88,7 @@ fn dialog_answered(prepared: PrintPrepared) -> Runtime<State> {
 fn a_canceled_dialog_does_nothing() {
     let rt = dialog_answered(PrintPrepared::Cancelled);
     assert!(rt.print_request().is_none(), "nothing sent");
-    assert!(rt.state.failure_toast.is_none(), "nothing said");
+    assert!(rt.state.toast.is_none(), "nothing said");
 }
 
 #[test]
@@ -212,7 +212,7 @@ fn with_no_document_print_is_disabled_and_ctrl_p_does_nothing() {
     command(&mut rt, 'p');
     settle(&mut rt);
     assert!(rt.print_request().is_none());
-    assert!(rt.state.failure_toast.is_none());
+    assert!(rt.state.toast.is_none());
 }
 
 #[test]
@@ -229,7 +229,7 @@ fn off_linux_print_is_disabled_saying_it_isnt_available_yet() {
         rt.accessibility_action("print", Action::Click, None);
         settle(&mut rt);
         assert!(rt.print_request().is_none(), "no dialog");
-        assert!(rt.state.failure_toast.is_none());
+        assert!(rt.state.toast.is_none());
 
         command(&mut rt, 'p');
         settle(&mut rt);

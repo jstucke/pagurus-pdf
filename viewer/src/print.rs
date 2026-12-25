@@ -9,9 +9,8 @@ use rune::{PageSetup, PrintJob, PrintOptions, PrintPages, PrintPrepared, PrintSe
 
 use crate::read_only::Action;
 use crate::state::State;
+use crate::toast::ToastContent;
 
-/// The title of a toast saying why nothing was printed.
-const COULDNT_PRINT: &str = "Couldn't print";
 /// Why Print… is disabled on a system other than Linux.
 const UNSUPPORTED: &str = "Printing isn't available on this system yet";
 
@@ -42,7 +41,7 @@ impl State {
             return;
         }
         if let Some(why) = self.print_blocked() {
-            return self.show_print_error(COULDNT_PRINT, why.to_string());
+            return self.show_toast(ToastContent::PrintFailed(why.to_string()));
         }
         let Some(doc) = &self.doc else { return };
         if !doc.allows_printing {
@@ -64,15 +63,16 @@ impl State {
             PrintPrepared::Ready(setup) => setup,
             PrintPrepared::Cancelled => return,
             PrintPrepared::NoService => {
-                return self.show_print_error(COULDNT_PRINT, "No print service found (xdg-desktop-portal).".into());
+                return self
+                    .show_toast(ToastContent::PrintFailed("No print service found (xdg-desktop-portal).".into()));
             }
-            PrintPrepared::Unavailable(why) => return self.show_print_error(COULDNT_PRINT, sentence(&why)),
+            PrintPrepared::Unavailable(why) => return self.show_toast(ToastContent::PrintFailed(sentence(&why))),
         };
         self.print_memory =
             PrintMemory { settings: setup.settings.without_pages(), page_setup: setup.page_setup.clone() };
         let Some(doc) = self.doc.as_ref().filter(|d| d.opened_id == opened_id) else {
             let why = "Another document was opened while the print dialog showed.";
-            return self.show_print_error(COULDNT_PRINT, why.into());
+            return self.show_toast(ToastContent::PrintFailed(why.into()));
         };
         let name = doc.name.clone();
         let ranges: Vec<_> = match &setup.pages {
@@ -81,7 +81,7 @@ impl State {
         };
         let bytes = match pdfcore::pages_to_print(&doc.bytes, doc.password.as_str(), &ranges) {
             Ok(bytes) => bytes,
-            Err(e) => return self.show_print_error(COULDNT_PRINT, e.to_string()),
+            Err(e) => return self.show_toast(ToastContent::PrintFailed(e.to_string())),
         };
         let job = PrintJob { title: name.clone(), setup, bytes: bytes.to_vec() };
         tx.print_pdf(job, move |s: &mut State, sent, _| s.print_sent(name, sent));
@@ -90,11 +90,8 @@ impl State {
     /// How handing document `name` to the print service went.
     fn print_sent(&mut self, name: String, sent: PrintSent) {
         match sent {
-            PrintSent::Sent => self.show_printed(name),
-            PrintSent::NotConfirmed => self.show_print_unconfirmed(
-                "Print not confirmed",
-                format!("The print service didn't confirm {name}; check the printer's queue."),
-            ),
+            PrintSent::Sent => self.show_toast(ToastContent::Printed(name)),
+            PrintSent::NotConfirmed => self.show_toast(ToastContent::PrintUnconfirmed(name)),
         }
     }
 }

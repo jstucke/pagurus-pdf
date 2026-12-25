@@ -21,6 +21,7 @@ use crate::form::FormView;
 use crate::overlays::Modal;
 use crate::pages::SelectedPages;
 use crate::state::{DocContent, State};
+use crate::toast::ToastContent;
 
 /// A change to the open document, to make later.
 type Change = Box<dyn FnOnce(&mut State, &mut Tx)>;
@@ -82,7 +83,7 @@ impl State {
             Ok(None) => then(self, tx),
             Ok(Some(missing)) => {
                 self.close_card();
-                self.show_repaired(missing);
+                self.show_toast(ToastContent::Repaired(missing));
             }
             Err(e) => {
                 self.drop_typing();
@@ -93,7 +94,7 @@ impl State {
                         fv.make_read_only();
                     }
                 }
-                self.show_repair_failed();
+                self.show_toast(ToastContent::RepairFailed);
             }
         }
     }

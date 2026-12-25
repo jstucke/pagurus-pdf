@@ -33,6 +33,7 @@ use rune::{FileDialogOptions, FileDialogResult, Tx};
 
 use crate::overlays::Modal;
 use crate::state::{Doc, State};
+use crate::toast::ToastContent;
 
 /// Note shown when saving an approval-signed PDF in place.
 pub(crate) const SIGNED_SAVE_NOTE: &str =
@@ -206,7 +207,7 @@ impl State {
             Ok(None) => {}
             Err(e) => {
                 let name = self.doc.as_ref().map_or_else(|| "document".to_string(), |d| d.name.clone());
-                self.show_save_error(name, format!("Couldn't show the Save dialog: {e}"));
+                self.show_toast(ToastContent::SaveFailed { name, why: format!("Couldn't show the Save dialog: {e}") });
             }
         }
     }
@@ -225,7 +226,7 @@ impl State {
             return Saved::Failed;
         };
         if let Err(e) = write_atomic(path, &bytes) {
-            self.show_save_error(file_name(path), e.to_string());
+            self.show_toast(ToastContent::SaveFailed { name: file_name(path), why: e.to_string() });
             return Saved::Failed;
         }
         // What's on disk now is what the signatures say.
@@ -241,7 +242,15 @@ impl State {
         // Any prompt opened while an async Save As was in flight is now stale.
         self.overlays.close_save();
         self.title = self.window_title();
-        self.clear_save_error();
+        // An earlier save's error no longer applies, nor what a toast says about the file it wrote.
+        self.clear_toast(|t| {
+            matches!(
+                t,
+                ToastContent::SaveFailed { .. }
+                    | ToastContent::SavedUncompacted(_)
+                    | ToastContent::SavedWithFlags { .. }
+            )
+        });
         // A form saved half-filled: every problem is flagged now, and a toast counts them.
         let flags = self.doc.as_mut().and_then(Doc::form_mut).and_then(|fv| {
             fv.flag_all();
@@ -253,13 +262,13 @@ impl State {
             }
             SaveOutcome::Fallback { reason } => {
                 eprintln!("Saved {} without compacting it: {reason}", path.display());
-                self.show_saved_uncompacted(file_name(path));
+                self.show_toast(ToastContent::SavedUncompacted(file_name(path)));
                 return Saved::NotCompacted;
             }
             SaveOutcome::Compacted | SaveOutcome::Incremental => {}
         }
         if let Some(note) = flags {
-            self.show_saved_with_flags(file_name(path), note);
+            self.show_toast(ToastContent::SavedWithFlags { name: file_name(path), note });
         }
         Saved::Written
     }

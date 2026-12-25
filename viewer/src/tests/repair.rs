@@ -122,17 +122,17 @@ fn inserting_and_attaching_finish_after_the_repair_without_an_error_first() {
         s.insert_pages(1, &[PathBuf::from(SOURCE)], tx);
     });
     settle(&mut rt);
-    assert!(asks(&rt) && rt.state.failure_toast.is_none());
+    assert!(asks(&rt) && rt.state.toast.is_none());
     press(&mut rt, "repairprompt-repair");
     assert_eq!((rt.state.page_count(), selected(&rt)), (9, vec![1, 2, 3]));
-    assert!(rt.state.failure_toast.is_none());
+    assert!(rt.state.toast.is_none());
 
     let (mut rt, _) = app_with(&dir, "damaged.pdf", &damaged(COMMENTS, 15, true));
     let new = dir.path("new.txt");
     std::fs::write(&new, "new").unwrap();
     rt.update(|s, tx| s.add_files(&[new], tx));
     settle(&mut rt);
-    assert!(asks(&rt) && rt.state.failure_toast.is_none());
+    assert!(asks(&rt) && rt.state.toast.is_none());
     press(&mut rt, "repairprompt-repair");
     let files: Vec<&str> = rt.state.per_doc.attached_files.files().iter().map(|f| f.name.as_str()).collect();
     assert_eq!(files, ["new.txt"]);

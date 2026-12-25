@@ -1,7 +1,7 @@
 //! The window's content: toolbar, then the sidebar (while it shows) beside the document (the
 //! form view, or the message of a dynamic form that isn't supported, in place of the pages) with
 //! placing mode's hint and the signature bar above it, or the empty state; over them, the open
-//! comment card, the failure toast, and modal dialogs ("Open link?", save confirmation / unsaved
+//! comment card, the toast, and modal dialogs ("Open link?", save confirmation / unsaved
 //! changes, the password, signing, the settings, "Trust this certificate?").
 
 mod comment_card;
@@ -9,7 +9,6 @@ mod comment_list;
 mod comment_menu;
 mod dialog;
 mod document;
-mod failure_toast;
 mod files;
 mod form;
 mod icons;
@@ -24,6 +23,7 @@ mod sidebar;
 mod signature_bar;
 mod signatures;
 mod theme;
+mod toast;
 mod toolbar;
 
 use rune::tok::{space, type_};
@@ -42,7 +42,6 @@ use dialog::{
     sign_dialog, trust_signer_dialog,
 };
 use document::document;
-use failure_toast::failure_toast;
 use kit::kit;
 #[cfg(test)]
 pub(crate) use kit::kit as app_kit;
@@ -55,6 +54,7 @@ use signature_bar::signature_bar;
 #[cfg(test)]
 pub(crate) use theme::theme as app_theme;
 use theme::{HEADLINE, Theme, theme};
+use toast::toast;
 use toolbar::toolbar;
 
 pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -95,8 +95,8 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
     // or not, so its scroll position and focus stay too.
     let mut layer = Vec::new();
     comment_card(s, &k, &mut layer);
-    if let Some(toast) = &s.failure_toast {
-        failure_toast(&toast.content, &k, &mut layer);
+    if let Some(showing) = &s.toast {
+        toast(&showing.content, &k, &mut layer);
     }
     layer.append(&mut sidebar_layer);
     layer.append(&mut mark_layer);

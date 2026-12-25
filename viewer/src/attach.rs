@@ -33,6 +33,7 @@ use crate::read_only::Action;
 use crate::save::file_name;
 use crate::sidebar::SidebarTab;
 use crate::state::State;
+use crate::toast::ToastContent;
 
 /// Files of more than this many bytes together are attached only once the reader agrees: 50 MB.
 pub(crate) const ASK_ABOVE: u64 = 50 * 1024 * 1024;
@@ -82,7 +83,7 @@ impl State {
     /// whether the dialog shows; its answer finishes the request (see `form_effects`).
     pub(crate) fn ask_add_file_for_form(&mut self, tx: &mut Tx) -> bool {
         if let Some(why) = self.files_blocked() {
-            self.show_attach_error(why.to_string());
+            self.show_toast(ToastContent::AttachFailed(why.to_string()));
             return false;
         }
         self.ask_file(true, tx)
@@ -109,7 +110,7 @@ impl State {
             match result {
                 Ok(Some(path)) => s.add_files_showing(&[path], for_form, tx),
                 Ok(None) => {}
-                Err(e) => s.show_attach_error(format!("Couldn't show the Add file dialog: {e}")),
+                Err(e) => s.show_toast(ToastContent::AttachFailed(format!("Couldn't show the Add file dialog: {e}"))),
             }
         });
         true
@@ -128,7 +129,7 @@ impl State {
             return;
         }
         if let Some(why) = self.files_blocked() {
-            self.show_attach_error(why.to_string());
+            self.show_toast(ToastContent::AttachFailed(why.to_string()));
             return;
         }
         // Their sizes as the system gives them, so nothing is read before the reader agrees.
@@ -144,7 +145,7 @@ impl State {
                 Ok(_) => "It isn't a file".to_string(),
                 Err(e) => e.to_string(),
             };
-            self.show_attach_error(format!("{}: {why}", file_name(path)));
+            self.show_toast(ToastContent::AttachFailed(format!("{}: {why}", file_name(path))));
             return;
         }
         if total > ASK_ABOVE {
@@ -180,7 +181,7 @@ impl State {
             match read(path) {
                 Ok((data, modified)) => files.push(NewFile::new(&name, &data, modified)),
                 Err(e) => {
-                    self.show_attach_error(format!("{name}: {e}"));
+                    self.show_toast(ToastContent::AttachFailed(format!("{name}: {e}")));
                     return;
                 }
             }
@@ -189,10 +190,10 @@ impl State {
         let first = files[0].name().to_string();
         let before = self.per_doc.attached_files.files().to_vec();
         if !self.edit_bringing(Edit::AttachFiles { files }, Vec::new(), tx) {
-            self.show_attach_error("The file couldn't be added to this document.".into());
+            self.show_toast(ToastContent::AttachFailed("The file couldn't be added to this document.".into()));
             return;
         }
-        self.clear_attach_error();
+        self.clear_toast(|t| matches!(t, ToastContent::AttachFailed(_)));
         if show {
             self.sidebar_open = true;
             self.sidebar_tab = SidebarTab::Files;

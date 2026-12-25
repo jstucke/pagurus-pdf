@@ -16,7 +16,6 @@ mod comment_list;
 mod comments;
 mod edit;
 mod empty_fields;
-mod failure_toast;
 mod form;
 mod form_effects;
 mod history;
@@ -51,6 +50,7 @@ mod state;
 mod system_issuers;
 #[cfg(test)]
 mod tests;
+mod toast;
 mod tool;
 mod trust_signer;
 mod trusted;
@@ -136,7 +136,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         s.overlays.sidebar_menu = false;
         changed = true;
     }
-    changed |= s.poll_failure_toast(tx);
+    changed |= s.poll_toast(tx);
     changed |= s.schedule();
     if s.headless {
         // Headless: finish this frame's work now so snapshots show it.
