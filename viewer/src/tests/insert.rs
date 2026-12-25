@@ -1,14 +1,14 @@
 //! App tests for inserting pages from other PDFs: Insert pages… in the action strip, Insert pages
 //! before… / after… in a thumbnail's context menu, PDFs dropped onto the thumbnails (one edit for
 //! all, nothing if one can't go in), a drop on the reading view still opening, undo and redo,
-//! what stays of the pages already there, and read-only documents.
+//! also after an edit that failed, what stays of the pages already there, and read-only documents.
 
 use std::path::PathBuf;
 
 use rune::{FileDialogKind, Runtime};
 
 use super::delete::{ids, link_pages};
-use super::edits::{menu_items, press, right_click_thumb, toolbar_button};
+use super::edits::{menu_items, press, right_click_thumb, sizes, toolbar_button};
 use super::pages::{SIX_PAGES, click_thumb, open_pages, selected};
 use super::*;
 
@@ -88,6 +88,41 @@ fn insert_pages_in_the_action_strip_inserts_after_the_selected_page_selects_them
     assert!(!rt.state.dirty());
     press(&mut rt, "redo");
     assert_eq!(ids(&rt), after, "redo brings the same pages back");
+}
+
+#[test]
+fn a_failed_edit_after_undoing_keeps_the_undone_edits_with_their_pages_and_the_saved_position() {
+    let mut rt = app_on(SIX_PAGES);
+    open_pages(&mut rt);
+    let original = ids(&rt);
+    press(&mut rt, "insert-pages");
+    answer_insert_dialog(&mut rt, SOURCE);
+    let inserted = ids(&rt);
+    press(&mut rt, "delete-pages");
+    let deleted = ids(&rt);
+    assert_eq!(deleted.len(), 6, "the pages inserted, which were selected, are gone again");
+    press(&mut rt, "rotate-right");
+    let turned = sizes(&rt);
+    rt.state.doc.as_mut().unwrap().edits.mark_saved();
+    for _ in 0..3 {
+        press(&mut rt, "undo");
+    }
+    assert_eq!(ids(&rt), original);
+
+    rt.update(|s, tx| s.rotate_pages(vec![99], crate::edit::Rotation::Right, tx));
+    settle(&mut rt);
+    assert_eq!(ids(&rt), original, "there's no page 100 to turn");
+    assert!(!rt.state.can_undo(), "nothing is applied");
+
+    press(&mut rt, "redo");
+    assert_eq!(ids(&rt), inserted, "the same pages come back");
+    press(&mut rt, "redo");
+    assert_eq!(ids(&rt), deleted);
+    assert!(rt.state.dirty());
+    press(&mut rt, "redo");
+    assert_eq!(sizes(&rt), turned);
+    assert!(!rt.state.dirty(), "what was saved is still known");
+    assert!(!rt.state.can_redo());
 }
 
 #[test]
