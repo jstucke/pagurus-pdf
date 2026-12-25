@@ -168,7 +168,8 @@ pub enum EditError {
     /// A reorder isn't a permutation of the document's pages.
     BadOrder,
     /// The document is encrypted, and the edit isn't one that its permissions allow (only
-    /// filling in forms can be), or the password that opens it wasn't given.
+    /// filling in forms and attaching or removing files can be), or the password that opens it
+    /// wasn't given.
     Encrypted,
     /// The document is damaged so that an update could lose some of its objects; [`crate::repair()`]
     /// writes it anew, and that takes edits ([`Damage::Repairable`]).
@@ -286,8 +287,18 @@ pub fn apply_edits(base: &Bytes, edits: &[Edit]) -> Result<Bytes, EditError> {
 /// [`EditRestrictions`] allow are taken (filling in forms and attaching or removing files, where
 /// its permissions allow it), and the update is encrypted as the document is, with the key from
 /// `password`.
-pub fn apply_edits_with_password(base: &Bytes, password: &str, edits: &[Edit]) -> Result<Bytes, EditError> {
-    if edits.iter().all(Edit::is_empty) {
+pub fn apply_edits_with_password<'a>(
+    base: &Bytes,
+    password: &str,
+    edits: impl IntoIterator<Item = &'a Edit>,
+) -> Result<Bytes, EditError> {
+    apply(base, password, &edits.into_iter().collect::<Vec<_>>())
+}
+
+/// What [`apply_edits_with_password`] does, apart from it so it's compiled once, not for each
+/// kind of iterator.
+fn apply(base: &Bytes, password: &str, edits: &[&Edit]) -> Result<Bytes, EditError> {
+    if edits.iter().all(|e| e.is_empty()) {
         return Ok(base.clone());
     }
     let doc = crate::Document::open_with_password(base.clone(), password).map_err(|e| match e {
@@ -325,7 +336,7 @@ pub fn apply_edits_with_password(base: &Bytes, password: &str, edits: &[Edit]) -
     let mut comments: Vec<CommentChange<'_>> = Vec::new();
     // The datasets and form packets the last form edit leaves.
     let mut form_packets: Option<(&Bytes, &Bytes)> = None;
-    for edit in edits {
+    for &edit in edits {
         match edit {
             Edit::RotatePages { pages: which, delta_deg } => {
                 if delta_deg % 90 != 0 {

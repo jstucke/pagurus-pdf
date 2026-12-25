@@ -6,8 +6,8 @@
 //! edits (ADR 0003), and the viewer reopens that in memory, so the pages show exactly what
 //! other viewers will show. Each page has an id for the session, so a rebuild keeps what the
 //! viewer has for the pages the step left alone (their images, thumbnails, text, links and
-//! comments) and drops it only for the pages it changed. While there are applied edits, the
-//! window title starts with `• `.
+//! comments) and drops it only for the pages it changed. While there are unsaved changes,
+//! the window title starts with `• `.
 //!
 //! The page actions (rotate, delete, reorder) act on the selected pages, or on the page the
 //! reader is on when none are selected.
@@ -71,36 +71,37 @@ impl Rotation {
     }
 }
 
-/// The edits made to a document, how many are applied (`applied <= edits.len()`;
-/// `edits[applied..]` is the redo stack), and the applied count that matches what was last saved
-/// on disk (`saved_at`; `None` if a new edit discarded the saved redo branch). Each edit has the
-/// ids of the pages it brings in (`new_ids`, one list per edit: an insert's pages, in order), so
-/// they keep their ids however often it's undone and redone; and the places in its page's
-/// annotations that it takes out (`gone`, one list per edit: a comment delete's, see
-/// [`Document::deleted_with`]), so the open card moves with the comments after them. A form
-/// edit has the form state it leaves (`forms`; see `form`), which the form view takes again as
-/// it's undone past or redone; the state before it is the previous form edit's, or the one the
-/// form opened with.
+/// An edit made to a document, with what undoing and redoing it needs.
+#[derive(Debug)]
+struct Entry {
+    edit: Edit,
+    /// The ids of the pages it brings in (an insert's), in order, so they keep them however
+    /// often it's undone and redone.
+    new_ids: Vec<PageId>,
+    /// The places in its page's annotations that it takes out (a comment delete's, see
+    /// [`Document::deleted_with`]), so the open card and the selected comment
+    /// move with the comments after them.
+    gone: Vec<usize>,
+    /// The form state it leaves (a form edit's; see `form`), which the form view takes again as
+    /// a later form edit is undone or this one redone; the state before it is the previous form
+    /// edit's, or the one the form opened with.
+    form: Option<Rc<FormState>>,
+}
+
+/// The edits made to a document, how many are applied (`applied <= entries.len()`;
+/// `entries[applied..]` is the redo stack), and the applied count that matches what was last
+/// saved on disk (`saved_at`; `None` if a new edit discarded the saved redo branch, or the
+/// document was repaired).
 #[derive(Debug)]
 pub(crate) struct EditList {
-    edits: Vec<Edit>,
-    new_ids: Vec<Vec<PageId>>,
-    gone: Vec<Vec<usize>>,
-    forms: Vec<Option<Rc<FormState>>>,
+    entries: Vec<Entry>,
     applied: usize,
     saved_at: Option<usize>,
 }
 
 impl Default for EditList {
     fn default() -> Self {
-        Self {
-            edits: Vec::new(),
-            new_ids: Vec::new(),
-            gone: Vec::new(),
-            forms: Vec::new(),
-            applied: 0,
-            saved_at: Some(0),
-        }
+        Self { entries: Vec::new(), applied: 0, saved_at: Some(0) }
     }
 }
 
@@ -115,7 +116,7 @@ impl EditList {
     }
 
     pub(crate) fn can_redo(&self) -> bool {
-        self.applied < self.edits.len()
+        self.applied < self.entries.len()
     }
 
     /// Marks the current applied prefix as matching what is saved on disk.
@@ -130,35 +131,33 @@ impl EditList {
 
     /// Do the applied edits take a page, comment or attached file out of the document?
     pub(crate) fn removes_content(&self) -> bool {
-        self.prefix(self.applied).iter().any(|edit| {
-            matches!(edit, Edit::DeletePages { .. } | Edit::RemoveAttachedFile { .. } | Edit::DeleteComment { .. })
+        self.prefix(self.applied).iter().any(|entry| {
+            matches!(
+                entry.edit,
+                Edit::DeletePages { .. } | Edit::RemoveAttachedFile { .. } | Edit::DeleteComment { .. }
+            )
         })
     }
 
-    /// The first `applied` edits.
-    fn prefix(&self, applied: usize) -> &[Edit] {
-        &self.edits[..applied]
+    /// The entries of the first `applied` edits.
+    fn prefix(&self, applied: usize) -> &[Entry] {
+        &self.entries[..applied]
     }
 
     /// Next cursor and the edit it steps over when undoing (`forward == false`) or redoing
     /// (`forward == true`), if a step is available.
     fn step(&self, forward: bool) -> Option<(usize, &Edit)> {
         if forward {
-            (self.applied < self.edits.len()).then(|| (self.applied + 1, &self.edits[self.applied]))
+            (self.applied < self.entries.len()).then(|| (self.applied + 1, &self.entries[self.applied].edit))
         } else {
-            self.applied.checked_sub(1).map(|target| (target, &self.edits[target]))
+            self.applied.checked_sub(1).map(|target| (target, &self.entries[target].edit))
         }
     }
 
     /// The form state the first `applied` edits leave: the last form edit's; None if none of
     /// them is one.
     pub(crate) fn form_state(&self, applied: usize) -> Option<&Rc<FormState>> {
-        self.forms[..applied].iter().rev().find_map(Option::as_ref)
-    }
-
-    /// The ids of the pages the first `applied` edits bring in, one list per edit.
-    fn prefix_ids(&self, applied: usize) -> &[Vec<PageId>] {
-        &self.new_ids[..applied]
+        self.prefix(applied).iter().rev().find_map(|entry| entry.form.as_ref())
     }
 
     /// Going from `from` applied edits to `to`, one step: the page of the comment delete stepped
@@ -169,55 +168,34 @@ impl EditList {
         if to.abs_diff(from) != 1 {
             return None;
         }
-        match self.edits.get(at)? {
-            &Edit::DeleteComment { page, .. } => Some((page, &self.gone[at], forward)),
+        let entry = self.entries.get(at)?;
+        match entry.edit {
+            Edit::DeleteComment { page, .. } => Some((page, &entry.gone, forward)),
             _ => None,
         }
     }
 
-    /// Drops any undone edits, appends `edit` (bringing in pages `new_ids`, taking out places
-    /// `gone` of its page's annotations, leaving form state `form`), and returns what a failed
-    /// rebuild needs to restore the list as it was.
-    fn push(
-        &mut self,
-        edit: Edit,
-        new_ids: Vec<PageId>,
-        gone: Vec<usize>,
-        form: Option<Rc<FormState>>,
-    ) -> (usize, Undone) {
+    /// Drops any undone edits, appends `entry`, and returns the new number of edits and what a
+    /// failed rebuild needs to restore the list as it was.
+    fn push(&mut self, entry: Entry) -> (usize, Undone) {
         let prev_saved = self.saved_at;
         if self.saved_at.is_some_and(|s| s > self.applied) {
             self.saved_at = None;
         }
-        let undone = Undone {
-            edits: self.edits.split_off(self.applied),
-            new_ids: self.new_ids.split_off(self.applied),
-            gone: self.gone.split_off(self.applied),
-            forms: self.forms.split_off(self.applied),
-            prev_saved,
-        };
-        self.edits.push(edit);
-        self.new_ids.push(new_ids);
-        self.gone.push(gone);
-        self.forms.push(form);
-        (self.edits.len(), undone)
+        let undone = Undone { entries: self.entries.split_off(self.applied), prev_saved };
+        self.entries.push(entry);
+        (self.entries.len(), undone)
     }
 
     /// Undoes a `push` whose rebuild failed.
     fn rollback(&mut self, undone: Undone) {
-        self.edits.pop();
-        self.new_ids.pop();
-        self.gone.pop();
-        self.forms.pop();
-        self.edits.extend(undone.edits);
-        self.new_ids.extend(undone.new_ids);
-        self.gone.extend(undone.gone);
-        self.forms.extend(undone.forms);
+        self.entries.pop();
+        self.entries.extend(undone.entries);
         self.saved_at = undone.prev_saved;
     }
 
     fn set_applied(&mut self, applied: usize) {
-        debug_assert!(applied <= self.edits.len());
+        debug_assert!(applied <= self.entries.len());
         self.applied = applied;
     }
 }
@@ -225,22 +203,19 @@ impl EditList {
 /// What [`EditList::push`] dropped, to put back if the edit fails.
 #[derive(Debug)]
 struct Undone {
-    edits: Vec<Edit>,
-    new_ids: Vec<Vec<PageId>>,
-    gone: Vec<Vec<usize>>,
-    forms: Vec<Option<Rc<FormState>>>,
+    entries: Vec<Entry>,
     prev_saved: Option<usize>,
 }
 
 /// Why Delete is disabled when every page is selected.
 const EVERY_PAGE: &str = "Can't delete every page";
 
-/// The ids of the pages `edits` leave, the base document's pages having ids `base` and each
-/// edit bringing in the pages of its list in `new_ids`.
-fn page_ids(base: &[PageId], edits: &[Edit], new_ids: &[Vec<PageId>]) -> Vec<PageId> {
+/// The ids of the pages the edits of `entries` leave, the base document's pages having ids
+/// `base`.
+fn page_ids(base: &[PageId], entries: &[Entry]) -> Vec<PageId> {
     let mut ids = base.to_vec();
-    for (edit, new) in edits.iter().zip(new_ids) {
-        edit.move_pages(&mut ids, new);
+    for entry in entries {
+        entry.edit.move_pages(&mut ids, &entry.new_ids);
     }
     ids
 }
@@ -449,7 +424,7 @@ impl State {
             }
             _ => Vec::new(),
         };
-        let (target, undone) = doc.edits.push(edit, new_ids, gone, form);
+        let (target, undone) = doc.edits.push(Entry { edit, new_ids, gone, form });
         if !self.rebuild(target, &changed, tx) {
             if let Some(doc) = self.doc.as_mut() {
                 doc.edits.rollback(undone);
@@ -465,11 +440,12 @@ impl State {
     pub(crate) fn rebuild(&mut self, applied: usize, changed: &[usize], tx: &mut Tx) -> bool {
         let Some(doc) = &self.doc else { return false };
         let password = doc.password.as_str();
-        let rebuilt = pdfcore::apply_edits_with_password(&doc.base_bytes, password, doc.edits.prefix(applied))
-            .and_then(|bytes| {
-                let document = Document::open_with_password(bytes.clone(), password);
-                Ok((document.map_err(pdfcore::EditError::Open)?, bytes))
-            });
+        let entries = doc.edits.prefix(applied);
+        let edits = entries.iter().map(|entry| &entry.edit);
+        let rebuilt = pdfcore::apply_edits_with_password(&doc.base_bytes, password, edits).and_then(|bytes| {
+            let document = Document::open_with_password(bytes.clone(), password);
+            Ok((document.map_err(pdfcore::EditError::Open)?, bytes))
+        });
         let (document, bytes) = match rebuilt {
             Ok(r) => r,
             Err(e) => {
@@ -478,7 +454,7 @@ impl State {
             }
         };
         let sizes = document.page_sizes();
-        let new_ids = page_ids(&doc.base_ids, doc.edits.prefix(applied), doc.edits.prefix_ids(applied));
+        let new_ids = page_ids(&doc.base_ids, entries);
         if new_ids.len() != sizes.len() {
             eprintln!("{}: the rebuilt document has {} pages, not {}", doc.name, sizes.len(), new_ids.len());
             return false;
@@ -609,8 +585,9 @@ impl State {
 mod tests {
     use super::*;
 
-    fn rot(page: usize) -> Edit {
-        Edit::RotatePages { pages: vec![page], delta_deg: 90 }
+    fn rot(page: usize) -> Entry {
+        let edit = Edit::RotatePages { pages: vec![page], delta_deg: 90 };
+        Entry { edit, new_ids: Vec::new(), gone: Vec::new(), form: None }
     }
 
     #[test]
@@ -618,7 +595,7 @@ mod tests {
         let mut list = EditList::default();
         assert!(!list.dirty(), "fresh list is clean");
 
-        let (t, _) = list.push(rot(0), Vec::new(), Vec::new(), None);
+        let (t, _) = list.push(rot(0));
         list.set_applied(t);
         assert!(list.dirty());
 
@@ -637,7 +614,7 @@ mod tests {
         // Undoing past saved_at and pushing a new edit invalidates saved_at (never falsely clean).
         let (back, _) = list.step(false).unwrap();
         list.set_applied(back);
-        let (t2, _) = list.push(rot(1), Vec::new(), Vec::new(), None);
+        let (t2, _) = list.push(rot(1));
         list.set_applied(t2);
         assert!(list.dirty(), "new branch at same index as discarded save is dirty");
 
