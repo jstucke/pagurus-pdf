@@ -34,10 +34,10 @@
 //! page actions are disabled, saying why ([`State::page_edits_blocked`]), and an edit asked for
 //! anyway is ignored.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
-use pdfcore::{Damage, Document, Edit, Point};
+use pdfcore::{Bytes, Damage, Document, Edit, EditError, Point};
 use rune::Tx;
 use xfa::FormState;
 
@@ -46,7 +46,7 @@ use crate::pages::{SCROLL, SelectedPages, row_key};
 use crate::position::Position;
 use crate::read_only::Action;
 use crate::signature_list::SignatureFields;
-use crate::state::{Page, State, largest};
+use crate::state::{Doc, Page, State, largest};
 
 /// A page of the open document, for as long as it's open: unlike its number, this stays the
 /// same as pages move.
@@ -220,6 +220,128 @@ fn page_ids(base: &[PageId], entries: &[Entry]) -> Vec<PageId> {
     ids
 }
 
+/// The open document rebuilt with some of its edits, before the viewer takes it.
+struct Rebuilt {
+    document: Document,
+    bytes: Bytes,
+    /// Each page's id.
+    ids: Vec<PageId>,
+    /// Each page's size, in points.
+    sizes: Vec<[f32; 2]>,
+}
+
+impl Rebuilt {
+    /// `doc` with its first `applied` edits, changing nothing of it; why it can't be, if so.
+    fn of(doc: &Doc, applied: usize) -> Result<Rebuilt, String> {
+        let password = doc.password.as_str();
+        let entries = doc.edits.prefix(applied);
+        let edits = entries.iter().map(|entry| &entry.edit);
+        let (document, bytes) = pdfcore::apply_edits_with_password(&doc.base_bytes, password, edits)
+            .and_then(|bytes| {
+                let document = Document::open_with_password(bytes.clone(), password);
+                Ok((document.map_err(EditError::Open)?, bytes))
+            })
+            .map_err(|e| format!("couldn't change the document: {e}"))?;
+        let (ids, sizes) = (page_ids(&doc.base_ids, entries), document.page_sizes());
+        if ids.len() != sizes.len() {
+            return Err(format!("the rebuilt document has {} pages, not {}", sizes.len(), ids.len()));
+        }
+        Ok(Rebuilt { document, bytes, ids, sizes })
+    }
+}
+
+/// What a rebuild did to the pages: which there were and are, and which it changed.
+struct PageMoves {
+    /// The pages before it, in order, each with its size then.
+    old: Vec<(PageId, [f32; 2])>,
+    /// The pages after it, in order.
+    new: Vec<PageId>,
+    /// Each page's number after it.
+    number: HashMap<PageId, usize>,
+    /// The pages it changed, by id, as it may move pages too.
+    changed: Vec<PageId>,
+}
+
+impl PageMoves {
+    /// From `pages` to the pages `new`; `changed` are the numbers in `pages` of those it changed.
+    fn new(pages: &[Page], new: Vec<PageId>, changed: &[usize]) -> PageMoves {
+        PageMoves {
+            old: pages.iter().map(|p| (p.id, p.size)).collect(),
+            number: new.iter().enumerate().map(|(i, &id)| (id, i)).collect(),
+            new,
+            changed: changed.iter().filter_map(|&i| pages.get(i)).map(|p| p.id).collect(),
+        }
+    }
+
+    /// Did pages go, come or move?
+    fn structural(&self) -> bool {
+        !self.old.iter().map(|(id, _)| id).eq(&self.new)
+    }
+
+    /// Where old page number `page` is now; None for a page that went.
+    fn moved(&self, page: usize) -> Option<usize> {
+        self.old.get(page).and_then(|(id, _)| self.number.get(id)).copied()
+    }
+
+    /// The page now where the first page that went was, if one went.
+    fn slot(&self) -> Option<usize> {
+        let first = self.old.iter().position(|(id, _)| !self.number.contains_key(id))?;
+        Some(first.min(self.new.len() - 1))
+    }
+
+    /// The pages that weren't there before: those an undo brought back, say.
+    fn came(&self) -> Vec<usize> {
+        let old: HashSet<PageId> = self.old.iter().map(|(id, _)| *id).collect();
+        (0..self.new.len()).filter(|&i| !old.contains(&self.new[i])).collect()
+    }
+}
+
+impl Doc {
+    /// Makes its first `applied` edits the applied ones, with the form view's model in step,
+    /// without merging again. The form view takes the form state only if it changed, so a file
+    /// edit leaves typing not yet committed, and an open list, as they are.
+    fn step_to(&mut self, applied: usize) {
+        let before = self.edits.form_state(self.edits.applied).cloned();
+        self.edits.set_applied(applied);
+        let after = self.edits.form_state(applied).cloned();
+        let changed = match (&before, &after) {
+            (Some(a), Some(b)) => !Rc::ptr_eq(a, b),
+            (a, b) => a.is_some() != b.is_some(),
+        };
+        if changed && let Some(fv) = self.form_mut() {
+            fv.take_state(after.as_deref());
+        }
+    }
+
+    /// Its pages as `moves` leaves them, of sizes `sizes`: each keeps what the viewer has for it
+    /// unless it changed.
+    fn move_pages(&mut self, moves: &PageMoves, sizes: Vec<[f32; 2]>) {
+        let mut old: HashMap<PageId, Page> = self.pages.drain(..).map(|p| (p.id, p)).collect();
+        self.pages = (moves.new.iter().zip(sizes))
+            .map(|(&id, size)| {
+                let mut page = old.remove(&id).unwrap_or_else(|| Page::new(id, size));
+                page.size = size;
+                if moves.changed.contains(&id) {
+                    page.forget_contents();
+                }
+                page
+            })
+            .collect();
+        [self.max_w, self.max_h] = largest(self.pages.iter().map(|p| p.size));
+    }
+
+    /// Reads the links of the pages that have theirs again, from `document`: they lead to pages
+    /// with other numbers now (a far page keeps its links when its text goes, and a page whose
+    /// text failed isn't extracted again). The others read theirs with their text.
+    fn reread_links(&mut self, document: &Document) {
+        for (i, page) in self.pages.iter_mut().enumerate() {
+            if page.text.is_some() || page.text_failed || !page.links.is_empty() {
+                page.links = document.links(i);
+            }
+        }
+    }
+}
+
 impl State {
     /// Does the open document have changes that aren't saved?
     pub(crate) fn dirty(&self) -> bool {
@@ -321,19 +443,21 @@ impl State {
         self.step_edit(true, tx);
     }
 
-    /// After an edit, undo or redo that moved pages: the page the reader is on, the history, the
-    /// comment card and the comment list's selected comment go with their pages (`moved` gives an old
-    /// page number's new one, None for a page that went). `slot` is the page now where the first
-    /// page that went was, and `came_back` the pages an undo brought back: they're selected.
-    fn pages_moved(&mut self, moved: &dyn Fn(usize) -> Option<usize>, slot: Option<usize>, came_back: &[usize]) {
+    /// After an edit, undo or redo that moved pages (`moves`): the page the reader is on, the
+    /// history, the comment card and the comment list's selected comment go with their pages. The
+    /// pages that came are selected; if none did, the page now where the first page that went
+    /// was; if none went either, the selection moves with its pages.
+    fn pages_moved(&mut self, moves: &PageMoves) {
+        let moved = &|page| moves.moved(page);
+        let (slot, came) = (moves.slot(), moves.came());
         let last = self.page_count().saturating_sub(1);
         self.per_doc.page = moved(self.per_doc.page).or(slot).unwrap_or(0).min(last);
         self.per_doc.sel = None;
         self.clear_sidebar_transient();
         self.per_doc.history.remap(moved);
         self.comments_follow(|id| id.after_pages_moved(moved));
-        if !came_back.is_empty() {
-            self.per_doc.selected_pages = SelectedPages::of(came_back, self.per_doc.page);
+        if !came.is_empty() {
+            self.per_doc.selected_pages = SelectedPages::of(&came, self.per_doc.page);
         } else if let Some(slot) = slot {
             self.per_doc.selected_pages = SelectedPages::of(&[slot], self.per_doc.page);
         } else {
@@ -436,148 +560,116 @@ impl State {
 
     /// Rebuilds the open document with its first `applied` edits, invalidating only `changed`
     /// pages and keeping the view where it was (see the module's doc for pages that went or came
-    /// back). Returns whether the rebuild succeeded.
+    /// back). Returns whether the rebuild succeeded; if not, nothing changed.
     pub(crate) fn rebuild(&mut self, applied: usize, changed: &[usize], tx: &mut Tx) -> bool {
         let Some(doc) = &self.doc else { return false };
-        let password = doc.password.as_str();
-        let entries = doc.edits.prefix(applied);
-        let edits = entries.iter().map(|entry| &entry.edit);
-        let rebuilt = pdfcore::apply_edits_with_password(&doc.base_bytes, password, edits).and_then(|bytes| {
-            let document = Document::open_with_password(bytes.clone(), password);
-            Ok((document.map_err(pdfcore::EditError::Open)?, bytes))
-        });
-        let (document, bytes) = match rebuilt {
-            Ok(r) => r,
-            Err(e) => {
-                eprintln!("{}: couldn't change the document: {e}", doc.name);
+        let Rebuilt { document, bytes, ids, sizes } = match Rebuilt::of(doc, applied) {
+            Ok(rebuilt) => rebuilt,
+            Err(why) => {
+                eprintln!("{}: {why}", doc.name);
                 return false;
             }
         };
-        let sizes = document.page_sizes();
-        let new_ids = page_ids(&doc.base_ids, entries);
-        if new_ids.len() != sizes.len() {
-            eprintln!("{}: the rebuilt document has {} pages, not {}", doc.name, sizes.len(), new_ids.len());
-            return false;
-        }
-        // Where the page the reader is on shows, to keep it there.
+        // Where the page the reader is on shows, to keep it there: read before the pages change.
         // Without pages there is nothing to keep in place: the scroll offset stays as it is.
         let here = if self.no_pages() { None } else { self.position_on(self.per_doc.page, [0.0, 0.0]) };
         let Some(doc) = self.doc.as_mut() else { return false };
-        let old_ids: Vec<PageId> = doc.pages.iter().map(|p| p.id).collect();
-        let old_sizes: Vec<[f32; 2]> = doc.pages.iter().map(|p| p.size).collect();
-        // The pages it changed, by id: the edits to come may move pages.
-        let changed_ids: Vec<PageId> = changed.iter().filter_map(|&i| old_ids.get(i)).copied().collect();
+        let moves = PageMoves::new(&doc.pages, ids, changed);
+        let structural = moves.structural();
         let comments_moved = doc.edits.comments_moved(doc.edits.applied, applied).map(|(p, g, f)| (p, g.to_vec(), f));
-        // A new id: work the old bytes still have under way is dropped as it lands.
-        let id = self.next_id;
-        self.next_id += 1;
-        doc.id = id;
-        // The form view's model in step, without merging again; only if the form state changed,
-        // so a file edit leaves typing not yet committed, and an open list, as they are.
-        let form_before = doc.edits.form_state(doc.edits.applied).cloned();
-        doc.edits.set_applied(applied);
-        doc.bytes = bytes.clone();
-        let form_state = doc.edits.form_state(applied).cloned();
-        let form_changed = match (&form_before, &form_state) {
-            (Some(a), Some(b)) => !Rc::ptr_eq(a, b),
-            (a, b) => a.is_some() != b.is_some(),
-        };
-        if form_changed && let Some(fv) = doc.form_mut() {
-            fv.take_state(form_state.as_deref());
-        }
-        if let Some(w) = &self.workers {
-            w.set_document(id, bytes, doc.password.clone());
-        }
-        let mut old: HashMap<PageId, Page> = doc.pages.drain(..).map(|p| (p.id, p)).collect();
-        doc.pages = new_ids
-            .iter()
-            .zip(sizes)
-            .map(|(&id, size)| {
-                let mut page = old.remove(&id).unwrap_or_else(|| Page::new(id, size));
-                page.size = size;
-                if changed_ids.contains(&id) {
-                    page.forget_contents();
-                }
-                page
-            })
-            .collect();
-        [doc.max_w, doc.max_h] = largest(doc.pages.iter().map(|p| p.size));
-        let structural = old_ids != new_ids;
-        let new_index: HashMap<PageId, usize> = new_ids.iter().enumerate().map(|(i, &id)| (id, i)).collect();
-        // Where an old page number is now; None for a page that went.
-        let moved = |page: usize| old_ids.get(page).and_then(|id| new_index.get(id)).copied();
-        // The page now where the first page that went was.
-        let n = new_ids.len();
-        let slot = old_ids.iter().position(|id| !new_index.contains_key(id)).map(|p| p.min(n - 1));
+        doc.step_to(applied);
+        doc.move_pages(&moves, sizes);
+        self.take_bytes(bytes);
         if structural {
-            // Their links lead to pages with other numbers now: read again for every page that
-            // has them (a far page keeps its links when its text goes, and a page whose text
-            // failed isn't extracted again). The others read theirs with their text.
-            for (i, page) in doc.pages.iter_mut().enumerate() {
-                if page.text.is_some() || page.text_failed || !page.links.is_empty() {
-                    page.links = document.links(i);
-                }
+            if let Some(doc) = self.doc.as_mut() {
+                doc.reread_links(&document);
             }
-            let came_back: Vec<usize> =
-                new_ids.iter().enumerate().filter(|(_, id)| !old_ids.contains(id)).map(|(i, _)| i).collect();
-            self.pages_moved(&moved, slot, &came_back);
+            self.pages_moved(&moves);
             self.refresh_outline(document.outline());
         } else {
-            // The text marked on a changed page is in its old geometry.
-            if self.per_doc.sel.as_ref().is_some_and(|sel| {
-                let (a, b) = sel.ordered();
-                changed.iter().any(|p| (a.page..=b.page).contains(p))
-            }) {
-                self.per_doc.sel = None;
-            }
+            self.drop_selection_on(changed);
         }
         if let Some((page, gone, forward)) = &comments_moved {
             self.comments_follow(|id| id.after_delete(*page, gone, *forward));
         }
-        self.card_follows(&document, &changed_ids);
-        // A comment's menu names its comment by place, which a page move or a delete may give
-        // another; and its page's comments may be read again.
-        if structural
-            || comments_moved.is_some()
-            || self.overlays.comment_menu.is_some_and(|m| self.comment(m.id).is_none())
-        {
-            self.overlays.comment_menu = None;
-        }
-        self.per_doc.submitted.clear();
-        self.per_doc.attached_files.refresh(document.attached_files());
-        self.per_doc.comment_list.refresh(&document);
-        self.per_doc.signature_list.set_fields(SignatureFields::read(&document));
-        // The file it was open on may be gone.
-        self.overlays.file_menu = None;
+        self.card_follows(&document, &moves.changed);
+        self.close_stale_menus(structural || comments_moved.is_some());
+        self.refresh_lists(&document);
         self.title = self.window_title();
-        // The widest or tallest page may have changed.
+        // The widest or tallest page may have changed: before scrolling, which goes by the zoom.
         self.refit();
-        // The same place; on its page's top if it changed size (as far left as the view was); on
-        // the top of the page now in its place if it went.
         if let Some(here) = here {
-            let top = |page: usize| {
-                let width = self.page_size(page)[0];
-                Position { page, point: Point::new(here.point.x.min(f64::from(width)), here.point.y.min(0.0)) }
-            };
-            let pos = match moved(here.page) {
-                Some(page) if old_sizes.get(here.page) != Some(&self.page_size(page)) => top(page),
-                Some(page) => Position { page, ..here },
-                None => top(slot.unwrap_or(0)),
-            };
-            self.scroll_to_position(pos, [0.0, 0.0], tx);
-            // The page the view says the reader is on: near the end, a page before `pos`'s
-            // when the last pages share the view.
-            self.per_doc.page = self.current_page();
-            // Where a thumbnail's jump landed has moved with it (see `pages`).
-            if self.per_doc.selected_pages.landed.is_some() {
-                self.per_doc.selected_pages.landed = self.here();
-            }
+            self.scroll_back(here, &moves, tx);
         }
         if structural {
             // The pages selected now stay until the reader moves on from this page.
             self.per_doc.selected_pages.on = self.per_doc.page;
         }
         true
+    }
+
+    /// The open document's bytes are `bytes` now, for the workers too. It gets a new id: work the
+    /// old bytes still have under way is dropped as it lands, and the jobs are submitted anew.
+    fn take_bytes(&mut self, bytes: Bytes) {
+        let Some(doc) = self.doc.as_mut() else { return };
+        doc.id = self.next_id;
+        self.next_id += 1;
+        doc.bytes = bytes.clone();
+        if let Some(w) = &self.workers {
+            w.set_document(doc.id, bytes, doc.password.clone());
+        }
+        self.per_doc.submitted.clear();
+    }
+
+    /// Clears the text selection if it's on one of pages `changed`: the text marked there is in
+    /// the page's old geometry.
+    fn drop_selection_on(&mut self, changed: &[usize]) {
+        if self.per_doc.sel.as_ref().is_some_and(|sel| {
+            let (a, b) = sel.ordered();
+            changed.iter().any(|p| (a.page..=b.page).contains(p))
+        }) {
+            self.per_doc.sel = None;
+        }
+    }
+
+    /// Closes the menus a rebuild may have left on something else. A comment's names its comment
+    /// by place, which a page move or a delete may give another (`places_moved`), and its page's
+    /// comments may be read again; the file an attached file's was open on may be gone.
+    fn close_stale_menus(&mut self, places_moved: bool) {
+        if places_moved || self.overlays.comment_menu.is_some_and(|m| self.comment(m.id).is_none()) {
+            self.overlays.comment_menu = None;
+        }
+        self.overlays.file_menu = None;
+    }
+
+    /// The sidebar's lists as the rebuilt `document` has them.
+    fn refresh_lists(&mut self, document: &Document) {
+        self.per_doc.attached_files.refresh(document.attached_files());
+        self.per_doc.comment_list.refresh(document);
+        self.per_doc.signature_list.set_fields(SignatureFields::read(document));
+    }
+
+    /// Back to `here`, where the reader was before a rebuild that moved pages as `moves` says: the
+    /// same place; on its page's top if it changed size (as far left as the view was); on the top
+    /// of the page now in its place if it went.
+    fn scroll_back(&mut self, here: Position, moves: &PageMoves, tx: &mut Tx) {
+        let top = |page: usize| {
+            let width = self.page_size(page)[0];
+            Position { page, point: Point::new(here.point.x.min(f64::from(width)), here.point.y.min(0.0)) }
+        };
+        let pos = match moves.moved(here.page) {
+            Some(page) if moves.old[here.page].1 != self.page_size(page) => top(page),
+            Some(page) => Position { page, ..here },
+            None => top(moves.slot().unwrap_or(0)),
+        };
+        self.scroll_to_position(pos, [0.0, 0.0], tx);
+        // The page the view says the reader is on: near the end, a page before `pos`'s
+        // when the last pages share the view.
+        self.per_doc.page = self.current_page();
+        // Where a thumbnail's jump landed has moved with it (see `pages`).
+        if self.per_doc.selected_pages.landed.is_some() {
+            self.per_doc.selected_pages.landed = self.here();
+        }
     }
 }
 
