@@ -1,4 +1,4 @@
-//! The sidebar's Signatures tab: the heading "Signatures", then the signature list (see
+//! The sidebar's Signatures tab: the signature list (see
 //! `crate::signature_list`): its signatures, or a line saying the check is under way or failed,
 //! then its empty signature fields; or a line saying there are neither.
 //!
@@ -17,12 +17,12 @@
 //! why.
 
 use pdfcore::{EmptySignatureField, Signature, SignatureOutcome};
-use rune::tok::{self, radius, space};
+use rune::tok::{radius, space};
 use rune::{Color, El, Icon, ScrollSpec, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
-use super::SELECTED;
 use super::icons::{CHECK, QUESTION, SEAL, SEAL_CHECK, SIGNATURE, WARNING, X_CIRCLE};
+use super::theme::{Theme, theme};
 use crate::empty_fields;
 use crate::signature_list::{CheckState, LIST, Row, RowId, SCROLL, Statement, Symbol, holds_up, row_key};
 use crate::state::State;
@@ -31,13 +31,8 @@ use crate::state::State;
 pub(super) const ICON: f32 = 16.0;
 
 /// The Signatures tab.
-pub(super) fn signatures_tab(s: &State, k: &Kit, t: &tok::Theme) -> El {
-    let heading = row()
-        .key("signatures-heading")
-        .w_full()
-        .px(space::S1)
-        .child(text("Signatures").role("heading").level(2).font(k.ty.body_medium).color(k.c.text_strong));
-    let tab = col().key("signatures-tab").w_full().grow(1.0).min_h(0.0).gap(space::S1).child(heading);
+pub(super) fn signatures_tab(s: &State, k: &Kit, t: &Theme) -> El {
+    let tab = col().key("signatures-tab").w_full().grow(1.0).min_h(0.0);
     // Focus stays on the list; the selected row is what a screen reader follows. The list is
     // there whatever it shows, so that it keeps the keys through a check after a save, or as a
     // document without signatures opens (they'd go to the switcher with it).
@@ -104,7 +99,7 @@ fn signature_row(r: &Row, i: usize, selected: bool, k: &Kit, ink: Color) -> El {
     let id = RowId::Signature(i);
     let key = row_key(id);
     let texts = &r.texts;
-    let muted = |s: &str| text(s.to_string()).font(k.ty.body).color(k.c.text_muted).wrap().w_full();
+    let muted = |s: &str| text(s.to_string()).font(k.ty.text_xsmall).color(k.c.text_muted).wrap().w_full();
     let mut title = row().w_full().gap(space::S2).child(
         text(texts.title.clone())
             .key(format!("{key}-title"))
@@ -118,11 +113,11 @@ fn signature_row(r: &Row, i: usize, selected: bool, k: &Kit, ink: Color) -> El {
         title = title.child(
             text("Certifying")
                 .key(format!("{key}-certifying"))
-                .font(k.ty.body)
+                .font(k.ty.text_xsmall_medium)
                 .color(k.c.text_muted)
                 .px(space::S1)
-                .radius(radius::SM)
-                .border(1.0, k.c.text_muted),
+                .radius(radius::SM - 2.0)
+                .fill(k.c.hover),
         );
     }
     let (glyph, color) = signature_look(&r.signature, k, ink);
@@ -170,7 +165,7 @@ fn empty_field_row(
 ) -> El {
     let id = RowId::EmptyField(i);
     let key = row_key(id);
-    let muted = |s: String| text(s).font(k.ty.body).color(k.c.text_muted).wrap().w_full();
+    let muted = |s: String| text(s).font(k.ty.text_xsmall).color(k.c.text_muted).wrap().w_full();
     let title = text(empty_fields::TITLE).font(k.ty.body_medium).color(k.c.text_base).truncate().w_full();
     let mut lines = col().w_full().grow(1.0).min_w(0.0).child(title).child(muted(empty_fields::place_line(&f.spot)));
     if let (true, Some(why)) = (selected, blocked) {
@@ -213,7 +208,7 @@ fn row_button(button: El) -> El {
 fn list_row(id: RowId, selected: bool, k: &Kit, parts: impl IntoIterator<Item = El>) -> El {
     let mut fill = col().w_full().px(space::S2).py(space::S1).radius(radius::MD).hover(k.c.hover);
     if selected {
-        fill = fill.fill(SELECTED);
+        fill = fill.fill(theme(k.dark).selected);
     }
     col()
         .key(row_key(id))

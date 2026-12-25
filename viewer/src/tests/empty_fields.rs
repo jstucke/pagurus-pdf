@@ -51,7 +51,6 @@ fn empty_fields_have_rows_after_the_signatures_naming_the_field_and_its_page() {
     assert_eq!(
         tab_texts(&rt),
         [
-            "Signatures",
             "Test Signer RSA",
             "14 Dec 2026 11:30 UTC+01:00",
             "Empty signature field",
@@ -85,7 +84,7 @@ fn empty_fields_show_whatever_the_check_says() {
     let bytes = rt.state.doc.as_ref().unwrap().bytes.clone();
     rt.update(|s, _| s.check_signatures(bytes, false));
     rt.frame(1.0 / 60.0);
-    assert_eq!(tab_texts(&rt)[..3], ["Signatures", "Checking signatures…", "Empty signature field"]);
+    assert_eq!(tab_texts(&rt)[..2], ["Checking signatures…", "Empty signature field"]);
     assert_eq!(rt.state.signature_list.selected(), Some(BUYER), "the same field stays chosen");
     assert!(list_has_keys(&rt));
     press_key(&mut rt, Key::Down);
@@ -415,18 +414,18 @@ fn a_document_with_only_empty_fields_has_no_bar_and_doesnt_say_it_has_no_signatu
     let mut rt = on_signatures(UNSIGNED);
     let no_bar = |rt: &Runtime<State>| overlay(rt, "signature-bar").is_none();
     assert!(no_bar(&rt));
-    assert_eq!(tab_texts(&rt)[..3], ["Signatures", "Empty signature field", "Seller · page 1"]);
+    assert_eq!(tab_texts(&rt)[..2], ["Empty signature field", "Seller · page 1"]);
     // Nor while a check runs, or after one that failed.
     rt.poll = None;
     rt.update(|s, _| s.check_signatures(Arc::new(b"not a PDF".to_vec()), false));
     rt.frame(1.0 / 60.0);
     assert!(no_bar(&rt));
-    assert_eq!(tab_texts(&rt)[1], "Checking signatures…");
+    assert_eq!(tab_texts(&rt)[0], "Checking signatures…");
     rt.poll = Some(poll);
     settle(&mut rt);
     assert!(no_bar(&rt));
     let texts = tab_texts(&rt);
-    assert_eq!(texts[1..4], ["The signatures couldn't be checked", "Empty signature field", "Seller · page 1"]);
+    assert_eq!(texts[0..3], ["The signatures couldn't be checked", "Empty signature field", "Seller · page 1"]);
 }
 
 #[test]
@@ -467,5 +466,5 @@ fn another_document_forgets_the_empty_fields_and_the_signature_asked_for() {
     open_document(&mut rt, Path::new(FORM));
     assert_eq!(signing(&rt), None);
     assert_eq!(rt.state.signature_list.selected(), None);
-    assert_eq!(tab_texts(&rt), ["Signatures", "No signatures"]);
+    assert_eq!(tab_texts(&rt), ["No signatures"]);
 }

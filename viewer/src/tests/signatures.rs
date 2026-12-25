@@ -53,7 +53,7 @@ pub(super) fn on_signatures(path: &str) -> Runtime<State> {
     rt
 }
 
-/// The texts the tab shows, in order, its heading first.
+/// The texts the tab shows, in order.
 pub(super) fn tab_texts(rt: &Runtime<State>) -> Vec<String> {
     overlay_texts(rt, "signatures-tab")
 }
@@ -75,7 +75,7 @@ pub(super) fn statements(rt: &Runtime<State>, key: &str) -> Vec<(String, &'stati
     // The tests run with the dark theme.
     let c = crate::view::app_kit(true).c;
     let in_green_bar = overlay(rt, key).is_some_and(|(e, _)| e.fill == c.success.bg);
-    let ink = if in_green_bar { c.success.fg } else { rune::tok::theme(true).text };
+    let ink = if in_green_bar { c.success.fg } else { crate::view::app_theme(true).text };
     // Each icon, its color and its text's.
     let looks = [
         ("check", ink, ink),
@@ -135,7 +135,6 @@ fn the_rows_go_oldest_first_naming_the_signer_or_the_timestamp_service_and_the_t
     assert_eq!(
         tab_texts(&rt),
         [
-            "Signatures",
             "Test Signer EC",
             "14 Dec 2026 09:30 UTC",
             "Test Signer RSA",
@@ -391,10 +390,10 @@ fn an_encrypted_signed_document_is_checked_as_any_other() {
 #[test]
 fn a_document_without_signatures_says_so_also_in_the_form_view_whose_usage_rights_arent_listed() {
     let rt = on_signatures(super::SAMPLE);
-    assert_eq!(tab_texts(&rt), ["Signatures", "No signatures"]);
+    assert_eq!(tab_texts(&rt), ["No signatures"]);
     let rt = on_signatures(FORM);
     assert!(rt.state.form_view());
-    assert_eq!(tab_texts(&rt), ["Signatures", "No signatures"]);
+    assert_eq!(tab_texts(&rt), ["No signatures"]);
 }
 
 #[test]
@@ -406,7 +405,7 @@ fn the_tab_says_its_checking_until_the_check_is_done() {
     let bytes = rt.state.doc.as_ref().unwrap().bytes.clone();
     rt.update(|s, _| s.check_signatures(bytes, false));
     rt.frame(1.0 / 60.0);
-    assert_eq!(tab_texts(&rt), ["Signatures", "Checking signatures…"]);
+    assert_eq!(tab_texts(&rt), ["Checking signatures…"]);
     assert!(list_has_keys(&rt), "the list keeps the keys while it checks");
     rt.poll = Some(poll);
     settle(&mut rt);
@@ -419,7 +418,7 @@ fn the_tab_says_its_checking_until_the_check_is_done() {
     assert!(list_has_keys(&rt));
     // Another document without signatures: the keys stay in the list, not on the switcher.
     open_document(&mut rt, Path::new(super::SAMPLE));
-    assert_eq!(tab_texts(&rt), ["Signatures", "No signatures"]);
+    assert_eq!(tab_texts(&rt), ["No signatures"]);
     assert!(list_has_keys(&rt));
     press_key(&mut rt, Key::Escape);
     assert!(!list_has_keys(&rt), "Esc goes back to the document");
@@ -454,5 +453,5 @@ fn another_document_starts_with_no_row_chosen() {
     click_row(&mut rt, RowId::Signature(2), 1);
     open_document(&mut rt, Path::new(SIGNED));
     assert_eq!(rt.state.signature_list.selected(), None);
-    assert_eq!(tab_texts(&rt), ["Signatures", "Test Signer RSA", "14 Dec 2026 09:30 UTC"]);
+    assert_eq!(tab_texts(&rt), ["Test Signer RSA", "14 Dec 2026 09:30 UTC"]);
 }

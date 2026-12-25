@@ -4,15 +4,17 @@
 //! the grip at its right edge that drags it wider or narrower (its width is in
 //! `crate::sidebar`).
 
-use rune::tok::{self, space};
+use rune::tok::space;
 use rune::{Cursor, Drag, El, Phase, col, el, row};
 use rune_kit::{Kit, Menu, MenuItem, Placement, SegmentedControl, SegmentedMetrics, Select};
 
 use super::comment_list::comments_tab;
 use super::files::files_tab;
+use super::kit::tabs_kit;
 use super::outline::tree;
 use super::pages::pages_tab;
 use super::signatures::signatures_tab;
+use super::theme::Theme;
 use crate::sidebar::{MAX_W, MIN_W, STEP, SidebarTab};
 use crate::state::State;
 
@@ -33,21 +35,20 @@ const TABS: [(SidebarTab, &str); 5] = [
 
 /// The sidebar, in a window `window_w` points wide; its overlays (a thumbnail's context menu)
 /// go in `layer`.
-pub(super) fn sidebar(s: &State, window_w: f32, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
+pub(super) fn sidebar(s: &State, window_w: f32, k: &Kit, t: &Theme, layer: &mut Vec<El>) -> El {
     let shown = s.sidebar_width.shown(window_w);
-    // The room inside the padding and the grip.
-    let room = shown - space::S1 - GRIP;
+    // The room inside the padding.
+    let room = shown - 2.0 * space::S2;
     col()
         // Not "sidebar": that's the toolbar button's.
         .key("sidebar-pane")
         .w(shown)
         .h_full()
-        .padding(space::S1)
-        // Keeps the tree out from under the grip.
-        .pr(GRIP)
+        // As far from the edges as the rows' own padding; the grip fits in it.
+        .padding(space::S2)
         .fill(t.card)
         .border_sides([0.0, 1.0, 0.0, 0.0], t.separator)
-        .gap(space::S1)
+        .gap(space::S2)
         .child(switcher(s, room, k, layer))
         .child(match s.sidebar_tab() {
             SidebarTab::Pages => pages_tab(s, room, k, t, layer),
@@ -117,7 +118,7 @@ fn tabs(chosen: usize, blocked: [Option<&str>; 5], k: &Kit) -> El {
             control = control.segment_state(i, rune_kit::State::Disabled).help(i, why);
         }
     }
-    control.build(k).key("sidebar-tabs")
+    control.build(&tabs_kit(k)).key("sidebar-tabs")
 }
 
 /// The dropdown: rune-kit's select naming the tab at `chosen` ("Comments ▾"), opening a menu of

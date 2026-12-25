@@ -1,4 +1,4 @@
-//! The sidebar's Comments tab: the heading "Comments", then the comment list (see
+//! The sidebar's Comments tab: the comment list (see
 //! `crate::comment_list`) under a heading for each page that has comments, or a line saying the
 //! document has none.
 //!
@@ -13,16 +13,16 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use pdfcore::CommentKind;
-use rune::tok::{self, radius, space};
+use rune::tok::{radius, space};
 use rune::{Color, El, GrowthSpec, Icon, ScrollSpec, col, el, icon, row, text};
 use rune_kit::Kit;
 
-use super::SELECTED;
 use super::comment_menu::comment_context_menu;
 use super::icons::{
     CARET_UP, CIRCLE, HIGHLIGHTER, LINE_SEGMENT, LINE_SEGMENTS, NOTE, PAPERCLIP, POLYGON, SCRIBBLE, SQUARE, STAMP,
     SWAP, TEXT_STRIKETHROUGH, TEXT_UNDERLINE, TEXTBOX, WAVE_SINE,
 };
+use super::theme::{Theme, theme};
 use crate::comment_list::{LIST, Line, Row, SCROLL, page_key, row_key};
 use crate::comments::MenuFrom;
 use crate::state::State;
@@ -35,13 +35,8 @@ const ICON: f32 = 16.0;
 const ESTIMATED_ROW_H: f32 = 72.0;
 
 /// The Comments tab. A row's open menu goes in `layer`.
-pub(super) fn comments_tab(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
-    let heading = row()
-        .key("comments-heading")
-        .w_full()
-        .px(space::S1)
-        .child(text("Comments").role("heading").level(2).font(k.ty.body_medium).color(k.c.text_strong));
-    let tab = col().key("comments-tab").w_full().grow(1.0).min_h(0.0).gap(space::S1).child(heading);
+pub(super) fn comments_tab(s: &State, k: &Kit, t: &Theme, layer: &mut Vec<El>) -> El {
+    let tab = col().key("comments-tab").w_full().grow(1.0).min_h(0.0);
     if s.comment_list.rows().is_empty() {
         return tab.child(empty(s, k));
     }
@@ -80,7 +75,7 @@ pub(super) fn comments_tab(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<E
 fn page_heading(page: usize, k: &Kit) -> El {
     text(format!("Page {}", page + 1))
         .key(page_key(page))
-        .font(k.ty.body_medium)
+        .font(k.ty.text_xsmall_medium)
         .color(k.c.text_muted)
         .w_full()
         .px(space::S2)
@@ -93,7 +88,7 @@ fn page_heading(page: usize, k: &Kit) -> El {
 fn comment_row(r: &Row, selected: bool, k: &Kit, ink: Color) -> El {
     let key = row_key(r.id);
     let texts = &r.texts;
-    let muted = |s: &str| text(s.to_string()).font(k.ty.body).color(k.c.text_muted).truncate().w_full();
+    let muted = |s: &str| text(s.to_string()).font(k.ty.text_xsmall).color(k.c.text_muted).truncate().w_full();
     let mut lines = col().w_full().grow(1.0).min_w(0.0);
     if let Some(byline) = &texts.byline {
         lines = lines.child(muted(byline));
@@ -118,7 +113,7 @@ fn comment_row(r: &Row, selected: bool, k: &Kit, ink: Color) -> El {
     let id = r.id;
     let mut fill = col().w_full().px(space::S2).py(space::S1).radius(radius::MD).hover(k.c.hover);
     if selected {
-        fill = fill.fill(SELECTED);
+        fill = fill.fill(theme(k.dark).selected);
     }
     col()
         .key(key)

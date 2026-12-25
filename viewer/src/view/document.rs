@@ -10,6 +10,7 @@ use rune_kit::{Kit, ScrollBar, ScrollBarStyle};
 
 use super::comment_menu::comment_context_menu;
 use super::marks::mark_context_menu;
+use super::theme::PAGE_SHADOW;
 use crate::annotations::AnnotationId;
 use crate::comments::{self, CommentId, MenuFrom};
 use crate::empty_fields;
@@ -74,7 +75,7 @@ pub(super) fn document(s: &State, doc: &Doc, k: &Kit, layer: &mut Vec<El>) -> El
             .absolute(x, y)
             .size(w, h)
             .fill(Color::WHITE)
-            .shadow(1.0, 6.0, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.28 })
+            .shadow(PAGE_SHADOW.0, PAGE_SHADOW.1, PAGE_SHADOW.2)
             .pixels(&slot.pixels);
         // Highlights, links and comments only near the viewport: a select-all must not draw 300
         // pages of them.

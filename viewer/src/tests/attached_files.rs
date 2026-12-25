@@ -68,10 +68,9 @@ fn selected_row(rt: &Runtime<State>) -> Option<String> {
 }
 
 #[test]
-fn the_files_tab_lists_attached_files_by_name_ignoring_case_under_its_heading() {
+fn the_files_tab_lists_attached_files_by_name_ignoring_case() {
     let mut rt = app_on(ATTACHED);
     open_files(&mut rt);
-    assert_eq!(overlay_texts(&rt, "files-heading"), ["Attached files"]);
     assert_eq!(
         names(&rt),
         [
@@ -606,7 +605,7 @@ fn a_drop_on_a_document_whose_files_cant_change_adds_none_and_says_why() {
         let mut rt = app_on(fixture);
         open_files(&mut rt);
         let before = rt.state.attached_files.files().len();
-        let [x, y, w, h] = rt.presented("files-heading").unwrap().0;
+        let [x, y, w, h] = rt.presented("files-tab").unwrap().0;
         rt.drop_files(vec![pdf.clone()], Some((x + w / 2.0, y + h / 2.0)));
         settle(&mut rt);
         let doc = rt.state.doc.as_ref().unwrap();

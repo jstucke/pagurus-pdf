@@ -5,20 +5,28 @@
 //! of buttons move into the More menu at the toolbar's end, the least needed first; the
 //! Sidebar, Open, Save and Mark buttons stay.
 
-use rune::tok::{self, radius, space, type_};
-use rune::{El, Icon, Tx, el, icon, row, text};
+use rune::tok::{radius, space};
+use rune::{Color, El, Icon, Tx, el, icon, row, text};
 use rune_kit::{Kit, Menu, MenuItem, Placement};
 
 use super::icons::{
-    ARROW_LEFT, ARROW_RIGHT, CURSOR_TEXT, DOTS_THREE, FILE, FILE_ARROW_DOWN, FIT_HEIGHT, FIT_WIDTH, FLOPPY_DISK,
-    FOLDER_OPEN, GEAR, HAND, PRINTER, REDO, ROWS, SIDEBAR, SIGNATURE, UNDO,
+    ARROW_LEFT, ARROW_RIGHT, CARET_LEFT, CARET_RIGHT, CURSOR_TEXT, DOTS_THREE, FILE, FILE_ARROW_DOWN, FIT_HEIGHT,
+    FIT_WIDTH, FLOPPY_DISK, FOLDER_OPEN, GEAR, HAND, MINUS, PLUS, PRINTER, REDO, ROWS, SIDEBAR, SIGNATURE, UNDO,
 };
 use super::marks::mark_buttons;
+use super::theme::{NUMBERS, Theme};
 use crate::TOOLBAR_H;
 use crate::navigation::Fit;
 use crate::state::State;
 use crate::tool::Tool;
 use crate::view_mode::ViewMode;
+
+/// The size of a button's icon.
+const ICON: f32 = 18.0;
+/// The icons that fill their grid with a stroke or two, drawn smaller to look as large as the
+/// others: those around the page number and the zoom.
+const SMALL: [&str; 4] = [CARET_LEFT.name, CARET_RIGHT.name, MINUS.name, PLUS.name];
+const SMALL_ICON: f32 = 14.0;
 
 /// How opaque a disabled button is drawn, as rune-kit draws its disabled controls.
 pub(super) const DISABLED_OPACITY: f32 = 0.5;
@@ -29,34 +37,22 @@ pub(super) fn button_shape(key: &str) -> El {
 }
 
 /// A toolbar button that can be used: lit on hover and press.
-pub(super) fn button_base(key: &str, t: &tok::Theme) -> El {
+pub(super) fn button_base(key: &str, t: &Theme) -> El {
     button_shape(key).hover(t.hover).press(t.press)
 }
 
-/// A button that draws `glyph`. `name` is its tooltip and accessible name, so a screen reader
-/// says "Next page" where the button shows "›".
-fn glyph_button(glyph: &str, name: &'static str, key: &str, t: &tok::Theme) -> El {
-    button_base(key, t)
-        .px(space::S2)
-        .label_static(name)
-        .help(name)
-        .child(text(glyph).font(type_::LABEL).color(t.text).a11y_hidden())
+/// Button `b` showing `icon_` in `ink`, with `name` as its tooltip and accessible name.
+fn with_icon(b: El, icon_: &'static Icon, name: &'static str, ink: Color) -> El {
+    let size = if SMALL.contains(&icon_.name) { SMALL_ICON } else { ICON };
+    b.w(28.0).label_static(name).help(name).child(icon(icon_, size).color(ink))
 }
 
-/// Button `b` that toggles: drawn pressed, and checked for assistive tech, while `on`.
-fn toggle(b: El, on: bool, t: &tok::Theme) -> El {
-    let b = b.role("button").checked(on);
-    if on { b.fill(t.control_off) } else { b }
-}
-
-/// Button `b` showing `icon_`, with `name` as its tooltip and accessible name.
-fn with_icon(b: El, icon_: &'static Icon, name: &'static str, t: &tok::Theme) -> El {
-    b.w(28.0).label_static(name).help(name).child(icon(icon_, 18.0).color(t.text))
-}
-
-/// An icon button, drawn pressed while `on`. `name` is its tooltip and accessible name.
-fn icon_button(icon_: &'static Icon, name: &'static str, key: &str, on: bool, t: &tok::Theme) -> El {
-    toggle(with_icon(button_base(key, t), icon_, name, t), on, t)
+/// An icon button that toggles: in the accent, and checked for assistive tech, while `on`. `name`
+/// is its tooltip and accessible name.
+fn icon_button(icon_: &'static Icon, name: &'static str, key: &str, on: bool, t: &Theme) -> El {
+    let ink = if on { t.accent } else { t.text };
+    let b = with_icon(button_base(key, t), icon_, name, ink).role("button").checked(on);
+    if on { b.fill(t.selected) } else { b }
 }
 
 /// An icon button that runs `press`. While `enabled` is false it's dimmed, doesn't light up on
@@ -67,13 +63,13 @@ pub(super) fn action_icon_button(
     name: &'static str,
     key: &str,
     enabled: bool,
-    t: &tok::Theme,
+    t: &Theme,
     press: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
     if enabled {
-        with_icon(button_base(key, t), icon_, name, t).on_press_tx(press)
+        with_icon(button_base(key, t), icon_, name, t.text).on_press_tx(press)
     } else {
-        with_icon(button_shape(key), icon_, name, t).role("button").disabled(true).layer_opacity(DISABLED_OPACITY)
+        with_icon(button_shape(key), icon_, name, t.text).role("button").disabled(true).layer_opacity(DISABLED_OPACITY)
     }
 }
 
@@ -87,7 +83,7 @@ pub(super) fn with_reason(button: El, why: Option<&'static str>) -> El {
 }
 
 /// Print…: disabled with no document, and saying why where printing isn't available.
-fn print_button(s: &State, t: &tok::Theme) -> El {
+fn print_button(s: &State, t: &Theme) -> El {
     let blocked = s.print_blocked();
     let enabled = s.doc.is_some() && blocked.is_none();
     with_reason(
@@ -98,7 +94,7 @@ fn print_button(s: &State, t: &tok::Theme) -> El {
 
 /// Sign…: drawn pressed in placing mode (see `placing`); disabled, saying why, where the document
 /// can't be signed.
-fn sign_button(s: &State, t: &tok::Theme) -> El {
+fn sign_button(s: &State, t: &Theme) -> El {
     match s.sign_blocked() {
         Some(why) => with_reason(action_icon_button(&SIGNATURE, "Sign…", "sign", false, t, |_, _| {}), Some(why)),
         None => icon_button(&SIGNATURE, "Sign…", "sign", s.is_placing(), t).on_press_tx(State::press_sign),
@@ -106,13 +102,13 @@ fn sign_button(s: &State, t: &tok::Theme) -> El {
 }
 
 /// Settings: there with or without a document.
-fn settings_button(t: &tok::Theme) -> El {
-    with_icon(button_base("settings", t), &GEAR, "Settings (Ctrl+,)", t).on_press_tx(State::show_settings)
+fn settings_button(t: &Theme) -> El {
+    with_icon(button_base("settings", t), &GEAR, "Settings (Ctrl+,)", t.text).on_press_tx(State::show_settings)
 }
 
 /// An icon button that chooses `tool`, drawn pressed while it's the current tool; disabled
 /// without pages (`State::no_pages`).
-fn tool_button(s: &State, tool: Tool, icon_: &'static Icon, name: &'static str, key: &str, t: &tok::Theme) -> El {
+fn tool_button(s: &State, tool: Tool, icon_: &'static Icon, name: &'static str, key: &str, t: &Theme) -> El {
     if s.no_pages() {
         return no_pages(icon_, name, key, t);
     }
@@ -120,20 +116,8 @@ fn tool_button(s: &State, tool: Tool, icon_: &'static Icon, name: &'static str, 
 }
 
 /// A disabled icon button, saying no pages show.
-fn no_pages(icon_: &'static Icon, name: &'static str, key: &str, t: &tok::Theme) -> El {
+fn no_pages(icon_: &'static Icon, name: &'static str, key: &str, t: &Theme) -> El {
     with_reason(action_icon_button(icon_, name, key, false, t, |_, _| {}), Some(crate::form::NO_PAGES))
-}
-
-/// A disabled glyph button, saying no pages show.
-fn no_pages_glyph(glyph: &str, name: &'static str, key: &str, t: &tok::Theme) -> El {
-    button_shape(key)
-        .px(space::S2)
-        .label_static(name)
-        .role("button")
-        .disabled(true)
-        .layer_opacity(DISABLED_OPACITY)
-        .help(crate::form::NO_PAGES)
-        .child(text(glyph).font(type_::LABEL).color(t.text).a11y_hidden())
 }
 
 /// An icon button that chooses view mode `view_mode`, drawn pressed while it's the view mode.
@@ -143,7 +127,7 @@ fn view_mode_button(
     icon_: &'static Icon,
     name: &'static str,
     key: &str,
-    t: &tok::Theme,
+    t: &Theme,
 ) -> El {
     if s.no_pages() {
         return no_pages(icon_, name, key, t);
@@ -153,7 +137,7 @@ fn view_mode_button(
 }
 
 /// An icon button that turns on the automatic zoom `fit`, drawn pressed while it's on.
-fn fit_button(s: &State, fit: Fit, icon_: &'static Icon, name: &'static str, key: &str, t: &tok::Theme) -> El {
+fn fit_button(s: &State, fit: Fit, icon_: &'static Icon, name: &'static str, key: &str, t: &Theme) -> El {
     // Without pages, there is no page height to fit.
     if s.no_pages() && fit == Fit::Height {
         return no_pages(icon_, name, key, t);
@@ -222,12 +206,18 @@ impl Group {
 
 /// How wide a button is in the toolbar, with the gap after it.
 const SLOT: f32 = 28.0 + space::S1;
-/// How wide a gap between two groups is, with the gap after it.
-const SEPARATOR: f32 = 2.0 * space::S1;
+/// How wide the space between two groups is, a hairline in its middle, and with the gap after it.
+const RULE_W: f32 = space::S1 + 1.0;
+const SEPARATOR: f32 = RULE_W + space::S1;
 /// How wide the zoom's text is at least.
 const ZOOM_W: f32 = 44.0;
 /// How wide the Mark controls are (Mark and Mark options).
 const MARK_W: f32 = 44.0;
+
+/// The space between two groups of buttons, a hairline in its middle.
+fn separator(t: &Theme) -> El {
+    el().w(RULE_W).h(18.0).center().a11y_hidden().child(el().w(1.0).h_full().fill(t.separator))
+}
 
 /// About how wide `text` is in the toolbar's font, erring wide (its glyphs average less).
 fn text_width(text: &str) -> f32 {
@@ -275,7 +265,7 @@ fn moved(s: &State, pages: usize, width: f32) -> Vec<Group> {
 
 /// The toolbar, `width` points wide: groups of buttons that don't fit move into the More menu at
 /// its end (see `Group`). The Mark menu and the More menu, while open, go into `layer`.
-pub(super) fn toolbar(s: &State, width: f32, t: &tok::Theme, k: &Kit, layer: &mut Vec<El>) -> El {
+pub(super) fn toolbar(s: &State, width: f32, t: &Theme, k: &Kit, layer: &mut Vec<El>) -> El {
     let mut bar = row()
         .key("toolbar")
         .w_full()
@@ -289,10 +279,10 @@ pub(super) fn toolbar(s: &State, width: f32, t: &tok::Theme, k: &Kit, layer: &mu
         // Pressed while the sidebar shows.
         let sidebar = icon_button(&SIDEBAR, "Sidebar (F9)", "sidebar", s.sidebar_shown(), t)
             .on_press_tx(|s: &mut State, tx| s.toggle_sidebar(tx));
-        bar = bar.child(sidebar).child(el().w(space::S1));
+        bar = bar.child(sidebar).child(separator(t));
     }
     bar = bar.child(
-        with_icon(button_base("open", t), &FOLDER_OPEN, "Open… (Ctrl+O)", t)
+        with_icon(button_base("open", t), &FOLDER_OPEN, "Open… (Ctrl+O)", t.text)
             .on_press_tx(|s: &mut State, tx| s.request_open_dialog(tx)),
     );
     let Some(doc) = &s.doc else {
@@ -316,14 +306,14 @@ pub(super) fn toolbar(s: &State, width: f32, t: &tok::Theme, k: &Kit, layer: &mu
     }
     if shows(Group::UndoRedo) {
         bar = bar
-            .child(el().w(space::S1))
+            .child(separator(t))
             .child(action_icon_button(&UNDO, "Undo (Ctrl+Z)", "undo", s.can_undo(), t, |s, tx| s.undo(tx)))
             .child(action_icon_button(&REDO, "Redo (Ctrl+Shift+Z)", "redo", s.can_redo(), t, |s, tx| s.redo(tx)));
     }
     // What follows sits at the right.
     bar = bar.child(el().key("spacer").grow(1.0).min_w(0.0));
     if let Some(waiting) = waiting(s) {
-        bar = bar.child(text(waiting).key("copying").font(type_::BODY).color(t.text_secondary).mr(space::S2));
+        bar = bar.child(text(waiting).key("copying").font(NUMBERS).color(t.text_secondary).mr(space::S2));
     }
     // The groups at the right, the Mark controls after the tools, a gap between each two.
     let mut parts: Vec<Vec<El>> = Vec::new();
@@ -345,7 +335,7 @@ pub(super) fn toolbar(s: &State, width: f32, t: &tok::Theme, k: &Kit, layer: &mu
     }
     for (i, part) in parts.into_iter().enumerate() {
         if i > 0 {
-            bar = bar.child(el().w(space::S1));
+            bar = bar.child(separator(t));
         }
         for e in part {
             bar = bar.child(e);
@@ -355,7 +345,7 @@ pub(super) fn toolbar(s: &State, width: f32, t: &tok::Theme, k: &Kit, layer: &mu
 }
 
 /// The buttons of right-hand group `g`.
-fn group_buttons(s: &State, g: Group, pages: usize, t: &tok::Theme) -> Vec<El> {
+fn group_buttons(s: &State, g: Group, pages: usize, t: &Theme) -> Vec<El> {
     match g {
         Group::Tools => vec![
             tool_button(s, Tool::Hand, &HAND, "Hand tool (H)", "hand", t),
@@ -379,29 +369,26 @@ fn group_buttons(s: &State, g: Group, pages: usize, t: &tok::Theme) -> Vec<El> {
             ),
         ],
         Group::Pages if s.no_pages() => vec![
-            no_pages_glyph("‹", "Previous page", "prev", t),
-            text(page_number(s, pages))
-                .key("pageno")
-                .font(type_::BODY)
-                .color(t.text_secondary)
-                .opacity(DISABLED_OPACITY),
-            no_pages_glyph("›", "Next page", "next", t),
+            no_pages(&CARET_LEFT, "Previous page", "prev", t),
+            text(page_number(s, pages)).key("pageno").font(NUMBERS).color(t.text_secondary).opacity(DISABLED_OPACITY),
+            no_pages(&CARET_RIGHT, "Next page", "next", t),
         ],
         Group::Pages => vec![
-            glyph_button("‹", "Previous page", "prev", t)
-                .on_press_tx(|s: &mut State, tx| s.go_to_page(s.page.saturating_sub(1), tx)),
-            text(page_number(s, pages)).key("pageno").font(type_::BODY).color(t.text_secondary),
-            glyph_button("›", "Next page", "next", t).on_press_tx(|s: &mut State, tx| s.go_to_page(s.page + 1, tx)),
+            action_icon_button(&CARET_LEFT, "Previous page", "prev", true, t, |s, tx| {
+                s.go_to_page(s.page.saturating_sub(1), tx)
+            }),
+            text(page_number(s, pages)).key("pageno").font(NUMBERS).color(t.text_secondary),
+            action_icon_button(&CARET_RIGHT, "Next page", "next", true, t, |s, tx| s.go_to_page(s.page + 1, tx)),
         ],
         Group::Zoom => vec![
-            glyph_button("−", "Zoom out", "zoomout", t).on_press_tx(|s: &mut State, tx| s.zoom_step(false, tx)),
+            action_icon_button(&MINUS, "Zoom out", "zoomout", true, t, |s, tx| s.zoom_step(false, tx)),
             text(format!("{:.0} %", s.zoom * 100.0))
                 .key("zoom")
-                .font(type_::BODY)
+                .font(NUMBERS)
                 .color(t.text_secondary)
                 .min_w(ZOOM_W)
                 .align(rune::Align::Center),
-            glyph_button("+", "Zoom in", "zoomin", t).on_press_tx(|s: &mut State, tx| s.zoom_step(true, tx)),
+            action_icon_button(&PLUS, "Zoom in", "zoomin", true, t, |s, tx| s.zoom_step(true, tx)),
         ],
         Group::Fits => vec![
             fit_button(s, Fit::Width, &FIT_WIDTH, "Fit width", "fitwidth", t),
@@ -430,9 +417,9 @@ fn blocked_item(item: MenuItem, why: Option<&'static str>) -> MenuItem {
 
 /// The More button and its menu, which offers what the buttons of the `moved` groups do, in
 /// the toolbar's order, a separator between groups.
-fn more_menu(s: &State, moved: &[Group], pages: usize, t: &tok::Theme, k: &Kit, layer: &mut Vec<El>) -> El {
-    let trigger =
-        with_icon(button_base("more", t), &DOTS_THREE, "More", t).on_press(|s: &mut State| s.overlays.more_menu = true);
+fn more_menu(s: &State, moved: &[Group], pages: usize, t: &Theme, k: &Kit, layer: &mut Vec<El>) -> El {
+    let trigger = with_icon(button_base("more", t), &DOTS_THREE, "More", t.text)
+        .on_press(|s: &mut State| s.overlays.more_menu = true);
     let mut menu = Menu::new("moremenu")
         .label("More")
         .trigger(trigger)
@@ -534,13 +521,14 @@ mod tests {
     use rune::accesskit::Node;
     use rune::{Cx, Env, Runtime};
 
+    use super::super::theme::theme;
     use super::*;
     use crate::state::new_state;
 
     /// Two action icon buttons: "on" (enabled) chooses the Hand tool, "off" (disabled) would
     /// choose it too.
     fn buttons(_: &State, cx: &mut Cx<State>) -> El {
-        let t = tok::theme(cx.system_dark());
+        let t = theme(cx.system_dark());
         let hand = |s: &mut State, _: &mut rune::Tx| s.tool = Tool::Hand;
         row()
             .child(action_icon_button(&HAND, "Enabled", "on", true, &t, hand))

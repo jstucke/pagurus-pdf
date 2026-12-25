@@ -2,11 +2,11 @@
 //! Delete as in its card; Open comment alone on a read-only document. It opens on the page, or
 //! on the comment's row in the comment list (see `comment_list`).
 
-use rune::{El, el};
+use rune::El;
 use rune_kit::{Kit, MenuItem, context_menu};
 
 use super::icons::TRASH;
-use super::marks::swatch_color;
+use super::marks::swatch_dot;
 use crate::comments::{self, MenuFrom};
 use crate::marks::Swatch;
 use crate::state::State;
@@ -32,10 +32,9 @@ pub(super) fn comment_context_menu(s: &State, area: El, from: MenuFrom, k: &Kit,
         if let Some(chosen) = menu.and_then(|m| s.mark_swatch_of(m.id)) {
             m = m.separator().group_label("Color");
             for swatch in Swatch::ALL {
-                let dot = el().size(12.0, 12.0).radius(6.0).fill(swatch_color(swatch)).a11y_hidden();
                 let item = MenuItem::new(swatch.name())
                     .key(format!("{key}-swatch-{}", swatch.name().to_lowercase()))
-                    .lead(dot)
+                    .lead(swatch_dot(swatch, k))
                     .checked(chosen == Some(swatch))
                     .on_select_tx(move |s: &mut State, tx| s.set_menu_comment_color(swatch, tx));
                 m = m.item(item);

@@ -53,6 +53,34 @@ pub(super) static FILE: Icon = Icon {
     body: r#"<path d="M213.66,82.34l-56-56A8,8,0,0,0,152,24H56A16,16,0,0,0,40,40V216a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V88A8,8,0,0,0,213.66,82.34ZM160,51.31,188.69,80H160ZM200,216H56V40h88V88a8,8,0,0,0,8,8h48V216Z" fill="currentColor"/>"#,
 };
 
+/// Previous page.
+pub(super) static CARET_LEFT: Icon = Icon {
+    name: "phosphor-caret-left",
+    view: 256.0,
+    body: r#"<path d="M165.66,202.34a8,8,0,0,1-11.32,11.32l-80-80a8,8,0,0,1,0-11.32l80-80a8,8,0,0,1,11.32,11.32L91.31,128Z" fill="currentColor"/>"#,
+};
+
+/// Next page.
+pub(super) static CARET_RIGHT: Icon = Icon {
+    name: "phosphor-caret-right",
+    view: 256.0,
+    body: r#"<path d="M181.66,133.66l-80,80a8,8,0,0,1-11.32-11.32L164.69,128,90.34,53.66a8,8,0,0,1,11.32-11.32l80,80A8,8,0,0,1,181.66,133.66Z" fill="currentColor"/>"#,
+};
+
+/// Zoom out.
+pub(super) static MINUS: Icon = Icon {
+    name: "phosphor-minus",
+    view: 256.0,
+    body: r#"<path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z" fill="currentColor"/>"#,
+};
+
+/// Zoom in.
+pub(super) static PLUS: Icon = Icon {
+    name: "phosphor-plus",
+    view: 256.0,
+    body: r#"<path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z" fill="currentColor"/>"#,
+};
+
 /// Back.
 pub(super) static ARROW_LEFT: Icon = Icon {
     name: "phosphor-arrow-left",

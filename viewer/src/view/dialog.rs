@@ -48,6 +48,12 @@ fn cancel_button(key: &str, on_press: fn(&mut State), k: &Kit) -> El {
     Button::new("Cancel").variant(ButtonVariant::Ghost).on_press(on_press).build(k).key(key.to_string())
 }
 
+/// The look of a dialog's default button that can be disabled: in the accent only once it can be
+/// pressed, as white on the faded accent can't be read.
+fn submit_look(enabled: bool) -> ButtonVariant {
+    if enabled { ButtonVariant::Submit } else { ButtonVariant::Neutral }
+}
+
 fn primary_button(label: &str, key: &str, on_press: fn(&mut State, &mut Tx), k: &Kit) -> El {
     Button::new(label)
         .variant(ButtonVariant::Submit)
@@ -67,7 +73,7 @@ fn dialog_field(typed: &TextEdit, invalid: bool, k: &Kit) -> El {
     let ring = match (invalid, typed.focused) {
         (true, _) => k.c.danger.fg,
         (false, true) => k.c.border_focus,
-        (false, false) => k.c.border_muted,
+        (false, false) => k.c.border_base,
     };
     text_input(typed, k.ty.ui_compact)
         .single_line()
@@ -236,6 +242,7 @@ pub(super) fn password_dialog(dialog: &PasswordDialog, k: &Kit, layer: &mut Vec<
             text(prompt.wrong_text()).key("password-wrong").font(k.ty.body).color(k.c.danger.fg).wrap().w_full(),
         );
     }
+    let ready = !typed.text.is_empty() && !prompt.trying;
     let actions = row()
         .w_full()
         .padding(16.0)
@@ -244,8 +251,8 @@ pub(super) fn password_dialog(dialog: &PasswordDialog, k: &Kit, layer: &mut Vec<
         .child(cancel_button("password-cancel", State::close_password_prompt, k))
         .child(
             Button::new(prompt.submit_label())
-                .variant(ButtonVariant::Submit)
-                .disabled(typed.text.is_empty() || prompt.trying)
+                .variant(submit_look(ready))
+                .disabled(!ready)
                 .on_press_tx(State::submit_password)
                 .build(k)
                 .key("password-submit")
@@ -490,7 +497,7 @@ pub(super) fn sign_dialog(dialog: &SignDialog, k: &Kit, layer: &mut Vec<El>) {
     let mut sign = Button::new(sign_label.clone())
         // Cut where a long name would push Cancel out of the dialog.
         .label_with(|font, ink| text(sign_label).font(font).color(ink).truncate())
-        .variant(ButtonVariant::Submit)
+        .variant(submit_look(open))
         .disabled(!open)
         .on_press_tx(State::request_signature)
         .build(k)

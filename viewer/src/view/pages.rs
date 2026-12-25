@@ -6,12 +6,12 @@
 
 use std::borrow::Cow;
 
-use rune::tok::{self, radius, space, type_};
+use rune::tok::{radius, space, type_};
 use rune::{Color, Cursor, Drag, El, GrowthSpec, ScrollPos, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Kit, MenuItem, context_menu};
 
-use super::SELECTED;
 use super::icons::{FILE_PLUS, ROTATE_LEFT, ROTATE_RIGHT, TRASH};
+use super::theme::{PAGE_SHADOW, Theme, theme};
 use super::toolbar::{action_icon_button, with_reason};
 use crate::edit::Rotation;
 use crate::insert::slot_after;
@@ -24,7 +24,7 @@ use crate::state::State;
 
 /// The Pages tab in `width` points of the sidebar: the action strip and the thumbnails. The
 /// open context menu goes in `layer`.
-pub(super) fn pages_tab(s: &State, width: f32, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
+pub(super) fn pages_tab(s: &State, width: f32, k: &Kit, t: &Theme, layer: &mut Vec<El>) -> El {
     // PDFs dropped from another app anywhere on the tab go in where they're dropped (above
     // the thumbnails, before the first); a read-only document takes none, saying why, rather
     // than letting the drop open them.
@@ -49,7 +49,7 @@ pub(super) fn pages_tab(s: &State, width: f32, k: &Kit, t: &tok::Theme, layer: &
 /// The buttons for the page actions, which act on the selected pages (see `crate::edit`), and
 /// Insert pages… (see `crate::insert`). On a read-only document they're disabled, their tooltip
 /// saying why; so is Delete when every page is selected.
-fn action_strip(s: &State, t: &tok::Theme) -> El {
+fn action_strip(s: &State, t: &Theme) -> El {
     let rotate = |rotation| move |s: &mut State, tx: &mut rune::Tx| s.rotate_pages(s.pages_to_act_on(), rotation, tx);
     let delete = |s: &mut State, tx: &mut rune::Tx| s.delete_pages(s.pages_to_act_on(), tx);
     let blocked = s.page_edits_blocked();
@@ -78,7 +78,9 @@ fn action_strip(s: &State, t: &tok::Theme) -> El {
         .child(insert_button)
 }
 
-/// How wide the thumbnails' context menu is on a read-only document, so the reason under each
+/// How wide the thumbnails' context menu is, so that no item is cut.
+const MENU_W: f32 = 210.0;
+/// How wide it is on a read-only document, so the reason under each
 /// item shows whole.
 const BLOCKED_MENU_W: f32 = 330.0;
 
@@ -120,8 +122,7 @@ fn thumb_menu(s: &State, list: El, k: &Kit, layer: &mut Vec<El>) -> El {
     let insert_item =
         |label, after| with_reason(MenuItem::new(label).icon(&FILE_PLUS).on_select_tx(insert(after)), blocked);
     let menu = context_menu("thumbmenu", list, s.overlays.thumb_menu.map(|m| m.at));
-    // Wide enough for the reason to show whole.
-    let menu = if blocked.or(delete_blocked).is_some() { menu.min_width(BLOCKED_MENU_W) } else { menu };
+    let menu = menu.min_width(if blocked.or(delete_blocked).is_some() { BLOCKED_MENU_W } else { MENU_W });
     menu.item(item("Rotate left", &ROTATE_LEFT, rotate(Rotation::Left)))
         .item(item("Rotate right", &ROTATE_RIGHT, rotate(Rotation::Right)))
         .item(delete_item)
@@ -239,14 +240,14 @@ fn thumbnail(s: &State, i: usize, dimmed: bool, k: &Kit) -> El {
         .key(format!("thumbimage{i}"))
         .size(w, h)
         .fill(Color::WHITE)
-        .shadow(1.0, 4.0, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.28 })
+        .shadow(PAGE_SHADOW.0, PAGE_SHADOW.1 / 2.0, PAGE_SHADOW.2)
         .pixels(&page.thumb);
     if selected {
         image = image.outline(2.0, 1.0, k.c.border_focus);
     }
     let number = text(format!("{}", i + 1)).font(type_::BODY).h(NUMBER_H).a11y_hidden();
     let number = if i == s.page {
-        el().key("current").px(space::S2).radius(radius::SM).fill(k.c.border_focus).child(number.color(Color::WHITE))
+        el().key("current").px(space::S2).radius(radius::SM).fill(k.c.bg_accent).child(number.color(Color::WHITE))
     } else {
         number.color(k.c.text_muted)
     };
@@ -270,7 +271,7 @@ fn thumbnail(s: &State, i: usize, dimmed: bool, k: &Kit) -> El {
         cell = cell.on_drag(move |s: &mut State, d: &mut Drag, tx: &mut Tx| s.on_thumb_drag(i, d, tx));
     }
     if selected {
-        cell = cell.fill(SELECTED);
+        cell = cell.fill(theme(k.dark).selected);
     }
     if dimmed {
         cell = cell.opacity(0.45);
