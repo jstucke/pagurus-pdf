@@ -7,12 +7,13 @@
 //! Assistive technology reads the name and size as its name, the description after it.
 
 use pdfcore::AttachedFile;
-use rune::tok::{radius, space};
-use rune::{El, ScrollSpec, col, row, text};
+use rune::tok::space;
+use rune::{El, col, row, text};
 use rune_kit::{Button, Kit, MenuItem, context_menu};
 
 use super::icons::{FILE_ARROW_DOWN, FILE_PLUS, TRASH};
-use super::theme::{Theme, theme};
+use super::list::{list, row_fill, viewport};
+use super::theme::Theme;
 use super::toolbar::{action_icon_button, with_reason};
 use crate::attached_files::{LIST, SCROLL, row_key};
 use crate::state::State;
@@ -37,20 +38,9 @@ pub(super) fn files_tab(s: &State, k: &Kit, t: &Theme, layer: &mut Vec<El>) -> E
         return tab.child(empty(s, k));
     }
     let rows = files.iter().enumerate().map(|(i, f)| file_row(f, i, s.per_doc.attached_files.selected() == Some(i), k));
-    let viewport = col()
-        .key(SCROLL)
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(ScrollSpec { stick_bottom: false })
-        .child(col().w_full().children(rows));
-    // Focus stays on the list; the selected row is what a screen reader follows.
-    let mut list =
-        col().key(LIST).role("listbox").label("Attached files").focusable(true).w_full().grow(1.0).min_h(0.0);
-    if let Some(i) = s.per_doc.attached_files.selected() {
-        list = list.active_descendant(row_key(i));
-    }
-    let list = list.on_key(|s: &mut State, e, tx| s.list_key(e, tx, State::files_key)).child(viewport);
+    let viewport = viewport(SCROLL, col().w_full().children(rows));
+    let active = s.per_doc.attached_files.selected().map(row_key);
+    let list = list(LIST, "Attached files", active, State::files_key, viewport);
     tab.child(action_strip(s, t)).child(file_menu(s, list, k, layer))
 }
 
@@ -127,29 +117,23 @@ fn file_row(f: &AttachedFile, i: usize, selected: bool, k: &Kit) -> El {
                 .w_full(),
         );
     }
-    let mut e = col()
-        .key(key)
-        .role("option")
-        .label(label)
-        // Not the tooltip, which a description would otherwise default to.
-        .description(f.description.clone().unwrap_or_default())
-        .focus_selected(selected)
-        .help(f.name.clone())
+    // Filled itself, not around a filled part as `list_row`'s, so it keeps its hover while it's
+    // pressed.
+    let e = row_fill(col().key(key).role("option").focus_selected(selected), selected, k)
         .w_full()
         .px(space::S2)
         .py(space::S1)
-        .radius(radius::MD)
-        .hover(k.c.hover)
+        .child(look.a11y_hidden())
+        .label(label)
+        // Not the tooltip, which a description would otherwise default to.
+        .description(f.description.clone().unwrap_or_default())
+        .help(f.name.clone())
         .on_press_tx(move |s: &mut State, tx| s.press_file(i, tx))
-        .on_secondary_press(move |s: &mut State, at, tx| s.open_file_menu(i, at, tx))
-        .child(look.a11y_hidden());
-    if let Some(date) = f.modified {
-        e = e.help_row(format!("Modified {date}"));
+        .on_secondary_press(move |s: &mut State, at, tx| s.open_file_menu(i, at, tx));
+    match f.modified {
+        Some(date) => e.help_row(format!("Modified {date}")),
+        None => e,
     }
-    if selected {
-        e = e.fill(theme(k.dark).selected);
-    }
-    e
 }
 
 /// What the tab shows for a document without attached files: a line saying so, and Add file…

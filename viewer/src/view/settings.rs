@@ -15,7 +15,7 @@ use rune::tok::{radius, space};
 use rune::{Color, El, ScrollSpec, col, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
-use super::theme::theme;
+use super::list::list_row;
 use crate::save::file_name;
 use crate::settings_dialog::{
     LIST, SYSTEM_LIST, SettingsDialog, SystemCertificate, SystemList, row_key, system_row_key,
@@ -218,20 +218,10 @@ fn trusted_row(file: &TrustedFile, i: usize, selected: bool, now: SystemTime, k:
 /// The row keyed `key` of a list of certificates: `title`, and under it what there is to say
 /// `about` it, in its color; `selected`, it's filled.
 fn certificate_row(key: String, title: String, (about, color): (String, Color), selected: bool, k: &Kit) -> El {
-    let mut fill = col().w_full().px(space::S2).py(space::S1).radius(radius::MD).hover(k.c.hover);
-    if selected {
-        fill = fill.fill(theme(k.dark).selected);
-    }
     let title_line =
         text(title.clone()).key(format!("{key}-name")).font(k.ty.body_medium).color(k.c.text_base).truncate().w_full();
     let about_line =
         text(about.clone()).key(format!("{key}-about")).font(k.ty.text_xsmall).color(color).wrap_anywhere();
-    col()
-        .key(key)
-        .role("option")
-        .focus_selected(selected)
-        .label(title)
-        .description(about)
-        .w_full()
-        .child(fill.child(title_line).child(about_line.w_full()).a11y_hidden())
+    let look = col().w_full().child(title_line).child(about_line.w_full()).a11y_hidden();
+    list_row(key, selected, k, [look]).label(title).description(about)
 }

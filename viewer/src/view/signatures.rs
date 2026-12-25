@@ -18,11 +18,12 @@
 
 use pdfcore::{EmptySignatureField, Signature, SignatureOutcome};
 use rune::tok::{radius, space};
-use rune::{Color, El, Icon, ScrollSpec, col, icon, row, text};
+use rune::{Color, El, Icon, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
 use super::icons::{CHECK, QUESTION, SEAL, SEAL_CHECK, SIGNATURE, WARNING, X_CIRCLE};
-use super::theme::{Theme, theme};
+use super::list::{list, list_row, viewport};
+use super::theme::Theme;
 use crate::empty_fields;
 use crate::signature_list::{CheckState, LIST, Row, RowId, SCROLL, Statement, Symbol, holds_up, row_key};
 use crate::state::State;
@@ -33,18 +34,6 @@ pub(super) const ICON: f32 = 16.0;
 /// The Signatures tab.
 pub(super) fn signatures_tab(s: &State, k: &Kit, t: &Theme) -> El {
     let tab = col().key("signatures-tab").w_full().grow(1.0).min_h(0.0);
-    // Focus stays on the list; the selected row is what a screen reader follows. The list is
-    // there whatever it shows, so that it keeps the keys through a check after a save, or as a
-    // document without signatures opens (they'd go to the switcher with it).
-    let list = col()
-        .key(LIST)
-        .role("listbox")
-        .label("Signatures")
-        .focusable(true)
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .on_key(|s: &mut State, e, tx| s.list_key(e, tx, State::signature_list_key));
     let (signatures, empty) = (s.per_doc.signature_list.rows(), s.per_doc.signature_list.empty_fields());
     let status = match s.per_doc.signature_list.checked() {
         CheckState::Checking => Some("Checking signatures…"),
@@ -62,25 +51,18 @@ pub(super) fn signatures_tab(s: &State, k: &Kit, t: &Theme) -> El {
         .enumerate()
         .map(|(i, f)| empty_field_row(f, i, is_selected(RowId::EmptyField(i)), blocked, k, t.text));
     let rows = status.map(|status| note(status, k)).into_iter().chain(signatures).chain(empty);
-    let viewport = col()
-        .key(SCROLL)
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(ScrollSpec { stick_bottom: false })
+    let viewport = viewport(SCROLL, col().w_full().children(rows))
         // Not on the list itself, which couldn't have the keys then.
         .on_background_press_tx(|s: &mut State, tx| s.press_beside_signature_rows(tx))
         .on_wheel(|s: &mut State, _, _| {
             s.per_doc.signature_list.forget_click();
             false
-        })
-        .child(col().w_full().children(rows));
+        });
     // A signature's row is gone while a check runs, though it stays selected.
-    let list = match selected.filter(|&id| s.per_doc.signature_list.row_ids().any(|r| r == id)) {
-        Some(id) => list.active_descendant(row_key(id)),
-        None => list,
-    };
-    tab.child(list.child(viewport))
+    let active = selected.filter(|&id| s.per_doc.signature_list.row_ids().any(|r| r == id)).map(row_key);
+    // The list is there whatever it shows, so that it keeps the keys through a check after a save,
+    // or as a document without signatures opens (they'd go to the switcher with it).
+    tab.child(list(LIST, "Signatures", active, State::signature_list_key, viewport))
 }
 
 /// A line in the list in place of its signatures, `said`.
@@ -149,7 +131,7 @@ fn signature_row(r: &Row, i: usize, selected: bool, k: &Kit, ink: Color) -> El {
             .on_key(move |s: &mut State, e, tx| s.trust_button_key(i, e, tx));
         parts.push(row_button(button));
     }
-    list_row(id, selected, k, parts).label(texts.name.clone()).description(texts.description.clone())
+    signatures_row(id, selected, k, parts).label(texts.name.clone()).description(texts.description.clone())
 }
 
 /// The row of empty signature field `f`, at `i` among them; `selected`, it's filled and shows
@@ -183,7 +165,9 @@ fn empty_field_row(
         }
         parts.push(row_button(button.build(k).key(format!("{key}-sign"))));
     }
-    list_row(id, selected, k, parts).label(empty_fields::row_name(&f.spot)).description(blocked.unwrap_or_default())
+    signatures_row(id, selected, k, parts)
+        .label(empty_fields::row_name(&f.spot))
+        .description(blocked.unwrap_or_default())
 }
 
 /// What row `id` shows: its icon `glyph` in `color` beside its `lines`. Assistive technology
@@ -204,22 +188,14 @@ fn row_button(button: El) -> El {
     row().w_full().pt(space::S1).pl(ICON + space::S2).child(button)
 }
 
-/// Row `id` of the list around `parts`, filled if it's `selected`.
-fn list_row(id: RowId, selected: bool, k: &Kit, parts: impl IntoIterator<Item = El>) -> El {
-    let mut fill = col().w_full().px(space::S2).py(space::S1).radius(radius::MD).hover(k.c.hover);
-    if selected {
-        fill = fill.fill(theme(k.dark).selected);
-    }
-    col()
-        .key(row_key(id))
-        .role("option")
-        .focus_selected(selected)
+/// Row `id` of the list around `parts`, filled and expanded if it's `selected`, with what a press
+/// on it does and the gap under it.
+fn signatures_row(id: RowId, selected: bool, k: &Kit, parts: impl IntoIterator<Item = El>) -> El {
+    list_row(row_key(id), selected, k, parts)
         .expanded(selected)
-        .w_full()
         .pb(space::S1)
         .on_press_tx(move |s: &mut State, tx| s.press_signature_row(id, tx))
         .on_double_press_tx(move |s: &mut State, tx| s.jump_to_signature_row(id, tx))
-        .child(fill.children(parts))
 }
 
 /// The icon standing for `s` as a whole, and its color: a green seal with a check mark for one

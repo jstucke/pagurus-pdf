@@ -13,8 +13,8 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use pdfcore::CommentKind;
-use rune::tok::{radius, space};
-use rune::{Color, El, GrowthSpec, Icon, ScrollSpec, col, el, icon, row, text};
+use rune::tok::space;
+use rune::{Color, El, GrowthSpec, Icon, col, el, icon, row, text};
 use rune_kit::Kit;
 
 use super::comment_menu::comment_context_menu;
@@ -22,7 +22,8 @@ use super::icons::{
     CARET_UP, CIRCLE, HIGHLIGHTER, LINE_SEGMENT, LINE_SEGMENTS, NOTE, PAPERCLIP, POLYGON, SCRIBBLE, SQUARE, STAMP,
     SWAP, TEXT_STRIKETHROUGH, TEXT_UNDERLINE, TEXTBOX, WAVE_SINE,
 };
-use super::theme::{Theme, theme};
+use super::list::{list, list_row, viewport};
+use super::theme::Theme;
 use crate::comment_list::{LIST, Line, Row, SCROLL, page_key, row_key};
 use crate::comments::MenuFrom;
 use crate::state::State;
@@ -59,14 +60,8 @@ pub(super) fn comments_tab(s: &State, k: &Kit, t: &Theme, layer: &mut Vec<El>) -
         |s: &State, i| Cow::Owned(s.per_doc.comment_list.line_key(i)),
         line,
     );
-    let viewport =
-        col().key(SCROLL).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(lines);
-    // Focus stays on the list; the selected row is what a screen reader follows.
-    let mut list = col().key(LIST).role("listbox").label("Comments").focusable(true).w_full().grow(1.0).min_h(0.0);
-    if let Some(id) = s.per_doc.comment_list.selected() {
-        list = list.active_descendant(row_key(id));
-    }
-    let list = list.on_key(|s: &mut State, e, tx| s.list_key(e, tx, State::comment_list_key)).child(viewport);
+    let active = s.per_doc.comment_list.selected().map(row_key);
+    let list = list(LIST, "Comments", active, State::comment_list_key, viewport(SCROLL, lines));
     tab.child(comment_context_menu(s, list, MenuFrom::List, k, layer))
 }
 
@@ -111,21 +106,12 @@ fn comment_row(r: &Row, selected: bool, k: &Kit, ink: Color) -> El {
         .child(icon(kind_icon(r.comment.kind), ICON).color(ink).mt(2.0))
         .child(lines);
     let id = r.id;
-    let mut fill = col().w_full().px(space::S2).py(space::S1).radius(radius::MD).hover(k.c.hover);
-    if selected {
-        fill = fill.fill(theme(k.dark).selected);
-    }
-    col()
-        .key(key)
-        .role("option")
+    list_row(key, selected, k, [look.a11y_hidden()])
         .label(texts.name.clone())
         .description(texts.description.clone())
-        .focus_selected(selected)
-        .w_full()
         .pb(space::S1)
         .on_press_tx(move |s: &mut State, tx| s.choose_comment(id, tx))
         .on_secondary_press(move |s: &mut State, at, tx| s.open_comment_row_menu(id, at, tx))
-        .child(fill.child(look.a11y_hidden()))
 }
 
 /// The icon of a comment of `kind`.

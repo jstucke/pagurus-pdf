@@ -7,11 +7,12 @@
 use std::borrow::Cow;
 
 use rune::tok::{radius, space, type_};
-use rune::{Color, Cursor, Drag, El, GrowthSpec, ScrollPos, ScrollSpec, Tx, col, el, row, text};
+use rune::{Color, Cursor, Drag, El, GrowthSpec, ScrollPos, Tx, col, el, row, text};
 use rune_kit::{Kit, MenuItem, context_menu};
 
 use super::icons::{FILE_PLUS, ROTATE_LEFT, ROTATE_RIGHT, TRASH};
-use super::theme::{PAGE_SHADOW, Theme, theme};
+use super::list::{list, row_fill, viewport};
+use super::theme::{PAGE_SHADOW, Theme};
 use super::toolbar::{action_icon_button, with_reason};
 use crate::edit::Rotation;
 use crate::insert::slot_after;
@@ -199,33 +200,18 @@ fn thumbnails(s: &State, width: f32, k: &Kit, layer: &mut Vec<El>) -> El {
             changed
         });
     let thumb_scroll = s.thumb_scroll.clone();
-    let mut viewport = col()
-        .key(SCROLL)
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(ScrollSpec { stick_bottom: false })
+    let mut viewport = viewport(SCROLL, rows)
         .on_layout_tx(|s: &mut State, r, tx| {
             s.thumb_viewport = r;
             tx.live_only();
         })
-        .on_scroll_offset(move |p: ScrollPos| thumb_scroll.set(p.offset))
-        .child(rows);
+        .on_scroll_offset(move |p: ScrollPos| thumb_scroll.set(p.offset));
     if s.thumb_drag().is_some() {
         viewport = viewport.cursor(Cursor::Grabbing);
     }
-    // Focus stays on the list; the thumbnail the arrows move from is what a screen reader follows.
-    let list = col()
-        .key(LIST)
-        .role("listbox")
-        .label("Pages")
-        .focusable(true)
-        .active_descendant(format!("thumb{}", s.per_doc.selected_pages.cursor()))
-        .on_key(|s: &mut State, e, tx| s.list_key(e, tx, State::pages_key))
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .child(viewport);
+    // The thumbnail the arrows move from, which needn't be selected.
+    let active = format!("thumb{}", s.per_doc.selected_pages.cursor());
+    let list = list(LIST, "Pages", Some(active), State::pages_key, viewport);
     thumb_menu(s, list, k, layer)
 }
 
@@ -263,16 +249,12 @@ fn thumbnail(s: &State, i: usize, dimmed: bool, k: &Kit) -> El {
         .pt(CELL_PAD)
         .gap(NUMBER_GAP)
         .items_center()
-        .hover(k.c.hover)
-        .radius(radius::MD)
         .child(col().size(THUMB, THUMB).center().child(image))
         .child(number);
     if s.page_edits_blocked().is_none() {
         cell = cell.on_drag(move |s: &mut State, d: &mut Drag, tx: &mut Tx| s.on_thumb_drag(i, d, tx));
     }
-    if selected {
-        cell = cell.fill(theme(k.dark).selected);
-    }
+    cell = row_fill(cell, selected, k);
     if dimmed {
         cell = cell.opacity(0.45);
     }
