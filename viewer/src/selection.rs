@@ -1,5 +1,10 @@
 //! Text selection: carets, the select drag (with double and triple click), select all and copy,
 //! and the Select tool's cursor.
+//!
+//! A drag selects in reading order, across columns and pages, and scrolls on past the viewport's
+//! edge. A double-click selects a word, a triple-click a line; Shift+click moves the selection's
+//! focus, Ctrl+A selects everything and Esc clears the selection. A copy has a line break between
+//! lines and a blank line between blocks and between pages.
 
 use std::time::Duration;
 
