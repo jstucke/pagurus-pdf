@@ -180,6 +180,12 @@ impl Doc {
             _ => None,
         }
     }
+
+    /// The folder its file is in, where the dialogs that save something of it start; None if its
+    /// path doesn't say.
+    pub(crate) fn folder(&self) -> Option<PathBuf> {
+        self.path.parent().filter(|p| !p.as_os_str().is_empty()).map(Path::to_path_buf)
+    }
 }
 
 /// The widest and tallest of page sizes `sizes`, in points (at least 1).

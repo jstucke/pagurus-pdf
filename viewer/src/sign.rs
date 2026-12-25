@@ -26,8 +26,6 @@
 //! An edit landing behind the dialog (an Insert pages dialog answered late, say) may move or take
 //! the place chosen, so it closes the dialog, a toast saying so.
 
-use std::fs;
-use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -43,6 +41,7 @@ use crate::save::{file_name, write_atomic};
 use crate::settings::{Settings, SigningSettings};
 use crate::signature_list::utc_date;
 use crate::state::State;
+use crate::trusted::read_up_to;
 use crate::worker::IdentityDone;
 
 /// The longest .p12 file read, in bytes: real ones have a few kilobytes.
@@ -207,19 +206,9 @@ fn signed_copy(
 
 /// The signing identity in the .p12 file at `path`, opened with `password`, or why not.
 pub(crate) fn read_identity(path: &Path, password: &Password) -> Result<Box<pdfcore::P12Identity>, NotOpened> {
-    let read = || {
-        // Only a file: reading a pipe could wait forever.
-        if !fs::metadata(path)?.is_file() {
-            return Err(io::Error::other("it isn't a file"));
-        }
-        let mut bytes = Vec::new();
-        fs::File::open(path)?.take(MAX_FILE_LEN + 1).read_to_end(&mut bytes)?;
-        Ok(bytes)
-    };
-    let bytes = read().map_err(|e| NotOpened::Other(format!("Couldn't read {}: {e}", file_name(path))))?;
-    if bytes.len() as u64 > MAX_FILE_LEN {
-        return Err(P12Error::Malformed.into());
-    }
+    let bytes = read_up_to(path, MAX_FILE_LEN)
+        .map_err(|e| NotOpened::Other(format!("Couldn't read {}: {e}", file_name(path))))?
+        .ok_or(P12Error::Malformed)?;
     Ok(Box::new(pdfcore::signing::p12::open(&bytes, password.as_str())?))
 }
 
@@ -557,7 +546,7 @@ impl State {
         let number = dialog.number;
         let options = FileDialogOptions {
             title: "Save signed copy".into(),
-            directory: doc.path.parent().filter(|p| !p.as_os_str().is_empty()).map(Path::to_path_buf),
+            directory: doc.folder(),
             file_name: Some(signed_name(&doc.name)),
             ..Default::default()
         }
@@ -629,6 +618,7 @@ pub(crate) type Clock = fn() -> LocalTime;
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::time::{Duration, UNIX_EPOCH};
 
     use super::*;

@@ -115,20 +115,26 @@ impl Quad {
 
     /// Is `p` inside (even-odd rule)?
     pub fn contains(&self, p: Point) -> bool {
-        let mut inside = false;
-        for (i, a) in self.corners.iter().enumerate() {
-            let b = self.corners[(i + 1) % 4];
-            if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x) {
-                inside = !inside;
-            }
-        }
-        inside
+        encloses(self.sides(), p)
     }
 
     /// Does it cover any area at all (the shoelace formula)?
     fn has_area(&self) -> bool {
-        (0..4).map(|i| self.corners[i].to_vec2().cross(self.corners[(i + 1) % 4].to_vec2())).sum::<f64>() != 0.0
+        self.sides().map(|(a, b)| a.to_vec2().cross(b.to_vec2())).sum::<f64>() != 0.0
     }
+
+    /// Its sides, each from a corner to the next.
+    fn sides(&self) -> impl Iterator<Item = (Point, Point)> + '_ {
+        (0..4).map(|i| (self.corners[i], self.corners[(i + 1) % 4]))
+    }
+}
+
+/// Is `p` inside the closed line that `segments` make, each from a point to the next (even-odd
+/// rule)?
+pub(crate) fn encloses(segments: impl Iterator<Item = (Point, Point)>, p: Point) -> bool {
+    let crosses =
+        |(a, b): &(Point, Point)| (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x);
+    segments.filter(crosses).count() % 2 == 1
 }
 
 /// What destinations resolve against: the pages, each page's index by its object id (explicit

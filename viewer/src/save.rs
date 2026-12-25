@@ -186,7 +186,7 @@ impl State {
         let opened_id = doc.opened_id;
         let options = FileDialogOptions {
             title: "Save PDF As".into(),
-            directory: doc.path.parent().filter(|p| !p.as_os_str().is_empty()).map(Path::to_path_buf),
+            directory: doc.folder(),
             file_name: Some(suggested_pdf_name(&doc.name)),
             ..Default::default()
         }

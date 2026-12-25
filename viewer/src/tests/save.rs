@@ -275,6 +275,7 @@ fn overwrite_warning_save_as_escape_hatch_switches_file_and_suppresses_warning_o
     let opts =
         answer_file_dialog(&mut rt, ScriptedFileDialog { kind: FileDialogKind::Save, path: Some(saved_copy.clone()) });
     assert_eq!(opts.file_name.as_deref(), Some("orig.pdf"));
+    assert_eq!(opts.directory.as_deref(), Some(dir.0.as_path()), "starts where the document is");
     assert!(!rt.state.dirty());
     assert_eq!(open_name(&rt), "new-copy.pdf");
     assert_eq!(rt.state.window_title().as_deref(), Some("new-copy.pdf – Pagurus PDF"));

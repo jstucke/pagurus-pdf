@@ -25,7 +25,7 @@ use crate::pdf_date::pdf_date;
 use crate::signatures::{EmptyField, Place};
 use crate::text_string::text_bytes;
 use crate::writer::{self, Dict, Obj, Update, Value, WriteError, alloc};
-use crate::{Bytes, Document, LocalTime, OpenError, SaveBytes, SaveOutcome, mark, prepare_save, signatures};
+use crate::{Bytes, Document, LocalTime, OpenError, mark, signatures};
 
 /// Where a signature goes.
 #[derive(Clone, Debug, PartialEq)]
@@ -123,27 +123,11 @@ const BYTE_RANGE_PLACEHOLDER: i64 = 999_999_999_999;
 /// The flag (`/F`) of an annotation that stays as it is where its page is turned.
 const NO_ROTATE: i64 = 16;
 
-/// What a save of `bytes`, a document's current bytes, writes ([`prepare_save`]), signed as
-/// [`sign`] does, and what the save made of them: whether removed content is gone from them. A
-/// compacted rewrite mends cross-reference data that doesn't lead to the objects, so `bytes` may
-/// be signed here where [`Document::may_sign`] calls them damaged.
-pub fn save_and_sign(
-    bytes: &Bytes,
-    password: &str,
-    identity: &dyn SigningIdentity,
-    place: &SignaturePlace,
-    details: &SigningDetails,
-) -> Result<SaveBytes, SignError> {
-    let SaveBytes { bytes, outcome } = prepare_save(bytes);
-    if outcome == SaveOutcome::Damaged {
-        return Err(CantSign::Damaged.into());
-    }
-    Ok(SaveBytes { bytes: sign(&bytes, password, identity, place, details)?, outcome })
-}
-
-/// The document `bytes`, as a save wrote it (see [`save_and_sign`]), which opens with
+/// The document `bytes`, as a save wrote it (see [`crate::prepare_save`]), which opens with
 /// `password`, signed by `identity` at `place`: `bytes` with one incremental update appended. An
-/// error if the document doesn't allow it (see [`Document::may_sign`]).
+/// error if the document doesn't allow it (see [`Document::may_sign`]). A compacted rewrite mends
+/// cross-reference data that doesn't lead to the objects, so what a save wrote may be signed where
+/// [`Document::may_sign`] calls the bytes it was made from damaged.
 pub fn sign(
     bytes: &Bytes,
     password: &str,
