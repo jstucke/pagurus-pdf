@@ -852,7 +852,7 @@ fn a_document_with_usage_rights_is_saved_incrementally_without_the_signed_note()
 
 /// Three pages; page 2's text holds [`PAGE_MARKER`], and an object nothing names holds
 /// [`ORPHAN_MARKER`] (`make_fixture.rs`).
-const REMOVAL: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-removal.pdf");
+pub(super) const REMOVAL: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-removal.pdf");
 const PAGE_MARKER: &[u8] = b"PAGE-MARKER-2b9e";
 const ORPHAN_MARKER: &[u8] = b"ORPHAN-MARKER-3e7a";
 

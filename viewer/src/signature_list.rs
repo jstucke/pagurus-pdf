@@ -384,9 +384,7 @@ impl State {
         match self.second_click_of(tx) {
             Some(first) => self.jump_to_signature_row(first, tx),
             None => {
-                // As in `choose_signature_row`.
-                self.card_text.focused = false;
-                tx.focus(LIST, false);
+                self.focus_list(LIST, false, tx);
                 self.sign_in_field(i, tx);
             }
         }
@@ -398,9 +396,7 @@ impl State {
         if let Some(first) = self.second_click_of(tx) {
             return self.jump_to_signature_row(first, tx);
         }
-        // As in `choose_signature_row`.
-        self.card_text.focused = false;
-        tx.focus(LIST, tx.by_keys());
+        self.focus_list(LIST, tx.by_keys(), tx);
         let certificate = self.signature_list.rows().get(i).and_then(|r| r.signature.to_trust.clone());
         if let Some(certificate) = certificate {
             self.ask_to_trust_signer(certificate, tx);
@@ -423,10 +419,7 @@ impl State {
             self.signature_list.selected = Some(id);
             tx.scroll_into_view_in(LIST, row_key(id));
         }
-        // The comment card's field gives up the keys too, so as not to take them back as it
-        // shows again after a jump (see `comment_list`).
-        self.card_text.focused = false;
-        tx.focus(LIST, false);
+        self.focus_list(LIST, false, tx);
     }
 
     /// Enter on a signature's row, or a double-click on any, `id`: selects it and jumps to its
@@ -448,15 +441,13 @@ impl State {
         if e.mods != Mods::default() {
             return false;
         }
+        if self.escape_in_list(e, tx, |_, tx| tx.blur()) {
+            return true;
+        }
         match e.key {
-            // A held Esc's repeats do nothing, so that it doesn't leave the list after closing
-            // a comment card.
-            Key::Escape if tx.key_repeat() => {}
-            Key::Escape if self.card.is_some() => self.escape_card(),
-            Key::Escape => tx.blur(),
             Key::Enter => match self.signature_list.selected {
                 Some(id @ RowId::Signature(_)) => self.jump_to_signature_row(id, tx),
-                // Nor do a held Enter's repeats ask to sign again.
+                // A held Enter's repeats don't ask to sign again.
                 Some(RowId::EmptyField(i)) if !tx.key_repeat() => self.sign_in_field(i, tx),
                 _ => {}
             },

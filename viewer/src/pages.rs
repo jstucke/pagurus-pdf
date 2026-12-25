@@ -295,7 +295,7 @@ impl State {
                     Some(ThumbGesture::Dragging { moving, target: Some(target) }) if !d.cancelled() => {
                         if let Some(new_order) = reorder_to_slot(self.page_count(), &moving, target.slot) {
                             self.drop_pages(page, moving, new_order, tx);
-                            tx.focus(LIST, false);
+                            self.focus_list(LIST, false, tx);
                         }
                     }
                     _ => {}
@@ -338,7 +338,7 @@ impl State {
         let mods = tx.mods();
         self.selected_pages.click(page, mods);
         self.jump_from_thumbnails(page, false, tx);
-        tx.focus(LIST, false);
+        self.focus_list(LIST, false, tx);
     }
 
     /// Jumps to page `page` from the thumbnails, as part of a run of key moves if `run` (see
@@ -388,21 +388,18 @@ impl State {
             self.selected_pages.select_all(n);
             return true;
         }
+        let leave = |s: &mut State, tx: &mut Tx| {
+            if !s.clear_selected_pages() {
+                tx.blur();
+            }
+        };
+        if self.escape_in_list(e, tx, leave) {
+            return true;
+        }
         let plain = !e.mods.alt && !e.mods.primary();
         let reorder = e.mods.primary() && e.mods.shift && !e.mods.alt;
         let cols = self.thumbs_in_view.cols.max(1) as isize;
         let step = match e.key {
-            // Esc closes the comment card before it does anything else.
-            Key::Escape if e.mods == Mods::default() && self.card.is_some() => {
-                self.close_card();
-                return true;
-            }
-            Key::Escape if e.mods == Mods::default() => {
-                if !self.clear_selected_pages() {
-                    tx.blur();
-                }
-                return true;
-            }
             Key::Delete | Key::Backspace if e.mods == Mods::default() => {
                 self.delete_pages(self.pages_to_act_on(), tx);
                 return true;

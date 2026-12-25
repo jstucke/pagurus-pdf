@@ -49,6 +49,11 @@ pub(super) fn sidebar(s: &State, window_w: f32, k: &Kit, t: &Theme, layer: &mut 
         .fill(t.card)
         .border_sides([0.0, 1.0, 0.0, 0.0], t.separator)
         .gap(space::S2)
+        .on_focus_within_change(|s: &mut State, within, _| {
+            if within {
+                s.sidebar_took_keys();
+            }
+        })
         .child(switcher(s, room, k, layer))
         .child(match s.sidebar_tab() {
             SidebarTab::Pages => pages_tab(s, room, k, t, layer),

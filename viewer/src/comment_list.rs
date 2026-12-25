@@ -170,8 +170,7 @@ impl State {
     /// taking) the keys rather than the card's field.
     pub(crate) fn choose_comment(&mut self, id: CommentId, tx: &mut Tx) {
         if self.open_listed_comment(id, tx) {
-            self.card_text.focused = false;
-            tx.focus(LIST, false);
+            self.focus_list(LIST, false, tx);
         }
     }
 
@@ -222,10 +221,7 @@ impl State {
         self.commit_card_text(tx);
         self.comment_list.selected = Some(id);
         self.take_listed_comments(id.page);
-        // The card's field gives up the keys too where its comment is out of view (and the field
-        // with it), so as not to take them back as it shows again.
-        self.card_text.focused = false;
-        tx.focus(LIST, false);
+        self.focus_list(LIST, false, tx);
         if self.comment(id).is_some() {
             self.overlays.comment_menu = Some(CommentMenu { id, at, from: MenuFrom::List });
         }
@@ -237,14 +233,10 @@ impl State {
         if e.mods != Mods::default() {
             return false;
         }
+        if self.escape_in_list(e, tx, |_, tx| tx.blur()) {
+            return true;
+        }
         match e.key {
-            // A held Esc's repeats do nothing, so that it doesn't leave the list after closing
-            // the card.
-            Key::Escape if tx.key_repeat() => {}
-            // Esc closes the comment card (its typing first, there while its comment is out of
-            // view) before it does anything else, as the window's Esc does.
-            Key::Escape if self.card.is_some() => self.escape_card(),
-            Key::Escape => tx.blur(),
             // Backspace too, as in the Files list.
             Key::Delete | Key::Backspace => {
                 if let Some(id) = self.comment_list.selected {

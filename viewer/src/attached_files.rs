@@ -167,7 +167,7 @@ impl State {
         if i < self.attached_files.files.len() {
             self.attached_files.selected = Some(i);
         }
-        tx.focus(LIST, false);
+        self.focus_list(LIST, false, tx);
     }
 
     /// A right-click on the row of the file at `i`, at window point `at`: selects it alone and
@@ -224,10 +224,10 @@ impl State {
         if e.mods != Mods::default() {
             return false;
         }
+        if self.escape_in_list(e, tx, |_, tx| tx.blur()) {
+            return true;
+        }
         match e.key {
-            // Esc closes the comment card before it does anything else.
-            Key::Escape if self.card.is_some() => self.close_card(),
-            Key::Escape => tx.blur(),
             Key::Enter => self.save_file_copy(tx),
             // Backspace too, as in the Pages list (it's Delete on a Mac keyboard).
             Key::Delete | Key::Backspace => self.remove_selected_file(tx),

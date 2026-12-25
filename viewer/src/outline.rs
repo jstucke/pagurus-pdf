@@ -126,17 +126,10 @@ impl State {
     /// window's keys.
     pub(crate) fn outline_key(&mut self, e: &KeyEvent, tx: &mut Tx) -> bool {
         let plain = e.mods == rune::Mods::default();
+        if self.escape_in_list(e, tx, |_, tx| tx.blur()) {
+            return true;
+        }
         match e.key {
-            // Esc closes the comment card before it does anything else.
-            Key::Escape if plain && self.card.is_some() => {
-                self.close_card();
-                return true;
-            }
-            // Back to the document.
-            Key::Escape if plain => {
-                tx.blur();
-                return true;
-            }
             Key::PageUp if plain => return self.outline_page(Direction::Back, tx),
             Key::PageDown if plain => return self.outline_page(Direction::Forward, tx),
             // Enter or Space on a web address asks about it, even on an entry with entries
