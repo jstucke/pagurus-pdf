@@ -10,7 +10,7 @@ use rune::{FileDialogKind, FileDialogOptions, ScriptedFileDialog};
 use super::edits::{press, toolbar_button};
 use super::read_only::menu_entries;
 use super::save::{TempDir, answer_file_dialog};
-use super::sign::announced;
+use super::sign::{a11y_focused, announced};
 use super::signatures::{ISSUED, SIGNED, app_trusting, shown};
 use super::*;
 use crate::settings_dialog::{LIST, SYSTEM_LIST};
@@ -116,7 +116,7 @@ fn the_button_and_ctrl_comma_open_the_settings_with_or_without_a_document() {
             for text in ["Settings", "Signatures", "No trusted certificates", "Import…", "Remove", "Close"] {
                 assert!(texts.iter().any(|t| t == text), "{text}: {texts:?}");
             }
-            assert_eq!(focused(&rt).as_deref(), Some("settings-close"));
+            assert_eq!(a11y_focused(&rt).as_deref(), Some("settings-close"));
             assert_eq!(toolbar_button(&rt, "settings-close").0, Role::DefaultButton);
             assert!(toolbar_button(&rt, "trusted-remove").2, "nothing to remove");
             press_key(&mut rt, if way == "button" { Key::Escape } else { Key::Enter });
@@ -174,7 +174,7 @@ fn importing_an_issuers_certificate_asks_first_and_verifies_its_signers_at_once(
         Some("Everyone with a certificate issued under it will show as verified.")
     );
     // Cancel is what Enter presses, and changes nothing.
-    assert_eq!(focused(&rt).as_deref(), Some("trust-cancel"));
+    assert_eq!(a11y_focused(&rt).as_deref(), Some("trust-cancel"));
     press_key(&mut rt, Key::Enter);
     assert!(settings_shown(&rt) && rows(&rt).is_empty() && files_in(&dir, "issuers").is_empty());
     import(&mut rt, fixture("test-root.pem"));
@@ -186,7 +186,7 @@ fn importing_an_issuers_certificate_asks_first_and_verifies_its_signers_at_once(
     assert!(settings_shown(&rt));
     let about = "Trusted as an issuer · issued by Test Root · expires 11 Dec 2036";
     assert_eq!(rows(&rt), [("Test Root".to_string(), about.to_string())]);
-    assert_eq!((chosen(&rt).as_deref(), focused(&rt).as_deref()), (Some("trusted0"), Some(LIST)));
+    assert_eq!((chosen(&rt).as_deref(), a11y_focused(&rt).as_deref()), (Some("trusted0"), Some(LIST)));
     assert!(verified(&rt), "without opening the document again");
     assert!(shown(&rt, "signature-bar-phosphor-seal-check"));
     let files = files_in(&dir, "issuers");
@@ -330,7 +330,7 @@ fn remove_takes_effect_at_once_and_a_second_click_removes_no_other() {
     assert_eq!(names(&rt), ["Test Signer EC", "Test Signer RSA"]);
     assert!(files_in(&dir, "issuers").is_empty() && !verified(&rt));
     assert!(toolbar_button(&rt, "trusted-remove").2);
-    assert_eq!((chosen(&rt), focused(&rt).as_deref()), (None, Some(LIST)));
+    assert_eq!((chosen(&rt), a11y_focused(&rt).as_deref()), (None, Some(LIST)));
 }
 
 #[test]
@@ -591,7 +591,7 @@ fn an_issuers_certificate_is_imported_from_the_system_after_the_same_question() 
     press(&mut rt, "system-import");
     assert!(asks(&rt) && !system_shown(&rt));
     assert_eq!(says(&rt, "trust-fingerprint").as_deref(), Some(ROOT_FINGERPRINT));
-    assert_eq!(focused(&rt).as_deref(), Some("trust-cancel"));
+    assert_eq!(a11y_focused(&rt).as_deref(), Some("trust-cancel"));
     // Cancel leads back to the list, with the same one chosen.
     press_key(&mut rt, Key::Enter);
     assert!(system_shown(&rt) && files_in(&dir, "issuers").is_empty());
@@ -641,7 +641,7 @@ fn the_keys_choose_and_import_a_system_certificate_and_esc_goes_a_step_back() {
     rt.key(enter());
     settle(&mut rt);
     assert!(system_shown(&rt));
-    assert_eq!(focused(&rt).as_deref(), Some(SYSTEM_LIST));
+    assert_eq!(a11y_focused(&rt).as_deref(), Some(SYSTEM_LIST));
     rt.repeat_key(enter());
     settle(&mut rt);
     assert!(system_shown(&rt), "held, Enter asks nothing");
@@ -666,7 +666,7 @@ fn the_keys_choose_and_import_a_system_certificate_and_esc_goes_a_step_back() {
     rt.repeat_key(enter());
     settle(&mut rt);
     assert!(system_shown(&rt), "nor does it ask again");
-    assert_eq!(focused(&rt).as_deref(), Some(SYSTEM_LIST));
+    assert_eq!(a11y_focused(&rt).as_deref(), Some(SYSTEM_LIST));
     press_key(&mut rt, Key::Escape);
     assert!(settings_shown(&rt));
     press_key(&mut rt, Key::Escape);
@@ -702,7 +702,7 @@ fn without_certificates_added_to_the_system_the_list_says_so_and_what_it_couldnt
     press(&mut rt, "trusted-import-system");
     assert_eq!(says(&rt, "system-none").as_deref(), Some("No certificates were added to this computer"));
     assert!(toolbar_button(&rt, "system-import").2);
-    assert_eq!(focused(&rt).as_deref(), Some("system-back"));
+    assert_eq!(a11y_focused(&rt).as_deref(), Some("system-back"));
     press_key(&mut rt, Key::Enter);
     assert!(settings_shown(&rt));
     let folder = dir.path("system/etc/pki/trust");

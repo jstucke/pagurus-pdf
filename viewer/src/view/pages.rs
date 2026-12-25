@@ -221,7 +221,7 @@ fn thumbnails(s: &State, width: f32, k: &Kit, layer: &mut Vec<El>) -> El {
         .label("Pages")
         .focusable(true)
         .active_descendant(format!("thumb{}", s.selected_pages.cursor()))
-        .on_key(|s: &mut State, e, tx| s.pages_key(e, tx))
+        .on_key(|s: &mut State, e, tx| s.list_key(e, tx, State::pages_key))
         .w_full()
         .grow(1.0)
         .min_h(0.0)

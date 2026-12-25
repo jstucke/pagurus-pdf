@@ -50,7 +50,7 @@ pub(super) fn files_tab(s: &State, k: &Kit, t: &Theme, layer: &mut Vec<El>) -> E
     if let Some(i) = s.attached_files.selected() {
         list = list.active_descendant(row_key(i));
     }
-    let list = list.on_key(|s: &mut State, e, tx| s.files_key(e, tx)).child(viewport);
+    let list = list.on_key(|s: &mut State, e, tx| s.list_key(e, tx, State::files_key)).child(viewport);
     tab.child(action_strip(s, t)).child(file_menu(s, list, k, layer))
 }
 

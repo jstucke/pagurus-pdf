@@ -444,3 +444,67 @@ fn a_form_too_damaged_to_change_takes_no_input_saying_why() {
     assert_eq!(shown_text(&rt, "form-read-only"), "This document is damaged and can't be changed");
     assert!(!overlay_texts(&rt, "repairfailed").is_empty());
 }
+
+/// [`COMMENTS`], damaged, with typing in Anna's card, which is scrolled out of view; the sidebar
+/// shows its tab named `tab`.
+fn typing_out_of_view(dir: &TempDir, tab: &str) -> Runtime<State> {
+    let (mut rt, _) = app_with(dir, "damaged.pdf", &damaged(COMMENTS, 15, true));
+    open_sidebar(&mut rt);
+    choose_tab(&mut rt, tab);
+    type_in_annas_card(&mut rt, "Edited");
+    rt.update(|s, tx| s.go_to_page(3, tx));
+    settle(&mut rt);
+    assert!(!rt.state.card_shows() && !asks(&rt));
+    rt
+}
+
+#[test]
+fn a_right_click_in_the_sidebar_asks_about_typing_out_of_view_and_opens_no_menu() {
+    let dir = TempDir::new("repair-sidebar-menu");
+    let mut rt = typing_out_of_view(&dir, "Pages");
+    let [x, y, w, h] = rt.presented("thumb3").expect("the thumbnail drawn").0;
+    super::mark_control::right_click(&mut rt, (x + w / 2.0, y + h / 2.0));
+    assert!(asks(&rt));
+    assert!(rt.state.overlays.thumb_menu.is_none(), "no menu under the question");
+    press(&mut rt, "repairprompt-repair");
+    assert_eq!(reopened(&rt).comments(0)[ANNAS_NOTE].text.as_deref(), Some("Edited"));
+
+    // A file's row.
+    let mut rt = typing_out_of_view(&dir, "Files");
+    let file = pdfcore::AttachedFile { name: "a.txt".into(), description: None, size: None, modified: None };
+    rt.update(|s, _| s.attached_files = crate::attached_files::AttachedFiles::new(vec![file]));
+    settle(&mut rt);
+    let [x, y, w, h] = rt.presented("file0").expect("the row drawn").0;
+    super::mark_control::right_click(&mut rt, (x + w / 2.0, y + h / 2.0));
+    assert!(asks(&rt));
+    assert!(rt.state.overlays.file_menu.is_none());
+}
+
+#[test]
+fn a_web_address_in_the_outline_waits_for_the_question_about_typing_out_of_view() {
+    let dir = TempDir::new("repair-outline-address");
+    let address = pdfcore::WebAddress::new("https://example.com/").unwrap();
+    let site = pdfcore::OutlineEntry {
+        title: "A site".into(),
+        open: false,
+        action: Some(pdfcore::Action::Open(address)),
+        children: Vec::new(),
+    };
+    for by_key in [false, true] {
+        let mut rt = typing_out_of_view(&dir, "Outline");
+        let entry = site.clone();
+        rt.update(|s, _| s.outline = crate::outline::tree(vec![entry]));
+        settle(&mut rt);
+        if by_key {
+            rt.state.outline.click("0", Mods::default());
+            rt.update(|_, tx| tx.focus("outline", false));
+            press_key(&mut rt, Key::Enter);
+        } else {
+            click_entry(&mut rt, "A site");
+        }
+        assert!(asks(&rt), "by key: {by_key}");
+        assert!(!dialog_open(&rt), "by key: {by_key}: not in place of the question");
+        press(&mut rt, "repairprompt-repair");
+        assert_eq!(reopened(&rt).comments(0)[ANNAS_NOTE].text.as_deref(), Some("Edited"), "by key: {by_key}");
+    }
+}

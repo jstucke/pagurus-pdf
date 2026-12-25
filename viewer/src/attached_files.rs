@@ -173,6 +173,13 @@ impl State {
     /// A right-click on the row of the file at `i`, at window point `at`: selects it alone and
     /// opens its context menu.
     pub(crate) fn open_file_menu(&mut self, i: usize, at: PointerPress, tx: &mut Tx) {
+        // The menu doesn't open over "Repair file?", nor late, after it.
+        let commit = |s: &mut State, tx: &mut Tx| {
+            let _ = s.commit_typing(tx);
+        };
+        if self.typing_asks_to_repair(commit) {
+            return;
+        }
         self.press_file(i, tx);
         if self.attached_files.selected == Some(i) {
             self.overlays.file_menu = Some(at);

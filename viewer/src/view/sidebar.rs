@@ -5,7 +5,7 @@
 //! `crate::sidebar`).
 
 use rune::tok::space;
-use rune::{Cursor, Drag, El, Phase, col, el, row};
+use rune::{Cursor, Drag, El, Phase, PointerButton, col, el, row};
 use rune_kit::{Kit, Menu, MenuItem, Placement, SegmentedControl, SegmentedMetrics, Select};
 
 use super::comment_list::comments_tab;
@@ -49,9 +49,11 @@ pub(super) fn sidebar(s: &State, window_w: f32, k: &Kit, t: &Theme, layer: &mut 
         .fill(t.card)
         .border_sides([0.0, 1.0, 0.0, 0.0], t.separator)
         .gap(space::S2)
-        // It hears of every press in the window.
-        .on_any_press(move |s: &mut State, _, p, tx| {
-            if (0.0..shown).contains(&p.x) && p.y >= 0.0 {
+        // It hears of every press in the window. The other buttons do nothing here, and leave a
+        // field its keys.
+        .on_any_press(move |s: &mut State, button, p, tx| {
+            let acts = matches!(button, PointerButton::Primary | PointerButton::Secondary);
+            if acts && (0.0..shown).contains(&p.x) && p.y >= 0.0 {
                 s.sidebar_pressed(tx);
             }
         })

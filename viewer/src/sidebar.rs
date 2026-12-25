@@ -19,7 +19,7 @@
 //!
 //! What its lists (the outline's tree too) have in common is here as well: moving the selection
 //! ([`list_move`]), Esc ([`State::escape_in_list`]), and taking the keys from the comment card's
-//! field ([`State::focus_list`], [`State::sidebar_pressed`]).
+//! field ([`State::focus_list`], [`State::sidebar_pressed`], [`State::list_key`]).
 
 use rune::{Key, KeyEvent, Mods, Tx};
 
@@ -63,14 +63,37 @@ impl State {
         tx.focus(list, ring);
     }
 
-    /// A press anywhere in the sidebar, before what it does there. Rune takes the focus from the
-    /// comment card's field, but not while the card's comment is out of view, and the field with
-    /// it. The focus itself doesn't tell: as the field goes out of view, Rune moves it here
-    /// without the reader doing anything.
+    /// A press in the sidebar, before what it does there: the comment card's field gives up the
+    /// keys (see [`State::leave_card_field`]) if the card's comment is out of view, and the field
+    /// with it; else Rune sees to it. The focus doesn't tell that the reader turned to the
+    /// sidebar: as the field goes out of view, Rune moves it here by itself.
     pub(crate) fn sidebar_pressed(&mut self, tx: &mut Tx) {
-        if self.card.is_some() && !self.card_shows() {
+        if self.card_out_of_view() {
             self.leave_card_field(tx);
         }
+    }
+
+    /// Key `e` in one of the sidebar's lists, which has the keys and handles them with `key`: one
+    /// the list uses counts as a press there (see [`State::sidebar_pressed`]). Not Esc, which is
+    /// for the card first, nor one that has "Repair file?" ask, whose answer sees to the typing.
+    pub(crate) fn list_key(
+        &mut self,
+        e: &KeyEvent,
+        tx: &mut Tx,
+        key: fn(&mut State, &KeyEvent, &mut Tx) -> bool,
+    ) -> bool {
+        // As the key found it: it may bring the card back into view.
+        let out_of_view = self.card_out_of_view();
+        let used = key(self, e, tx);
+        if used && out_of_view && e.key != Key::Escape && !self.repair_prompt_shows() {
+            self.leave_card_field(tx);
+        }
+        used
+    }
+
+    /// Is a comment card open whose comment is out of view?
+    fn card_out_of_view(&self) -> bool {
+        self.card.is_some() && !self.card_shows()
     }
 
     /// Esc in one of the sidebar's lists, which has the keys: closes the comment card (its typing
