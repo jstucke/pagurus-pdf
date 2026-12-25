@@ -421,6 +421,14 @@ impl State {
         self.close_card();
     }
 
+    /// The card's field gives up the keys, its typing committed, as on a press outside it: for
+    /// where Rune doesn't see to it, as while the card's comment is out of view. The field isn't
+    /// there then, and would take the keys back as it shows again.
+    pub(crate) fn leave_card_field(&mut self, tx: &mut Tx) {
+        self.commit_card_text(tx);
+        self.card_text.focused = false;
+    }
+
     /// Esc with the card open: throws its typing away, or with none closes the card.
     pub(crate) fn escape_card(&mut self) {
         if self.card_typing().is_some() {

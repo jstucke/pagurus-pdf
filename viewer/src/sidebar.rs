@@ -16,6 +16,10 @@
 //! narrow window it shows at most half the window, without changing the reader's width, so it
 //! widens again with the window. The logic is after rune-kit's split view grip (`PaneState`),
 //! without its collapsing and peeking.
+//!
+//! What its lists (the outline's tree too) have in common is here as well: moving the selection
+//! ([`list_move`]), Esc ([`State::escape_in_list`]), and taking the keys from the comment card's
+//! field ([`State::focus_list`], [`State::sidebar_pressed`]).
 
 use rune::{Key, KeyEvent, Mods, Tx};
 
@@ -52,19 +56,21 @@ pub(crate) fn list_move(key: &Key, at: Option<usize>, len: usize) -> Option<Opti
 }
 
 impl State {
-    /// Gives the sidebar's list keyed `list` the keys, with the focus ring if `ring`. The comment
-    /// card's field gives them up, also where the list has them already: a card just opened would
-    /// take them.
+    /// Gives the sidebar's list keyed `list` the keys, with the focus ring if `ring`; the comment
+    /// card's field gives them up (see [`State::leave_card_field`]).
     pub(crate) fn focus_list(&mut self, list: &'static str, ring: bool, tx: &mut Tx) {
-        self.card_text.focused = false;
+        self.leave_card_field(tx);
         tx.focus(list, ring);
     }
 
-    /// The keys came to the sidebar, from anywhere: a click on a row or beside them, Tab, or
-    /// [`State::focus_list`]. The comment card's field gives them up: while its comment is out of
-    /// view the field isn't there to lose them, and would take them back as it shows again.
-    pub(crate) fn sidebar_took_keys(&mut self) {
-        self.card_text.focused = false;
+    /// A press anywhere in the sidebar, before what it does there. Rune takes the focus from the
+    /// comment card's field, but not while the card's comment is out of view, and the field with
+    /// it. The focus itself doesn't tell: as the field goes out of view, Rune moves it here
+    /// without the reader doing anything.
+    pub(crate) fn sidebar_pressed(&mut self, tx: &mut Tx) {
+        if self.card.is_some() && !self.card_shows() {
+            self.leave_card_field(tx);
+        }
     }
 
     /// Esc in one of the sidebar's lists, which has the keys: closes the comment card (its typing

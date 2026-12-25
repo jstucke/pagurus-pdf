@@ -9,7 +9,8 @@
 //! with its outline shown (`/PageMode /UseOutlines`) opens the sidebar on it.
 //!
 //! The tree is one focus stop: it keeps the keys it uses (moving, opening and closing, typing a
-//! title's first letters, Space) until Esc or a click on a page; the rest go on to the window.
+//! title's first letters, Space) until Esc (which closes a comment card first) or a click on a
+//! page; the rest go on to the window.
 
 use pdfcore::{Action, Destination, OutlineEntry};
 use rune::{Drag, Key, KeyEvent, Phase, Tx};
@@ -90,6 +91,7 @@ impl State {
         let by_pointer = self.outline_released.take().is_some_and(|r| r == id);
         let mods = if by_pointer { tx.mods() } else { rune::Mods::default() };
         self.outline.click(id, mods);
+        self.focus_list(TREE, false, tx);
         self.choose_outline_entry(id, !mods.primary(), tx);
     }
 

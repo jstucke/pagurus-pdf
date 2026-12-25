@@ -2,8 +2,8 @@
 //! from one centered column into more as the sidebar widens.
 //!
 //! The thumbnails are one focus stop, which a click on one focuses. It keeps the keys it uses
-//! until Esc leaves it (after leaving one page of several selected): the arrows move the
-//! selection, jumping to its page, Shift+arrows extend it, Ctrl+Shift+arrows reorder the selected
+//! until Esc leaves it (after closing a comment card, then leaving one page of several selected):
+//! the arrows move the selection, jumping to its page, Shift+arrows extend it, Ctrl+Shift+arrows reorder the selected
 //! pages (gathering a scattered selection into one block in its original relative order before
 //! stepping it by one slot or row), Ctrl+A selects every page, and Delete or Backspace deletes
 //! the selected pages; the rest go on to the window. Dragging a thumbnail moves the selection (if

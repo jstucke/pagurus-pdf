@@ -850,7 +850,7 @@ fn a_document_with_usage_rights_is_saved_incrementally_without_the_signed_note()
     assert!(again.starts_with(&original), "the usage rights' bytes still stay as they were");
 }
 
-/// Three pages; page 2's text holds [`PAGE_MARKER`], and an object nothing names holds
+/// Three pages, a comment on the first, and an attached file; page 2's text holds [`PAGE_MARKER`], and an object nothing names holds
 /// [`ORPHAN_MARKER`] (`make_fixture.rs`).
 pub(super) const REMOVAL: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-removal.pdf");
 const PAGE_MARKER: &[u8] = b"PAGE-MARKER-2b9e";

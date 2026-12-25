@@ -128,12 +128,6 @@ fn choose_place(rt: &mut Runtime<State>) {
     click(rt, at, 1);
 }
 
-/// The key of what has the focus, as assistive technology has it.
-pub(super) fn focused(rt: &Runtime<State>) -> Option<String> {
-    let tree = rt.accessibility_tree();
-    tree.nodes.iter().find(|(id, _)| *id == tree.focus)?.1.author_id().map(str::to_string)
-}
-
 #[test]
 fn a_chosen_place_opens_the_dialog_which_asks_for_a_file_first() {
     let mut rt = dialog_on(SAMPLE);

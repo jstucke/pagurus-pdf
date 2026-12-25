@@ -8,7 +8,7 @@ use pdfcore::{SignaturePlace, SigningDetails};
 use super::edits::press;
 use super::save::TempDir;
 use super::settings::{files_in, fixture, rows, says};
-use super::sign::{at_secs, focused};
+use super::sign::at_secs;
 use super::signatures::{
     BROKEN, ISSUED, ISSUED_TWICE, SIGNED, TWICE, UNSUPPORTED, app_trusting, click_row, list_has_keys, row_texts, shown,
     statements,

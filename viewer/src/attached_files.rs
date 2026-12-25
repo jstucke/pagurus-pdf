@@ -5,8 +5,8 @@
 //!
 //! The list is one focus stop: a click on a row selects it and gives the list the keys; Up and
 //! Down move the selection a row (from nothing, Down starts at the first), Home and End to the
-//! ends, Enter saves a copy of the selected file, Delete or Backspace removes it, and Esc goes back to the
-//! document.
+//! ends, Enter saves a copy of the selected file, Delete or Backspace removes it, and
+//! Esc closes a comment card, else goes back to the document.
 //!
 //! Remove (the action strip, a row's context menu, or Delete) takes the selected file out of the
 //! document at once, without asking, as one edit (see `edit`): undo brings it back. The file
