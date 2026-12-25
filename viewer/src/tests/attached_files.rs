@@ -212,7 +212,7 @@ fn a_document_asking_for_its_attached_files_opens_the_sidebar_on_files() {
 /// The text Save a copy… is disabled with while no file is selected.
 const SELECT_FIRST: &str = "Select a file to save a copy of it";
 
-/// The failure toast's texts; empty while it doesn't show.
+/// The toast's texts; empty while it doesn't show.
 fn copy_toast(rt: &Runtime<State>) -> Vec<String> {
     overlay(rt, "copyfailed").map(|_| overlay_texts(rt, "copyfailed")).unwrap_or_default()
 }

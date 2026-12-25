@@ -15,9 +15,9 @@ use super::edits::{press, redo_key, sizes, toolbar_button, undo_key};
 use super::marks::{ctrl_h, select, select_on};
 use super::read_only::CERTIFIED_COMMENTS;
 use super::*;
-use crate::failure_toast::TOAST_SECS;
 use crate::marks::Swatch;
 use crate::save::{SIGNED_SAVE_NOTE, signed_save_note};
+use crate::toast::TOAST_SECS;
 
 const COMMENTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-comments.pdf");
 const XREF_STREAM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-xref-stream.pdf");
@@ -797,7 +797,7 @@ fn saves_of_an_unsigned_document_are_compacted_and_of_a_signed_one_incremental()
         let saved = fs::read(&file).unwrap();
         assert!(saved != *rt.state.doc.as_ref().unwrap().bytes, "{name}: not the incremental bytes");
         assert!(saved == compacted(&rt), "{name}: compacted");
-        assert!(rt.state.failure_toast.is_none(), "{name}: no toast");
+        assert!(rt.state.toast.is_none(), "{name}: no toast");
         qpdf_check(&file);
     }
 
@@ -838,7 +838,7 @@ fn a_document_with_usage_rights_is_saved_incrementally_without_the_signed_note()
     let saved = fs::read(&file).unwrap();
     assert!(saved == *rt.state.doc.as_ref().unwrap().bytes, "the incremental bytes");
     assert!(saved.starts_with(&original), "the usage rights' bytes stay as they were");
-    assert!(rt.state.failure_toast.is_none(), "no toast");
+    assert!(rt.state.toast.is_none(), "no toast");
     qpdf_check(&file);
 
     // A later save goes ahead without a prompt, and is incremental again.

@@ -21,11 +21,11 @@ use pdfcore::{Edit, source_page_count};
 use rune::{FileDialogOptions, Tx};
 
 use crate::edit::PageId;
-use crate::failure_toast::ToastContent;
 use crate::pages::{SCROLL, row_key};
 use crate::save::file_name;
 use crate::sidebar::SidebarTab;
 use crate::state::State;
+use crate::toast::ToastContent;
 
 /// The slot after the last of pages `pages` (0 if there are none).
 pub(crate) fn slot_after(pages: &[usize]) -> usize {
@@ -54,7 +54,7 @@ impl State {
                 s.insert_pages(at, &[path], tx);
             }
             Ok(_) => {}
-            Err(e) => s.show_insert_error(format!("Couldn't show the Insert pages dialog: {e}")),
+            Err(e) => s.show_toast(ToastContent::InsertFailed(format!("Couldn't show the Insert pages dialog: {e}"))),
         });
     }
 
@@ -84,7 +84,7 @@ impl State {
             return false;
         }
         if let Some(why) = self.page_edits_blocked() {
-            self.show_insert_error(why.to_string());
+            self.show_toast(ToastContent::InsertFailed(why.to_string()));
             return false;
         }
         let mut sources = Vec::new();
@@ -94,14 +94,14 @@ impl State {
             let bytes = match std::fs::read(path) {
                 Ok(b) => Arc::new(b),
                 Err(e) => {
-                    self.show_insert_error(format!("Couldn't read {name}: {e}"));
+                    self.show_toast(ToastContent::InsertFailed(format!("Couldn't read {name}: {e}")));
                     return false;
                 }
             };
             match source_page_count(&bytes) {
                 Ok(n) => count += n,
                 Err(e) => {
-                    self.show_insert_error(format!("{name}: {e}"));
+                    self.show_toast(ToastContent::InsertFailed(format!("{name}: {e}")));
                     return false;
                 }
             }
@@ -117,13 +117,11 @@ impl State {
         self.next_page_id += count as u64;
         let at = at.min(self.page_count());
         if !self.edit_bringing(Edit::InsertPages { at, sources }, new_ids, tx) {
-            self.show_insert_error("The pages couldn't be inserted into this document.".into());
+            self.show_toast(ToastContent::InsertFailed("The pages couldn't be inserted into this document.".into()));
             return false;
         }
         // An earlier insert's error no longer applies.
-        if matches!(&self.failure_toast, Some(t) if matches!(t.content, ToastContent::Insert(_))) {
-            self.failure_toast = None;
-        }
+        self.clear_toast(|t| matches!(t, ToastContent::InsertFailed(_)));
         // The pages inserted show, even if the document now has an outline and the reader had
         // chosen it for another document.
         self.sidebar_tab = SidebarTab::Pages;

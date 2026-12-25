@@ -41,6 +41,7 @@ use crate::save::{file_name, write_atomic};
 use crate::settings::{Settings, SigningSettings};
 use crate::signature_list::utc_date;
 use crate::state::State;
+use crate::toast::ToastContent;
 use crate::trusted::read_up_to;
 use crate::worker::IdentityDone;
 
@@ -500,7 +501,9 @@ impl State {
             return false;
         }
         self.overlays.close_sign();
-        self.show_sign_error("It was changed meanwhile. Choose the place for your signature again.".into());
+        self.show_toast(ToastContent::SignFailed(
+            "It was changed meanwhile. Choose the place for your signature again.".into(),
+        ));
         true
     }
 
@@ -565,7 +568,7 @@ impl State {
             Ok(None) => return,
             Err(e) => {
                 self.overlays.close_sign();
-                return self.show_sign_error(format!("Couldn't show the Save dialog: {e}"));
+                return self.show_toast(ToastContent::SignFailed(format!("Couldn't show the Save dialog: {e}")));
             }
         };
         // The identity goes with it, however this ends.
@@ -586,16 +589,17 @@ impl State {
         });
         let signed = match signed {
             Ok(signed) => signed,
-            Err(why) => return self.show_sign_error(why),
+            Err(why) => return self.show_toast(ToastContent::SignFailed(why)),
         };
         self.remember_signing(&dialog);
         if let Err(e) = self.open_bytes(&path, signed, password, Some(tx)) {
-            return self.show_sign_error(format!("The signed copy was saved, but doesn't open: {e}"));
+            return self
+                .show_toast(ToastContent::SignFailed(format!("The signed copy was saved, but doesn't open: {e}")));
         }
         if let Some(doc) = &mut self.doc {
             doc.saved_as_new_file = true;
         }
-        self.show_signed(file_name(&path));
+        self.show_toast(ToastContent::Signed(file_name(&path)));
     }
 
     /// Keeps what `dialog` signed with for the next signature (see `settings`).

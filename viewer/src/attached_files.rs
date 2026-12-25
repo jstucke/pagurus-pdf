@@ -24,6 +24,7 @@ use rune::{FileDialogOptions, FileDialogResult, Key, KeyEvent, Mods, PointerPres
 use crate::save::{file_name, write_atomic};
 use crate::sidebar::list_move;
 use crate::state::State;
+use crate::toast::ToastContent;
 
 /// Why Save a copy… is disabled while no file is selected.
 pub(crate) const SELECT_FIRST: &str = "Select a file to save a copy of it";
@@ -196,7 +197,7 @@ impl State {
             .ok()
             .and_then(|d| d.attached_file_data(place));
         let Some(data) = data else {
-            self.show_copy_error(format!("Couldn't read {name} from the document"), None);
+            self.show_toast(ToastContent::AttachedUnreadable(name));
             return;
         };
         let options = FileDialogOptions {
@@ -215,14 +216,16 @@ impl State {
             Ok(None) => return,
             Ok(Some(path)) => match write_atomic(&path, data) {
                 Ok(()) => {
-                    self.clear_copy_error();
+                    self.clear_toast(|t| {
+                        matches!(t, ToastContent::AttachedUnreadable(_) | ToastContent::CopyFailed { .. })
+                    });
                     return;
                 }
                 Err(e) => format!("{}: {e}", file_name(&path)),
             },
             Err(e) => format!("Couldn't show the Save dialog: {e}"),
         };
-        self.show_copy_error(format!("Couldn't save a copy of {name}"), Some(why));
+        self.show_toast(ToastContent::CopyFailed { name: name.to_string(), why });
     }
 
     /// A key in the list, which has the focus. True if the list used it; the rest go on to the

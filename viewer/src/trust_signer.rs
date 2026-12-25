@@ -14,6 +14,7 @@ use rune::Tx;
 use crate::overlays::Modal;
 use crate::signature_list::LIST;
 use crate::state::State;
+use crate::toast::ToastContent;
 use crate::trusted;
 
 impl State {
@@ -25,7 +26,8 @@ impl State {
             return;
         }
         if self.settings_file.is_none() {
-            return self.show_trust_error("There's no folder for it without a home folder.".into());
+            return self
+                .show_toast(ToastContent::TrustFailed("There's no folder for it without a home folder.".into()));
         }
         self.overlays.show(Modal::TrustSigner(Box::new(certificate)));
     }
@@ -41,8 +43,10 @@ impl State {
         let Some(certificate) = self.overlays.close_trust_signer() else { return };
         let Some(folder) = self.settings_file.as_deref().map(trusted::folder) else { return };
         match trusted::add(&certificate, &folder) {
-            Ok(()) => self.clear_trust_error(),
-            Err(e) => self.show_trust_error(format!("{}: {e}.", trusted::short_name(&certificate))),
+            Ok(()) => self.clear_toast(|t| matches!(t, ToastContent::TrustFailed(_))),
+            Err(e) => {
+                self.show_toast(ToastContent::TrustFailed(format!("{}: {e}.", trusted::short_name(&certificate))))
+            }
         }
         self.focus_list(LIST, tx.by_keys(), tx);
         // Also after a failure: the folder may have changed since the last check.

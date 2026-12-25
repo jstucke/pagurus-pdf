@@ -19,7 +19,6 @@ use crate::attached_files::AttachedFiles;
 use crate::comment_list::CommentList;
 use crate::comments::CommentId;
 use crate::edit::{EditList, PageId};
-use crate::failure_toast::FailureToast;
 use crate::form::FormView;
 use crate::form_effects::FormEffects;
 use crate::history::History;
@@ -38,6 +37,7 @@ use crate::selection::{DragMode, Selection};
 use crate::sidebar::{SidebarTab, SidebarWidth};
 use crate::sign::Clock;
 use crate::signature_list::{SignatureFields, SignatureList};
+use crate::toast::Toast;
 use crate::tool::Tool;
 use crate::view_mode::ViewMode;
 use crate::wheel::WheelBuild;
@@ -387,8 +387,8 @@ pub(crate) struct State {
     pub(crate) opener: Box<dyn Opener>,
     /// The web addresses that didn't open, as the opener reports them.
     pub(crate) failed_opens: FailedOpens,
-    /// The toast saying a web address didn't open; None while it doesn't show.
-    pub(crate) failure_toast: Option<FailureToast>,
+    /// The toast showing (see `toast`).
+    pub(crate) toast: Option<Toast>,
     /// The last print dialog's choice this session, without the pages (see `print`).
     pub(crate) print_memory: PrintMemory,
     /// Whether this system can print (only Linux, through the XDG desktop portal, so far).
@@ -457,7 +457,7 @@ pub(crate) fn new_state(headless: bool) -> State {
         opener: if headless { Box::new(HeadlessOpener) } else { Box::new(SystemOpener::new()) },
         // Wakes nothing until `setup` has the window's waker.
         failed_opens: FailedOpens::new(Arc::new(|| {})),
-        failure_toast: None,
+        toast: None,
         print_memory: PrintMemory::default(),
         print_supported: cfg!(target_os = "linux"),
         title: None,

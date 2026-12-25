@@ -22,6 +22,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use rune::{EmailComposed, EmailMessage, Tx};
 
 use crate::state::State;
+use crate::toast::ToastContent;
 
 /// Where copies to mail go when no other folder is set: `$XDG_RUNTIME_DIR/pagurus-pdf/mail`, or
 /// a folder of the reader's own in the temporary folder without one.
@@ -89,7 +90,9 @@ impl State {
         }
         let path = match write_copy(&self.mail_root, &doc.name, &saving.bytes) {
             Ok(path) => path,
-            Err(e) => return self.show_mail_error(format!("Couldn't write a copy of the form: {e}.")),
+            Err(e) => {
+                return self.show_toast(ToastContent::MailFailed(format!("Couldn't write a copy of the form: {e}.")));
+            }
         };
         let message = EmailMessage {
             to: mail.to,
@@ -113,7 +116,7 @@ impl State {
         if let Some(folder) = path.parent() {
             let _ = fs::remove_dir_all(folder);
         }
-        self.show_mail_error(why);
+        self.show_toast(ToastContent::MailFailed(why));
     }
 }
 

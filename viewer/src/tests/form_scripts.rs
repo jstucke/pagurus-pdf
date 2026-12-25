@@ -204,7 +204,7 @@ fn a_button_mailing_the_form_opens_a_new_email_with_a_copy_of_it_as_it_is_now() 
     rt.resolve_email(rune::EmailComposed::Opened).unwrap();
     settle(&mut rt);
     assert!(path.exists(), "the copy stays for the mail program to read");
-    assert!(rt.state.failure_toast.is_none(), "no toast");
+    assert!(rt.state.toast.is_none(), "no toast");
 }
 
 #[test]
@@ -271,7 +271,7 @@ fn a_cancelled_email_keeps_its_copy_as_the_mail_program_may_have_it() {
     rt.resolve_email(rune::EmailComposed::Cancelled).unwrap();
     settle(&mut rt);
     assert!(message.attachments[0].exists(), "a window closing mid-request answers so too");
-    assert!(rt.state.failure_toast.is_none());
+    assert!(rt.state.toast.is_none());
 }
 
 #[test]
