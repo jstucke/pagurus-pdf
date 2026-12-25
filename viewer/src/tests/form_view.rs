@@ -291,3 +291,21 @@ fn an_exclusion_group_shows_its_caption() {
     let rt = app_on(FORM);
     assert_eq!(shown_text(&rt, "xfa:Form1.Choice/caption"), "Choice");
 }
+
+#[test]
+fn a_dropdowns_text_is_as_tall_as_a_text_fields_until_its_box_is_too_low() {
+    let mut rt = app_on(FORM);
+    let height = |rt: &Runtime<State>, path: &str| {
+        let elements = rt.elements();
+        let of = elements.iter().find(|e| e.key.as_deref() == Some(path)).unwrap_or_else(|| panic!("{path}"));
+        let texts = elements.iter().filter(|e| e.path.starts_with(&of.path));
+        texts.filter_map(|e| e.text_size).map(|[_, h]| h).fold(0.0, f32::max)
+    };
+    let (list, field) = ("xfa:Form1.Travel.Mode/list-trigger", "xfa:Form1.Person.Born/value");
+    assert!((height(&rt, list) - height(&rt, field)).abs() < 1.0, "{} {}", height(&rt, list), height(&rt, field));
+    for _ in 0..4 {
+        command(&mut rt, '=');
+        settle(&mut rt);
+    }
+    assert!(height(&rt, list) < 28.0, "inside its box: {}", height(&rt, list));
+}

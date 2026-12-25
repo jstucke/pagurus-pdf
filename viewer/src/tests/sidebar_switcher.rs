@@ -76,6 +76,16 @@ fn where_the_tabs_show_no_label_is_cut_short() {
     assert!(w > 450.0 && w < 600.0, "the tabs went, but not until far too narrow: {w}");
 }
 
+#[test]
+fn the_tabs_can_show_in_a_window_of_the_size_it_opens_with() {
+    let mut rt = app();
+    open_sidebar(&mut rt);
+    drag_grip(&mut rt, 400.0);
+    assert_eq!(sidebar_width(&rt), WINDOW.0 / 2.0, "as wide as it gets");
+    assert!(tabs_shown(&rt));
+    assert_eq!(cut_labels(&rt), Vec::<String>::new());
+}
+
 /// The switcher's labels that are cut short.
 fn cut_labels(rt: &Runtime<State>) -> Vec<String> {
     let (_, inside) = overlay(rt, "sidebar-tabs").expect("the tabs");

@@ -3,11 +3,11 @@
 //! landed.
 
 use pdfcore::TextMarkKind;
-use rune::tok;
-use rune::{Color, El, el, icon, row};
+use rune::{Color, El, Icon, el, icon, row};
 use rune_kit::{Kit, Menu, MenuItem, context_menu};
 
-use super::icons::{CARET_DOWN, HIGHLIGHTER};
+use super::icons::{CARET_DOWN, HIGHLIGHTER, TEXT_STRIKETHROUGH, TEXT_UNDERLINE, WAVE_SINE};
+use super::theme::Theme;
 use super::toolbar::{DISABLED_OPACITY, button_base, button_shape};
 use crate::marks::{MarkMenu, Swatch, kind_name};
 use crate::state::State;
@@ -26,10 +26,25 @@ pub(super) fn swatch_color(swatch: Swatch) -> Color {
     Color { r: linear(c.r), g: linear(c.g), b: linear(c.b), a: 1.0 }
 }
 
+/// A menu entry's dot in `swatch`'s color, edged so that the yellow shows on white.
+pub(super) fn swatch_dot(swatch: Swatch, k: &Kit) -> El {
+    el().size(12.0, 12.0).radius(6.0).fill(swatch_color(swatch)).border(1.0, k.c.border_weak).a11y_hidden()
+}
+
+/// The icon of text marks of `kind`.
+pub(super) fn mark_icon(kind: TextMarkKind) -> &'static Icon {
+    match kind {
+        TextMarkKind::Highlight => &HIGHLIGHTER,
+        TextMarkKind::Underline => &TEXT_UNDERLINE,
+        TextMarkKind::Squiggly => &WAVE_SINE,
+        TextMarkKind::StrikeOut => &TEXT_STRIKETHROUGH,
+    }
+}
+
 /// A toolbar button of the Mark pair, `key`, `w` points wide, showing `content`, named `name`
 /// with tooltip `tip`: lit on hover and press while `enabled`, else dimmed and disabled (as
 /// the toolbar's other buttons).
-fn mark_button(key: &str, w: f32, name: &'static str, tip: String, enabled: bool, content: El, t: &tok::Theme) -> El {
+fn mark_button(key: &str, w: f32, name: &'static str, tip: String, enabled: bool, content: El, t: &Theme) -> El {
     let b =
         if enabled { button_base(key, t) } else { button_shape(key).disabled(true).layer_opacity(DISABLED_OPACITY) };
     b.min_w(w).w(w).role("button").label_static(name).help(tip).child(content)
@@ -39,7 +54,7 @@ fn mark_button(key: &str, w: f32, name: &'static str, tip: String, enabled: bool
 /// Mark options beside it, which opens the Mark menu under it. Mark is disabled without a
 /// selection; Mark options isn't, so the kind and color can be chosen first. Both are disabled
 /// on a read-only document, saying why.
-pub(super) fn mark_buttons(s: &State, t: &tok::Theme, k: &Kit, layer: &mut Vec<El>) -> El {
+pub(super) fn mark_buttons(s: &State, t: &Theme, k: &Kit, layer: &mut Vec<El>) -> El {
     let blocked = s.comment_edits_blocked();
     let enabled = s.can_mark();
     let choosable = blocked.is_none();
@@ -75,7 +90,7 @@ pub(super) fn mark_buttons(s: &State, t: &tok::Theme, k: &Kit, layer: &mut Vec<E
         options
     };
     let menu = Menu::new("markmenu").trigger(options).open(s.overlays.mark_menu == Some(MarkMenu::Toolbar));
-    row().key("mark-controls").child(mark).child(with_mark_entries(menu, s).build(k, layer))
+    row().key("mark-controls").child(mark).child(with_mark_entries(menu, s, k).build(k, layer))
 }
 
 /// `area` (the document's viewport) with the Mark menu as its context menu, open where a
@@ -86,14 +101,14 @@ pub(super) fn mark_context_menu(s: &State, area: El, k: &Kit, layer: &mut Vec<El
         _ => None,
     };
     // Sized as the viewport it wraps: the rest of the column.
-    with_mark_entries(context_menu("markctx", area, at), s).build(k, layer).w_full().grow(1.0).min_h(0.0)
+    with_mark_entries(context_menu("markctx", area, at), s, k).build(k, layer).w_full().grow(1.0).min_h(0.0)
 }
 
 /// `menu` with the Mark menu's entries: the four kinds, which mark the selection (or, without
 /// one, choose the kind Mark makes), then the five colors, the current one checked, which
 /// choose the color. On a read-only document they're
 /// disabled, a line under each saying why (a menu entry has no tooltip).
-fn with_mark_entries(menu: Menu, s: &State) -> Menu {
+fn with_mark_entries(menu: Menu, s: &State, k: &Kit) -> Menu {
     let blocked = s.comment_edits_blocked();
     let with_reason = |item: MenuItem| match blocked {
         Some(why) => item.disabled(true).description(why),
@@ -105,6 +120,7 @@ fn with_mark_entries(menu: Menu, s: &State) -> Menu {
     }
     for kind in TextMarkKind::ALL {
         let item = MenuItem::new(kind_name(kind))
+            .icon(mark_icon(kind))
             .key(format!("mark-{}", kind_name(kind).to_lowercase()))
             .on_select_tx(move |s: &mut State, tx| s.choose_mark_kind(kind, tx));
         let item = if kind == TextMarkKind::Highlight { item.shortcut("Ctrl+H") } else { item };
@@ -112,10 +128,9 @@ fn with_mark_entries(menu: Menu, s: &State) -> Menu {
     }
     menu = menu.separator().group_label("Color");
     for swatch in Swatch::ALL {
-        let dot = el().size(12.0, 12.0).radius(6.0).fill(swatch_color(swatch)).a11y_hidden();
         let item = MenuItem::new(swatch.name())
             .key(format!("swatch-{}", swatch.name().to_lowercase()))
-            .lead(dot)
+            .lead(swatch_dot(swatch, k))
             .checked(s.mark_swatch == swatch)
             .on_select(move |s: &mut State| s.choose_mark_color(swatch));
         menu = menu.item(with_reason(item));

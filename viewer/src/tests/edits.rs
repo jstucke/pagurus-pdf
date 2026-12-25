@@ -478,3 +478,14 @@ fn undo_and_redo_preserve_links_on_untouched_pages() {
     assert_eq!((id3, &links3), (id, &links));
     assert!(Arc::ptr_eq(&text, &text3));
 }
+
+#[test]
+fn no_entry_of_the_thumbnails_context_menu_is_cut_short() {
+    let mut rt = app();
+    open_sidebar(&mut rt);
+    right_click_thumb(&mut rt, 1);
+    let (_, inside) = overlay(&rt, "thumbmenu-menu").expect("the menu");
+    let texts: Vec<_> = inside.into_iter().filter_map(|e| Some((e.text?, e.text_cut))).collect();
+    assert!(texts.iter().any(|(t, _)| t == "Insert pages before…"), "{texts:?}");
+    assert!(texts.iter().all(|(_, cut)| !cut), "{texts:?}");
+}

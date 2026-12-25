@@ -16,6 +16,7 @@ use rune::{El, Key, KeyEvent, Mods, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, Placement, TextArea, popover};
 
 use super::icons::TRASH;
+use super::kit::deleting_kit;
 use super::marks::swatch_color;
 use crate::TOOLBAR_H;
 use crate::comments;
@@ -59,7 +60,8 @@ pub(super) fn comment_card(s: &State, k: &Kit, layer: &mut Vec<El>) {
         None => Some(text_field(s, k)),
         Some(_) => comment.text.clone().map(|t| text_el(k, t, "card-text")),
     };
-    let mut body = col().w_full().gap(8.0).selection_group(true).children(attachment).children(text);
+    // The part that scrolls cuts what's outside it, which would be the field's border.
+    let mut body = col().w_full().padding(1.0).gap(8.0).selection_group(true).children(attachment).children(text);
     for (n, state) in comment.review_states.iter().enumerate() {
         body = body.child(line_el(k, comments::review_line(state), format!("card-state-{n}")));
     }
@@ -82,10 +84,12 @@ pub(super) fn comment_card(s: &State, k: &Kit, layer: &mut Vec<El>) {
             .variant(ButtonVariant::Ghost)
             .icon(&TRASH)
             .on_press_tx(State::delete_card_comment)
-            .build(k)
+            .build(&deleting_kit(k))
             .key("card-delete")
-            .label(comments::delete_name(comment));
-        row().w_full().child(button)
+            .label(comments::delete_name(comment))
+            // Its icon in line with the text in the field above.
+            .ml(-6.0);
+        row().w_full().pt(8.0).border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_muted).child(button)
     });
     let card = col()
         .key("card")
@@ -131,7 +135,7 @@ fn swatches(chosen: Option<Swatch>, k: &Kit) -> El {
             .checked(on)
             .on_press_tx(move |s: &mut State, tx| s.set_card_color(swatch, tx));
         if on {
-            e = e.outline(2.0, 2.0, k.c.border_strong);
+            e = e.outline(2.0, 2.0, k.c.text_base);
         }
         group = group.child(e.focus_ring(2.0, 2.0, k.c.border_focus));
     }

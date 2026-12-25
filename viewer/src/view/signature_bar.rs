@@ -7,12 +7,13 @@
 //! checks. Assistive technology hears all of it as one status, without the symbols, so a summary
 //! replacing "Checking signatures…" is read out.
 
-use rune::tok::{self, space};
+use rune::tok::space;
 use rune::{Color, El, Icon, icon, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit};
 
 use super::icons::{SEAL, SEAL_CHECK};
 use super::signatures::{ICON, beside_icon, statement, symbol_look};
+use super::theme::Theme;
 use crate::signature_bar::{Bar, BarLook};
 use crate::signature_list::Symbol;
 use crate::state::State;
@@ -26,7 +27,7 @@ const MIN_SUMMARY: f32 = 150.0;
 const NAME_LINES: usize = 3;
 
 /// The bar showing `bar`.
-pub(super) fn signature_bar(bar: Bar, k: &Kit, t: &tok::Theme) -> El {
+pub(super) fn signature_bar(bar: Bar, k: &Kit, t: &Theme) -> El {
     // The bar's fill and bottom border, its text's color, and its icon in its color.
     let (fill, border, ink, glyph): (Color, Color, Color, Option<(&'static Icon, Color)>) = match bar.look {
         BarLook::Checking => (t.card, t.separator, k.c.text_muted, None),
@@ -89,17 +90,14 @@ mod tests {
     use rune::{Env, Runtime};
 
     use super::super::app_kit;
+    use super::super::theme::theme;
     use super::*;
 
     #[test]
     fn a_very_long_signers_name_wraps_before_the_buttons_and_is_cut_after_three_lines() {
         let bar = |_: &State, _: &mut rune::Cx<State>| {
             let text = format!("Signed by {}", "x".repeat(1000));
-            signature_bar(
-                Bar { text, look: BarLook::Intact, statements: Vec::new() },
-                &app_kit(false),
-                &tok::theme(false),
-            )
+            signature_bar(Bar { text, look: BarLook::Intact, statements: Vec::new() }, &app_kit(false), &theme(false))
         };
         let mut rt = Runtime::new(crate::new_state(true), bar, (480.0, 360.0), Env { system_dark: false, scale: 2.0 });
         rt.frame(1.0 / 60.0);

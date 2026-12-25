@@ -82,7 +82,6 @@ fn row_description(rt: &Runtime<State>, name: &str) -> String {
 fn the_comments_tab_lists_each_pages_comments_under_its_heading_top_to_bottom_then_left_to_right() {
     let mut rt = app_on(COMMENTS);
     open_comments(&mut rt);
-    assert_eq!(overlay_texts(&rt, "comments-heading"), ["Comments"]);
     // Page 1 as it shows, top to bottom; the note by Zoë and the one without an author side by
     // side, as are the text boxes and the attachments. No reply, no hidden note, and the note
     // grouped with a highlight only as the highlight. Pages 3 to 6 have none.

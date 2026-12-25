@@ -15,7 +15,7 @@ use rune::tok::{radius, space};
 use rune::{Color, El, ScrollSpec, col, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
-use super::SELECTED;
+use super::theme::theme;
 use crate::save::file_name;
 use crate::settings_dialog::{
     LIST, SYSTEM_LIST, SettingsDialog, SystemCertificate, SystemList, row_key, system_row_key,
@@ -220,11 +220,12 @@ fn trusted_row(file: &TrustedFile, i: usize, selected: bool, now: SystemTime, k:
 fn certificate_row(key: String, title: String, (about, color): (String, Color), selected: bool, k: &Kit) -> El {
     let mut fill = col().w_full().px(space::S2).py(space::S1).radius(radius::MD).hover(k.c.hover);
     if selected {
-        fill = fill.fill(SELECTED);
+        fill = fill.fill(theme(k.dark).selected);
     }
     let title_line =
         text(title.clone()).key(format!("{key}-name")).font(k.ty.body_medium).color(k.c.text_base).truncate().w_full();
-    let about_line = text(about.clone()).key(format!("{key}-about")).font(k.ty.body).color(color).wrap_anywhere();
+    let about_line =
+        text(about.clone()).key(format!("{key}-about")).font(k.ty.text_xsmall).color(color).wrap_anywhere();
     col()
         .key(key)
         .role("option")

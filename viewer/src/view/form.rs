@@ -28,6 +28,8 @@ use rune::{
 use rune_kit::{Kit, ScrollBar, ScrollBarStyle, Select, SelectAppearance};
 use xfa::{Align, Control, Font, Kind, Layout, Look, NodeId, Placement, Presence, Problem, RichText};
 
+use super::kit::dropdown_kit;
+use super::theme::PAGE_SHADOW;
 use crate::form::{Drawn, FLAGS_SAVE, FormView, INVALID_HELP, MISSING_HELP, REQUIRED_HELP, SHEET_MARGIN};
 use crate::layout::PAD;
 use crate::state::{Doc, State};
@@ -92,7 +94,7 @@ pub(super) fn form_document(s: &State, fv: &FormView, k: &Kit, layer: &mut Vec<E
         .w(fv.sheet_width() * z)
         .padding(SHEET_MARGIN * z)
         .fill(Color::WHITE)
-        .shadow(1.0, 6.0, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.28 });
+        .shadow(PAGE_SHADOW.0, PAGE_SHADOW.1, PAGE_SHADOW.2);
     if let Some(header) = fv.header() {
         let mut band = el().key("form-header").w(width).h(header.height * z);
         for &(id, at) in &header.items {
@@ -612,7 +614,7 @@ fn choice(c: &Ctx, id: NodeId, look: &Look) -> El {
             }
         });
     let mut layer = c.layer.borrow_mut();
-    el().center_y().child(select.build(c.k, &mut layer))
+    el().center_y().child(select.build(&dropdown_kit(c.k, look.font.size * c.zoom), &mut layer))
 }
 
 /// A draw: its text, image or line.

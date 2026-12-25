@@ -23,10 +23,12 @@ mod settings;
 mod sidebar;
 mod signature_bar;
 mod signatures;
+mod theme;
 mod toolbar;
 
-use rune::tok::{self, space, type_};
-use rune::{Align, Color, Cx, El, PointerButton, col, row, text};
+use rune::tok::{space, type_};
+use rune::{Align, Cx, El, PointerButton, col, row, text};
+use rune_kit::{Button, ButtonVariant, Kit};
 
 use crate::overlays::Modal;
 use crate::state::{DocContent, State};
@@ -34,9 +36,6 @@ use crate::state::{DocContent, State};
 /// The tooltip row under a web address, on a web link and an outline entry.
 const OPEN_AT_ONCE: &str = "Ctrl+click to open";
 
-/// Under a selected thumbnail, attached file or comment: the color of the text selection's highlight,
-/// fainter.
-const SELECTED: Color = Color { r: 0.22, g: 0.47, b: 1.0, a: 0.22 };
 use comment_card::comment_card;
 use dialog::{
     attach_dialog, form_message_dialog, link_dialog, password_dialog, repair_dialog, save_dialog, settings_dialog,
@@ -53,10 +52,13 @@ pub(crate) use logo::pixels as logo_pixels;
 use placing::placing_bar;
 use sidebar::sidebar;
 use signature_bar::signature_bar;
+#[cfg(test)]
+pub(crate) use theme::theme as app_theme;
+use theme::{HEADLINE, Theme, theme};
 use toolbar::toolbar;
 
 pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let t = tok::theme(cx.system_dark());
+    let t = theme(cx.system_dark());
     let k = kit(cx.system_dark());
     s.scale.set(cx.env().scale);
     // The sidebar's overlay (a thumbnail's context menu) goes over the card and the toast.
@@ -84,10 +86,10 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
             // Between the toolbar and the document, while they show: placing mode's hint, then the
             // signature bar.
             let bar = s.signature_bar().map(|b| signature_bar(b, &k, &t));
-            let hint = s.placing_hint().map(|hint| placing_bar(hint, &k, &t));
+            let hint = s.placing_hint().map(|hint| placing_bar(hint, &k));
             main.child(col().key("docarea").grow(1.0).min_w(0.0).h_full().children(hint).children(bar).child(document))
         }
-        None => empty(s, k.dark, &t),
+        None => empty(s, &k, &t),
     };
     // Overlays go in a layer over the content, which stays the same element whether one shows
     // or not, so its scroll position and focus stay too.
@@ -151,7 +153,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
 
 /// A dynamic form that isn't supported, in place of its pages: that it isn't, `why` (what it
 /// uses beyond the form view's subset), and where to fill it in.
-fn unsupported_form(why: &str, t: &tok::Theme) -> El {
+fn unsupported_form(why: &str, t: &Theme) -> El {
     col()
         .key("form-unsupported")
         .w_full()
@@ -163,7 +165,7 @@ fn unsupported_form(why: &str, t: &tok::Theme) -> El {
         .child(
             text(crate::form::UNSUPPORTED_TITLE)
                 .key("form-unsupported-title")
-                .font(type_::TITLE)
+                .font(HEADLINE)
                 .color(t.text)
                 .wrap()
                 .align(Align::Center)
@@ -189,31 +191,35 @@ fn unsupported_form(why: &str, t: &tok::Theme) -> El {
         )
 }
 
-/// No document open: the logo, what to do, and why the last open failed.
-fn empty(s: &State, dark: bool, t: &tok::Theme) -> El {
+/// No document open: the logo, what to do, a button that does it, and why the last open failed.
+fn empty(s: &State, k: &Kit, t: &Theme) -> El {
     let mut c = col()
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .center()
         .gap(space::S3)
-        .child(logo(dark).mb(space::S3))
-        .child(text("No document open").key("empty-title").font(type_::TITLE).color(t.text))
+        .child(logo(k.dark).mb(space::S3))
+        .child(text("No document open").key("empty-title").font(HEADLINE).color(t.text))
         .child(
-            text("Click Open… (Ctrl+O), or drop a PDF onto this window.")
+            text("Open a PDF, or drop one onto this window.")
                 .key("empty-hint")
                 .font(type_::BODY)
                 .color(t.text_secondary),
+        )
+        .child(
+            Button::new("Open…")
+                .variant(ButtonVariant::Submit)
+                .on_press_tx(State::request_open_dialog)
+                .build(k)
+                .key("empty-open")
+                .help("Open… (Ctrl+O)")
+                .mt(space::S2)
+                // It would peek out from under a dialog; it keeps its place, and the focus.
+                .layer_opacity(if s.dialog_open() { 0.0 } else { 1.0 }),
         );
     if let Some(err) = &s.error {
-        c = c.child(
-            text(err.clone())
-                .key("error")
-                .font(type_::BODY)
-                .color(Color { r: 0.9, g: 0.3, b: 0.3, a: 1.0 })
-                .wrap()
-                .max_w(520.0),
-        );
+        c = c.child(text(err.clone()).key("error").font(type_::BODY).color(k.c.danger.fg).wrap().max_w(520.0));
     }
     c
 }

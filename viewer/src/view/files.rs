@@ -1,4 +1,4 @@
-//! The sidebar's Files tab: the heading "Attached files", then the action strip and the open
+//! The sidebar's Files tab: the action strip and the open
 //! document's attached files (see `crate::attached_files`) with a context menu on each, or a line
 //! saying it has none and Add file….
 //!
@@ -7,12 +7,12 @@
 //! Assistive technology reads the name and size as its name, the description after it.
 
 use pdfcore::AttachedFile;
-use rune::tok::{self, radius, space};
+use rune::tok::{radius, space};
 use rune::{El, ScrollSpec, col, row, text};
 use rune_kit::{Button, Kit, MenuItem, context_menu};
 
-use super::SELECTED;
 use super::icons::{FILE_ARROW_DOWN, FILE_PLUS, TRASH};
+use super::theme::{Theme, theme};
 use super::toolbar::{action_icon_button, with_reason};
 use crate::attached_files::{LIST, SCROLL, row_key};
 use crate::state::State;
@@ -22,12 +22,7 @@ use crate::state::State;
 const BLOCKED_MENU_W: f32 = 420.0;
 
 /// The Files tab. The open context menu goes in `layer`.
-pub(super) fn files_tab(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
-    let heading = row()
-        .key("files-heading")
-        .w_full()
-        .px(space::S1)
-        .child(text("Attached files").role("heading").level(2).font(k.ty.body_medium).color(k.c.text_strong));
+pub(super) fn files_tab(s: &State, k: &Kit, t: &Theme, layer: &mut Vec<El>) -> El {
     // Files of any type dropped from another app anywhere on the tab are attached, PDFs too
     // (rather than opened); a read-only document takes none, saying why.
     let tab = col()
@@ -36,8 +31,7 @@ pub(super) fn files_tab(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>)
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .gap(space::S1)
-        .child(heading);
+        .gap(space::S1);
     let files = s.attached_files.files();
     if files.is_empty() {
         return tab.child(empty(s, k));
@@ -62,7 +56,7 @@ pub(super) fn files_tab(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>)
 
 /// The buttons for the file actions: Add file…, and those that act on the selected file (Save a
 /// copy…, Remove). One that can't act is disabled, its tooltip saying why.
-fn action_strip(s: &State, t: &tok::Theme) -> El {
+fn action_strip(s: &State, t: &Theme) -> El {
     let add_blocked = s.files_blocked();
     let add =
         action_icon_button(&FILE_PLUS, "Add file…", "add-file", add_blocked.is_none(), t, |s, tx| s.ask_add_file(tx));
@@ -120,14 +114,14 @@ fn file_row(f: &AttachedFile, i: usize, selected: bool, k: &Kit) -> El {
         .gap(space::S2)
         .child(text(f.name.clone()).font(k.ty.body).color(k.c.text_base).truncate().grow(1.0).min_w(0.0));
     if let Some(size) = f.size {
-        first = first.child(text(size.to_string()).font(k.ty.body).color(k.c.text_muted));
+        first = first.child(text(size.to_string()).font(k.ty.text_xsmall).color(k.c.text_muted));
     }
     let mut look = col().w_full().child(first);
     if let Some(description) = &f.description {
         look = look.child(
             text(description.clone())
                 .key(format!("{key}-description"))
-                .font(k.ty.body)
+                .font(k.ty.text_xsmall)
                 .color(k.c.text_muted)
                 .truncate()
                 .w_full(),
@@ -153,7 +147,7 @@ fn file_row(f: &AttachedFile, i: usize, selected: bool, k: &Kit) -> El {
         e = e.help_row(format!("Modified {date}"));
     }
     if selected {
-        e = e.fill(SELECTED);
+        e = e.fill(theme(k.dark).selected);
     }
     e
 }
