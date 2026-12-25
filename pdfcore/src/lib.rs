@@ -33,9 +33,8 @@
 //!   ([`EmptySignatureField`]),
 //! - [`sign`] signs a document in a new signature field or an empty one with a
 //!   [`SigningIdentity`], which [`signing::p12::open`] reads from a .p12 file (ADR 0010), as an
-//!   incremental update;
-//!   [`save_and_sign`] signs what a save writes, and [`Document::may_sign`] says which signatures
-//!   the document allows ([`signing`]),
+//!   incremental update, and [`Document::may_sign`] says which signatures the document allows
+//!   ([`signing`]),
 //! - [`prepare_save`] says what a save writes ([`SaveBytes`]): a document written anew with only
 //!   what it still uses, as one revision (ADR 0007), once it reads back as the document did, or
 //!   the bytes as given ([`SaveOutcome`] says why),
@@ -113,7 +112,7 @@ pub use signatures::{
 pub use signing::p12::{P12Error, P12Identity};
 pub use signing::{
     CantSign, IdentitySigner, MaySign, SignError, SignaturePlace, SigningAlgorithm, SigningDetails, SigningError,
-    SigningIdentity, identity_signer, save_and_sign, sign,
+    SigningIdentity, identity_signer, sign,
 };
 pub use text::TextPage;
 

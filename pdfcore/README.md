@@ -15,7 +15,7 @@ once it reads back the same, ADR 0007, or as given if signed, certified, encrypt
 usage rights or damaged; `compact.rs`), `repair` (a damaged document written anew with the objects
 its cross-reference data doesn't lead to, before it takes edits, where `Document::damage` says so;
 `repair.rs`),
-`sign` and `save_and_sign` (sign a document in a new signature field, visible or not, or in an
+`sign` (signs a document in a new signature field, visible or not, or in an
 empty one it has, `Document::empty_signature_fields`, with a `SigningIdentity`, such as `signing::p12::open` reads
 from a .p12 file, ADR 0010, as one incremental update; `identity_signer` says who signs with one, `Document::may_sign` says which signatures
 the document allows; `signing.rs`),

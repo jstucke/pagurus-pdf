@@ -6,7 +6,7 @@
 
 use hayro::kurbo::{Point, Rect, Vec2};
 
-use crate::links::Quad;
+use crate::links::{Quad, encloses};
 
 /// The area of a page that a comment takes, in page points.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -62,18 +62,7 @@ impl Stroke {
             [dot] => dot.distance(p) <= reach,
             _ => self.segments().any(|(a, b)| distance_to_segment(p, a, b) <= reach),
         };
-        near || (self.filled && self.encloses(p))
-    }
-
-    /// Is `p` inside the closed line (even-odd rule)?
-    fn encloses(&self, p: Point) -> bool {
-        let mut inside = false;
-        for (a, b) in self.segments() {
-            if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x) {
-                inside = !inside;
-            }
-        }
-        inside
+        near || (self.filled && encloses(self.segments(), p))
     }
 
     /// The smallest rectangle around the points it goes through.

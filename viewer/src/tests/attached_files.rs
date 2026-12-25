@@ -225,11 +225,12 @@ fn files_in(dir: &TempDir) -> Vec<String> {
     names
 }
 
-/// Answers the open Save dialog with `path`, checking it's titled for a copy and suggests
-/// `name`.
+/// Answers the open Save dialog with `path`, checking it's titled for a copy, starts where the
+/// document is and suggests `name`.
 fn save_copy_as(rt: &mut Runtime<State>, name: &str, path: Option<std::path::PathBuf>) {
     let opts = answer_file_dialog(rt, ScriptedFileDialog { kind: FileDialogKind::Save, path });
     assert_eq!(opts.title, "Save a Copy");
+    assert_eq!(opts.directory.as_deref(), rt.state.doc.as_ref().unwrap().path.parent());
     assert_eq!(opts.file_name.as_deref(), Some(name));
 }
 

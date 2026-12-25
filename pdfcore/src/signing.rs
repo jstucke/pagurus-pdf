@@ -23,7 +23,7 @@ use crate::signatures::{self, SignerCertificate};
 
 pub(crate) use allowed::may_sign;
 pub use allowed::{CantSign, MaySign};
-pub use document::{SignError, SignaturePlace, SigningDetails, save_and_sign, sign};
+pub use document::{SignError, SignaturePlace, SigningDetails, sign};
 
 /// A certificate and the private key that signs with it.
 pub trait SigningIdentity {

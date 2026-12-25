@@ -12,7 +12,7 @@ use pdfcore::{
     Bytes, CantSign, Document, Edit, EmptySignatureField, LocalTime, P12Identity, Rect, SaveOutcome, SignError,
     Signature, SignatureKind, SignatureOutcome, SignaturePlace, SigningAlgorithm, SigningDetails, SigningError,
     SigningIdentity, SigningTime, TimeSource, TrustedCertificate, TrustedKind, TrustedThrough, Verification,
-    apply_edits, save_and_sign, sign,
+    apply_edits, prepare_save, sign,
 };
 
 fn file(name: &str) -> Bytes {
@@ -229,17 +229,18 @@ fn what_a_save_would_write_is_signed_so_deleted_pages_are_gone() {
     let holds = |bytes: &[u8]| bytes.windows(MARKER.len()).any(|w| w == MARKER);
     let edited = apply_edits(&file("viewer-test-removal.pdf"), &[Edit::DeletePages { pages: vec![1] }]).unwrap();
     assert!(holds(&edited), "in the revision before");
-    let saved = save_and_sign(&edited, "", &rsa(), &PAGE_1, &details()).unwrap();
+    let saved = prepare_save(&edited);
     assert_eq!(saved.outcome, SaveOutcome::Compacted);
-    assert!(!holds(&saved.bytes));
-    qpdf_check(&saved.bytes, "signed-compacted.pdf");
-    assert_intact(&saved.bytes, "", &["Signature1"]);
-    assert_eq!(Document::open(saved.bytes).unwrap().page_count(), 2);
+    let copy = signed(&saved.bytes, "").unwrap();
+    assert!(!holds(&copy));
+    qpdf_check(&copy, "signed-compacted.pdf");
+    assert_intact(&copy, "", &["Signature1"]);
+    assert_eq!(Document::open(copy).unwrap().page_count(), 2);
 
     let signed_before = file("viewer-test-signed.pdf");
-    let saved = save_and_sign(&signed_before, "", &rsa(), &PAGE_1, &details()).unwrap();
+    let saved = prepare_save(&signed_before);
     assert_eq!(saved.outcome, SaveOutcome::Incremental);
-    assert!(saved.bytes.starts_with(&signed_before));
+    assert!(signed(&saved.bytes, "").unwrap().starts_with(&signed_before));
 }
 
 #[test]
@@ -252,8 +253,9 @@ fn a_damaged_document_isnt_signed() {
     assert!(Document::open(bytes.clone()).is_ok(), "opens, its cross-reference data rebuilt");
     let damaged = SignError::CantSign(CantSign::Damaged);
     assert_eq!(signed(&bytes, ""), Err(damaged.clone()));
-    assert_eq!(save_and_sign(&bytes, "", &rsa(), &PAGE_1, &details()).map(|s| s.bytes), Err(damaged));
-    assert_eq!(pdfcore::prepare_save(&bytes).outcome, SaveOutcome::Damaged, "a save says so too");
+    let saved = prepare_save(&bytes);
+    assert_eq!(saved.outcome, SaveOutcome::Damaged, "a save says so too");
+    assert_eq!(signed(&saved.bytes, ""), Err(damaged), "and leaves it so");
 }
 
 /// `pdf` with the offset of object `number` in its first xref table far past its end.
@@ -540,11 +542,12 @@ fn a_field_is_found_by_its_name_and_place_after_a_compacted_rewrite_too() {
     let unsigned = Arc::new(seller_signed[..first].to_vec());
     let edited = apply_edits(&unsigned, &[Edit::DeletePages { pages: vec![0] }]).unwrap();
     let approver = empty_fields(&edited).into_iter().find(|f| f.spot.field == "Approver").unwrap();
-    let saved = save_and_sign(&edited, "", &rsa(), &place_of(&approver), &details()).unwrap();
+    let saved = prepare_save(&edited);
     assert_eq!(saved.outcome, SaveOutcome::Compacted);
-    qpdf_check(&saved.bytes, "signed-field-compacted.pdf");
-    assert_intact(&saved.bytes, "", &["Approver"]);
-    let s = &signatures(&saved.bytes, "")[0];
+    let copy = sign(&saved.bytes, "", &rsa(), &place_of(&approver), &details()).unwrap();
+    qpdf_check(&copy, "signed-field-compacted.pdf");
+    assert_intact(&copy, "", &["Approver"]);
+    let s = &signatures(&copy, "")[0];
     assert_eq!((s.page, s.rect), (Some(0), approver.spot.rect));
 }
 

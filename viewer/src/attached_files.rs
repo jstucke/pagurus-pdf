@@ -18,8 +18,6 @@
 //! without folders ([`default_name`]); the copy is written atomically, as a save is. The viewer
 //! never opens or runs an attached file.
 
-use std::path::Path;
-
 use pdfcore::{AttachedFile, Document, Edit};
 use rune::{FileDialogOptions, FileDialogResult, Key, KeyEvent, Mods, PointerPress, Tx};
 
@@ -201,7 +199,7 @@ impl State {
         };
         let options = FileDialogOptions {
             title: "Save a Copy".into(),
-            directory: doc.path.parent().filter(|p| !p.as_os_str().is_empty()).map(Path::to_path_buf),
+            directory: doc.folder(),
             file_name: Some(default_name(&name)),
             ..Default::default()
         };

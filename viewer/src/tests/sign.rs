@@ -215,7 +215,7 @@ fn what_is_wrong_with_the_file_is_said_in_the_sign_dialog_where_another_can_be_c
     for (file, why) in [
         (SAMPLE, "This isn't a .p12 file, or it's damaged."),
         ("/nowhere/anna.p12", "Couldn't read anna.p12: No such file or directory (os error 2)"),
-        (env!("CARGO_MANIFEST_DIR"), "Couldn't read viewer: it isn't a file"),
+        (env!("CARGO_MANIFEST_DIR"), "Couldn't read viewer: it's not a file"),
     ] {
         let dir = TempDir::new("sign-bad-file");
         for remembered in [true, false] {
