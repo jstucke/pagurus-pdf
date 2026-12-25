@@ -44,7 +44,7 @@ impl State {
             Ok(()) => self.clear_trust_error(),
             Err(e) => self.show_trust_error(format!("{}: {e}.", trusted::short_name(&certificate))),
         }
-        tx.focus(LIST, tx.by_keys());
+        self.focus_list(LIST, tx.by_keys(), tx);
         // Also after a failure: the folder may have changed since the last check.
         self.recheck_signatures();
     }

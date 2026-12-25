@@ -303,11 +303,6 @@ fn closing_the_bar_hides_it_through_a_save_until_the_document_is_opened_again() 
     assert!(bar_text(&rt).unwrap().starts_with("Signed by Test Signer RSA"), "back as it's opened again");
 }
 
-/// The key of the element with the keys.
-fn focused(rt: &Runtime<State>) -> Option<String> {
-    rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key)
-}
-
 #[test]
 fn closing_the_bar_gives_the_keys_back_to_the_document_not_the_sidebar() {
     let mut rt = app_on(TWICE);

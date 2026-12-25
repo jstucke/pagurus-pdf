@@ -3489,6 +3489,21 @@ fn click_triangle(rt: &mut Runtime<State>, title: &str) {
     settle(rt);
 }
 
+/// Presses key `k` and holds it for a few of its repeats.
+fn hold_key(rt: &mut Runtime<State>, k: Key) {
+    key(rt, k.clone());
+    for _ in 0..5 {
+        rt.repeat_key(KeyEvent { key: k.clone(), mods: Mods::default() });
+        rt.frame(1.0 / 60.0);
+    }
+    settle(rt);
+}
+
+/// The key of the element with the keys.
+fn focused(rt: &Runtime<State>) -> Option<String> {
+    rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key)
+}
+
 /// Presses key `k` and lets the view settle.
 fn press_key(rt: &mut Runtime<State>, k: Key) {
     key(rt, k);

@@ -182,8 +182,7 @@ impl State {
     }
 
     /// The bar's Signatures button: opens the sidebar on the Signatures tab, the list taking
-    /// the keys (the comment card's field gives them up too, so as not to take them back as it
-    /// shows again, see `comment_list`).
+    /// the keys.
     pub(crate) fn open_signatures(&mut self, tx: &mut Tx) {
         if self.doc.is_none() {
             return;
@@ -192,8 +191,7 @@ impl State {
             self.toggle_sidebar(tx);
         }
         self.choose_sidebar_tab(SidebarTab::Signatures, tx);
-        self.card_text.focused = false;
-        tx.focus(LIST, false);
+        self.focus_list(LIST, false, tx);
     }
 
     /// The bar's close button: hides it until the document is opened again. The keys go back

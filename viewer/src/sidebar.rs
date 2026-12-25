@@ -17,7 +17,7 @@
 //! widens again with the window. The logic is after rune-kit's split view grip (`PaneState`),
 //! without its collapsing and peeking.
 
-use rune::{Key, Tx};
+use rune::{Key, KeyEvent, Mods, Tx};
 
 use crate::state::State;
 
@@ -49,6 +49,47 @@ pub(crate) fn list_move(key: &Key, at: Option<usize>, len: usize) -> Option<Opti
         (Key::End, _, Some(last)) => Some(last),
         _ => return None,
     })
+}
+
+impl State {
+    /// Gives the sidebar's list keyed `list` the keys, with the focus ring if `ring`. The comment
+    /// card's field gives them up, also where the list has them already: a card just opened would
+    /// take them.
+    pub(crate) fn focus_list(&mut self, list: &'static str, ring: bool, tx: &mut Tx) {
+        self.card_text.focused = false;
+        tx.focus(list, ring);
+    }
+
+    /// The keys came to the sidebar, from anywhere: a click on a row or beside them, Tab, or
+    /// [`State::focus_list`]. The comment card's field gives them up: while its comment is out of
+    /// view the field isn't there to lose them, and would take them back as it shows again.
+    pub(crate) fn sidebar_took_keys(&mut self) {
+        self.card_text.focused = false;
+    }
+
+    /// Esc in one of the sidebar's lists, which has the keys: closes the comment card (its typing
+    /// first, there while its comment is out of view), as the window's Esc does, else does what
+    /// `leave` does. A held one's repeats do nothing, so that it doesn't leave the list after
+    /// closing the card. True if `e` is a plain Esc.
+    pub(crate) fn escape_in_list(
+        &mut self,
+        e: &KeyEvent,
+        tx: &mut Tx,
+        leave: impl FnOnce(&mut State, &mut Tx),
+    ) -> bool {
+        if e.key != Key::Escape || e.mods != Mods::default() {
+            return false;
+        }
+        if tx.key_repeat() {
+            return true;
+        }
+        if self.card.is_some() {
+            self.escape_card()
+        } else {
+            leave(self, tx)
+        }
+        true
+    }
 }
 
 /// What the sidebar shows.

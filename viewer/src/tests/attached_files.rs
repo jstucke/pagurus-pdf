@@ -8,11 +8,15 @@ use std::fs;
 use rune::accesskit::{Action, Role};
 use rune::{FileDialogKind, ScriptedFileDialog};
 
+use super::comments::click_comment;
 use super::edits::{press, redo_key, toolbar_button, undo_key};
 use super::pages::small_app_on;
 use super::read_only::{CERTIFIED, CERTIFIED_COMMENTS, ENCRYPTED, SIGNED, description, menu_entries};
-use super::save::{TempDir, answer_file_dialog, ctrl_s, ctrl_shift_s, save_prompt_texts, simulate_close_request};
+use super::save::{
+    REMOVAL, TempDir, answer_file_dialog, ctrl_s, ctrl_shift_s, save_prompt_texts, simulate_close_request,
+};
 use super::*;
+use crate::attached_files::LIST;
 use crate::save::{SIGNED_SAVE_NOTE, signed_save_note};
 
 /// Made by `make_fixture`: one page and six attached files in a nested name tree.
@@ -860,4 +864,54 @@ fn backspace_removes_too_as_on_pages_and_a_removal_on_an_approval_signed_documen
     ctrl_s(&mut rt);
     let note = signed_save_note(true).into_owned();
     assert!(save_prompt_texts(&rt).contains(&note));
+}
+
+/// The document with a comment and an attached file, its Files tab showing and the comment's card
+/// open, its field focused.
+fn files_beside_a_card() -> Runtime<State> {
+    let mut rt = app_on(REMOVAL);
+    open_files(&mut rt);
+    click_comment(&mut rt, 0, 0);
+    assert!(rt.state.card.is_some() && rt.state.card_text.focused, "ready for typing");
+    rt
+}
+
+#[test]
+fn a_held_esc_closes_the_card_and_stays_in_the_list() {
+    let mut rt = files_beside_a_card();
+    click_on(&mut rt, "file0");
+    settle(&mut rt);
+    hold_key(&mut rt, Key::Escape);
+    assert_eq!(rt.state.card, None, "the card closes");
+    assert_eq!(focused(&rt).as_deref(), Some(LIST), "the repeats don't leave the list");
+    press_key(&mut rt, Key::Escape);
+    assert_eq!(focused(&rt), None, "another Esc goes back to the document");
+}
+
+#[test]
+fn a_click_on_a_file_takes_the_keys_from_a_card_out_of_view() {
+    let mut rt = files_beside_a_card();
+    rt.update(|s, tx| s.go_to_page(2, tx));
+    settle(&mut rt);
+    assert!(!rt.state.card_shows(), "the card's comment is out of view");
+    click_on(&mut rt, "file0");
+    settle(&mut rt);
+    rt.update(|s, tx| s.go_to_page(0, tx));
+    settle(&mut rt);
+    assert!(rt.state.card_shows());
+    assert_eq!(focused(&rt).as_deref(), Some(LIST), "the list keeps them as the card shows again");
+}
+
+#[test]
+fn a_click_beside_the_rows_takes_the_keys_from_a_card_out_of_view() {
+    let mut rt = files_beside_a_card();
+    rt.update(|s, tx| s.go_to_page(2, tx));
+    settle(&mut rt);
+    let [x, y, w, h] = rt.presented(LIST).expect("the list drawn").0;
+    click(&mut rt, (x + w / 2.0, y + h - 10.0), 1);
+    settle(&mut rt);
+    assert_eq!(focused(&rt).as_deref(), Some(LIST), "Rune gives the list the keys");
+    rt.update(|s, tx| s.go_to_page(0, tx));
+    settle(&mut rt);
+    assert_eq!(focused(&rt).as_deref(), Some(LIST), "and it keeps them as the card shows again");
 }

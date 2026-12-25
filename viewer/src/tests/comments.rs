@@ -1003,3 +1003,86 @@ fn a_line_with_leader_lines_reacts_where_its_drawn_not_on_l() {
     let right = over_page(&rt, 0, 192.0, 722.0);
     assert!(card[0] >= right.0 && card[0] - right.0 < 20.0, "right of the offset line: {card:?} {right:?}");
 }
+
+#[test]
+fn a_held_esc_in_the_pages_list_closes_the_card_and_keeps_the_selected_pages_and_the_keys() {
+    let mut rt = comments_app();
+    pages::open_pages(&mut rt);
+    click_comment(&mut rt, 0, ZOES_NOTE);
+    pages::click_thumb(&mut rt, 0, Mods::default());
+    pages::click_thumb(&mut rt, 1, pages::shift());
+    assert_eq!(pages::selected(&rt), [0, 1]);
+    assert!(rt.state.card.is_some(), "the card stays open");
+    hold_key(&mut rt, Key::Escape);
+    assert_eq!(rt.state.card, None, "the card closes");
+    assert_eq!(pages::selected(&rt), [0, 1], "the pages stay selected");
+    assert_eq!(focused(&rt).as_deref(), Some("thumbnails"), "the repeats don't leave the list");
+    // The next one clears the selection, but goes no further while it's held.
+    hold_key(&mut rt, Key::Escape);
+    assert_eq!(pages::selected(&rt).len(), 1);
+    assert_eq!(focused(&rt).as_deref(), Some("thumbnails"));
+    press_key(&mut rt, Key::Escape);
+    assert_eq!(focused(&rt), None, "back to the document");
+}
+
+#[test]
+fn a_held_esc_in_the_outline_closes_the_card_and_stays_in_the_outline() {
+    let mut rt = comments_app();
+    open_outline(&mut rt);
+    click_comment(&mut rt, 0, ZOES_NOTE);
+    click_entry(&mut rt, "Comments");
+    assert!(rt.state.card.is_some(), "the card stays open");
+    hold_key(&mut rt, Key::Escape);
+    assert_eq!(rt.state.card, None, "the card closes");
+    assert_eq!(focused(&rt).as_deref(), Some("outline"), "the repeats don't leave the outline");
+    press_key(&mut rt, Key::Escape);
+    assert_eq!(focused(&rt), None, "back to the document");
+}
+
+/// Opens Zoë's note's card, its field focused, and scrolls it out of view.
+fn leave_a_card_behind(rt: &mut Runtime<State>) {
+    click_comment(rt, 0, ZOES_NOTE);
+    assert!(rt.state.card_text.focused, "ready for typing");
+    rt.update(|s, tx| s.go_to_page(3, tx));
+    settle(rt);
+    assert!(rt.state.card.is_some() && !rt.state.card_shows(), "the card's comment is out of view");
+}
+
+/// Scrolls back to the card [`leave_a_card_behind`] left; what has the keys then.
+fn back_at_the_card(rt: &mut Runtime<State>) -> Option<String> {
+    rt.update(|s, tx| s.go_to_page(0, tx));
+    settle(rt);
+    assert!(rt.state.card_shows(), "the card shows again");
+    focused(rt)
+}
+
+#[test]
+fn a_click_on_a_thumbnail_takes_the_keys_from_a_card_out_of_view() {
+    let mut rt = comments_app();
+    pages::open_pages(&mut rt);
+    leave_a_card_behind(&mut rt);
+    pages::click_thumb(&mut rt, 4, Mods::default());
+    assert_eq!(back_at_the_card(&mut rt).as_deref(), Some("thumbnails"));
+}
+
+#[test]
+fn a_right_click_on_a_thumbnail_takes_the_keys_from_a_card_out_of_view() {
+    let mut rt = comments_app();
+    pages::open_pages(&mut rt);
+    leave_a_card_behind(&mut rt);
+    let [x, y, w, h] = rt.presented("thumb4").expect("the thumbnail drawn").0;
+    mark_control::right_click(&mut rt, (x + w / 2.0, y + h / 2.0));
+    assert!(rt.state.overlays.thumb_menu.is_some(), "its menu opens");
+    press_key(&mut rt, Key::Escape);
+    let had = focused(&rt);
+    assert_eq!(back_at_the_card(&mut rt), had, "the card's field doesn't take them back");
+}
+
+#[test]
+fn a_click_on_an_outline_entry_takes_the_keys_from_a_card_out_of_view() {
+    let mut rt = comments_app();
+    open_outline(&mut rt);
+    leave_a_card_behind(&mut rt);
+    click_entry(&mut rt, "Comments");
+    assert_eq!(back_at_the_card(&mut rt).as_deref(), Some("outline"));
+}

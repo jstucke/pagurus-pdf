@@ -32,11 +32,6 @@ fn active_row(rt: &Runtime<State>) -> Option<String> {
     node(list.1.active_descendant()?)?.label().map(str::to_string)
 }
 
-/// The key of the element with the keys.
-fn focused(rt: &Runtime<State>) -> Option<String> {
-    rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key)
-}
-
 /// The open menu's entries' labels.
 fn labels(rt: &Runtime<State>) -> Vec<String> {
     menu_entries(rt).into_iter().map(|(label, _, _)| label).collect()
@@ -167,12 +162,7 @@ fn a_held_esc_closes_the_card_and_stays_in_the_list() {
     let mut rt = app_on(COMMENTS);
     open_comments(&mut rt);
     choose_named(&mut rt, 0, "Note by Anna");
-    key(&mut rt, Key::Escape);
-    for _ in 0..5 {
-        rt.repeat_key(KeyEvent { key: Key::Escape, mods: Mods::default() });
-        rt.frame(1.0 / 60.0);
-    }
-    settle(&mut rt);
+    hold_key(&mut rt, Key::Escape);
     assert_eq!(rt.state.card, None, "the card closes");
     assert!(list_has_keys(&rt), "the repeats don't leave the list: {:?}", focused(&rt));
 }
