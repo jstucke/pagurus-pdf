@@ -1,6 +1,7 @@
 //! The edit list: changes to a document ([`Edit`]), which [`apply_edits`] replays over the
 //! original bytes into one incremental update (see `writer`), so that a save writes one
-//! revision and undo is a shorter list.
+//! revision and undo is a shorter list. First it replays them into a [`Plan`] of what they come
+//! to, which writes nothing; then the plan is written as the update.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -320,222 +321,321 @@ fn apply(base: &Bytes, password: &str, edits: &[&Edit]) -> Result<Bytes, EditErr
         Damage::Beyond => return Err(EditError::Damaged),
     }
     let (pdf, last_xref) = (doc.pdf, doc.last_xref);
-    let pages = pdf.pages();
-    // The inserted PDFs, in edit order.
-    let mut sources: Vec<Pdf> = Vec::new();
-    // Each page's rotation in degrees, inherited ones resolved, as the edits leave it.
-    let mut rotation: HashMap<PageKey, i32> =
-        pages.iter().enumerate().map(|(i, p)| (PageKey::Base(i), degrees(p.rotation()))).collect();
-    let mut rotated = BTreeSet::new();
-    // The attached files' name tree, once an edit changes it.
-    let mut files: Option<FileTree> = None;
-    // The pages, in the order the edits leave them.
-    let mut order: Vec<PageKey> = (0..pages.len()).map(PageKey::Base).collect();
-    // The changes to the pages' comments, a page at a time, in edit order: a comment's place in
-    // its page's annotations counts the marks the edits before it added.
-    let mut comments: Vec<CommentChange<'_>> = Vec::new();
-    // The datasets and form packets the last form edit leaves.
-    let mut form_packets: Option<(&Bytes, &Bytes)> = None;
-    for &edit in edits {
-        match edit {
-            Edit::RotatePages { pages: which, delta_deg } => {
-                if delta_deg % 90 != 0 {
-                    return Err(EditError::BadRotation(*delta_deg));
-                }
-                let delta = delta_deg.rem_euclid(360);
-                // A page named twice turns once.
-                for p in which.iter().copied().collect::<BTreeSet<usize>>() {
-                    let key = *order.get(p).ok_or(EditError::NoSuchPage(p))?;
-                    let r = rotation.entry(key).or_default();
-                    *r = (*r + delta) % 360;
-                    rotated.insert(key);
-                }
-            }
-            Edit::DeletePages { pages: which } => {
-                let which: BTreeSet<usize> = which.iter().copied().collect();
-                if let Some(&p) = which.iter().find(|&&p| p >= order.len()) {
-                    return Err(EditError::NoSuchPage(p));
-                }
-                if which.len() >= order.len() {
-                    return Err(EditError::NoPagesLeft);
-                }
-                order = order.into_iter().enumerate().filter(|(i, _)| !which.contains(i)).map(|(_, p)| p).collect();
-            }
-            Edit::ReorderPages { new_order } => {
-                if let Some(&p) = new_order.iter().find(|&&p| p >= order.len()) {
-                    return Err(EditError::NoSuchPage(p));
-                }
-                if new_order.len() != order.len() || new_order.iter().collect::<BTreeSet<_>>().len() != order.len() {
-                    return Err(EditError::BadOrder);
-                }
-                order = new_order.iter().map(|&p| order[p]).collect();
-            }
-            Edit::InsertPages { at, sources: bytes } => {
-                if *at > order.len() {
-                    return Err(EditError::NoSuchPage(*at));
-                }
-                let mut keys = Vec::new();
-                for b in bytes {
-                    let src = insert::open_source(b)?;
-                    let source = sources.len();
-                    for (page, p) in src.pages().iter().enumerate() {
-                        let key = PageKey::Inserted { source, page };
-                        rotation.insert(key, degrees(p.rotation()));
-                        keys.push(key);
-                    }
-                    sources.push(src);
-                }
-                order.splice(*at..*at, keys);
-            }
-            Edit::AttachFiles { files: new } if new.is_empty() => {}
-            Edit::AttachFiles { files: new } => files.get_or_insert_with(|| FileTree::read(pdf.xref())).attach(new),
-            Edit::RemoveAttachedFile { index } => {
-                files.get_or_insert_with(|| FileTree::read(pdf.xref())).remove(*index)?;
-            }
-            Edit::AddTextMark(mark) => {
-                for (p, quads) in mark.marked_pages() {
-                    let page = *order.get(p).ok_or(EditError::NoSuchPage(p))?;
-                    comments.push(CommentChange { page, change: Change::Mark { mark, quads } });
-                }
-            }
-            &Edit::SetText { page: p, order: place, ref text, time } => {
-                let page = *order.get(p).ok_or(EditError::NoSuchPage(p))?;
-                comments
-                    .push(CommentChange { page, change: Change::Text { page_number: p, order: place, text, time } });
-            }
-            &Edit::SetColor { page: p, order: place, color, time } => {
-                let page = *order.get(p).ok_or(EditError::NoSuchPage(p))?;
-                comments
-                    .push(CommentChange { page, change: Change::Color { page_number: p, order: place, color, time } });
-            }
-            &Edit::DeleteComment { page: p, order: place } => {
-                let page = *order.get(p).ok_or(EditError::NoSuchPage(p))?;
-                comments.push(CommentChange { page, change: Change::Delete { page_number: p, order: place } });
-            }
-            Edit::FillForm { datasets, form } => form_packets = Some((datasets, form)),
-        }
-    }
-    let structural = !order.iter().copied().eq((0..pages.len()).map(PageKey::Base));
-    let kept: BTreeSet<PageKey> = order.iter().copied().collect();
-    let mut update = Update::default();
-    // The base page dictionaries to write, by base page number.
-    let mut changed: BTreeMap<usize, Dict> = BTreeMap::new();
+    let plan = Plan::of(&pdf, edits)?;
     let last_xref = last_xref?;
-    let first = last_xref.next_object_number(base)?;
-    let mut next = first;
-    // The inserted pages' copies.
-    let mut copies: HashMap<PageKey, ObjectIdentifier> = HashMap::new();
-    if structural {
-        let tree = page_tree::read(&pdf)?;
-        let mut outline = OutlineAppend::new(&pdf);
-        for (source, src) in sources.iter().enumerate() {
+    let update = plan.write(&pdf, last_xref.next_object_number(base)?)?;
+    Ok(Arc::new(writer::append(base, &last_xref, &update, encryption.as_ref())?.bytes))
+}
+
+/// What a list of edits comes to, replayed over a document but not written yet: the pages and
+/// what changes on them, and the document's files and form.
+struct Plan<'e> {
+    /// The inserted PDFs, in edit order.
+    sources: Vec<Pdf>,
+    /// The pages, in the order the edits leave them.
+    order: Vec<PageKey>,
+    /// Each page's rotation in degrees, inherited ones resolved, as the edits leave it.
+    rotation: HashMap<PageKey, i32>,
+    /// The pages an edit turned.
+    rotated: BTreeSet<PageKey>,
+    /// The changes to the pages' comments, a page at a time, in edit order: a comment's place in
+    /// its page's annotations counts the marks the edits before it added.
+    comments: Vec<CommentChange<'e>>,
+    /// The attached files' name tree, once an edit changes it.
+    files: Option<FileTree<'e>>,
+    /// The datasets and form packets the last form edit leaves.
+    form_packets: Option<(&'e Bytes, &'e Bytes)>,
+}
+
+impl<'e> Plan<'e> {
+    /// The plan of `edits`, in order, for `pdf`: the first error if one can't be made. What's
+    /// wrong with the comments they change, the page tree or the form only shows in
+    /// [`Plan::write`].
+    fn of(pdf: &Pdf, edits: &[&'e Edit]) -> Result<Self, EditError> {
+        let pages = pdf.pages();
+        let mut plan = Plan {
+            sources: Vec::new(),
+            order: (0..pages.len()).map(PageKey::Base).collect(),
+            rotation: pages.iter().enumerate().map(|(i, p)| (PageKey::Base(i), degrees(p.rotation()))).collect(),
+            rotated: BTreeSet::new(),
+            comments: Vec::new(),
+            files: None,
+            form_packets: None,
+        };
+        for edit in edits {
+            plan.replay(pdf, edit)?;
+        }
+        Ok(plan)
+    }
+
+    /// Takes in `edit`, the next one for `pdf`.
+    fn replay(&mut self, pdf: &Pdf, edit: &'e Edit) -> Result<(), EditError> {
+        match edit {
+            Edit::RotatePages { pages, delta_deg } => self.rotate(pages, *delta_deg)?,
+            Edit::DeletePages { pages } => self.delete(pages)?,
+            Edit::ReorderPages { new_order } => self.reorder(new_order)?,
+            Edit::InsertPages { at, sources } => self.insert(*at, sources)?,
+            Edit::AttachFiles { files } if files.is_empty() => {}
+            Edit::AttachFiles { files } => self.files(pdf).attach(files),
+            Edit::RemoveAttachedFile { index } => self.files(pdf).remove(*index)?,
+            Edit::AddTextMark(mark) => {
+                for (page, quads) in mark.marked_pages() {
+                    self.change_comments(page, Change::Mark { mark, quads })?;
+                }
+            }
+            &Edit::SetText { page, order, ref text, time } => {
+                self.change_comments(page, Change::Text { page_number: page, order, text, time })?;
+            }
+            &Edit::SetColor { page, order, color, time } => {
+                self.change_comments(page, Change::Color { page_number: page, order, color, time })?;
+            }
+            &Edit::DeleteComment { page, order } => {
+                self.change_comments(page, Change::Delete { page_number: page, order })?;
+            }
+            Edit::FillForm { datasets, form } => self.form_packets = Some((datasets, form)),
+        }
+        Ok(())
+    }
+
+    /// The page that is number `page` now.
+    fn page(&self, page: usize) -> Result<PageKey, EditError> {
+        self.order.get(page).copied().ok_or(EditError::NoSuchPage(page))
+    }
+
+    fn rotate(&mut self, pages: &[usize], delta_deg: i32) -> Result<(), EditError> {
+        if delta_deg % 90 != 0 {
+            return Err(EditError::BadRotation(delta_deg));
+        }
+        let delta = delta_deg.rem_euclid(360);
+        // A page named twice turns once.
+        for p in pages.iter().copied().collect::<BTreeSet<usize>>() {
+            let key = self.page(p)?;
+            let r = self.rotation.entry(key).or_default();
+            *r = (*r + delta) % 360;
+            self.rotated.insert(key);
+        }
+        Ok(())
+    }
+
+    fn delete(&mut self, pages: &[usize]) -> Result<(), EditError> {
+        let pages: BTreeSet<usize> = pages.iter().copied().collect();
+        for &p in &pages {
+            self.page(p)?;
+        }
+        if pages.len() >= self.order.len() {
+            return Err(EditError::NoPagesLeft);
+        }
+        let mut number = 0..;
+        self.order.retain(|_| number.next().is_some_and(|n| !pages.contains(&n)));
+        Ok(())
+    }
+
+    fn reorder(&mut self, new_order: &[usize]) -> Result<(), EditError> {
+        let order = new_order.iter().map(|&p| self.page(p)).collect::<Result<Vec<_>, _>>()?;
+        if order.len() != self.order.len() || order.iter().collect::<BTreeSet<_>>().len() != order.len() {
+            return Err(EditError::BadOrder);
+        }
+        self.order = order;
+        Ok(())
+    }
+
+    fn insert(&mut self, at: usize, sources: &[Bytes]) -> Result<(), EditError> {
+        if at > self.order.len() {
+            return Err(EditError::NoSuchPage(at));
+        }
+        let mut keys = Vec::new();
+        for bytes in sources {
+            let src = insert::open_source(bytes)?;
+            let source = self.sources.len();
+            for (page, p) in src.pages().iter().enumerate() {
+                let key = PageKey::Inserted { source, page };
+                self.rotation.insert(key, degrees(p.rotation()));
+                keys.push(key);
+            }
+            self.sources.push(src);
+        }
+        self.order.splice(at..at, keys);
+        Ok(())
+    }
+
+    /// The attached files of `pdf` as the edits so far leave them, to change.
+    fn files(&mut self, pdf: &Pdf) -> &mut FileTree<'e> {
+        self.files.get_or_insert_with(|| FileTree::read(pdf.xref()))
+    }
+
+    fn change_comments(&mut self, page: usize, change: Change<'e>) -> Result<(), EditError> {
+        self.comments.push(CommentChange { page: self.page(page)?, change });
+        Ok(())
+    }
+
+    /// The update that makes `pdf`, which the plan is for, what the plan says, its new objects
+    /// numbered from `first`. An error if the document can't take it, or if a comment the edits
+    /// change isn't there or can't be changed so.
+    fn write(self, pdf: &Pdf, first: u32) -> Result<Update, EditError> {
+        let mut writing = Writing::new(pdf, first);
+        let kept: BTreeSet<PageKey> = self.order.iter().copied().collect();
+        if !self.order.iter().copied().eq((0..pdf.pages().len()).map(PageKey::Base)) {
+            writing.page_tree(&self, &kept)?;
+        }
+        for &key in self.rotated.intersection(&kept) {
+            writing.turn_to(key, self.rotation[&key]);
+        }
+        for CommentChange { page, change } in self.comments.iter().filter(|c| kept.contains(&c.page)) {
+            writing.write_comment_change(*page, change, &self.sources)?;
+        }
+        writing.base_pages()?;
+        let Writing { mut next, mut update, .. } = writing;
+        // After the outline, which may have changed the catalog.
+        if let Some(files) = self.files {
+            files.write(pdf.xref(), &mut next, &mut update)?;
+        }
+        // After the outline and the files, which may have changed the catalog.
+        if let Some((datasets, form)) = self.form_packets {
+            crate::form_packets::write(pdf.xref(), &[("datasets", datasets), ("form", form)], &mut next, &mut update)?;
+        }
+        update.drop_unreferenced(first);
+        Ok(update)
+    }
+}
+
+/// A [`Plan`]'s pages being written into an update.
+struct Writing<'a> {
+    /// The document it updates.
+    pdf: &'a Pdf,
+    update: Update,
+    /// The number the next new object gets.
+    next: u32,
+    /// The base page dictionaries to write, by base page number.
+    changed: BTreeMap<usize, Dict>,
+    /// The inserted pages' copies.
+    copies: HashMap<PageKey, ObjectIdentifier>,
+    /// How many marks are written: the next one's place among those the update writes, for its
+    /// name.
+    marks: usize,
+}
+
+impl<'a> Writing<'a> {
+    fn new(pdf: &'a Pdf, first: u32) -> Self {
+        let (changed, copies) = (BTreeMap::new(), HashMap::new());
+        Writing { pdf, update: Update::default(), next: first, changed, copies, marks: 0 }
+    }
+
+    /// Writes the pages of `plan`, `kept`, as the page tree: the inserted ones' copies, with
+    /// their sources' outlines, and every page under the root node. The outline items that lead
+    /// to a deleted page become headings.
+    fn page_tree(&mut self, plan: &Plan<'_>, kept: &BTreeSet<PageKey>) -> Result<(), EditError> {
+        let pdf = self.pdf;
+        let pages = pdf.pages();
+        let tree = page_tree::read(pdf)?;
+        let mut outline = OutlineAppend::new(pdf);
+        for (source, src) in plan.sources.iter().enumerate() {
             let key = |page| PageKey::Inserted { source, page };
             let which: Vec<usize> = (0..src.pages().len()).filter(|&p| kept.contains(&key(p))).collect();
             if which.is_empty() {
                 continue;
             }
-            let rotate = |p: usize| rotated.contains(&key(p)).then(|| rotation[&key(p)]);
-            let ids = insert::copy_pages(src, &which, &tree, &rotate, &mut next, &mut update, &mut outline)?;
-            copies.extend(which.iter().map(|&p| key(p)).zip(ids));
+            let rotate = |p: usize| plan.rotated.contains(&key(p)).then(|| plan.rotation[&key(p)]);
+            let ids = insert::copy_pages(src, &which, &tree, &rotate, &mut self.next, &mut self.update, &mut outline)?;
+            self.copies.extend(which.iter().map(|&p| key(p)).zip(ids));
         }
-        let kids = order.iter().map(|k| match k {
+        let kids = plan.order.iter().map(|k| match k {
             PageKey::Base(p) => tree.leaves[*p].id,
-            PageKey::Inserted { .. } => copies[k],
+            PageKey::Inserted { .. } => self.copies[k],
         });
-        update.set(tree.root_id, Obj::Value(Value::Dict(tree.flat_root(kids))));
-        for &k in &order {
+        self.update.set(tree.root_id, Obj::Value(Value::Dict(tree.flat_root(kids))));
+        for &k in &plan.order {
             if let PageKey::Base(p) = k
                 && let Some(dict) = tree.flat_page(&tree.leaves[p], pages[p].raw())
             {
-                changed.insert(p, dict);
+                self.changed.insert(p, dict);
             }
         }
         let deleted: BTreeSet<usize> = (0..pages.len()).filter(|&p| !kept.contains(&PageKey::Base(p))).collect();
         if !deleted.is_empty() {
-            headings_for_deleted(&pdf, &deleted, &mut update);
+            headings_for_deleted(pdf, &deleted, &mut self.update);
         }
         // After the headings, which may have rewritten the item the source's outline follows.
-        outline.finish(&mut update);
+        outline.finish(&mut self.update);
+        Ok(())
     }
-    for key in rotated.intersection(&kept) {
-        let PageKey::Base(p) = *key else { continue };
-        let dict = changed.entry(p).or_insert_with(|| Dict::from_hayro(pages[p].raw()));
+
+    /// Writes page `key` turned to `rotation` degrees, if it's one of the document's own: an inserted one's copy
+    /// is written turned (see [`Writing::page_tree`]).
+    fn turn_to(&mut self, key: PageKey, rotation: i32) {
+        let PageKey::Base(p) = key else { return };
+        let dict = self.changed.entry(p).or_insert_with(|| Dict::from_hayro(self.pdf.pages()[p].raw()));
         // On the page itself, which overrides one it inherits.
-        dict.set(b"Rotate", Value::Int(i64::from(rotation[key])));
+        dict.set(b"Rotate", Value::Int(i64::from(rotation)));
     }
-    // Each mark's place among those the update writes, for its name.
-    let mut nth = 0;
-    for CommentChange { page: key, change } in comments.into_iter().filter(|c| kept.contains(&c.page)) {
-        let (id, mut dict) = match key {
-            PageKey::Base(p) => {
-                let id = pages[p].raw().obj_id().ok_or(EditError::Damaged)?;
-                (id, changed.get(&p).cloned().unwrap_or_else(|| Dict::from_hayro(pages[p].raw())))
-            }
-            PageKey::Inserted { .. } => {
-                let id = copies[&key];
-                (id, writer::current_dict(&update, pdf.xref(), id).ok_or(EditError::SourceInvalid)?)
-            }
-        };
-        let mut annots = mark::annots(&dict, &update, pdf.xref());
+
+    /// Writes `change` to the comments of page `key`, which may be one of `sources`.
+    fn write_comment_change(&mut self, key: PageKey, change: &Change<'_>, sources: &[Pdf]) -> Result<(), EditError> {
+        let xref = self.pdf.xref();
+        let (id, mut dict) = self.page_dict(key)?;
+        let mut annots = mark::annots(&dict, &self.update, xref);
         // Whether the page's `/Annots` changed, so that the page is written anew.
-        let annots_changed = match change {
+        let annots_changed = match *change {
             Change::Mark { mark, quads } => {
-                mark::write(mark, quads, nth, id, &mut annots, &mut next, &mut update);
-                nth += 1;
+                mark::write(mark, quads, self.marks, id, &mut annots, &mut self.next, &mut self.update);
+                self.marks += 1;
                 true
             }
             Change::Text { page_number, order, text, time } => {
-                comment_edits::set_text(&mut annots, order, text, time, &mut update, pdf.xref())
+                comment_edits::set_text(&mut annots, order, text, time, &mut self.update, xref)
                     .map_err(|m| missing(m, page_number, order))?
             }
             Change::Color { page_number, order, color, time } => {
                 // As the file turns the page, which tells which way its words read.
-                let rotation = match key {
-                    PageKey::Base(p) => degrees(pages[p].rotation()),
-                    PageKey::Inserted { source, page } => degrees(sources[source].pages()[page].rotation()),
-                };
-                comment_edits::set_color(
-                    &mut annots,
-                    order,
-                    color,
-                    time,
-                    OnPage { rotation, xref: pdf.xref() },
-                    &mut next,
-                    &mut update,
-                )
-                .map_err(|m| missing(m, page_number, order))?
+                let rotation = degrees(match key {
+                    PageKey::Base(p) => self.pdf.pages()[p].rotation(),
+                    PageKey::Inserted { source, page } => sources[source].pages()[page].rotation(),
+                });
+                let on = OnPage { rotation, xref };
+                comment_edits::set_color(&mut annots, order, color, time, on, &mut self.next, &mut self.update)
+                    .map_err(|m| missing(m, page_number, order))?
             }
             Change::Delete { page_number, order } => {
-                comment_edits::delete(&mut annots, order, &update, pdf.xref())
+                comment_edits::delete(&mut annots, order, &self.update, xref)
                     .map_err(|m| missing(m, page_number, order))?;
                 true
             }
         };
-        if !annots_changed {
-            continue;
+        if annots_changed {
+            dict.set(b"Annots", Value::Array(annots));
+            match key {
+                PageKey::Base(p) => {
+                    self.changed.insert(p, dict);
+                }
+                PageKey::Inserted { .. } => self.update.set(id, Obj::Value(Value::Dict(dict))),
+            }
         }
-        dict.set(b"Annots", Value::Array(annots));
+        Ok(())
+    }
+
+    /// Page `key`'s object and its dictionary as written so far.
+    fn page_dict(&self, key: PageKey) -> Result<(ObjectIdentifier, Dict), EditError> {
         match key {
             PageKey::Base(p) => {
-                changed.insert(p, dict);
+                let raw = self.pdf.pages()[p].raw();
+                let id = raw.obj_id().ok_or(EditError::Damaged)?;
+                Ok((id, self.changed.get(&p).cloned().unwrap_or_else(|| Dict::from_hayro(raw))))
             }
-            PageKey::Inserted { .. } => update.set(id, Obj::Value(Value::Dict(dict))),
+            PageKey::Inserted { .. } => {
+                let id = self.copies[&key];
+                let dict = writer::current_dict(&self.update, self.pdf.xref(), id).ok_or(EditError::SourceInvalid)?;
+                Ok((id, dict))
+            }
         }
     }
-    for (p, dict) in changed {
-        let id = pages[p].raw().obj_id().ok_or(EditError::Damaged)?;
-        update.set(id, Obj::Value(Value::Dict(dict)));
+
+    /// Writes the document's own pages that changed.
+    fn base_pages(&mut self) -> Result<(), EditError> {
+        for (p, dict) in std::mem::take(&mut self.changed) {
+            let id = self.pdf.pages()[p].raw().obj_id().ok_or(EditError::Damaged)?;
+            self.update.set(id, Obj::Value(Value::Dict(dict)));
+        }
+        Ok(())
     }
-    // After the outline, which may have changed the catalog.
-    if let Some(files) = files {
-        files.write(pdf.xref(), &mut next, &mut update)?;
-    }
-    // After the outline and the files, which may have changed the catalog.
-    if let Some((datasets, form)) = form_packets {
-        crate::form_packets::write(pdf.xref(), &[("datasets", datasets), ("form", form)], &mut next, &mut update)?;
-    }
-    update.drop_unreferenced(first);
-    Ok(Arc::new(writer::append(base, &last_xref, &update, encryption.as_ref())?.bytes))
 }
 
 /// The error for a change to the comment at place `order` of page `page`'s annotations that
@@ -614,5 +714,103 @@ mod tests {
             assert_eq!(remove.allowed_by(r), r.can_edit_attached_files(), "{r:?}");
             assert_eq!(Edit::DeletePages { pages: vec![0] }.allowed_by(r), r.can_edit_pages(), "{r:?}");
         }
+    }
+
+    fn fixture(name: &str) -> Bytes {
+        Arc::new(std::fs::read(format!("{}/../fixtures/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap())
+    }
+
+    /// Two pages, the second turned by an inherited `/Rotate 90`.
+    const TWO_PAGES: &str = "viewer-test-xref-stream.pdf";
+
+    /// What `check` finds in the plan of `edits` for the main fixture: three pages, the third
+    /// turned by `/Rotate 90`.
+    fn planned<T>(edits: &[Edit], check: impl FnOnce(Plan<'_>) -> T) -> Result<T, EditError> {
+        let pdf = crate::Document::open(fixture("viewer-test.pdf")).unwrap().pdf;
+        Plan::of(&pdf, &edits.iter().collect::<Vec<_>>()).map(check)
+    }
+
+    #[test]
+    fn a_plan_holds_the_pages_in_the_order_the_edits_leave_them() {
+        use PageKey::{Base, Inserted};
+        let source = fixture(TWO_PAGES);
+        let edits = [
+            Edit::ReorderPages { new_order: vec![2, 0, 1] },
+            Edit::InsertPages { at: 1, sources: vec![source.clone(), source] },
+            Edit::DeletePages { pages: vec![2, 5, 2] },
+        ];
+        let order = planned(&edits, |plan| plan.order).unwrap();
+        let inserted = |source, page| Inserted { source, page };
+        assert_eq!(order, [Base(2), inserted(0, 0), inserted(1, 0), inserted(1, 1), Base(1)]);
+    }
+
+    #[test]
+    fn a_plan_takes_pages_at_the_very_end_and_a_page_deleted_twice_once() {
+        let insert = Edit::InsertPages { at: 3, sources: vec![fixture(TWO_PAGES)] };
+        let order = planned(&[insert], |plan| plan.order).unwrap();
+        assert_eq!(order[3..], [0, 1].map(|page| PageKey::Inserted { source: 0, page }));
+        let delete = Edit::DeletePages { pages: vec![0, 0, 1] };
+        assert_eq!(planned(&[delete], |plan| plan.order), Ok(vec![PageKey::Base(2)]));
+    }
+
+    #[test]
+    fn a_plan_turns_pages_from_the_rotation_the_file_gives_them_wherever_they_moved() {
+        let edits = [
+            Edit::RotatePages { pages: vec![2, 2], delta_deg: 90 },
+            Edit::ReorderPages { new_order: vec![2, 0, 1] },
+            Edit::RotatePages { pages: vec![0, 1], delta_deg: -90 },
+        ];
+        let (rotation, rotated) = planned(&edits, |plan| (plan.rotation, plan.rotated)).unwrap();
+        assert_eq!([0, 1, 2].map(|p| rotation[&PageKey::Base(p)]), [270, 0, 90]);
+        assert_eq!(rotated, BTreeSet::from([PageKey::Base(0), PageKey::Base(2)]));
+    }
+
+    #[test]
+    fn a_plan_turns_an_inserted_page_from_the_rotation_its_source_gives_it() {
+        let edits = [
+            Edit::InsertPages { at: 0, sources: vec![fixture(TWO_PAGES)] },
+            Edit::RotatePages { pages: vec![1], delta_deg: 90 },
+        ];
+        let (rotation, rotated) = planned(&edits, |plan| (plan.rotation, plan.rotated)).unwrap();
+        let second = PageKey::Inserted { source: 0, page: 1 };
+        assert_eq!((rotation[&second], rotated), (180, BTreeSet::from([second])));
+    }
+
+    #[test]
+    fn a_plan_keeps_the_last_form_packets_and_each_comment_change_with_its_page() {
+        let packet = |s: &str| Bytes::new(s.as_bytes().to_vec());
+        let edits = [
+            Edit::FillForm { datasets: packet("old"), form: packet("old") },
+            Edit::DeleteComment { page: 0, order: 4 },
+            Edit::ReorderPages { new_order: vec![1, 0, 2] },
+            Edit::DeleteComment { page: 0, order: 7 },
+            Edit::FillForm { datasets: packet("data"), form: packet("form") },
+        ];
+        planned(&edits, |plan| {
+            assert_eq!(plan.form_packets, Some((&packet("data"), &packet("form"))));
+            let deleted = plan.comments.iter().map(|c| match c.change {
+                Change::Delete { page_number, order } => (c.page, page_number, order),
+                _ => panic!("only deletes"),
+            });
+            assert_eq!(deleted.collect::<Vec<_>>(), [(PageKey::Base(0), 0, 4), (PageKey::Base(1), 0, 7)]);
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_plan_refuses_an_edit_the_pages_it_finds_dont_allow() {
+        let refused = |edits: &[Edit]| planned(edits, |_| ()).unwrap_err();
+        let delete = |pages: &[usize]| Edit::DeletePages { pages: pages.to_vec() };
+        let reorder = |new_order: &[usize]| Edit::ReorderPages { new_order: new_order.to_vec() };
+        assert_eq!(refused(&[delete(&[0]), delete(&[2])]), EditError::NoSuchPage(2));
+        assert_eq!(refused(&[delete(&[0]), delete(&[0, 1])]), EditError::NoPagesLeft);
+        assert_eq!(refused(&[delete(&[0, 1, 2, 3])]), EditError::NoSuchPage(3), "rather than no pages left");
+        assert_eq!(refused(&[reorder(&[0, 1])]), EditError::BadOrder);
+        assert_eq!(refused(&[reorder(&[0, 1, 1])]), EditError::BadOrder);
+        assert_eq!(refused(&[reorder(&[0, 3])]), EditError::NoSuchPage(3), "rather than a bad order");
+        assert_eq!(refused(&[Edit::InsertPages { at: 4, sources: Vec::new() }]), EditError::NoSuchPage(4));
+        assert_eq!(refused(&[Edit::RotatePages { pages: vec![0], delta_deg: 45 }]), EditError::BadRotation(45));
+        assert_eq!(refused(&[Edit::DeleteComment { page: 3, order: 0 }]), EditError::NoSuchPage(3));
+        assert_eq!(refused(&[Edit::RemoveAttachedFile { index: 99 }]), EditError::NoSuchFile(99));
     }
 }
