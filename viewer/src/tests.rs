@@ -129,9 +129,22 @@ fn form_view(rt: &Runtime<State>) -> &crate::form::FormView {
     rt.state.doc.as_ref().unwrap().form().expect("in the form view")
 }
 
+/// Let two seconds pass, for animations, timers and the workers' results. Once nothing moves, the
+/// rest passes in one step instead of frame by frame: the runtime still polls at each timer due on
+/// the way. The last two frames are ordinary ones, to draw what that step changed.
 fn settle(rt: &mut Runtime<State>) {
-    for _ in 0..120 {
-        rt.frame(1.0 / 60.0);
+    const FRAME: f64 = 1.0 / 60.0;
+    let mut left = 120;
+    let mut idle = 0;
+    while left > 2 && idle < 3 {
+        idle = if rt.frame(FRAME) { 0 } else { idle + 1 };
+        left -= 1;
+    }
+    if left > 2 {
+        rt.frame(f64::from(left - 2) * FRAME);
+    }
+    for _ in 0..2 {
+        rt.frame(FRAME);
     }
 }
 

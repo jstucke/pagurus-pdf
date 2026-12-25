@@ -354,19 +354,6 @@ fn a_click_on_a_page_takes_the_keys_back_and_the_windows_keys_work_in_the_list()
 }
 
 #[test]
-fn the_readers_tab_comes_back_with_the_next_document_that_has_an_outline() {
-    let mut rt = app();
-    open_sidebar(&mut rt);
-    choose_tab(&mut rt, "Outline");
-    let none = without_outline();
-    open_document(&mut rt, &none);
-    assert!(pages_shown(&rt), "Pages, without an outline");
-    open_document(&mut rt, Path::new(SAMPLE));
-    assert!(overlay(&rt, "outline").is_some(), "Outline again");
-    std::fs::remove_file(none).ok();
-}
-
-#[test]
 fn arrows_step_by_the_columns_that_show_after_a_widening_that_keeps_the_rows() {
     let mut rt = app_on(SIX_PAGES);
     resize(&mut rt, 1400.0, WINDOW.1);

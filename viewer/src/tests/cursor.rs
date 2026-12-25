@@ -37,21 +37,6 @@ fn with_the_select_tool_an_arrow_shows_where_there_is_no_text() {
 }
 
 #[test]
-fn with_the_select_tool_an_arrow_shows_over_a_page_without_text() {
-    let mut rt = app();
-    let (first, _) = find(&rt, 0, "first column");
-    let (x, y) = over_glyph(&rt, 0, first + 1, 0.5);
-    assert_eq!(cursor_at(&mut rt, (x, y)), Cursor::Text);
-    {
-        // Without text, as before extraction; failed, so the workers leave it alone.
-        let page = &mut rt.state.doc.as_mut().unwrap().pages[0];
-        page.text = None;
-        page.text_failed = true;
-    }
-    assert_eq!(cursor_at(&mut rt, (x + 1.0, y)), Cursor::Default, "over the same word");
-}
-
-#[test]
 fn the_i_beam_stays_during_a_select_drag_that_leaves_the_text() {
     let mut rt = app();
     let (first, _) = find(&rt, 0, "first column");

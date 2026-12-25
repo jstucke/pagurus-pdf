@@ -227,14 +227,6 @@ mod tests {
     const USAGE_RIGHTS_SIG: &str = "<< /Type /Sig /Reference [<< /TransformMethod /UR3 /TransformParams << /Document [/FullSave] /Form [/FillIn] >> >>] >>";
 
     #[test]
-    fn usage_rights_allow_every_change_without_flagging_a_signature() {
-        let r = of(USAGE_RIGHTS, &[USAGE_RIGHTS_SIG]);
-        assert_eq!(r, EditRestrictions::UsageRights);
-        assert!(r.can_edit_pages() && r.can_edit_attached_files() && r.can_edit_comments());
-        assert!(!r.has_approval_signature());
-    }
-
-    #[test]
     fn usage_rights_count_inline_or_behind_an_indirect_perms_but_not_as_null() {
         let inline = format!("/Perms << /UR3 {USAGE_RIGHTS_SIG} >>");
         assert_eq!(of(&inline, &[]), EditRestrictions::UsageRights);

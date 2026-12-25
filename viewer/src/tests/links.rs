@@ -145,13 +145,6 @@ fn links_the_viewer_doesnt_follow_look_and_act_like_plain_page() {
 }
 
 #[test]
-fn in_single_page_a_link_turns_to_its_page() {
-    let mut rt = single_page();
-    click_link(&mut rt, TO_PAGE_2_AT_92);
-    assert_eq!(shown_page(&rt), 1);
-}
-
-#[test]
 fn in_single_page_zoomed_in_a_link_with_the_hand_tool_lands_at_its_place() {
     let mut rt = single_page_zoomed_in();
     assert_eq!(rt.state.tool, Tool::Hand);

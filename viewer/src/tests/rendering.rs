@@ -1,6 +1,7 @@
 //! App tests for rendering (see `schedule`): what's rendered as a document opens and as the zoom
-//! or the page changes, and the text of pages far from the view being let go.
+//! or the page changes, and the images and text of pages far from the view being let go.
 
+use super::pages::SIX_PAGES;
 use super::*;
 
 #[test]
@@ -36,10 +37,45 @@ fn a_zoom_during_a_render_rerenders_once_that_render_finishes() {
 }
 
 #[test]
-fn far_pages_release_their_text_unless_a_copy_waits_for_it() {
+fn a_page_far_from_view_releases_its_image_and_text() {
+    let mut rt = app_on(SIX_PAGES);
+    let has = |rt: &Runtime<State>| {
+        let page = &rt.state.doc.as_ref().unwrap().pages[0];
+        (page.rendered_scale() > 0.0, page.text.is_some())
+    };
+    assert_eq!(has(&rt), (true, true), "page 1 is in view");
+    key(&mut rt, Key::End);
+    settle(&mut rt);
+    assert_eq!(has(&rt), (false, false), "page 1 is far away");
+    key(&mut rt, Key::Home);
+    settle(&mut rt);
+    assert_eq!(has(&rt), (true, true), "back in view");
+}
+
+#[test]
+fn a_far_page_keeps_its_text_while_a_copy_waits() {
+    let mut rt = app_on(SIX_PAGES);
+    let text = rt.state.doc.as_ref().unwrap().pages[0].text.clone();
+    assert!(text.is_some());
+    key(&mut rt, Key::End);
+    settle(&mut rt);
+    command(&mut rt, 'a');
+    // Page 1's text has arrived for the copy, page 4's hasn't yet. Scheduled by hand, as a frame
+    // would extract the rest and copy at once.
+    let pages = &mut rt.state.doc.as_mut().unwrap().pages;
+    pages[0].text = text;
+    pages[3].text = None;
+    rt.state.per_doc.copy_pending = true;
+    rt.state.schedule();
+    assert!(rt.state.doc.as_ref().unwrap().pages[0].text.is_some(), "kept for the copy");
+    rt.state.per_doc.copy_pending = false;
+    rt.state.schedule();
+    assert!(rt.state.doc.as_ref().unwrap().pages[0].text.is_none(), "released without one");
+}
+
+#[test]
+fn a_copy_waits_for_the_text_of_every_page() {
     let mut rt = app();
-    // Shrink the view so that only page 1 counts as near.
-    rt.state.viewport = [WINDOW.0, 200.0];
     rt.state.doc.as_mut().unwrap().pages.iter_mut().for_each(|p| p.text = None);
     command(&mut rt, 'a');
     rt.frame(1.0 / 60.0);
