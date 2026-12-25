@@ -915,3 +915,17 @@ fn a_click_beside_the_rows_takes_the_keys_from_a_card_out_of_view() {
     settle(&mut rt);
     assert_eq!(focused(&rt).as_deref(), Some(LIST), "and it keeps them as the card shows again");
 }
+
+#[test]
+fn assistive_techs_press_on_a_file_takes_the_keys_and_commits_the_typing_in_a_card_out_of_view() {
+    let mut rt = files_beside_a_card();
+    type_key(&mut rt, "Typed. ", Mods::default());
+    rt.update(|s, tx| s.go_to_page(2, tx));
+    settle(&mut rt);
+    assert!(rt.accessibility_action("file0", Action::Click, None));
+    settle(&mut rt);
+    assert!(rt.state.can_undo() && rt.state.card_typing().is_none(), "committed");
+    rt.update(|s, tx| s.go_to_page(0, tx));
+    settle(&mut rt);
+    assert_eq!(focused(&rt).as_deref(), Some(LIST));
+}

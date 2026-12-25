@@ -10,7 +10,7 @@ use rune::{FileDialogKind, FileDialogOptions, ScriptedFileDialog};
 use super::edits::{press, toolbar_button};
 use super::read_only::menu_entries;
 use super::save::{TempDir, answer_file_dialog};
-use super::sign::{announced, focused};
+use super::sign::announced;
 use super::signatures::{ISSUED, SIGNED, app_trusting, shown};
 use super::*;
 use crate::settings_dialog::{LIST, SYSTEM_LIST};

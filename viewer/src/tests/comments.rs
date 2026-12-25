@@ -1086,3 +1086,52 @@ fn a_click_on_an_outline_entry_takes_the_keys_from_a_card_out_of_view() {
     click_entry(&mut rt, "Comments");
     assert_eq!(back_at_the_card(&mut rt).as_deref(), Some("outline"));
 }
+
+#[test]
+fn the_cards_field_has_the_keys_again_as_its_comment_scrolls_back() {
+    for tab in ["Pages", "Outline", "Comments", "Files"] {
+        let mut rt = comments_app();
+        open_sidebar(&mut rt);
+        choose_tab(&mut rt, tab);
+        leave_a_card_behind(&mut rt);
+        assert_eq!(back_at_the_card(&mut rt).as_deref(), Some("input"), "{tab}: nothing was pressed meanwhile");
+    }
+}
+
+#[test]
+fn a_click_in_the_sidebar_commits_the_typing_in_a_card_out_of_view() {
+    let mut rt = comments_app();
+    pages::open_pages(&mut rt);
+    click_comment(&mut rt, 0, ZOES_NOTE);
+    let id = rt.state.card.expect("its card");
+    command(&mut rt, 'a');
+    type_key(&mut rt, "Typed, then left.", Mods::default());
+    rt.update(|s, tx| s.go_to_page(3, tx));
+    settle(&mut rt);
+    assert!(!rt.state.card_shows() && !rt.state.can_undo(), "out of view, not committed yet");
+    pages::click_thumb(&mut rt, 4, Mods::default());
+    assert!(rt.state.can_undo(), "one edit");
+    assert_eq!(rt.state.card_typing(), None);
+    let after = marks::reopened(&rt).comments(id.page).into_iter().find(|c| c.order == id.order);
+    assert_eq!(after.and_then(|c| c.text).as_deref(), Some("Typed, then left."));
+    assert_eq!(back_at_the_card(&mut rt).as_deref(), Some("thumbnails"), "the list keeps the keys");
+}
+
+/// Assistive technology presses things without the pointer, and without moving the focus.
+#[test]
+fn assistive_techs_press_in_a_sidebar_list_takes_the_keys_from_a_card_out_of_view() {
+    let mut rt = comments_app();
+    pages::open_pages(&mut rt);
+    leave_a_card_behind(&mut rt);
+    assert!(rt.accessibility_action("thumb4", rune::accesskit::Action::Click, None));
+    settle(&mut rt);
+    assert_eq!(back_at_the_card(&mut rt).as_deref(), Some("thumbnails"));
+
+    let mut rt = comments_app();
+    open_outline(&mut rt);
+    leave_a_card_behind(&mut rt);
+    let row = tree_row(&rt, "Comments").key.expect("a key");
+    assert!(rt.accessibility_action(&row, rune::accesskit::Action::Click, None));
+    settle(&mut rt);
+    assert_eq!(back_at_the_card(&mut rt).as_deref(), Some("outline"));
+}

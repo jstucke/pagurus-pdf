@@ -49,9 +49,10 @@ pub(super) fn sidebar(s: &State, window_w: f32, k: &Kit, t: &Theme, layer: &mut 
         .fill(t.card)
         .border_sides([0.0, 1.0, 0.0, 0.0], t.separator)
         .gap(space::S2)
-        .on_focus_within_change(|s: &mut State, within, _| {
-            if within {
-                s.sidebar_took_keys();
+        // It hears of every press in the window.
+        .on_any_press(move |s: &mut State, _, p, tx| {
+            if (0.0..shown).contains(&p.x) && p.y >= 0.0 {
+                s.sidebar_pressed(tx);
             }
         })
         .child(switcher(s, room, k, layer))
