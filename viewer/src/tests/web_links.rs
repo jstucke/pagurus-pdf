@@ -98,6 +98,7 @@ fn ctrl_click_opens_a_web_link_without_asking() {
     with_ctrl(&mut rt, |rt| click_link(rt, TO_THE_WEB));
     assert!(!dialog_open(&rt));
     assert_eq!(*opened.borrow(), [WEB_ADDRESS]);
+    assert!(!toast_open(&rt));
 }
 
 #[test]
@@ -319,12 +320,4 @@ fn assistive_tech_reads_the_toast_as_a_status_with_its_reason() {
             Some("No default web browser is set. Choose one in your system settings under Default Applications.")
         )
     );
-}
-
-#[test]
-fn a_web_link_that_opens_shows_no_toast() {
-    let (mut rt, opened) = app_recording();
-    with_ctrl(&mut rt, |rt| click_link(rt, TO_THE_WEB));
-    assert_eq!(opened.borrow().len(), 1);
-    assert!(!toast_open(&rt));
 }

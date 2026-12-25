@@ -165,25 +165,6 @@ fn the_fit_follows_a_rotation_that_makes_the_widest_page_wider() {
 }
 
 #[test]
-fn rotating_the_page_above_the_one_the_reader_is_on_leaves_that_page_where_it_shows() {
-    let mut rt = app_on(SIX_PAGES);
-    open_pages(&mut rt);
-    rt.update(|s, tx| s.go_to_page(1, tx));
-    settle(&mut rt);
-    // Up a little: page 1's bottom shows at the top, page 2 is the one the reader is on.
-    rt.update(|s, tx| s.scroll_by(-80.0, tx));
-    settle(&mut rt);
-    assert_eq!(rt.state.per_doc.page, 1);
-    let at = drawn(&rt, 1);
-    // Page 1 turns landscape; page 2 is already, so the widest page and the zoom stay.
-    right_click_thumb(&mut rt, 0);
-    press(&mut rt, "thumbmenu-item1");
-    assert_eq!(rt.state.per_doc.page, 1, "still on page 2");
-    assert_eq!(drawn(&rt, 1)[1], at[1], "where it showed");
-    assert_eq!(selected(&rt), [1]);
-}
-
-#[test]
 fn while_a_thumbnails_context_menu_is_open_the_window_keys_do_nothing() {
     let mut rt = app_on(SIX_PAGES);
     open_pages(&mut rt);
@@ -437,12 +418,15 @@ fn undo_and_redo_keep_the_viewed_page_and_thumbnail_selection_in_place() {
     open_pages(&mut rt);
     rt.update(|s, tx| s.go_to_page(1, tx));
     settle(&mut rt);
+    // Up a little: page 1's bottom shows at the top, page 2 is the one the reader is on.
     rt.update(|s, tx| s.scroll_by(-80.0, tx));
     settle(&mut rt);
     assert_eq!(rt.state.per_doc.page, 1);
     let at = drawn(&rt, 1);
+    // Page 1 turns landscape; page 2 is already, so the widest page and the zoom stay.
     right_click_thumb(&mut rt, 0);
     press(&mut rt, "thumbmenu-item1");
+    assert_eq!(rt.state.per_doc.page, 1, "still on page 2");
     assert_eq!(drawn(&rt, 1)[1], at[1], "stayed after rotating page 1");
     assert_eq!(selected(&rt), [1]);
 
