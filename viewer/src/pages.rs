@@ -432,6 +432,10 @@ impl State {
     /// A right-click on page `page`'s thumbnail, at window point `at`: opens its context menu.
     pub(crate) fn open_thumb_menu(&mut self, page: usize, at: PointerPress) {
         self.thumb_gesture = None;
+        // The menu doesn't open over "Repair file?", nor late, after it.
+        if self.typing_asks_to_repair(State::commit_card_text) {
+            return;
+        }
         self.overlays.thumb_menu = Some(ThumbMenu { page, at });
     }
 

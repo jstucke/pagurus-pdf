@@ -100,7 +100,17 @@ impl State {
     fn choose_outline_entry(&mut self, id: &str, ask: bool, tx: &mut Tx) {
         match self.outline.get(id).and_then(|e| e.action.clone()) {
             Some(Action::Jump(dest)) => self.tree_jump(dest, tx),
-            Some(Action::Open(address)) => self.ask_or_open(address, ask),
+            Some(Action::Open(address)) => {
+                // "Open link?" would go in the place of "Repair file?".
+                let again = id.to_owned();
+                let after = move |s: &mut State, tx: &mut Tx| {
+                    s.commit_card_text(tx);
+                    s.choose_outline_entry(&again, ask, tx);
+                };
+                if !self.typing_asks_to_repair(after) {
+                    self.ask_or_open(address, ask);
+                }
+            }
             None => {}
         }
     }

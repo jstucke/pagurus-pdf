@@ -87,5 +87,5 @@ pub(super) fn tree(s: &State, k: &Kit) -> El {
     if let Some(id) = s.outline.cursor() {
         root = root.active_descendant(id);
     }
-    root.on_key(|s: &mut State, e, tx| s.outline_key(e, tx)).child(viewport)
+    root.on_key(|s: &mut State, e, tx| s.list_key(e, tx, State::outline_key)).child(viewport)
 }

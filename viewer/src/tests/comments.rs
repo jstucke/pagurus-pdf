@@ -1135,3 +1135,42 @@ fn assistive_techs_press_in_a_sidebar_list_takes_the_keys_from_a_card_out_of_vie
     settle(&mut rt);
     assert_eq!(back_at_the_card(&mut rt).as_deref(), Some("outline"));
 }
+
+#[test]
+fn a_key_the_sidebars_list_uses_takes_the_keys_from_a_card_out_of_view_and_commits_its_typing() {
+    for (tab, list, k) in [("Pages", "thumbnails", Key::Up), ("Outline", "outline", Key::Down)] {
+        let mut rt = comments_app();
+        open_sidebar(&mut rt);
+        choose_tab(&mut rt, tab);
+        click_comment(&mut rt, 0, ZOES_NOTE);
+        type_key(&mut rt, "Typed. ", Mods::default());
+        rt.update(|s, tx| s.go_to_page(3, tx));
+        settle(&mut rt);
+        assert_eq!(focused(&rt).as_deref(), Some(list), "Rune gives it the keys");
+        press_key(&mut rt, k);
+        assert!(rt.state.can_undo() && rt.state.card_typing().is_none(), "{tab}: committed");
+        assert_eq!(back_at_the_card(&mut rt).as_deref(), Some(list), "{tab}");
+    }
+}
+
+#[test]
+fn a_key_the_sidebars_list_doesnt_use_leaves_the_card_out_of_view_its_keys() {
+    let mut rt = comments_app();
+    open_sidebar(&mut rt);
+    leave_a_card_behind(&mut rt);
+    // It scrolls the document, as it would to come back to the card.
+    press_key(&mut rt, Key::PageUp);
+    assert_eq!(back_at_the_card(&mut rt).as_deref(), Some("input"));
+}
+
+#[test]
+fn a_middle_click_in_the_sidebar_leaves_the_card_out_of_view_its_keys() {
+    let mut rt = comments_app();
+    pages::open_pages(&mut rt);
+    leave_a_card_behind(&mut rt);
+    let [x, y, w, h] = rt.presented("thumb4").expect("the thumbnail drawn").0;
+    rt.button_down(x + w / 2.0, y + h / 2.0, PointerButton::Middle);
+    rt.button_up(x + w / 2.0, y + h / 2.0, PointerButton::Middle);
+    settle(&mut rt);
+    assert_eq!(back_at_the_card(&mut rt).as_deref(), Some("input"), "as while the card is in view");
+}

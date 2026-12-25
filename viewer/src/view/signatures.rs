@@ -44,7 +44,7 @@ pub(super) fn signatures_tab(s: &State, k: &Kit, t: &Theme) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .on_key(|s: &mut State, e, tx| s.signature_list_key(e, tx));
+        .on_key(|s: &mut State, e, tx| s.list_key(e, tx, State::signature_list_key));
     let (signatures, empty) = (s.signature_list.rows(), s.signature_list.empty_fields());
     let status = match s.signature_list.checked() {
         CheckState::Checking => Some("Checking signatures…"),

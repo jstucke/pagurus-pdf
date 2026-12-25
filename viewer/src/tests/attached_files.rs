@@ -905,12 +905,14 @@ fn a_click_on_a_file_takes_the_keys_from_a_card_out_of_view() {
 #[test]
 fn a_click_beside_the_rows_takes_the_keys_from_a_card_out_of_view() {
     let mut rt = files_beside_a_card();
+    type_key(&mut rt, "Typed. ", Mods::default());
     rt.update(|s, tx| s.go_to_page(2, tx));
     settle(&mut rt);
     let [x, y, w, h] = rt.presented(LIST).expect("the list drawn").0;
     click(&mut rt, (x + w / 2.0, y + h - 10.0), 1);
     settle(&mut rt);
     assert_eq!(focused(&rt).as_deref(), Some(LIST), "Rune gives the list the keys");
+    assert!(rt.state.can_undo() && rt.state.card_typing().is_none(), "the typing is committed");
     rt.update(|s, tx| s.go_to_page(0, tx));
     settle(&mut rt);
     assert_eq!(focused(&rt).as_deref(), Some(LIST), "and it keeps them as the card shows again");

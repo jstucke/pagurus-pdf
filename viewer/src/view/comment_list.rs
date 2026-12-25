@@ -66,7 +66,7 @@ pub(super) fn comments_tab(s: &State, k: &Kit, t: &Theme, layer: &mut Vec<El>) -
     if let Some(id) = s.comment_list.selected() {
         list = list.active_descendant(row_key(id));
     }
-    let list = list.on_key(|s: &mut State, e, tx| s.comment_list_key(e, tx)).child(viewport);
+    let list = list.on_key(|s: &mut State, e, tx| s.list_key(e, tx, State::comment_list_key)).child(viewport);
     tab.child(comment_context_menu(s, list, MenuFrom::List, k, layer))
 }
 

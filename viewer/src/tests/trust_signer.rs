@@ -8,7 +8,7 @@ use pdfcore::{SignaturePlace, SigningDetails};
 use super::edits::press;
 use super::save::TempDir;
 use super::settings::{files_in, fixture, rows, says};
-use super::sign::at_secs;
+use super::sign::{a11y_focused, at_secs};
 use super::signatures::{
     BROKEN, ISSUED, ISSUED_TWICE, SIGNED, TWICE, UNSUPPORTED, app_trusting, click_row, list_has_keys, row_texts, shown,
     statements,
@@ -106,7 +106,7 @@ fn trusting_a_signers_certificate_verifies_all_their_signatures_at_once_and_nobo
     assert_eq!(compare.as_deref(), Some("Only trust it if you compared the fingerprint with the signer."));
     // Cancel is what Enter presses; it and Esc change nothing.
     for cancel in [Key::Enter, Key::Escape] {
-        assert_eq!(focused(&rt).as_deref(), Some("trust-cancel"));
+        assert_eq!(a11y_focused(&rt).as_deref(), Some("trust-cancel"));
         press_key(&mut rt, cancel);
         assert!(!asks(&rt) && files_in(&dir, "signers").is_empty() && verified(&rt) == [false; 3]);
         assert!(list_has_keys(&rt));
@@ -187,7 +187,7 @@ fn assistive_technology_and_the_keys_reach_the_button() {
     let button_node = tree.nodes.iter().find(|(_, n)| n.author_id() == Some("signature0-trust")).expect("in the tree");
     assert_eq!(button_node.1.role(), rune::accesskit::Role::Button);
     press_key(&mut rt, Key::Tab);
-    assert_eq!(focused(&rt).as_deref(), Some("signature0-trust"));
+    assert_eq!(a11y_focused(&rt).as_deref(), Some("signature0-trust"));
     for way in ["Enter", "Space", "assistive technology"] {
         match way {
             "Enter" => press_key(&mut rt, Key::Enter),
@@ -207,10 +207,10 @@ fn assistive_technology_and_the_keys_reach_the_button() {
         press_key(&mut rt, Key::Escape);
         assert!(!asks(&rt) && list_has_keys(&rt), "{way}");
         press_key(&mut rt, Key::Tab);
-        assert_eq!(focused(&rt).as_deref(), Some("signature0-trust"), "{way}");
+        assert_eq!(a11y_focused(&rt).as_deref(), Some("signature0-trust"), "{way}");
     }
     press_key(&mut rt, Key::Enter);
-    while focused(&rt).as_deref() != Some("trust-confirm") {
+    while a11y_focused(&rt).as_deref() != Some("trust-confirm") {
         press_key(&mut rt, Key::Tab);
     }
     press_key(&mut rt, Key::Enter);
