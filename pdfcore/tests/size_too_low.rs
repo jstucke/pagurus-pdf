@@ -10,19 +10,11 @@ use std::time::{Duration, UNIX_EPOCH};
 
 mod common;
 
-use common::{after_last, content, qpdf_check, size_of, with_size};
+use common::{after_last, content, fixture, qpdf_check, size_of, with_size};
 use pdfcore::{
     Bytes, Color, Document, Edit, EditError, LocalTime, NewFile, PrintError, SaveOutcome, TextMark, TextMarkKind,
     apply_edits, apply_edits_with_password, pages_to_print, prepare_save, repair,
 };
-
-fn fixture(name: &str) -> Bytes {
-    let path = format!("{}/../fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
-    Arc::new(
-        std::fs::read(&path)
-            .unwrap_or_else(|e| panic!("{path}: {e} (run `cargo run -p pdfcore --example make_fixture`)")),
-    )
-}
 
 /// An xref table, with comments, and an xref stream with compressed objects.
 const TABLE: &str = "viewer-test-comments.pdf";

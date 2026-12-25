@@ -9,16 +9,8 @@ use std::sync::Arc;
 
 mod common;
 
-use common::{qpdf_check, qpdf_check_but};
+use common::{fixture, qpdf_check, qpdf_check_but, with_damaged_xref_offset};
 use pdfcore::{Bytes, Document, Edit, PrintError, apply_edits, pages_to_print};
-
-fn fixture(name: &str) -> Bytes {
-    let path = format!("{}/../fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
-    Arc::new(
-        std::fs::read(&path)
-            .unwrap_or_else(|e| panic!("{path}: {e} (run `cargo run -p pdfcore --example make_fixture`)")),
-    )
-}
 
 /// The main fixture: an xref table, three pages (612 x 792, 612 x 792 cropped to 512 x 692,
 /// and 792 x 612 by `/Rotate 90`).
@@ -137,18 +129,6 @@ fn an_encrypted_document_without_a_file_identifier_still_decrypts_once_cut() {
     assert_eq!(first_lines(&doc), ["The second page, turned sideways."]);
     assert_eq!(doc.attached_file_data(0).as_deref(), Some(b"Kept under lock.".as_slice()));
     qpdf_check_but(&out, "subset-encrypted-no-id.pdf", Some("invalid /ID in trailer dictionary"));
-}
-
-/// `name`'s bytes with `startxref` pointing past the end: hayro rebuilds the cross-reference
-/// data and opens it anyway.
-fn with_damaged_xref_offset(name: &str) -> Bytes {
-    let mut bytes = fixture(name).to_vec();
-    let mut at = bytes.windows(10).rposition(|w| w == b"startxref\n").expect("startxref") + 10;
-    while bytes[at].is_ascii_digit() {
-        bytes[at] = b'9';
-        at += 1;
-    }
-    Arc::new(bytes)
 }
 
 #[test]

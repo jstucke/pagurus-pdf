@@ -7,7 +7,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 mod common;
 
-use common::{qpdf_check, qpdf_check_but_with_password, qpdf_check_with_password, qpdf_decrypted, with_size};
+use common::{fixture, qpdf_check, qpdf_check_but_with_password, qpdf_check_with_password, qpdf_decrypted, with_size};
 use pdfcore::{
     Bytes, CantSign, Document, Edit, EmptySignatureField, LocalTime, P12Identity, Rect, SaveOutcome, SignError,
     Signature, SignatureKind, SignatureOutcome, SignaturePlace, SigningAlgorithm, SigningDetails, SigningError,
@@ -15,16 +15,8 @@ use pdfcore::{
     apply_edits, prepare_save, sign,
 };
 
-fn file(name: &str) -> Bytes {
-    let path = format!("{}/../fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
-    Arc::new(
-        std::fs::read(&path)
-            .unwrap_or_else(|e| panic!("{path}: {e} (run `cargo run -p pdfcore --example make_fixture`)")),
-    )
-}
-
 fn identity(name: &str) -> P12Identity {
-    pdfcore::signing::p12::open(&file(name), "test").expect("a test identity")
+    pdfcore::signing::p12::open(&fixture(name), "test").expect("a test identity")
 }
 
 fn rsa() -> P12Identity {
@@ -56,7 +48,7 @@ fn a_document_signed_on_a_page_reads_as_intact_with_its_details() {
         contact: Some("ben@example.com".into()),
         ..details()
     };
-    let base = file("viewer-test.pdf");
+    let base = fixture("viewer-test.pdf");
     let signed = sign(&base, "", &rsa(), &SignaturePlace::Invisible { page: 1 }, &details).unwrap();
     assert!(signed.starts_with(&base), "an incremental update");
     qpdf_check(&signed, "signed.pdf");
@@ -76,8 +68,8 @@ fn a_document_signed_on_a_page_reads_as_intact_with_its_details() {
 
 #[test]
 fn a_signature_made_here_is_verified_by_its_signers_certificate() {
-    let signed = signed(&file("viewer-test.pdf"), "").unwrap();
-    let trusted = TrustedCertificate::read(&file("test-signer-rsa.pem"), TrustedKind::Signer).unwrap();
+    let signed = signed(&fixture("viewer-test.pdf"), "").unwrap();
+    let trusted = TrustedCertificate::read(&fixture("test-signer-rsa.pem"), TrustedKind::Signer).unwrap();
     let all = Document::open(signed).unwrap().signatures(&[trusted]);
     assert_eq!(all[0].verification, Some(Verification::Verified { through: TrustedThrough::Signer }));
 }
@@ -96,7 +88,7 @@ fn assert_intact(signed: &Bytes, password: &str, fields: &[&str]) {
 
 #[test]
 fn a_document_with_an_xref_stream_is_signed() {
-    let base = file("viewer-test-xref-stream.pdf");
+    let base = fixture("viewer-test-xref-stream.pdf");
     let signed = signed(&base, "").unwrap();
     assert!(signed.starts_with(&base));
     qpdf_check(&signed, "signed-xref-stream.pdf");
@@ -126,7 +118,7 @@ fn an_encrypted_document_is_signed_with_its_owner_password() {
         (AES_128, &["Signature1", "Signature2"]),
         ("viewer-test-password-aes256.pdf", &["Signature1"]),
     ] {
-        let signed = sign(&file(name), "owner", &rsa(), &PAGE_1, &details).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let signed = sign(&fixture(name), "owner", &rsa(), &PAGE_1, &details).unwrap_or_else(|e| panic!("{name}: {e}"));
         if name == AES_128 {
             // The fixture's own attached file has a wrong length.
             qpdf_check_but_with_password(&signed, name, "stream", "owner");
@@ -146,7 +138,7 @@ fn an_encrypted_document_is_signed_with_its_owner_password() {
 
 #[test]
 fn an_encrypted_document_is_signed_where_its_permissions_allow_it() {
-    let base = file("viewer-test-password-aes256.pdf");
+    let base = fixture("viewer-test-password-aes256.pdf");
     assert_eq!(signed(&base, "user"), Err(SignError::CantSign(CantSign::Permissions)), "bits 4 and 6 clear");
     // With both set (as long, so the offsets hold). The key doesn't come from them.
     let at = base.windows(6).position(|w| w == b"/P -48").unwrap();
@@ -161,7 +153,7 @@ fn an_encrypted_document_is_signed_where_its_permissions_allow_it() {
 
 #[test]
 fn signing_again_leaves_earlier_signatures_intact() {
-    let base = file("viewer-test-signed-twice.pdf");
+    let base = fixture("viewer-test-signed-twice.pdf");
     let signed = signed(&base, "").unwrap();
     assert_intact(&signed, "", &["First", "Second", "Timestamp", "Signature1"]);
     let again = sign(&signed, "", &identity("test-signer-ec.p12"), &PAGE_1, &details()).unwrap();
@@ -172,11 +164,11 @@ fn signing_again_leaves_earlier_signatures_intact() {
 
 #[test]
 fn a_certified_document_is_signed_where_its_level_allows_it() {
-    let signed_copy = signed(&file("viewer-test-certified-comments.pdf"), "").unwrap();
+    let signed_copy = signed(&fixture("viewer-test-certified-comments.pdf"), "").unwrap();
     assert_intact(&signed_copy, "", &["Signature1", "Signature2"]);
     let certifying: Vec<bool> = signatures(&signed_copy, "").iter().map(|s| s.certifying).collect();
     assert_eq!(certifying, [true, false], "still the first one");
-    let refused = signed(&file("viewer-test-certified.pdf"), "");
+    let refused = signed(&fixture("viewer-test-certified.pdf"), "");
     assert_eq!(refused, Err(SignError::CantSign(CantSign::Certified)));
 }
 
@@ -184,7 +176,7 @@ fn a_certified_document_is_signed_where_its_level_allows_it() {
 /// is signed in its own.
 #[test]
 fn a_form_acrobat_builds_from_its_template_is_signed_only_in_its_empty_field() {
-    let base = file("viewer-test-signature-field-xfa.pdf");
+    let base = fixture("viewer-test-signature-field-xfa.pdf");
     assert_eq!(signed(&base, ""), Err(SignError::CantSign(CantSign::FieldsFromTemplate)));
     let field = &empty_fields(&base)[0];
     let copy = sign(&base, "", &rsa(), &place_of(field), &details()).unwrap();
@@ -195,7 +187,7 @@ fn a_form_acrobat_builds_from_its_template_is_signed_only_in_its_empty_field() {
     // Dynamic forms as their pages, as if they didn't ask to be laid out; their owner may sign them
     // otherwise. One encrypted with a key for each object, one with the same for all.
     for name in ["viewer-test-form-encrypted.pdf", "viewer-test-form-encrypted-aes256.pdf"] {
-        let mut encrypted = file(name).to_vec();
+        let mut encrypted = fixture(name).to_vec();
         let asks = b"/NeedsRendering true";
         let at = encrypted.windows(asks.len()).position(|w| w == asks).expect("it asks to");
         encrypted[at..at + asks.len()].copy_from_slice(b"/NeedsRendering null");
@@ -211,7 +203,7 @@ fn a_form_acrobat_builds_from_its_template_is_signed_only_in_its_empty_field() {
 
 #[test]
 fn a_document_with_usage_rights_is_signed_if_they_include_it() {
-    let base = file("viewer-test-usage-rights.pdf");
+    let base = fixture("viewer-test-usage-rights.pdf");
     assert_eq!(signed(&base, ""), Err(SignError::CantSign(CantSign::UsageRights)));
     // Rights for signatures in place of those for comments (as long, so the offsets hold).
     let annots = b"/Annots [/Create /Delete /Modify /Copy /Import /Export]";
@@ -227,7 +219,7 @@ fn a_document_with_usage_rights_is_signed_if_they_include_it() {
 fn what_a_save_would_write_is_signed_so_deleted_pages_are_gone() {
     const MARKER: &[u8] = b"PAGE-MARKER-2b9e";
     let holds = |bytes: &[u8]| bytes.windows(MARKER.len()).any(|w| w == MARKER);
-    let edited = apply_edits(&file("viewer-test-removal.pdf"), &[Edit::DeletePages { pages: vec![1] }]).unwrap();
+    let edited = apply_edits(&fixture("viewer-test-removal.pdf"), &[Edit::DeletePages { pages: vec![1] }]).unwrap();
     assert!(holds(&edited), "in the revision before");
     let saved = prepare_save(&edited);
     assert_eq!(saved.outcome, SaveOutcome::Compacted);
@@ -237,7 +229,7 @@ fn what_a_save_would_write_is_signed_so_deleted_pages_are_gone() {
     assert_intact(&copy, "", &["Signature1"]);
     assert_eq!(Document::open(copy).unwrap().page_count(), 2);
 
-    let signed_before = file("viewer-test-signed.pdf");
+    let signed_before = fixture("viewer-test-signed.pdf");
     let saved = prepare_save(&signed_before);
     assert_eq!(saved.outcome, SaveOutcome::Incremental);
     assert!(signed(&saved.bytes, "").unwrap().starts_with(&signed_before));
@@ -245,7 +237,7 @@ fn what_a_save_would_write_is_signed_so_deleted_pages_are_gone() {
 
 #[test]
 fn a_damaged_document_isnt_signed() {
-    let mut bytes = file("viewer-test.pdf").to_vec();
+    let mut bytes = fixture("viewer-test.pdf").to_vec();
     let at = bytes.windows(10).rposition(|w| w == b"startxref\n").unwrap() + 10;
     bytes[at] = b'9';
     bytes.truncate(at + 1);
@@ -282,14 +274,18 @@ fn with_comment_put_in(pdf: &[u8]) -> Bytes {
 #[test]
 fn a_document_whose_xref_leads_astray_isnt_signed() {
     for (name, password, astray) in [
-        ("viewer-test.pdf", "", with_wrong_offset(&file("viewer-test.pdf"), 1)),
-        ("viewer-test.pdf", "", with_comment_put_in(&file("viewer-test.pdf"))),
-        ("viewer-test-xref-stream.pdf", "", with_comment_put_in(&file("viewer-test-xref-stream.pdf"))),
-        ("viewer-test-certified-comments.pdf", "", with_wrong_offset(&file("viewer-test-certified-comments.pdf"), 2)),
-        ("viewer-test-signed-twice.pdf", "", with_wrong_offset(&file("viewer-test-signed-twice.pdf"), 2)),
-        ("viewer-test-encrypted.pdf", "owner", with_wrong_offset(&file("viewer-test-encrypted.pdf"), 1)),
+        ("viewer-test.pdf", "", with_wrong_offset(&fixture("viewer-test.pdf"), 1)),
+        ("viewer-test.pdf", "", with_comment_put_in(&fixture("viewer-test.pdf"))),
+        ("viewer-test-xref-stream.pdf", "", with_comment_put_in(&fixture("viewer-test-xref-stream.pdf"))),
+        (
+            "viewer-test-certified-comments.pdf",
+            "",
+            with_wrong_offset(&fixture("viewer-test-certified-comments.pdf"), 2),
+        ),
+        ("viewer-test-signed-twice.pdf", "", with_wrong_offset(&fixture("viewer-test-signed-twice.pdf"), 2)),
+        ("viewer-test-encrypted.pdf", "owner", with_wrong_offset(&fixture("viewer-test-encrypted.pdf"), 1)),
     ] {
-        assert!(signed(&file(name), password).is_ok(), "{name}");
+        assert!(signed(&fixture(name), password).is_ok(), "{name}");
         let doc = Document::open_with_password(astray.clone(), password);
         let doc = doc.unwrap_or_else(|e| panic!("{name}: opens, its cross-reference data rebuilt: {e}"));
         assert_eq!(doc.may_sign().in_empty_field, Err(CantSign::Damaged), "{name}");
@@ -299,7 +295,7 @@ fn a_document_whose_xref_leads_astray_isnt_signed() {
 
 #[test]
 fn a_document_that_leaves_no_numbers_for_new_objects_isnt_signed() {
-    let base = with_size(&file("viewer-test.pdf"), u32::MAX);
+    let base = with_size(&fixture("viewer-test.pdf"), u32::MAX);
     assert!(Document::open(base.clone()).is_ok());
     assert_eq!(signed(&base, ""), Err(SignError::CantSign(CantSign::Damaged)));
 }
@@ -307,7 +303,7 @@ fn a_document_that_leaves_no_numbers_for_new_objects_isnt_signed() {
 #[test]
 fn a_document_whose_size_is_too_low_is_signed_with_all_its_objects() {
     for name in ["viewer-test.pdf", "viewer-test-xref-stream.pdf", "viewer-test-signed-twice.pdf"] {
-        let right = file(name);
+        let right = fixture(name);
         let base = with_size(&right, 4);
         let pdf = signed(&base, "").unwrap();
         assert_eq!(pdf[..base.len()], base[..], "{name}: an update after the file as it was");
@@ -324,9 +320,9 @@ fn a_document_whose_size_is_too_low_is_signed_with_all_its_objects() {
 #[test]
 fn a_wrong_offset_that_nothing_goes_by_doesnt_keep_a_document_from_being_signed() {
     // The catalog's, whose newer versions in later revisions have their own.
-    let replaced = with_wrong_offset(&file("viewer-test-signed-twice.pdf"), 1);
+    let replaced = with_wrong_offset(&fixture("viewer-test-signed-twice.pdf"), 1);
     // One of an object that isn't in the file.
-    let base = file("viewer-test.pdf");
+    let base = fixture("viewer-test.pdf");
     let table = base.windows(5).rposition(|w| w == b"\nxref").unwrap();
     let trailer = table + base[table..].windows(7).position(|w| w == b"trailer").unwrap();
     let missing = Arc::new([&base[..trailer], b"9000 1\n0000000042 00000 n \n", &base[trailer..]].concat());
@@ -338,13 +334,13 @@ fn a_wrong_offset_that_nothing_goes_by_doesnt_keep_a_document_from_being_signed(
 
 #[test]
 fn what_cant_be_signed_is_refused_with_its_reason() {
-    let plain = file("viewer-test-comments.pdf");
+    let plain = fixture("viewer-test-comments.pdf");
     let nowhere = SignaturePlace::Invisible { page: 99 };
     assert_eq!(sign(&plain, "", &rsa(), &nowhere, &details()), Err(SignError::NoSuchPage(99)));
     let before_1970 = LocalTime { time: UNIX_EPOCH - Duration::from_secs(1), utc_offset_minutes: 0 };
     let details_then = SigningDetails { time: before_1970, ..details() };
     assert_eq!(sign(&plain, "", &rsa(), &PAGE_1, &details_then), Err(SignError::Time));
-    let refused = |name, password| signed(&file(name), password).unwrap_err();
+    let refused = |name, password| signed(&fixture(name), password).unwrap_err();
     assert_eq!(refused("viewer-test-encrypted.pdf", ""), SignError::CantSign(CantSign::Permissions));
     assert_eq!(refused("viewer-test-form.pdf", ""), SignError::CantSign(CantSign::DynamicForm));
     assert_eq!(refused("viewer-test-password.pdf", "wrong"), SignError::Open(pdfcore::OpenError::WrongPassword));
@@ -353,7 +349,7 @@ fn what_cant_be_signed_is_refused_with_its_reason() {
 #[test]
 fn signing_the_same_at_the_same_time_gives_the_same_file() {
     for name in ["viewer-test.pdf", "viewer-test-xref-stream.pdf", "viewer-test-password-aes256.pdf"] {
-        assert_eq!(signed(&file(name), "owner"), signed(&file(name), "owner"), "{name}");
+        assert_eq!(signed(&fixture(name), "owner"), signed(&fixture(name), "owner"), "{name}");
     }
 }
 
@@ -393,7 +389,7 @@ fn a_visible_signature_shows_who_signed_when_and_why_in_its_box_upright() {
     for (name, page) in [("viewer-test.pdf", 1), ("viewer-test-xref-stream.pdf", 0)] {
         for delta_deg in [0, 90, 180, 270] {
             let edit = Edit::RotatePages { pages: vec![page], delta_deg };
-            let base = apply_edits(&file(name), &[edit]).unwrap();
+            let base = apply_edits(&fixture(name), &[edit]).unwrap();
             let rect = Rect::new(310.0, 300.0, 510.0, 360.0);
             let place = SignaturePlace::Visible { page, rect };
             let signed = sign(&base, "", &rsa(), &place, &details).unwrap();
@@ -414,7 +410,7 @@ fn a_visible_signatures_text_shrinks_and_wraps_to_fit_its_box() {
     let shown = |rect: Rect, reason: &str| {
         let details = SigningDetails { reason: Some(reason.into()), ..details() };
         let place = SignaturePlace::Visible { page: 0, rect };
-        let signed = sign(&file("viewer-test-comments.pdf"), "", &rsa(), &place, &details).unwrap();
+        let signed = sign(&fixture("viewer-test-comments.pdf"), "", &rsa(), &place, &details).unwrap();
         let doc = Document::open(signed).unwrap();
         let height = doc.text(0).glyphs.iter().find(|g| rect.contains(g.bbox().center())).unwrap().bbox().height();
         (shown_in(&doc, 0, rect), height)
@@ -439,7 +435,7 @@ fn characters_the_appearances_font_hasnt_are_question_marks_there_only() {
     let details = SigningDetails { reason: Some(reason.into()), ..details() };
     let rect = Rect::new(300.0, 20.0, 560.0, 70.0);
     let place = SignaturePlace::Visible { page: 0, rect };
-    let doc = Document::open(sign(&file("viewer-test.pdf"), "", &rsa(), &place, &details).unwrap()).unwrap();
+    let doc = Document::open(sign(&fixture("viewer-test.pdf"), "", &rsa(), &place, &details).unwrap()).unwrap();
     assert_eq!(shown_in(&doc, 0, rect)[2], "Reason: ?ó?? für 5 € “ok” – ½ \\(a)");
     assert_eq!(doc.signatures(&[])[0].reason.as_deref(), Some(reason));
 }
@@ -448,11 +444,11 @@ fn characters_the_appearances_font_hasnt_are_question_marks_there_only() {
 fn a_box_without_an_area_takes_no_signature() {
     for rect in [Rect::new(9.0, 9.0, 9.0, 30.0), Rect::new(0.0, 0.0, f64::NAN, 9.0), Rect::new(0.0, 0.0, 1e-9, 9.0)] {
         let refused =
-            sign(&file("viewer-test.pdf"), "", &rsa(), &SignaturePlace::Visible { page: 0, rect }, &details());
+            sign(&fixture("viewer-test.pdf"), "", &rsa(), &SignaturePlace::Visible { page: 0, rect }, &details());
         assert_eq!(refused, Err(SignError::NoArea), "{rect:?}");
     }
     let place = SignaturePlace::Visible { page: 0, rect: Rect::new(200.0, 60.0, 100.0, 20.0) };
-    let signed = sign(&file("viewer-test.pdf"), "", &rsa(), &place, &details()).unwrap();
+    let signed = sign(&fixture("viewer-test.pdf"), "", &rsa(), &place, &details()).unwrap();
     assert_eq!(signatures(&signed, "")[0].rect, Some(Rect::new(100.0, 20.0, 200.0, 60.0)), "whichever way round");
 }
 
@@ -475,7 +471,7 @@ fn place_of(field: &EmptySignatureField) -> SignaturePlace {
 #[test]
 fn the_fixtures_empty_signature_fields_are_listed_apart_from_its_signatures() {
     for name in WITH_FIELDS {
-        let found = empty_fields(&file(name));
+        let found = empty_fields(&fixture(name));
         let found: Vec<_> =
             found.iter().map(|f| (f.spot.field.as_str(), f.spot.page, f.spot.rect, f.has_lock)).collect();
         let buyer = Some(Rect::new(312.0, 202.0, 512.0, 252.0));
@@ -489,8 +485,8 @@ fn the_fixtures_empty_signature_fields_are_listed_apart_from_its_signatures() {
             ],
             "{name}"
         );
-        assert!(signatures(&file(name), "").iter().all(|s| s.outcome == SignatureOutcome::Intact), "{name}");
-        assert_eq!(signatures(&file(name), "").last().unwrap().field, "Seller", "{name}");
+        assert!(signatures(&fixture(name), "").iter().all(|s| s.outcome == SignatureOutcome::Intact), "{name}");
+        assert_eq!(signatures(&fixture(name), "").last().unwrap().field, "Seller", "{name}");
     }
 }
 
@@ -498,7 +494,7 @@ fn the_fixtures_empty_signature_fields_are_listed_apart_from_its_signatures() {
 fn each_empty_field_is_signed_in_turn_also_where_new_ones_arent_allowed() {
     let details = SigningDetails { reason: Some("Agreed".into()), ..details() };
     for name in WITH_FIELDS {
-        let base = file(name);
+        let base = fixture(name);
         if name != WITH_FIELDS[0] {
             let why = if name == WITH_FIELDS[1] { CantSign::Certified } else { CantSign::Permissions };
             let visible = SignaturePlace::Visible { page: 0, rect: Rect::new(72.0, 20.0, 272.0, 70.0) };
@@ -536,7 +532,7 @@ fn each_empty_field_is_signed_in_turn_also_where_new_ones_arent_allowed() {
 
 #[test]
 fn a_field_is_found_by_its_name_and_place_after_a_compacted_rewrite_too() {
-    let seller_signed = file("viewer-test-signature-field.pdf");
+    let seller_signed = fixture("viewer-test-signature-field.pdf");
     // As it was before that, with the page deleted that has the fields before `Approver`.
     let first = seller_signed.windows(5).position(|w| w == b"%%EOF").unwrap() + 6;
     let unsigned = Arc::new(seller_signed[..first].to_vec());
@@ -553,7 +549,7 @@ fn a_field_is_found_by_its_name_and_place_after_a_compacted_rewrite_too() {
 
 #[test]
 fn only_an_empty_field_with_that_name_at_that_place_is_signed() {
-    let base = file("viewer-test-signature-field.pdf");
+    let base = fixture("viewer-test-signature-field.pdf");
     for (field, field_order) in [("Seller", 0), ("Buyer", 1), ("Witness", 0), ("Approver", 3), ("Amount", 0)] {
         let place = SignaturePlace::EmptyField { field: field.into(), field_order };
         let refused = sign(&base, "", &rsa(), &place, &details());
@@ -592,16 +588,16 @@ impl SigningIdentity for Counting {
 #[test]
 fn the_identity_signs_once_and_not_at_all_if_the_document_cant_be_signed() {
     let counting = Counting::new(None);
-    let signed = sign(&file("viewer-test.pdf"), "", &counting, &PAGE_1, &details()).unwrap();
+    let signed = sign(&fixture("viewer-test.pdf"), "", &counting, &PAGE_1, &details()).unwrap();
     assert_intact(&signed, "", &["Signature1"]);
     assert_eq!(counting.signed.get(), 1);
-    sign(&file("viewer-test-certified.pdf"), "", &counting, &PAGE_1, &details()).unwrap_err();
+    sign(&fixture("viewer-test-certified.pdf"), "", &counting, &PAGE_1, &details()).unwrap_err();
     assert_eq!(counting.signed.get(), 1);
 }
 
 #[test]
 fn an_identity_that_fails_or_gives_too_long_a_signature_signs_nothing() {
-    let base = file("viewer-test.pdf");
+    let base = fixture("viewer-test.pdf");
     let failed = SigningError("the card was taken out".into());
     let refused = sign(&base, "", &Counting::new(Some(Err(failed.clone()))), &PAGE_1, &details());
     assert_eq!(refused, Err(SignError::Identity(failed)));

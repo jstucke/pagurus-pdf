@@ -5,23 +5,14 @@
 #![allow(clippy::single_range_in_vec_init)]
 
 use std::ops::Range;
-use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
 mod common;
 
-use common::qpdf_check;
+use common::{after, fixture, qpdf_check};
 use pdfcore::{
-    Bytes, Color, Document, Edit, LocalTime, Rendered, TextMark, TextMarkKind, TextPage, apply_edits, pages_to_print,
+    Color, Document, Edit, LocalTime, Rendered, TextMark, TextMarkKind, TextPage, apply_edits, pages_to_print,
 };
-
-fn fixture(name: &str) -> Bytes {
-    let path = format!("{}/../fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
-    Arc::new(
-        std::fs::read(&path)
-            .unwrap_or_else(|e| panic!("{path}: {e} (run `cargo run -p pdfcore --example make_fixture`)")),
-    )
-}
 
 /// The comments fixture: page 2 turned by `/Rotate 90`, page 3 with two paragraphs of plain text.
 const COMMENTS: &str = "viewer-test-comments.pdf";
@@ -246,11 +237,6 @@ fn a_highlight_has_nothing_but_its_fill() {
 /// Each of page `page`'s comments that react, as (its place in `/Annots`, kind, author).
 fn places(doc: &Document, page: usize) -> Vec<(usize, pdfcore::CommentKind, Option<String>)> {
     doc.comments(page).into_iter().map(|c| (c.order, c.kind, c.author)).collect()
-}
-
-/// `doc`'s bytes after `edits`, reopened.
-fn after(doc: &Bytes, edits: &[Edit]) -> Document {
-    Document::open(apply_edits(doc, edits).expect("the edits apply")).expect("the result opens")
 }
 
 #[test]

@@ -5,15 +5,10 @@
 
 use std::sync::Arc;
 
-use pdfcore::{Bytes, Document, Edit, EditError, EditRestrictions, NewFile, apply_edits};
+mod common;
 
-fn fixture(name: &str) -> Bytes {
-    let path = format!("{}/../fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
-    Arc::new(
-        std::fs::read(&path)
-            .unwrap_or_else(|e| panic!("{path}: {e} (run `cargo run -p pdfcore --example make_fixture`)")),
-    )
-}
+use common::fixture;
+use pdfcore::{Bytes, Document, Edit, EditError, EditRestrictions, NewFile, apply_edits};
 
 fn restrictions(bytes: Bytes) -> EditRestrictions {
     Document::open(bytes).expect("opens").restrictions()

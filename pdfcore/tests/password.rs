@@ -3,18 +3,13 @@
 
 use std::sync::Arc;
 
+mod common;
+
+use common::{fixture, with_damaged_xref_offset};
 use pdfcore::{
     Bytes, Document, Edit, EditError, EditRestrictions, OpenError, SaveOutcome, apply_edits, prepare_save,
     source_page_count,
 };
-
-fn fixture(name: &str) -> Bytes {
-    let path = format!("{}/../fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
-    Arc::new(
-        std::fs::read(&path)
-            .unwrap_or_else(|e| panic!("{path}: {e} (run `cargo run -p pdfcore --example make_fixture`)")),
-    )
-}
 
 /// The password-protected fixtures (user password `user`, owner password `owner`, printing
 /// forbidden), each with its title: 128-bit RC4 (revision 3) and AES-256 (revision 6).
@@ -139,14 +134,6 @@ fn an_empty_owner_password_doesnt_lift_the_print_permission() {
     for password in ["", "wrong"] {
         assert!(!allows_printing("viewer-test-encrypted-empty-owner.pdf", password), "{password:?}");
     }
-}
-
-/// `name`'s bytes with `startxref` pointing past the end: hayro rebuilds the cross-reference data.
-fn with_damaged_xref_offset(name: &str) -> Bytes {
-    let mut bytes = fixture(name).to_vec();
-    let at = bytes.windows(10).rposition(|w| w == b"startxref\n").expect("startxref") + 10;
-    bytes[at..].iter_mut().take_while(|b| b.is_ascii_digit()).for_each(|b| *b = b'9');
-    Arc::new(bytes)
 }
 
 #[test]

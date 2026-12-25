@@ -1,58 +1,19 @@
 //! Round trips of a comment's text set with `Edit::SetText`: the result reopened and its comments
 //! read, on both xref kinds.
 
-use std::sync::Arc;
-use std::time::{Duration, UNIX_EPOCH};
-
 mod common;
 
-use pdfcore::{
-    Bytes, Color, Comment, CommentKind, Document, Edit, EditError, EditRestrictions, LocalTime, Point, TextMark,
-    TextMarkKind, apply_edits,
-};
-
-fn fixture(name: &str) -> Bytes {
-    let path = format!("{}/../fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
-    Arc::new(
-        std::fs::read(&path)
-            .unwrap_or_else(|e| panic!("{path}: {e} (run `cargo run -p pdfcore --example make_fixture`)")),
-    )
-}
+use common::{after, assert_follows_the_comments_restriction, at, by_text, fixture, now};
+use pdfcore::{Color, CommentKind, Document, Edit, EditError, Point, TextMark, TextMarkKind, apply_edits};
 
 /// The comments fixture.
 const COMMENTS: &str = "viewer-test-comments.pdf";
 /// The xref stream fixture, its objects compressed.
 const STREAM: &str = "viewer-test-xref-stream.pdf";
 
-/// 2026-11-29 09:00 UTC.
-const TIMESTAMP: u64 = 1_795_942_800;
-
-/// [`TIMESTAMP`] in a time zone an hour ahead of UTC: 10:00 there.
-fn now() -> LocalTime {
-    LocalTime { time: UNIX_EPOCH + Duration::from_secs(TIMESTAMP), utc_offset_minutes: 60 }
-}
-
-/// The comment on page `page` of `doc` whose text starts with `start`.
-fn by_text(doc: &Document, page: usize, start: &str) -> Comment {
-    doc.comments(page)
-        .into_iter()
-        .find(|c| c.text.as_deref().is_some_and(|t| t.starts_with(start)))
-        .unwrap_or_else(|| panic!("no comment saying {start:?} on page {page}"))
-}
-
-/// The comment at place `order` on page `page` of `doc`.
-fn at(doc: &Document, page: usize, order: usize) -> Comment {
-    doc.comments(page).into_iter().find(|c| c.order == order).unwrap_or_else(|| panic!("no comment {order}"))
-}
-
 /// Setting the text of the comment on page `page` at place `order` to `text`, now.
 fn set_text(page: usize, order: usize, text: &str) -> Edit {
     Edit::SetText { page, order, text: text.into(), time: now() }
-}
-
-/// `bytes` with `edits` applied, reopened.
-fn after(bytes: &Bytes, edits: &[Edit]) -> Document {
-    Document::open(apply_edits(bytes, edits).unwrap()).unwrap()
 }
 
 #[test]
@@ -160,16 +121,7 @@ fn a_comment_the_page_doesnt_have_is_an_error() {
 fn setting_text_changes_only_its_page_and_follows_the_comments_restriction() {
     let edit = set_text(2, 0, "Text.");
     assert_eq!(edit.changed_pages(), [2]);
-    for r in [
-        EditRestrictions::None,
-        EditRestrictions::Encrypted { fill_forms: true, attach_files: false, approval_signed: false },
-        EditRestrictions::CertifiedDocMdp { p: 1 },
-        EditRestrictions::CertifiedDocMdp { p: 3 },
-        EditRestrictions::HasApprovalSignature,
-        EditRestrictions::UsageRights,
-    ] {
-        assert_eq!(edit.allowed_by(r), r.can_edit_comments(), "{r:?}");
-    }
+    assert_follows_the_comments_restriction(&edit);
 }
 
 #[test]

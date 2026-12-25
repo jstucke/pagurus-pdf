@@ -7,16 +7,8 @@ use std::sync::Arc;
 
 mod common;
 
-use common::qpdf_check;
+use common::{fixture, qpdf_check, with_damaged_xref_offset};
 use pdfcore::{Bytes, Document, Edit, SaveOutcome, apply_edits, prepare_save};
-
-fn fixture(name: &str) -> Bytes {
-    let path = format!("{}/../fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
-    Arc::new(
-        std::fs::read(&path)
-            .unwrap_or_else(|e| panic!("{path}: {e} (run `cargo run -p pdfcore --example make_fixture`)")),
-    )
-}
 
 /// What a save of `bytes` writes, which is their compacted rewrite.
 fn compacted(bytes: &Bytes) -> Bytes {
@@ -305,14 +297,6 @@ fn an_encrypted_signed_certified_or_usage_rights_document_is_saved_as_given() {
     ] {
         assert_saved_as_given(&fixture(name), SaveOutcome::Incremental);
     }
-}
-
-/// `name`'s bytes with `startxref` pointing past the end: hayro rebuilds the cross-reference data.
-fn with_damaged_xref_offset(name: &str) -> Bytes {
-    let mut bytes = fixture(name).to_vec();
-    let at = bytes.windows(10).rposition(|w| w == b"startxref\n").expect("startxref") + 10;
-    bytes[at..].iter_mut().take_while(|b| b.is_ascii_digit()).for_each(|b| *b = b'9');
-    Arc::new(bytes)
 }
 
 #[test]

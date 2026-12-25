@@ -13,8 +13,9 @@
   `git config blame.ignoreRevsFile .git-blame-ignore-revs`.
 - Rune docs: `crates/rune/README.md` and `examples/` at the rev pinned in Cargo.toml; clone the
   repo it names (our fork github.com/jstucke/rune while it pins one, for printing and email: ADR 0005).
-- Verify UI changes headlessly: `Runtime` tests in `viewer/src/main.rs` (read drawn positions
-  with `rt.presented`, not `rect`), and `target/debug/pagurus-pdf FILE --snap out.png --at 1`.
+- Verify UI changes headlessly: `Runtime` tests in `viewer/src/tests/`, a file per topic, with general
+  helpers in `viewer/src/tests.rs` (read drawn positions with `rt.presented`, not `rect`), and
+  `target/debug/pagurus-pdf FILE --snap out.png --at 1`.
 - Tests use `fixtures/viewer-test.pdf`; extend `pdfcore/examples/make_fixture.rs` for new cases.
   It also writes `viewer-test-comments.pdf` (comments), `viewer-test-outline-open.pdf` and
   `viewer-test-xref-stream.pdf` (xref stream, object stream: edits on the other xref kind),
