@@ -124,9 +124,9 @@ impl State {
         let all: Vec<usize> = (0..before).collect();
         self.rebuild(0, &all, tx);
         self.refresh_outline(document.outline());
-        self.form_effects.enqueue(messages, Vec::new());
+        self.per_doc.form_effects.enqueue(messages, Vec::new());
         if after != before {
-            self.selected_pages = SelectedPages::only(self.page);
+            self.per_doc.selected_pages = SelectedPages::only(self.per_doc.page);
             return Ok(Some(Missing::Pages(after - before)));
         }
         let comments = |doc: &Document| -> Vec<_> { (0..after).map(|page| doc.comments(page)).collect() };

@@ -226,13 +226,13 @@ fn text_width(text: &str) -> f32 {
 
 /// The page number, as the toolbar shows it ("3 / 12").
 fn page_number(s: &State, pages: usize) -> String {
-    format!("{} / {}", s.page + 1, pages)
+    format!("{} / {}", s.per_doc.page + 1, pages)
 }
 
 /// What the toolbar says while a copy or a mark waits for text ("Copying… 12 pages to go").
 fn waiting(s: &State) -> Option<String> {
-    (s.copy_pending || s.mark_pending.is_some()).then(|| {
-        let doing = if s.copy_pending { "Copying" } else { "Marking" };
+    (s.per_doc.copy_pending || s.per_doc.mark_pending.is_some()).then(|| {
+        let doing = if s.per_doc.copy_pending { "Copying" } else { "Marking" };
         format!("{doing}… {} pages to go", s.missing_text().len())
     })
 }
@@ -356,14 +356,14 @@ fn group_buttons(s: &State, g: Group, pages: usize, t: &Theme) -> Vec<El> {
             view_mode_button(s, ViewMode::SinglePage, &FILE, "Single page", "singlepage", t),
         ],
         Group::History => vec![
-            action_icon_button(&ARROW_LEFT, "Back (Alt+Left)", "back", s.history.can_go_back(), t, |s, tx| {
+            action_icon_button(&ARROW_LEFT, "Back (Alt+Left)", "back", s.per_doc.history.can_go_back(), t, |s, tx| {
                 s.go_back(tx)
             }),
             action_icon_button(
                 &ARROW_RIGHT,
                 "Forward (Alt+Right)",
                 "forward",
-                s.history.can_go_forward(),
+                s.per_doc.history.can_go_forward(),
                 t,
                 |s, tx| s.go_forward(tx),
             ),
@@ -375,10 +375,12 @@ fn group_buttons(s: &State, g: Group, pages: usize, t: &Theme) -> Vec<El> {
         ],
         Group::Pages => vec![
             action_icon_button(&CARET_LEFT, "Previous page", "prev", true, t, |s, tx| {
-                s.go_to_page(s.page.saturating_sub(1), tx)
+                s.go_to_page(s.per_doc.page.saturating_sub(1), tx)
             }),
             text(page_number(s, pages)).key("pageno").font(NUMBERS).color(t.text_secondary),
-            action_icon_button(&CARET_RIGHT, "Next page", "next", true, t, |s, tx| s.go_to_page(s.page + 1, tx)),
+            action_icon_button(&CARET_RIGHT, "Next page", "next", true, t, |s, tx| {
+                s.go_to_page(s.per_doc.page + 1, tx)
+            }),
         ],
         Group::Zoom => vec![
             action_icon_button(&MINUS, "Zoom out", "zoomout", true, t, |s, tx| s.zoom_step(false, tx)),
@@ -484,20 +486,22 @@ fn more_menu(s: &State, moved: &[Group], pages: usize, t: &Theme, k: &Kit, layer
                 .item(
                     more_item("Back", "back", |s, tx| s.go_back(tx))
                         .shortcut("Alt+Left")
-                        .disabled(!s.history.can_go_back()),
+                        .disabled(!s.per_doc.history.can_go_back()),
                 )
                 .item(
                     more_item("Forward", "forward", |s, tx| s.go_forward(tx))
                         .shortcut("Alt+Right")
-                        .disabled(!s.history.can_go_forward()),
+                        .disabled(!s.per_doc.history.can_go_forward()),
                 ),
             Group::Pages => menu
-                .group_label(format!("Page {} of {pages}", s.page + 1))
+                .group_label(format!("Page {} of {pages}", s.per_doc.page + 1))
                 .item(
-                    more_item("Previous page", "prev", |s, tx| s.go_to_page(s.page.saturating_sub(1), tx))
+                    more_item("Previous page", "prev", |s, tx| s.go_to_page(s.per_doc.page.saturating_sub(1), tx))
                         .disabled(s.no_pages()),
                 )
-                .item(more_item("Next page", "next", |s, tx| s.go_to_page(s.page + 1, tx)).disabled(s.no_pages())),
+                .item(
+                    more_item("Next page", "next", |s, tx| s.go_to_page(s.per_doc.page + 1, tx)).disabled(s.no_pages()),
+                ),
             Group::Zoom => menu
                 .group_label(format!("Zoom {:.0} %", s.zoom * 100.0))
                 .item(more_item("Zoom out", "zoomout", |s, tx| s.zoom_step(false, tx)).shortcut("Ctrl+−"))

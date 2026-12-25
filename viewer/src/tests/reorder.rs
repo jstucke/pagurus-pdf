@@ -150,7 +150,7 @@ fn reordering_keeps_cached_images_text_and_comments_and_updates_links_and_outlin
     let (id1, pix1, th1, txt1) = snapshot(&rt, 1);
     let (id2, pix2, th2, txt2) = snapshot(&rt, 2);
     assert_eq!(link_pages(&rt, 0), [1, 2, 1, 2, 1]);
-    rt.state.outline.set_expanded("2", false);
+    rt.state.per_doc.outline.set_expanded("2", false);
 
     // Move page 0 to the end: [1, 2, 0] (old 0 -> 2, old 1 -> 0, old 2 -> 1).
     click_thumb(&mut rt, 0, Mods::default());
@@ -180,14 +180,14 @@ fn reordering_keeps_cached_images_text_and_comments_and_updates_links_and_outlin
     assert_eq!(link_pages(&rt, 2), [0, 1, 0, 1, 0]);
 
     // Outline follows moved pages and keeps expanded/collapsed state.
-    let entry_page = |rt: &Runtime<State>, id: &str| match &rt.state.outline.get(id).unwrap().action {
+    let entry_page = |rt: &Runtime<State>, id: &str| match &rt.state.per_doc.outline.get(id).unwrap().action {
         Some(pdfcore::Action::Jump(d)) => Some(d.page),
         _ => None,
     };
     assert_eq!(entry_page(&rt, "0"), Some(2), "1 Introduction -> page 3");
     assert_eq!(entry_page(&rt, "1"), Some(0), "2 Second Page -> page 1");
     assert_eq!(entry_page(&rt, "2.0"), Some(1), "3 Conclusions (named dest) -> page 2");
-    assert!(!rt.state.outline.is_expanded("2"), "collapsed state preserved");
+    assert!(!rt.state.per_doc.outline.is_expanded("2"), "collapsed state preserved");
 }
 
 #[test]
@@ -204,7 +204,7 @@ fn reordering_clears_text_selection_and_remaps_history_and_open_comment_card() {
     leave_card_text(&mut rt);
     command(&mut rt, 'a');
     settle(&mut rt);
-    assert!(rt.state.sel.is_some());
+    assert!(rt.state.per_doc.sel.is_some());
 
     // Reorder so old index 0 -> 2 and old index 1 -> 3: [2, 3, 0, 1, 4, 5].
     let comments_before = rt.state.doc.as_ref().unwrap().pages[1].comments.clone();
@@ -213,9 +213,9 @@ fn reordering_clears_text_selection_and_remaps_history_and_open_comment_card() {
         s.reorder_pages(vec![2, 3, 0, 1, 4, 5], tx);
     });
     settle(&mut rt);
-    assert!(rt.state.sel.is_none(), "text selection cleared");
+    assert!(rt.state.per_doc.sel.is_none(), "text selection cleared");
     assert_eq!(rt.state.doc.as_ref().unwrap().pages[3].comments, comments_before, "cached comments moved with page");
-    assert_eq!(rt.state.card.map(|c| c.page), Some(3), "comment card remapped to index 3");
+    assert_eq!(rt.state.per_doc.card.map(|c| c.page), Some(3), "comment card remapped to index 3");
     assert_eq!(card(&rt), Some(open.clone()), "comment card stayed open");
     assert_eq!(shown_text(&rt, "pageno"), "4 / 6", "reading view followed current page");
 
@@ -229,7 +229,7 @@ fn reordering_clears_text_selection_and_remaps_history_and_open_comment_card() {
 
     // Undo restores order, card page, and view.
     press(&mut rt, "undo");
-    assert_eq!(rt.state.card.map(|c| c.page), Some(1));
+    assert_eq!(rt.state.per_doc.card.map(|c| c.page), Some(1));
     assert_eq!(card(&rt), Some(open));
     assert_eq!(shown_text(&rt, "pageno"), "2 / 6");
 }

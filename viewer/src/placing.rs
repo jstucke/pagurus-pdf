@@ -78,12 +78,12 @@ fn page_box(from: Point, to: Point, size: [f32; 2]) -> Rect {
 impl State {
     /// Is placing mode on?
     pub(crate) fn is_placing(&self) -> bool {
-        self.placing.is_some()
+        self.per_doc.placing.is_some()
     }
 
     /// What the hint bar says; None while placing mode is off.
     pub(crate) fn placing_hint(&self) -> Option<String> {
-        self.placing.as_ref()?;
+        self.per_doc.placing.as_ref()?;
         Some(if self.can_sign_in_new_field() {
             HINT.to_string()
         } else {
@@ -96,7 +96,8 @@ impl State {
     /// none.
     pub(crate) fn sign_blocked(&self) -> Option<&'static str> {
         let new_field = self.doc.as_ref()?.block_reason(Action::SignInNewField)?;
-        let in_a_field = self.field_signing_blocked().is_none() && !self.signature_list.empty_fields().is_empty();
+        let in_a_field =
+            self.field_signing_blocked().is_none() && !self.per_doc.signature_list.empty_fields().is_empty();
         (!in_a_field).then_some(new_field)
     }
 
@@ -108,7 +109,7 @@ impl State {
     /// Is there a place to choose on the pages: anywhere on them, or an empty signature field
     /// with a spot?
     fn has_place_on_pages(&self) -> bool {
-        let fields = self.signature_list.empty_fields();
+        let fields = self.per_doc.signature_list.empty_fields();
         self.can_sign_in_new_field()
             || (self.doc.is_some()
                 && self.field_signing_blocked().is_none()
@@ -122,12 +123,12 @@ impl State {
         if self.doc.is_none() || self.sign_blocked().is_some() {
             return;
         }
-        if self.placing.take().is_some() {
+        if self.per_doc.placing.take().is_some() {
             return;
         }
         self.commit_and_close_card(tx);
         if self.has_place_on_pages() {
-            self.placing = Some(Placing::default());
+            self.per_doc.placing = Some(Placing::default());
             // The keys go to the pages, from a list in the sidebar, say: Space pans.
             tx.blur();
         } else {
@@ -145,7 +146,7 @@ impl State {
         }
         let leaves = e.key == Key::Escape && !self.dialog_open() && !self.overlays.has_menu() && self.is_placing();
         if leaves {
-            self.placing = None;
+            self.per_doc.placing = None;
         }
         self.placing_escaped = leaves;
         leaves
@@ -154,7 +155,7 @@ impl State {
     /// Notes that `d`, a drag on the pages, was canceled, if it was, and drops its box. Esc may
     /// have done it, which Rune gives to nothing else: [`State::placing_key_up`] tells.
     pub(crate) fn note_canceled_drag(&mut self, d: &Drag) {
-        if let Some(placing) = self.placing.as_mut().filter(|_| d.cancelled()) {
+        if let Some(placing) = self.per_doc.placing.as_mut().filter(|_| d.cancelled()) {
             *placing = Placing { press: None, canceled: true };
         }
     }
@@ -162,12 +163,12 @@ impl State {
     /// A key release: that of the Esc that canceled a drag on the pages leaves placing mode. True
     /// if it did.
     pub(crate) fn placing_key_up(&mut self, e: &KeyEvent) -> bool {
-        e.key == Key::Escape && self.placing.take_if(|p| p.canceled).is_some()
+        e.key == Key::Escape && self.per_doc.placing.take_if(|p| p.canceled).is_some()
     }
 
     /// The window lost the focus: that canceled the drag, not Esc.
     pub(crate) fn placing_survives_window_switch(&mut self) {
-        if let Some(placing) = &mut self.placing {
+        if let Some(placing) = &mut self.per_doc.placing {
             placing.canceled = false;
         }
     }
@@ -177,12 +178,12 @@ impl State {
     /// own. True when the view must re-run.
     pub(crate) fn poll_placing(&mut self) -> bool {
         let over = self.dialog_open() || self.overlays.has_menu();
-        let Some(placing) = &mut self.placing else { return false };
+        let Some(placing) = &mut self.per_doc.placing else { return false };
         placing.canceled &= !over;
         if self.has_place_on_pages() {
             return false;
         }
-        self.placing = None;
+        self.per_doc.placing = None;
         true
     }
 
@@ -194,12 +195,12 @@ impl State {
 
     /// Is a press under way that chooses a place on a page?
     pub(crate) fn presses_place(&self) -> bool {
-        self.placing.as_ref().is_some_and(|p| p.press.is_some())
+        self.per_doc.placing.as_ref().is_some_and(|p| p.press.is_some())
     }
 
     /// The page and the box being dragged on it, in page points.
     pub(crate) fn dragged_box(&self) -> Option<(usize, Rect)> {
-        let press = self.placing.as_ref()?.press.filter(|p| p.dragged)?;
+        let press = self.per_doc.placing.as_ref()?.press.filter(|p| p.dragged)?;
         Some((press.page, page_box(press.from, press.to, self.page_size(press.page))))
     }
 
@@ -212,10 +213,10 @@ impl State {
             let on = self.page_under(d.x, d.y).filter(|_| self.can_sign_in_new_field());
             let press = on.zip(self.doc.as_ref());
             let press = press.map(|((page, at), doc)| Press { doc: doc.id, page, from: at, to: at, dragged: false });
-            self.placing = Some(Placing { press, canceled: false });
+            self.per_doc.placing = Some(Placing { press, canceled: false });
             return;
         }
-        let Some(before) = self.placing.as_mut().and_then(|p| p.press.take()) else { return };
+        let Some(before) = self.per_doc.placing.as_mut().and_then(|p| p.press.take()) else { return };
         // A key can change the document or turn the page during a drag: that drops it.
         let Some(lay) = self.layout().filter(|lay| lay.shown.contains(&before.page)) else { return };
         if self.doc.as_ref().is_none_or(|doc| doc.id != before.doc) {
@@ -235,7 +236,7 @@ impl State {
             };
             return self.sign_at(place, tx);
         }
-        self.placing = Some(Placing { press: Some(press), canceled: false });
+        self.per_doc.placing = Some(Placing { press: Some(press), canceled: false });
         if press.dragged {
             if tx.drag_repeat() && press.to == before.to {
                 tx.live_only();

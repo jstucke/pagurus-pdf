@@ -277,8 +277,8 @@ impl State {
     /// The pages the page actions act on: the selected ones, or the page the reader is on if
     /// none are.
     pub(crate) fn pages_to_act_on(&self) -> Vec<usize> {
-        let selected = self.selected_pages.pages();
-        if selected.is_empty() { vec![self.page] } else { selected }
+        let selected = self.per_doc.selected_pages.pages();
+        if selected.is_empty() { vec![self.per_doc.page] } else { selected }
     }
 
     /// Why Delete is disabled for pages `pages`: the document is read-only, or they're every
@@ -302,7 +302,7 @@ impl State {
         self.edit(Edit::DeletePages { pages }, tx);
         // The thumbnail selected now, in view.
         let cols = self.thumbs_in_view.cols.max(1);
-        tx.scroll_into_view_in(SCROLL, row_key(cols, self.selected_pages.cursor() / cols));
+        tx.scroll_into_view_in(SCROLL, row_key(cols, self.per_doc.selected_pages.cursor() / cols));
     }
 
     /// Rotates pages `pages` a quarter turn `rotation`.
@@ -332,7 +332,7 @@ impl State {
             return false;
         }
         let cols = self.thumbs_in_view.cols.max(1);
-        tx.scroll_into_view_in(SCROLL, row_key(cols, self.selected_pages.cursor() / cols));
+        tx.scroll_into_view_in(SCROLL, row_key(cols, self.per_doc.selected_pages.cursor() / cols));
         true
     }
 
@@ -352,17 +352,17 @@ impl State {
     /// page that went was, and `came_back` the pages an undo brought back: they're selected.
     fn pages_moved(&mut self, moved: &dyn Fn(usize) -> Option<usize>, slot: Option<usize>, came_back: &[usize]) {
         let last = self.page_count().saturating_sub(1);
-        self.page = moved(self.page).or(slot).unwrap_or(0).min(last);
-        self.sel = None;
+        self.per_doc.page = moved(self.per_doc.page).or(slot).unwrap_or(0).min(last);
+        self.per_doc.sel = None;
         self.clear_sidebar_transient();
-        self.history.remap(moved);
+        self.per_doc.history.remap(moved);
         self.comments_follow(|id| id.after_pages_moved(moved));
         if !came_back.is_empty() {
-            self.selected_pages = SelectedPages::of(came_back, self.page);
+            self.per_doc.selected_pages = SelectedPages::of(came_back, self.per_doc.page);
         } else if let Some(slot) = slot {
-            self.selected_pages = SelectedPages::of(&[slot], self.page);
+            self.per_doc.selected_pages = SelectedPages::of(&[slot], self.per_doc.page);
         } else {
-            self.selected_pages.remap(moved, self.page);
+            self.per_doc.selected_pages.remap(moved, self.per_doc.page);
         }
     }
 
@@ -370,12 +370,12 @@ impl State {
     /// a comment is now (see [`CommentId::after_pages_moved`], [`CommentId::after_delete`]), None
     /// if it went; the card on one that went closes, and the selected comment goes.
     fn comments_follow(&mut self, moved: impl Fn(CommentId) -> Option<CommentId>) {
-        match self.card.map(&moved) {
-            Some(Some(card)) => self.card = Some(card),
+        match self.per_doc.card.map(&moved) {
+            Some(Some(card)) => self.per_doc.card = Some(card),
             Some(None) => self.close_card(),
             None => {}
         }
-        self.comment_list.follow(moved);
+        self.per_doc.comment_list.follow(moved);
     }
 
     /// After a rebuild to `document`, which changed pages `changed`: the card stays on its
@@ -383,7 +383,7 @@ impl State {
     /// page changed, that page's comments are read again at once, not with its text, so the card
     /// shows where it was; it closes if its comment is gone (an undo took its mark away).
     fn card_follows(&mut self, document: &Document, changed: &[PageId]) {
-        let Some(card) = self.card else { return };
+        let Some(card) = self.per_doc.card else { return };
         if let Some(page) = self.doc.as_mut().and_then(|d| d.pages.get_mut(card.page))
             && changed.contains(&page.id)
         {
@@ -485,7 +485,7 @@ impl State {
         }
         // Where the page the reader is on shows, to keep it there.
         // Without pages there is nothing to keep in place: the scroll offset stays as it is.
-        let here = if self.no_pages() { None } else { self.position_on(self.page, [0.0, 0.0]) };
+        let here = if self.no_pages() { None } else { self.position_on(self.per_doc.page, [0.0, 0.0]) };
         let Some(doc) = self.doc.as_mut() else { return false };
         let old_ids: Vec<PageId> = doc.pages.iter().map(|p| p.id).collect();
         let old_sizes: Vec<[f32; 2]> = doc.pages.iter().map(|p| p.size).collect();
@@ -548,11 +548,11 @@ impl State {
             self.refresh_outline(document.outline());
         } else {
             // The text marked on a changed page is in its old geometry.
-            if self.sel.as_ref().is_some_and(|sel| {
+            if self.per_doc.sel.as_ref().is_some_and(|sel| {
                 let (a, b) = sel.ordered();
                 changed.iter().any(|p| (a.page..=b.page).contains(p))
             }) {
-                self.sel = None;
+                self.per_doc.sel = None;
             }
         }
         if let Some((page, gone, forward)) = &comments_moved {
@@ -567,10 +567,10 @@ impl State {
         {
             self.overlays.comment_menu = None;
         }
-        self.submitted.clear();
-        self.attached_files.refresh(document.attached_files());
-        self.comment_list.refresh(&document);
-        self.signature_list.set_fields(SignatureFields::read(&document));
+        self.per_doc.submitted.clear();
+        self.per_doc.attached_files.refresh(document.attached_files());
+        self.per_doc.comment_list.refresh(&document);
+        self.per_doc.signature_list.set_fields(SignatureFields::read(&document));
         // The file it was open on may be gone.
         self.overlays.file_menu = None;
         self.title = self.window_title();
@@ -591,15 +591,15 @@ impl State {
             self.scroll_to_position(pos, [0.0, 0.0], tx);
             // The page the view says the reader is on: near the end, a page before `pos`'s
             // when the last pages share the view.
-            self.page = self.current_page();
+            self.per_doc.page = self.current_page();
             // Where a thumbnail's jump landed has moved with it (see `pages`).
-            if self.selected_pages.landed.is_some() {
-                self.selected_pages.landed = self.here();
+            if self.per_doc.selected_pages.landed.is_some() {
+                self.per_doc.selected_pages.landed = self.here();
             }
         }
         if structural {
             // The pages selected now stay until the reader moves on from this page.
-            self.selected_pages.on = self.page;
+            self.per_doc.selected_pages.on = self.per_doc.page;
         }
         true
     }

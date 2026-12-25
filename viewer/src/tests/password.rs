@@ -491,10 +491,10 @@ fn unlocking_leaves_the_page_zoom_and_selection_and_printing_again_doesnt_ask() 
     assert!(!selected.is_empty());
     let view = |rt: &Runtime<State>| {
         let opened_id = rt.state.doc.as_ref().unwrap().opened_id;
-        (opened_id, rt.state.page, rt.state.zoom, rt.presented("page1").expect("page 2 drawn").0)
+        (opened_id, rt.state.per_doc.page, rt.state.zoom, rt.presented("page1").expect("page 2 drawn").0)
     };
     let before = view(&rt);
-    assert_eq!(rt.state.page, 1);
+    assert_eq!(rt.state.per_doc.page, 1);
 
     ask_to_unlock(&mut rt);
     enter(&mut rt, "owner");

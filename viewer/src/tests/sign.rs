@@ -817,7 +817,7 @@ fn typing_in_the_comment_card_is_committed_before_the_dialog() {
     rt.update(|s, tx| s.sign_at(SignaturePlace::Invisible { page: 0 }, tx));
     settle(&mut rt);
     assert!(asking(&rt), "its own commit doesn't close it");
-    assert!(rt.state.card.is_none() && rt.state.dirty());
+    assert!(rt.state.per_doc.card.is_none() && rt.state.dirty());
     let text = rt.state.doc.as_ref().unwrap().pages[0].comments[0].text.clone().unwrap_or_default();
     assert!(text.contains("Checked."), "{text:?}");
 }
@@ -912,7 +912,7 @@ fn a_dragged_box_makes_a_visible_signature_and_an_empty_field_holds_one() {
     unlocked(&mut rt);
     press_key(&mut rt, Key::Enter);
     save_copy_as(&mut rt, Some(dir.path("box.pdf")));
-    let s = rt.state.signature_list.rows()[0].signature.clone();
+    let s = rt.state.per_doc.signature_list.rows()[0].signature.clone();
     let r = s.rect.expect("visible");
     assert_eq!([r.x0, r.y0, r.x1, r.y1].map(f64::round), [100.0, 500.0, 300.0, 560.0]);
 
@@ -922,9 +922,9 @@ fn a_dragged_box_makes_a_visible_signature_and_an_empty_field_holds_one() {
     unlocked(&mut rt);
     press_key(&mut rt, Key::Enter);
     save_copy_as(&mut rt, Some(dir.path("field.pdf")));
-    let signed: Vec<_> = rt.state.signature_list.rows().iter().map(|r| r.signature.field.clone()).collect();
+    let signed: Vec<_> = rt.state.per_doc.signature_list.rows().iter().map(|r| r.signature.field.clone()).collect();
     assert_eq!(signed, ["Seller", "Buyer"]);
-    assert_eq!(rt.state.signature_list.empty_fields().len(), 2);
+    assert_eq!(rt.state.per_doc.signature_list.empty_fields().len(), 2);
     assert_eq!(bar(&rt).as_deref(), Some(BY_RSA_TWICE), "the earlier signature is intact too");
 }
 
@@ -985,7 +985,7 @@ fn where_deleted_content_would_stay_in_the_copy_it_asks_first() {
     press(&mut rt, "sign-submit");
     press(&mut rt, "signdeleted-sign");
     save_copy_as(&mut rt, Some(dir.path("copy.pdf")));
-    assert_eq!(rt.state.signature_list.rows().len(), 2, "signed twice now");
+    assert_eq!(rt.state.per_doc.signature_list.rows().len(), 2, "signed twice now");
     assert!(failure(&rt).is_none());
 
     // Nor does it ask where nothing was deleted.
@@ -1110,7 +1110,7 @@ fn a_certified_document_is_signed_where_it_allows_it_and_a_broken_signature_stay
         save_copy_as(&mut rt, Some(dir.path("copy.pdf")));
         assert_eq!(failure(&rt), None, "{path}");
         let intact = |s: &pdfcore::Signature| s.outcome == pdfcore::SignatureOutcome::Intact;
-        let found: Vec<_> = rt.state.signature_list.rows().iter().map(|r| intact(&r.signature)).collect();
+        let found: Vec<_> = rt.state.per_doc.signature_list.rows().iter().map(|r| intact(&r.signature)).collect();
         assert_eq!(found, outcomes, "{path}");
     }
 }

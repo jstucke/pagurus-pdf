@@ -11,7 +11,7 @@ pub(crate) enum ViewMode {
     /// All pages one below the other, scrolling smoothly through them.
     #[default]
     Continuous,
-    /// One page at a time, the shown page being [`State::page`].
+    /// One page at a time, the shown page being [`crate::state::PerDoc::page`].
     SinglePage,
 }
 
@@ -46,7 +46,7 @@ impl State {
             self.commit_and_close_card(tx);
         }
         self.view_mode = view_mode;
-        self.page = page;
+        self.per_doc.page = page;
         if view_mode == ViewMode::SinglePage || self.fit == Some(Fit::Page) {
             self.set_fit(view_mode.fit());
         }

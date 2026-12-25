@@ -57,7 +57,7 @@ impl State {
         let x = (sx - e.dx).clamp(0.0, max[0]);
         // Only a mostly vertical wheel turns the page.
         if e.dy.abs() <= e.dx.abs() || !self.at_page_edge(direction) {
-            self.wheel_build = None;
+            self.per_doc.wheel_build = None;
             self.jump_to(x, (sy - e.dy).clamp(0.0, max[1]), tx);
             return true;
         }
@@ -70,13 +70,13 @@ impl State {
         if e.momentum {
             return true;
         }
-        let travel = match self.wheel_build {
+        let travel = match self.per_doc.wheel_build {
             Some(b) if b.travel * e.dy > 0.0 => b.travel,
             _ => 0.0,
         } + e.dy;
-        self.wheel_build = Some(WheelBuild { travel, page: self.page, scroll: self.scroll.get() });
+        self.per_doc.wheel_build = Some(WheelBuild { travel, page: self.per_doc.page, scroll: self.scroll.get() });
         if !e.precise || travel.abs() >= NOTCH {
-            self.wheel_build = None;
+            self.per_doc.wheel_build = None;
             if self.turn_to_neighbor(direction, direction.scroll_landing(), tx) {
                 self.wheel_turned_at = self.now;
             }
@@ -86,8 +86,8 @@ impl State {
 
     /// Drops the wheel build-up if the view has moved (scrolled, turned) since it built up.
     pub(crate) fn drop_stale_wheel_build(&mut self) {
-        if self.wheel_build.is_some_and(|b| b.page != self.page || b.scroll != self.scroll.get()) {
-            self.wheel_build = None;
+        if self.per_doc.wheel_build.is_some_and(|b| b.page != self.per_doc.page || b.scroll != self.scroll.get()) {
+            self.per_doc.wheel_build = None;
         }
     }
 }

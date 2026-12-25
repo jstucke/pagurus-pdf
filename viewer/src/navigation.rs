@@ -179,7 +179,7 @@ impl State {
         let at = |x: f64, y: f64| self.viewport_point(Position { page, point: Point::new(x, y) });
         let (Some([x0, y0]), Some([x1, y1])) = (at(area.x0, area.y0), at(area.x1, area.y1)) else { return };
         let [w, h] = self.viewport;
-        let shown = self.view_mode == ViewMode::Continuous || page == self.page;
+        let shown = self.view_mode == ViewMode::Continuous || page == self.per_doc.page;
         let across = x0 >= 0.0 && x1 <= w;
         if shown && across && y0 >= 0.0 && y1 <= h {
             return;
@@ -208,7 +208,7 @@ impl State {
         let [sx, _] = self.scroll.get();
         let y = (lay.rects[page][1] - GAP / 2.0).max(0.0);
         self.jump_to(sx, y, tx);
-        self.page = page;
+        self.per_doc.page = page;
     }
 
     /// Page turn (Single page): show `page` (the last one if past it), landing at its top or
@@ -232,18 +232,18 @@ impl State {
     /// closes the comment card, whose comment it hides, its typing committed.
     pub(crate) fn show_page(&mut self, page: usize, tx: &mut Tx) {
         let page = page.min(self.page_count().saturating_sub(1));
-        if page != self.page {
+        if page != self.per_doc.page {
             self.commit_and_close_card(tx);
         }
-        self.page = page;
+        self.per_doc.page = page;
     }
 
     /// Page turn to the next or previous page (`direction`), landing as `landing` says.
     /// Nothing happens past the first or last page (false).
     pub(crate) fn turn_to_neighbor(&mut self, direction: Direction, landing: Landing, tx: &mut Tx) -> bool {
         let page = match direction {
-            Direction::Forward => self.page + 1,
-            Direction::Back => self.page.wrapping_sub(1),
+            Direction::Forward => self.per_doc.page + 1,
+            Direction::Back => self.per_doc.page.wrapping_sub(1),
         };
         let turns = page < self.page_count();
         if turns {

@@ -42,7 +42,7 @@ fn insert_toast(rt: &Runtime<State>) -> Vec<String> {
 
 /// The outline's top-level titles.
 fn outline_titles(rt: &Runtime<State>) -> Vec<String> {
-    let tree = &rt.state.outline;
+    let tree = &rt.state.per_doc.outline;
     tree.children(None).filter_map(|id| tree.get(id)).map(|e| e.title.clone()).collect()
 }
 
@@ -210,18 +210,18 @@ fn inserting_clears_the_text_selection_and_the_history_and_comment_card_follow_t
     // Jump from page 1 to page 2, so Back has page 1; open a card on page 2; select all text.
     click_thumb(&mut rt, 1, Mods::default());
     click_comment(&mut rt, 1, 0);
-    assert_eq!(rt.state.card.map(|c| c.page), Some(1));
+    assert_eq!(rt.state.per_doc.card.map(|c| c.page), Some(1));
     leave_card_text(&mut rt);
     command(&mut rt, 'a');
     settle(&mut rt);
-    assert!(rt.state.sel.is_some());
+    assert!(rt.state.per_doc.sel.is_some());
 
     rt.update(|s, tx| {
         s.insert_pages(0, &[SOURCE.into()], tx);
     });
     settle(&mut rt);
-    assert!(rt.state.sel.is_none(), "text selection cleared");
-    assert_eq!(rt.state.card.map(|c| c.page), Some(4), "the card follows its page");
+    assert!(rt.state.per_doc.sel.is_none(), "text selection cleared");
+    assert_eq!(rt.state.per_doc.card.map(|c| c.page), Some(4), "the card follows its page");
     assert_eq!(shown_text(&rt, "pageno"), "1 / 9", "the view on the first page inserted");
     // Back: to page 2 where the insert's jump left from (now page 5), then to page 1 (now 4).
     rt.update(|s, tx| s.go_back(tx));

@@ -309,7 +309,7 @@ impl State {
     /// Starts signing at `place`, which ends placing mode: shows the Sign dialog, or the password
     /// dialog for the file last signed with, any typing in the comment card committed first.
     pub(crate) fn sign_at(&mut self, place: SignaturePlace, tx: &mut Tx) {
-        self.placing = None;
+        self.per_doc.placing = None;
         self.commit_and_close_card(tx);
         let Some(doc) = self.doc.as_ref().map(|d| d.id) else { return };
         let last = self.settings_file.as_deref().map(Settings::read).unwrap_or_default().signing;

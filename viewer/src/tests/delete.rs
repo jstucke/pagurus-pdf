@@ -178,7 +178,7 @@ fn the_history_forgets_only_places_on_deleted_pages_and_the_others_follow_their_
     // Page 1, where Back would go, goes.
     rt.update(|s, tx| s.delete_pages(vec![0], tx));
     settle(&mut rt);
-    assert!(!rt.state.history.can_go_back(), "its place is forgotten");
+    assert!(!rt.state.per_doc.history.can_go_back(), "its place is forgotten");
 }
 
 #[test]
@@ -211,11 +211,11 @@ fn the_comment_card_stays_with_its_comment_unless_its_page_goes_and_the_selectio
     leave_card_text(&mut rt);
     command(&mut rt, 'a');
     settle(&mut rt);
-    assert!(rt.state.sel.is_some());
+    assert!(rt.state.per_doc.sel.is_some());
     rt.update(|s, tx| s.delete_pages(vec![1], tx));
     settle(&mut rt);
     assert_eq!(card(&rt), Some(open), "still open on page 1");
-    assert!(rt.state.sel.is_none(), "the selection cleared");
+    assert!(rt.state.per_doc.sel.is_none(), "the selection cleared");
     // Its page goes.
     rt.update(|s, tx| s.delete_pages(vec![0], tx));
     settle(&mut rt);
@@ -232,7 +232,7 @@ fn a_card_on_a_later_page_moves_with_its_page() {
     let open = card(&rt).expect("the card shows");
     rt.update(|s, tx| s.delete_pages(vec![0], tx));
     settle(&mut rt);
-    assert_eq!(rt.state.card.map(|c| c.page), Some(0));
+    assert_eq!(rt.state.per_doc.card.map(|c| c.page), Some(0));
     assert_eq!(card(&rt), Some(open), "still open, on its page's new number");
 }
 
@@ -241,21 +241,21 @@ fn outline_entries_for_a_deleted_page_stay_as_headings_and_the_others_follow_the
     let mut rt = app();
     open_sidebar(&mut rt);
     let entry = |rt: &Runtime<State>, id: &str| {
-        let e = rt.state.outline.get(id).unwrap_or_else(|| panic!("entry {id}"));
+        let e = rt.state.per_doc.outline.get(id).unwrap_or_else(|| panic!("entry {id}"));
         let page = match &e.action {
             Some(pdfcore::Action::Jump(d)) => Some(d.page),
             _ => None,
         };
         (e.title.clone(), page)
     };
-    rt.state.outline.set_expanded("2", false);
+    rt.state.per_doc.outline.set_expanded("2", false);
     assert_eq!(entry(&rt, "1"), ("2 Second Page".to_string(), Some(1)));
     rt.update(|s, tx| s.delete_pages(vec![1], tx));
     settle(&mut rt);
     assert_eq!(entry(&rt, "1"), ("2 Second Page".to_string(), None), "a heading");
     assert_eq!(entry(&rt, "1.0").1, None, "its entry under it too");
     assert_eq!(entry(&rt, "2.0"), ("3 Conclusions".to_string(), Some(1)), "page 3 is page 2 now");
-    assert!(!rt.state.outline.is_expanded("2"), "entries stay open or closed as they were");
+    assert!(!rt.state.per_doc.outline.is_expanded("2"), "entries stay open or closed as they were");
 }
 
 #[test]

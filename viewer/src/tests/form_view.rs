@@ -155,7 +155,7 @@ fn pages_and_comments_are_read_only_but_attached_files_change() {
     assert_eq!(rt.state.files_blocked(), None, "attached files change as anywhere else");
     // Select all and copy take nothing from the placeholder page.
     command(&mut rt, 'a');
-    assert!(rt.state.sel.is_none());
+    assert!(rt.state.per_doc.sel.is_none());
     open_files(&mut rt);
     press(&mut rt, "add-file");
     assert!(rt.file_dialog().is_some(), "the Add file dialog");
@@ -182,7 +182,7 @@ fn a_dynamic_form_outside_the_subset_says_what_it_uses_instead_of_showing_its_pa
     assert!(!rt.state.dirty());
     assert!(rt.state.page_edits_blocked().is_some() && rt.state.comment_edits_blocked().is_some());
     command(&mut rt, 'a');
-    assert!(rt.state.sel.is_none());
+    assert!(rt.state.per_doc.sel.is_none());
     // The document stays open: its attached files as usual.
     open_sidebar(&mut rt);
     widen_sidebar(&mut rt);
@@ -230,7 +230,7 @@ fn a_dynamic_form_outside_the_subset_opens_scrolled_to_the_top() {
     open_document(&mut rt, std::path::Path::new(UNSUPPORTED));
     settle(&mut rt);
     assert_eq!(rt.state.scroll.get(), [0.0, 0.0]);
-    assert_eq!(rt.state.page, 0);
+    assert_eq!(rt.state.per_doc.page, 0);
 }
 
 #[test]

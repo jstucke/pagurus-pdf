@@ -207,15 +207,15 @@ impl State {
             self.overlays.comment_menu = None;
         }
         self.overlays.sidebar_menu = false;
-        self.thumb_gesture = None;
-        self.file_drop = None;
-        self.signature_list.forget_click();
+        self.per_doc.thumb_gesture = None;
+        self.per_doc.file_drop = None;
+        self.per_doc.signature_list.forget_click();
     }
 
     /// Drops any leftover `ThumbGesture::Released` marker after a frame's press queue has drained.
     pub(crate) fn clear_released_thumb_gesture(&mut self) {
-        if matches!(self.thumb_gesture, Some(ThumbGesture::Released)) {
-            self.thumb_gesture = None;
+        if matches!(self.per_doc.thumb_gesture, Some(ThumbGesture::Released)) {
+            self.per_doc.thumb_gesture = None;
         }
     }
 
@@ -226,23 +226,23 @@ impl State {
         if self.asks_to_repair(move |s, tx| s.drop_pages(page, again.0, again.1, tx)) {
             return;
         }
-        let prev_sel = (!self.selected_pages.contains(page)).then(|| {
-            let prev = self.selected_pages.clone();
-            self.selected_pages = SelectedPages::of(&moving, self.page);
+        let prev_sel = (!self.per_doc.selected_pages.contains(page)).then(|| {
+            let prev = self.per_doc.selected_pages.clone();
+            self.per_doc.selected_pages = SelectedPages::of(&moving, self.per_doc.page);
             prev
         });
         if !self.reorder_pages(new_order, tx)
             && let Some(prev) = prev_sel
         {
-            self.selected_pages = prev;
+            self.per_doc.selected_pages = prev;
         }
     }
 
     /// A press on page `page`'s thumbnail from `on_press_tx`: from assistive technology, or
     /// right after a pointer release that [`State::on_thumb_drag`] has already handled.
     pub(crate) fn on_thumb_press(&mut self, page: usize, tx: &mut Tx) {
-        if matches!(self.thumb_gesture, Some(ThumbGesture::Released)) {
-            self.thumb_gesture = None;
+        if matches!(self.per_doc.thumb_gesture, Some(ThumbGesture::Released)) {
+            self.per_doc.thumb_gesture = None;
             return;
         }
         self.press_thumbnail(page, tx);
@@ -260,34 +260,37 @@ impl State {
         let inside = (0.0..=d.w).contains(&d.x) && (0.0..=d.h).contains(&d.y) && in_view;
         match d.phase {
             Phase::Down => {
-                self.thumb_gesture = Some(ThumbGesture::Pressed { page });
+                self.per_doc.thumb_gesture = Some(ThumbGesture::Pressed { page });
             }
-            Phase::Move => match self.thumb_gesture.clone() {
+            Phase::Move => match self.per_doc.thumb_gesture.clone() {
                 Some(ThumbGesture::Pressed { page }) => {
                     if d.dx.hypot(d.dy) < DRAG_THRESHOLD {
                         return;
                     }
-                    let moving =
-                        if self.selected_pages.contains(page) { self.selected_pages.pages() } else { vec![page] };
+                    let moving = if self.per_doc.selected_pages.contains(page) {
+                        self.per_doc.selected_pages.pages()
+                    } else {
+                        vec![page]
+                    };
                     if self.page_edits_blocked().is_some() || moving.len() >= self.page_count() {
-                        self.thumb_gesture = Some(ThumbGesture::Ignored);
+                        self.per_doc.thumb_gesture = Some(ThumbGesture::Ignored);
                         return;
                     }
                     let target = in_view.then(|| self.drop_target_at(wx, wy));
                     tx.instant();
-                    self.thumb_gesture = Some(ThumbGesture::Dragging { moving, target });
+                    self.per_doc.thumb_gesture = Some(ThumbGesture::Dragging { moving, target });
                 }
                 Some(ThumbGesture::Dragging { moving, target: prev }) => {
                     let target = in_view.then(|| self.drop_target_at(wx, wy));
                     if target != prev {
                         tx.instant();
-                        self.thumb_gesture = Some(ThumbGesture::Dragging { moving, target });
+                        self.per_doc.thumb_gesture = Some(ThumbGesture::Dragging { moving, target });
                     }
                 }
                 _ => {}
             },
             Phase::Up => {
-                let gesture = self.thumb_gesture.take();
+                let gesture = self.per_doc.thumb_gesture.take();
                 let released = inside && !d.cancelled();
                 match gesture {
                     Some(ThumbGesture::Pressed { page }) if released => self.press_thumbnail(page, tx),
@@ -303,7 +306,7 @@ impl State {
                 // Set after any rebuild (which clears `thumb_gesture`) so Rune's queued press
                 // right behind this release is still consumed.
                 if released {
-                    self.thumb_gesture = Some(ThumbGesture::Released);
+                    self.per_doc.thumb_gesture = Some(ThumbGesture::Released);
                 }
             }
         }
@@ -312,7 +315,7 @@ impl State {
     /// The active thumbnail drag's moving pages and current drop target (if the pointer is over
     /// the thumbnail viewport).
     pub(crate) fn thumb_drag(&self) -> Option<(&[usize], Option<DropTarget>)> {
-        match &self.thumb_gesture {
+        match &self.per_doc.thumb_gesture {
             Some(ThumbGesture::Dragging { moving, target }) => Some((moving, *target)),
             _ => None,
         }
@@ -336,7 +339,7 @@ impl State {
     /// doc) and jumps there. Assistive technology's press is a plain click.
     pub(crate) fn press_thumbnail(&mut self, page: usize, tx: &mut Tx) {
         let mods = tx.mods();
-        self.selected_pages.click(page, mods);
+        self.per_doc.selected_pages.click(page, mods);
         self.jump_from_thumbnails(page, false, tx);
         self.focus_list(LIST, false, tx);
     }
@@ -350,30 +353,30 @@ impl State {
         } else {
             self.remember_jump(tx, go)
         }
-        self.selected_pages.on = self.page;
-        self.selected_pages.landed = self.here();
+        self.per_doc.selected_pages.on = self.per_doc.page;
+        self.per_doc.selected_pages.landed = self.here();
     }
 
     /// The reader is on page `page`: a single selection follows it there from another page, or
     /// once the view leaves where a thumbnail's jump landed, but not while it's still there.
     /// True if the selected pages changed.
     pub(crate) fn follow_page(&mut self, page: usize) -> bool {
-        let moved = page != self.selected_pages.on;
-        self.selected_pages.on = page;
-        let left_landing = match self.selected_pages.landed {
+        let moved = page != self.per_doc.selected_pages.on;
+        self.per_doc.selected_pages.on = page;
+        let left_landing = match self.per_doc.selected_pages.landed {
             Some(landed) if self.here().is_some_and(|here| same_place(landed, here)) => return false,
             // The page jumped to may not be the one the view says the reader is on.
             Some(_) => {
-                self.selected_pages.landed = None;
+                self.per_doc.selected_pages.landed = None;
                 true
             }
             None => false,
         };
-        let sel = &self.selected_pages;
+        let sel = &self.per_doc.selected_pages;
         if !(moved || left_landing) || sel.is_several() || sel.contains(page) {
             return false;
         }
-        self.selected_pages = SelectedPages::only(page);
+        self.per_doc.selected_pages = SelectedPages::only(page);
         true
     }
 
@@ -385,7 +388,7 @@ impl State {
             return false;
         }
         if e.is_command('a') {
-            self.selected_pages.select_all(n);
+            self.per_doc.selected_pages.select_all(n);
             return true;
         }
         let leave = |s: &mut State, tx: &mut Tx| {
@@ -414,15 +417,15 @@ impl State {
             self.reorder_pages_by(step, tx);
             return true;
         }
-        let to = self.selected_pages.cursor as isize + step;
+        let to = self.per_doc.selected_pages.cursor as isize + step;
         if !(0..n as isize).contains(&to) {
             return true;
         }
         let to = to as usize;
         if e.mods.shift {
-            self.selected_pages.extend_to(to);
+            self.per_doc.selected_pages.extend_to(to);
         } else {
-            self.selected_pages = SelectedPages::only(to);
+            self.per_doc.selected_pages = SelectedPages::only(to);
         }
         tx.scroll_into_view_in(SCROLL, row_key(cols as usize, to / cols as usize));
         self.jump_from_thumbnails(to, true, tx);
@@ -431,7 +434,7 @@ impl State {
 
     /// A right-click on page `page`'s thumbnail, at window point `at`: opens its context menu.
     pub(crate) fn open_thumb_menu(&mut self, page: usize, at: PointerPress) {
-        self.thumb_gesture = None;
+        self.per_doc.thumb_gesture = None;
         // The menu doesn't open over "Repair file?", nor late, after it.
         if self.typing_asks_to_repair(State::commit_card_text) {
             return;
@@ -443,7 +446,7 @@ impl State {
     /// its page alone.
     pub(crate) fn thumb_menu_pages(&self) -> Vec<usize> {
         match self.overlays.thumb_menu {
-            Some(m) if self.selected_pages.contains(m.page) => self.selected_pages.pages(),
+            Some(m) if self.per_doc.selected_pages.contains(m.page) => self.per_doc.selected_pages.pages(),
             Some(m) => vec![m.page],
             None => Vec::new(),
         }
@@ -465,9 +468,9 @@ impl State {
     /// Esc on several selected pages: leaves just the page the reader is on. True if there
     /// were several.
     pub(crate) fn clear_selected_pages(&mut self) -> bool {
-        let several = self.selected_pages.is_several();
+        let several = self.per_doc.selected_pages.is_several();
         if several {
-            self.selected_pages = SelectedPages::only(self.page);
+            self.per_doc.selected_pages = SelectedPages::only(self.per_doc.page);
         }
         several
     }

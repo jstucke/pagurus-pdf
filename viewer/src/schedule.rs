@@ -23,7 +23,7 @@ impl State {
                 let slot = &mut doc.pages[done.page];
                 slot.text_failed = done.text.is_none();
                 slot.text = done.text;
-                changed |= self.sel.is_some() || !done.links.is_empty() || !done.comments.is_empty();
+                changed |= self.per_doc.sel.is_some() || !done.links.is_empty() || !done.comments.is_empty();
                 slot.links = done.links;
                 slot.comments = done.comments;
             }
@@ -39,7 +39,7 @@ impl State {
             return false;
         }
         let Some((first, last)) = self.visible() else { return false };
-        let waiting = self.copy_pending || self.mark_pending.is_some();
+        let waiting = self.per_doc.copy_pending || self.per_doc.mark_pending.is_some();
         let copying = if waiting { self.missing_text() } else { Vec::new() };
         let settled = self.now - self.zoom_at >= SETTLE;
         let device = self.scale.get().max(1.0);
@@ -91,11 +91,11 @@ impl State {
                 }
             }
         }
-        if sig != self.submitted {
+        if sig != self.per_doc.submitted {
             let skipped = self.workers.as_ref().map_or(0, |w| w.submit(jobs));
             // Jobs for pages still being worked on were left out: forget this submission, so the
             // next poll (woken when the running job finishes) submits them again.
-            self.submitted = if skipped > 0 { Vec::new() } else { sig };
+            self.per_doc.submitted = if skipped > 0 { Vec::new() } else { sig };
         }
 
         // Release images and text layers well away from the viewport (text is kept while a

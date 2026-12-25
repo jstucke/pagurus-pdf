@@ -100,7 +100,7 @@ impl State {
         tx.open_file(options, move |s: &mut State, result, tx| {
             if for_form {
                 // Only this document's: one opened since has requests of its own.
-                s.form_effects.finish_add_file(opened);
+                s.per_doc.form_effects.finish_add_file(opened);
             }
             // An answer for a document no longer open does nothing.
             if !s.doc.as_ref().is_some_and(|d| d.opened_id == opened) {
@@ -187,7 +187,7 @@ impl State {
         }
         // As the list will name it.
         let first = files[0].name().to_string();
-        let before = self.attached_files.files().to_vec();
+        let before = self.per_doc.attached_files.files().to_vec();
         if !self.edit_bringing(Edit::AttachFiles { files }, Vec::new(), tx) {
             self.show_attach_error("The file couldn't be added to this document.".into());
             return;
@@ -197,7 +197,7 @@ impl State {
             self.sidebar_open = true;
             self.sidebar_tab = SidebarTab::Files;
         }
-        if let Some(at) = self.attached_files.select_added(&before, &first) {
+        if let Some(at) = self.per_doc.attached_files.select_added(&before, &first) {
             tx.scroll_into_view_in(LIST, row_key(at));
         }
     }

@@ -21,7 +21,7 @@ const INTACT: &str = "unchanged since signing · signer not verified";
 
 /// Window point in the middle of row `id`'s spot, where its field is now.
 pub(super) fn over_spot(rt: &Runtime<State>, id: RowId) -> (f32, f32) {
-    let spot = rt.state.signature_list.spot(id).expect("a spot");
+    let spot = rt.state.per_doc.signature_list.spot(id).expect("a spot");
     let (page, r) = (spot.page.expect("on a page"), spot.rect.expect("visible"));
     over_page(rt, page, ((r.x0 + r.x1) / 2.0) as f32, ((r.y0 + r.y1) / 2.0) as f32)
 }
@@ -48,12 +48,12 @@ fn a_click_opens_the_signatures_tab_with_its_row_expanded_without_a_jump() {
     settle(&mut rt);
     assert!(rt.state.sidebar_shown());
     assert_eq!(rt.state.sidebar_tab(), SidebarTab::Signatures);
-    assert_eq!(rt.state.signature_list.selected(), Some(RowId::Signature(1)));
+    assert_eq!(rt.state.per_doc.signature_list.selected(), Some(RowId::Signature(1)));
     assert!(overlay(&rt, "signature1-details").is_some(), "its row expanded");
     assert!(list_has_keys(&rt), "the list takes the keys");
-    assert_eq!(rt.state.page, 1, "still on page 2");
+    assert_eq!(rt.state.per_doc.page, 1, "still on page 2");
     assert!(spot_in_view(&rt, RowId::Signature(1)), "the signature still in view");
-    assert!(!rt.state.history.can_go_back(), "no jump to come back from");
+    assert!(!rt.state.per_doc.history.can_go_back(), "no jump to come back from");
 }
 
 #[test]
@@ -73,7 +73,7 @@ fn a_signature_reacts_only_once_its_check_is_done() {
     // The document opened again, its check's result not taken yet: no polling for a while.
     rt.poll = None;
     let bytes = rt.state.doc.as_ref().unwrap().bytes.clone();
-    rt.update(|s, _| s.check_signatures(bytes, true));
+    rt.update(|s, _| s.check_signatures(bytes));
     assert_ne!(cursor_at(&mut rt, at), Cursor::Pointer);
     assert_eq!(tooltip_at(&mut rt, at), None, "nothing to say yet");
     rt.poll = Some(poll);
@@ -131,16 +131,16 @@ fn a_click_on_a_signature_commits_the_typing_and_closes_a_comment_card() {
     select_on(&mut rt, 0, "Signed twice");
     press(&mut rt, "mark");
     click_comment(&mut rt, 0, 0);
-    assert!(rt.state.card_text.focused, "the card's field has the keys");
+    assert!(rt.state.per_doc.card_text.focused, "the card's field has the keys");
     type_key(&mut rt, "Typed before the click.", Mods::default());
     // As assistive technology presses it, without a pointer press to take the field's focus.
     let id = AnnotationId::SignatureField(SpotId { page: 0, row: RowId::Signature(0) });
     rt.update(|s, tx| s.press_annotation(id, tx));
     settle(&mut rt);
-    assert_eq!(rt.state.card, None, "the card closed");
+    assert_eq!(rt.state.per_doc.card, None, "the card closed");
     let texts: Vec<Option<String>> = reopened(&rt).comments(0).into_iter().map(|c| c.text).collect();
     assert_eq!(texts, [Some("Typed before the click.".to_string())], "the typing kept");
-    assert_eq!(rt.state.signature_list.selected(), Some(RowId::Signature(0)));
+    assert_eq!(rt.state.per_doc.signature_list.selected(), Some(RowId::Signature(0)));
     assert!(list_has_keys(&rt));
     press_key(&mut rt, Key::Escape);
     assert!(!list_has_keys(&rt), "Esc goes back to the document, no card to close first");
@@ -156,7 +156,7 @@ fn a_drag_from_a_signature_is_the_tools_drag_and_opens_nothing() {
     settle(&mut rt);
     assert_ne!(rt.state.scroll.get(), before, "it panned");
     assert!(!rt.state.sidebar_shown(), "no tab opened");
-    assert_eq!(rt.state.signature_list.selected(), None);
+    assert_eq!(rt.state.per_doc.signature_list.selected(), None);
 }
 
 #[test]
@@ -164,11 +164,11 @@ fn a_signature_on_a_deleted_page_has_no_spot_and_the_others_move_with_their_page
     let mut rt = app_on(TWICE);
     rt.update(|s, tx| s.delete_pages(vec![0], tx));
     settle(&mut rt);
-    let spots = |page| rt.state.signature_list.spots_on(page).into_iter().map(|s| s.id.row).collect::<Vec<_>>();
+    let spots = |page| rt.state.per_doc.signature_list.spots_on(page).into_iter().map(|s| s.id.row).collect::<Vec<_>>();
     assert_eq!(spots(0), [RowId::Signature(1)], "the second signature's page is page 1 now");
     assert!(rt.presented(&crate::signature_spots::element_key(SpotId { page: 0, row: RowId::Signature(1) })).is_some());
     assert!(
-        rt.state.signature_list.spot(RowId::Signature(0)).is_some_and(|s| s.page.is_none()),
+        rt.state.per_doc.signature_list.spot(RowId::Signature(0)).is_some_and(|s| s.page.is_none()),
         "the first's page is gone"
     );
 }

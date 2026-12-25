@@ -7,7 +7,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use pdfcore::{
-    Bytes, Comment, Damage, Document, EditRestrictions, Link, MaySign, OpenError, SaveBytes, TextMarkKind, TextPage,
+    AttachedFile, Bytes, Comment, Damage, Document, EditRestrictions, Link, MaySign, OpenError, OutlineEntry,
+    SaveBytes, TextMarkKind, TextPage,
 };
 use rune::{FileDialogOptions, Pixels, TextEdit, Tx};
 use rune_kit::TreeModel;
@@ -148,6 +149,53 @@ pub(crate) enum DocContent {
     UnsupportedForm(String),
 }
 
+/// What's read of a document as it opens.
+struct Opened {
+    /// Each page's size, in points.
+    sizes: Vec<[f32; 2]>,
+    restrictions: EditRestrictions,
+    damage: Damage,
+    allows_printing: bool,
+    may_sign: MaySign,
+    content: DocContent,
+    /// The messages its form's opening scripts showed.
+    messages: Vec<Message>,
+    outline: Vec<OutlineEntry>,
+    attached_files: Vec<AttachedFile>,
+    comment_list: CommentList,
+    signature_fields: SignatureFields,
+    /// The sidebar tab it asks to open with; Outline only if it has an outline.
+    asks_for_tab: Option<SidebarTab>,
+}
+
+impl Opened {
+    fn read(document: &Document) -> Opened {
+        let outline = document.outline();
+        let (content, messages) = DocContent::of(document);
+        let asks_for_tab = if document.opens_with_attached_files() {
+            Some(SidebarTab::Files)
+        } else if document.opens_with_outline() && !outline.is_empty() {
+            Some(SidebarTab::Outline)
+        } else {
+            None
+        };
+        Opened {
+            sizes: document.page_sizes(),
+            restrictions: document.restrictions(),
+            damage: document.damage(),
+            allows_printing: document.allows_printing(),
+            may_sign: document.may_sign(),
+            content,
+            messages,
+            outline,
+            attached_files: document.attached_files(),
+            comment_list: CommentList::read(document),
+            signature_fields: SignatureFields::read(document),
+            asks_for_tab,
+        }
+    }
+}
+
 impl DocContent {
     /// What `doc` shows, with any messages its form's opening scripts showed.
     pub(crate) fn of(doc: &Document) -> (DocContent, Vec<Message>) {
@@ -193,16 +241,88 @@ pub(crate) fn largest(sizes: impl Iterator<Item = [f32; 2]>) -> [f32; 2] {
     sizes.fold([1.0, 1.0], |[w, h], [pw, ph]| [w.max(pw), h.max(ph)])
 }
 
+/// What the app keeps about the open document besides [`Doc`]: where the reader is in it, what's
+/// selected, the gestures on it, and the sidebar's lists of what it has. Replaced as a whole when a
+/// document opens, so nothing of the last one stays. Without a document it's the default.
+///
+/// It isn't part of [`Doc`] because much of the code that uses it (the sidebar, the gestures)
+/// runs without a document too.
+#[derive(Default)]
+pub(crate) struct PerDoc {
+    /// The page the reader is on.
+    pub(crate) page: usize,
+    /// Single page: wheel travel past the shown page's edge, toward a page turn.
+    pub(crate) wheel_build: Option<WheelBuild>,
+    pub(crate) sel: Option<Selection>,
+    pub(crate) drag: DragMode,
+    /// The pointer is over a text line (in an extracted text layer), as of its last move.
+    pub(crate) over_text: bool,
+    /// The pointer is over an annotation that takes clicks (a link or a comment, say), as of its
+    /// last move.
+    pub(crate) over_annotation: bool,
+    /// The pointer is where a press would choose a place for a signature (see `placing`), as of
+    /// its last move.
+    pub(crate) over_place: bool,
+    /// The scroll offset where the pan under way started; `None` when not panning.
+    pub(crate) pan_from: Option<[f32; 2]>,
+    /// A pointer gesture that started on an annotation (see `annotations`).
+    pub(crate) annotation_gesture: Option<AnnotationGesture>,
+    /// Where Back and Forward go (see `history`).
+    pub(crate) history: History,
+    /// The pages selected in the Pages view (see `pages`).
+    pub(crate) selected_pages: SelectedPages,
+    /// A pointer press or drag-reorder gesture under way on a thumbnail.
+    pub(crate) thumb_gesture: Option<ThumbGesture>,
+    /// Where the PDFs of a file drag over the thumbnails would be inserted (see `insert`).
+    pub(crate) file_drop: Option<DropTarget>,
+    /// The open document's outline, as the sidebar's tree shows it (empty without one).
+    pub(crate) outline: TreeModel<Entry>,
+    /// The entry whose row a pointer was just released over, which Rune presses next; a press
+    /// without one is assistive technology's.
+    pub(crate) outline_released: Option<String>,
+    /// The open document's attached files, as the sidebar's Files tab lists them.
+    pub(crate) attached_files: AttachedFiles,
+    /// The open document's comments, as the sidebar's Comments tab lists them.
+    pub(crate) comment_list: CommentList,
+    /// The open document's signatures and empty signature fields, as the sidebar's Signatures tab
+    /// lists them.
+    pub(crate) signature_list: SignatureList,
+    /// Placing mode, while it's on (see `placing`).
+    pub(crate) placing: Option<Placing>,
+    /// The comment whose card is open (see `comments`); None while none is.
+    pub(crate) card: Option<CommentId>,
+    /// Whether the open card showed as of the last frame (see [`State::card_shows`]).
+    pub(crate) card_showed: bool,
+    /// The open card's text field, where the document takes comment edits: its comment's text
+    /// and the reader's typing (see `comments`).
+    pub(crate) card_text: TextEdit,
+    /// The comment's text as the field last took it from the document; the field's text differs
+    /// from it while there's typing to commit.
+    pub(crate) card_text_from: String,
+    /// What the form's scripts asked for: their messages, Add file… and an email (see
+    /// `form_effects`).
+    pub(crate) form_effects: FormEffects,
+    /// Jobs last handed to the workers, to resubmit only when they change.
+    pub(crate) submitted: Vec<(usize, Kind, u32)>,
+    /// Ctrl+C waits for the text of selected pages that haven't been extracted yet.
+    pub(crate) copy_pending: bool,
+    /// A text mark waits for it likewise (see `marks`).
+    pub(crate) mark_pending: Option<PendingMark>,
+}
+
 pub(crate) struct State {
     pub(crate) workers: Option<Workers>,
     pub(crate) doc: Option<Doc>,
+    /// The rest of what's about the open document. The other fields stay when another one opens,
+    /// but for those [`State::open_bytes`] sets: the zoom, the scroll offset, the error, the title,
+    /// the dialog and menus, and the sidebar if the document asks for one of its tabs.
+    pub(crate) per_doc: PerDoc,
     pub(crate) next_id: u64,
     /// Incremented once per `open`, for [`Doc::opened_id`].
     pub(crate) next_opened_id: u64,
     /// The next page's id (see `edit`).
     pub(crate) next_page_id: u64,
     pub(crate) error: Option<String>,
-    /// Kept when another document opens.
     pub(crate) view_mode: ViewMode,
     pub(crate) zoom: f32,
     /// The automatic zoom that's on; `None` for a zoom chosen by hand.
@@ -216,73 +336,39 @@ pub(crate) struct State {
     pub(crate) scale: Cell<f32>,
     pub(crate) now: f64,
     pub(crate) zoom_at: f64,
-    pub(crate) page: usize,
-    /// Single page: wheel travel past the shown page's edge, toward a page turn.
-    pub(crate) wheel_build: Option<WheelBuild>,
     /// When the wheel last turned the page (`now`), to drop wheel events for a pause after.
     pub(crate) wheel_turned_at: f64,
-    pub(crate) sel: Option<Selection>,
-    pub(crate) drag: DragMode,
-    /// The pointer is over a text line (in an extracted text layer), as of its last move.
-    pub(crate) over_text: bool,
-    /// The pointer is over an annotation that takes clicks (a link or a comment, say), as of its
-    /// last move.
-    pub(crate) over_annotation: bool,
-    /// The pointer is where a press would choose a place for a signature (see `placing`), as of
-    /// its last move.
-    pub(crate) over_place: bool,
     /// Where the pointer last moved over the document, in viewport points.
     pub(crate) pointer: Option<[f32; 2]>,
     /// The tool the reader chose; [`State::current_tool`] is the one in use.
     pub(crate) tool: Tool,
     /// Space is held: the Hand tool is the current tool until it's released.
     pub(crate) space_held: bool,
-    /// The scroll offset where the pan under way started; `None` when not panning.
-    pub(crate) pan_from: Option<[f32; 2]>,
-    /// A pointer gesture that started on an annotation (see `annotations`).
-    pub(crate) annotation_gesture: Option<AnnotationGesture>,
-    /// Where Back and Forward go (see `history`).
-    pub(crate) history: History,
-    /// The sidebar is open (see `sidebar`); kept when another document opens.
+    /// The sidebar is open (see `sidebar`).
     pub(crate) sidebar_open: bool,
-    /// The sidebar tab the reader chose (see [`State::sidebar_tab`]); kept when another
-    /// document opens.
+    /// The sidebar tab the reader chose (see [`State::sidebar_tab`]).
     pub(crate) sidebar_tab: SidebarTab,
-    /// The sidebar's width (see `sidebar`); kept when another document opens.
+    /// The sidebar's width (see `sidebar`).
     pub(crate) sidebar_width: SidebarWidth,
-    /// The pages selected in the Pages view (see `pages`).
-    pub(crate) selected_pages: SelectedPages,
-    /// The thumbnails' rows in view, as the grid last reported them.
+    /// The thumbnails' rows in view, as the grid last reported them. It reports only changes, and
+    /// another document with as many rows is none, so this stays when one opens.
     pub(crate) thumbs_in_view: ThumbsInView,
     /// The thumbnails' scroll viewport rect `[x, y, w, h]` in window points.
     pub(crate) thumb_viewport: [f32; 4],
     /// The thumbnails' scroll offset, written by its viewport as it scrolls.
     pub(crate) thumb_scroll: Rc<Cell<[f32; 2]>>,
-    /// A pointer press or drag-reorder gesture under way on a thumbnail.
-    pub(crate) thumb_gesture: Option<ThumbGesture>,
-    /// Where the PDFs of a file drag over the thumbnails would be inserted (see `insert`).
-    pub(crate) file_drop: Option<DropTarget>,
-    /// The open document's outline, as the sidebar's tree shows it (empty without one).
-    pub(crate) outline: TreeModel<Entry>,
-    /// How many of the tree's rows a PageUp or PageDown moves by: a screen of them.
+    /// How many of the outline tree's rows a PageUp or PageDown moves by: a screen of them.
     pub(crate) outline_page_rows: usize,
-    /// The entry whose row a pointer was just released over, which Rune presses next; a press
-    /// without one is assistive technology's.
-    pub(crate) outline_released: Option<String>,
-    /// The open document's attached files, as the sidebar's Files tab lists them.
-    pub(crate) attached_files: AttachedFiles,
-    /// The open document's comments, as the sidebar's Comments tab lists them.
-    pub(crate) comment_list: CommentList,
-    /// The open document's signatures and empty signature fields, as the sidebar's Signatures tab
-    /// lists them.
-    pub(crate) signature_list: SignatureList,
-    /// Placing mode, while it's on (see `placing`).
-    pub(crate) placing: Option<Placing>,
-    /// The last key was the Esc that left placing mode: it may still be held.
+    /// The last key was the Esc that left placing mode: it may still be held, also while another
+    /// document opens.
     pub(crate) placing_escaped: bool,
     /// The last number given to a Sign dialog, an attempt to open its file (see `sign`) or a
     /// Settings dialog (see `settings_dialog`).
     pub(crate) last_dialog_number: u64,
+    /// The number of the last check of a document's signatures (see `signature_list`). It counts
+    /// on when another document opens, so that a late result for the last one isn't taken for the
+    /// open one's.
+    pub(crate) last_signature_check: u64,
     /// The settings file (see `settings`); None where there's no place for one.
     pub(crate) settings_file: Option<PathBuf>,
     /// The folder with the system's folders, `/`, in which its certificates are looked for (see
@@ -290,24 +376,11 @@ pub(crate) struct State {
     pub(crate) system_root: Option<PathBuf>,
     /// The time, for signing: now, unless a test sets another.
     pub(crate) clock: Clock,
-    /// The comment whose card is open (see `comments`); None while none is.
-    pub(crate) card: Option<CommentId>,
-    /// Whether the open card showed as of the last frame (see [`State::card_shows`]).
-    pub(crate) card_showed: bool,
-    /// The open card's text field, where the document takes comment edits: its comment's text
-    /// and the reader's typing (see `comments`).
-    pub(crate) card_text: TextEdit,
-    /// The comment's text as the field last took it from the document; the field's text differs
-    /// from it while there's typing to commit.
-    pub(crate) card_text_from: String,
     /// What a form field's text input edits when its field is gone (the document closed under
     /// it), or the Sign dialog's when the dialog is; never shown.
     pub(crate) stray_text: TextEdit,
     /// The dialog and the menus showing (see `overlays`).
     pub(crate) overlays: Overlays,
-    /// What the form's scripts asked for: their messages, Add file… and an email (see
-    /// `form_effects`).
-    pub(crate) form_effects: FormEffects,
     /// True once the reader confirmed an in-place overwrite warning in this session.
     pub(crate) warned_overwrite_session: bool,
     /// Opens web addresses (see `opener`).
@@ -321,17 +394,11 @@ pub(crate) struct State {
     /// Whether this system can print (only Linux, through the XDG desktop portal, so far).
     pub(crate) print_supported: bool,
     pub(crate) title: Option<String>,
-    /// Jobs last handed to the workers, to resubmit only when they change.
-    pub(crate) submitted: Vec<(usize, Kind, u32)>,
-    /// Ctrl+C waits for the text of selected pages that haven't been extracted yet.
-    pub(crate) copy_pending: bool,
     /// Where copies of the form to mail go, each in a folder of its own (see `mail`).
     pub(crate) mail_root: PathBuf,
     /// What a save writes (see `save`): `pdfcore::prepare_save`, which tests swap for one whose
     /// compacted rewrite fails.
     pub(crate) prepare_save: fn(&Bytes) -> SaveBytes,
-    /// A text mark waits for it likewise (see `marks`).
-    pub(crate) mark_pending: Option<PendingMark>,
     /// The kind of text mark the Mark button makes (see `marks`): the last one picked this
     /// session.
     pub(crate) mark_kind: TextMarkKind,
@@ -352,6 +419,7 @@ pub(crate) fn new_state(headless: bool) -> State {
     State {
         workers: None,
         doc: None,
+        per_doc: PerDoc::default(),
         next_id: 1,
         next_opened_id: 1,
         next_page_id: 0,
@@ -366,48 +434,25 @@ pub(crate) fn new_state(headless: bool) -> State {
         scale: Cell::new(1.0),
         now: 0.0,
         zoom_at: 0.0,
-        page: 0,
-        wheel_build: None,
         wheel_turned_at: f64::NEG_INFINITY,
-        sel: None,
-        drag: DragMode::None,
-        over_text: false,
-        over_annotation: false,
-        over_place: false,
         pointer: None,
         tool: Tool::Select,
         space_held: false,
-        pan_from: None,
-        card: None,
-        card_showed: false,
-        card_text: TextEdit::default(),
-        card_text_from: String::new(),
         stray_text: TextEdit::default(),
-        annotation_gesture: None,
-        history: History::default(),
         sidebar_open: false,
         sidebar_tab: SidebarTab::default(),
         sidebar_width: SidebarWidth::default(),
-        selected_pages: SelectedPages::default(),
         thumbs_in_view: ThumbsInView::default(),
         thumb_viewport: [0.0; 4],
         thumb_scroll: Rc::new(Cell::new([0.0, 0.0])),
-        thumb_gesture: None,
-        file_drop: None,
-        outline: outline::tree(Vec::new()),
         outline_page_rows: 1,
-        outline_released: None,
-        attached_files: AttachedFiles::default(),
-        comment_list: CommentList::default(),
-        signature_list: SignatureList::default(),
-        placing: None,
         placing_escaped: false,
         last_dialog_number: 0,
+        last_signature_check: 0,
         settings_file: crate::settings::default_file(),
         system_root: crate::system_issuers::default_root(),
         clock: crate::marks::now,
         overlays: Overlays::default(),
-        form_effects: FormEffects::default(),
         warned_overwrite_session: false,
         opener: if headless { Box::new(HeadlessOpener) } else { Box::new(SystemOpener::new()) },
         // Wakes nothing until `setup` has the window's waker.
@@ -416,11 +461,8 @@ pub(crate) fn new_state(headless: bool) -> State {
         print_memory: PrintMemory::default(),
         print_supported: cfg!(target_os = "linux"),
         title: None,
-        submitted: Vec::new(),
-        copy_pending: false,
         mail_root: crate::mail::default_root(),
         prepare_save: pdfcore::prepare_save,
-        mark_pending: None,
         mark_kind: TextMarkKind::Highlight,
         mark_swatch: Swatch::Yellow,
         more_shown: Cell::new(false),
@@ -460,24 +502,7 @@ impl State {
         password: Password,
         tx: Option<&mut Tx>,
     ) -> Result<(), OpenError> {
-        let opened = Document::open_with_password(bytes.clone(), password.as_str()).map(|d| {
-            let files = (d.attached_files(), d.opens_with_attached_files());
-            let lists = (files, CommentList::read(&d), SignatureFields::read(&d));
-            (
-                d.page_sizes(),
-                d.outline(),
-                d.opens_with_outline(),
-                lists,
-                ((d.restrictions(), d.damage()), d.allows_printing(), d.may_sign(), DocContent::of(&d)),
-            )
-        });
-        let (
-            sizes,
-            entries,
-            asks_for_outline,
-            ((files, asks_for_files), comment_list, signature_fields),
-            ((restrictions, damage), allows_printing, may_sign, (content, opening_messages)),
-        ) = opened?;
+        let opened = Opened::read(&Document::open_with_password(bytes.clone(), password.as_str())?);
         let id = self.next_id;
         self.next_id += 1;
         let opened_id = self.next_opened_id;
@@ -485,11 +510,10 @@ impl State {
         if let Some(w) = &self.workers {
             w.set_document(id, bytes.clone(), password.clone());
         }
-        let bytes_for_check = bytes.clone();
-        let [max_w, max_h] = largest(sizes.iter().copied());
+        let [max_w, max_h] = largest(opened.sizes.iter().copied());
         let first_id = self.next_page_id;
-        self.next_page_id += sizes.len() as u64;
-        let pages: Vec<Page> = (first_id..).zip(sizes).map(|(id, size)| Page::new(PageId(id), size)).collect();
+        self.next_page_id += opened.sizes.len() as u64;
+        let pages: Vec<Page> = (first_id..).zip(opened.sizes).map(|(id, size)| Page::new(PageId(id), size)).collect();
         let base_ids = pages.iter().map(|p| p.id).collect();
         self.doc = Some(Doc {
             id,
@@ -499,49 +523,36 @@ impl State {
             base_bytes: bytes.clone(),
             edits: EditList::default(),
             base_ids,
-            bytes,
+            bytes: bytes.clone(),
             password,
             pages,
-            restrictions,
-            allows_printing,
+            restrictions: opened.restrictions,
+            allows_printing: opened.allows_printing,
             saved_as_new_file: false,
             warned_signed: false,
             warned_signed_removals: false,
             max_w,
             max_h,
-            damage,
-            may_sign,
-            content,
+            damage: opened.damage,
+            may_sign: opened.may_sign,
+            content: opened.content,
         });
+        self.per_doc = PerDoc {
+            selected_pages: SelectedPages::only(0),
+            outline: outline::tree(opened.outline),
+            attached_files: AttachedFiles::new(opened.attached_files),
+            comment_list: opened.comment_list,
+            signature_list: SignatureList::new(opened.signature_fields),
+            form_effects: FormEffects::new(opened.messages),
+            ..PerDoc::default()
+        };
+        self.check_signatures(bytes);
+        if let Some(tab) = opened.asks_for_tab {
+            self.sidebar_open = true;
+            self.sidebar_tab = tab;
+        }
         self.error = None;
-        self.sel = None;
-        self.history = History::default();
-        self.outline = outline::tree(entries);
-        if asks_for_outline && !self.outline.is_empty() {
-            self.sidebar_open = true;
-            self.sidebar_tab = SidebarTab::Outline;
-        }
-        self.attached_files = AttachedFiles::new(files);
-        self.comment_list = comment_list;
-        self.check_signatures(bytes_for_check, true);
-        self.signature_list.set_fields(signature_fields);
-        self.placing = None;
-        if asks_for_files {
-            self.sidebar_open = true;
-            self.sidebar_tab = SidebarTab::Files;
-        }
         self.overlays.dismiss_all();
-        self.form_effects.reset();
-        self.form_effects.enqueue(opening_messages, Vec::new());
-        self.card = None;
-        self.copy_pending = false;
-        self.mark_pending = None;
-        self.page = 0;
-        self.selected_pages = SelectedPages::only(0);
-        self.clear_sidebar_transient();
-        // The grid reports the new document's rows once it's laid out.
-        self.thumbs_in_view = ThumbsInView::default();
-        self.submitted.clear();
         // Without pages there are no view modes: the form view fits its width.
         let fit = if self.no_pages() { Fit::Width } else { self.view_mode.fit() };
         self.set_fit(fit);
@@ -561,7 +572,7 @@ impl State {
     /// Is a modal dialog open (see `overlays`), or a form script's message? Nothing behind it
     /// takes keys or dropped files meanwhile.
     pub(crate) fn dialog_open(&self) -> bool {
-        self.overlays.has_modal() || self.form_effects.shows_message()
+        self.overlays.has_modal() || self.per_doc.form_effects.shows_message()
     }
 
     /// A number no Sign or Settings dialog, nor an attempt to open a .p12 file, had yet.

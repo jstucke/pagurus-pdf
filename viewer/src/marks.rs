@@ -139,7 +139,7 @@ impl State {
 
     /// Can the selection be marked: is there one, on a document that takes comments?
     pub(crate) fn can_mark(&self) -> bool {
-        self.sel.is_some_and(|s| !s.is_empty()) && self.comment_edits_blocked().is_none()
+        self.per_doc.sel.is_some_and(|s| !s.is_empty()) && self.comment_edits_blocked().is_none()
     }
 
     /// The Mark button's tooltip: what it makes ("Underline in green").
@@ -171,7 +171,8 @@ impl State {
     /// Closes the Mark menu a right-click opened if the selection it was for is gone (a mark or
     /// an edit cleared it); the toolbar's stays, as it chooses without one. True if it did.
     pub(crate) fn close_stale_mark_menu(&mut self) -> bool {
-        let stale = matches!(self.overlays.mark_menu, Some(MarkMenu::At(_))) && self.sel.is_none_or(|s| s.is_empty());
+        let stale =
+            matches!(self.overlays.mark_menu, Some(MarkMenu::At(_))) && self.per_doc.sel.is_none_or(|s| s.is_empty());
         if stale {
             self.overlays.mark_menu = None;
         }
@@ -197,7 +198,7 @@ impl State {
 
     /// Is page point `p` of page `page` on the selection, as it's drawn (a quad per line)?
     fn selection_contains(&self, page: usize, p: Point) -> bool {
-        let (Some(sel), Some(text)) = (self.sel.filter(|s| !s.is_empty()), self.page_text(page)) else {
+        let (Some(sel), Some(text)) = (self.per_doc.sel.filter(|s| !s.is_empty()), self.page_text(page)) else {
             return false;
         };
         let (a, b) = sel.ordered();
@@ -209,22 +210,22 @@ impl State {
     /// page's text is there, else once it is (see the module's doc). Nothing without a selection
     /// or on a read-only document.
     fn mark(&mut self, kind: TextMarkKind, tx: &mut Tx) {
-        let Some(sel) = self.sel.filter(|_| self.can_mark()) else { return };
+        let Some(sel) = self.per_doc.sel.filter(|_| self.can_mark()) else { return };
         let pending = PendingMark { sel, kind, swatch: self.mark_swatch };
         if self.missing_text().is_empty() {
             self.mark_now(pending, tx);
         } else {
-            self.mark_pending = Some(pending);
-            self.submitted.clear();
+            self.per_doc.mark_pending = Some(pending);
+            self.per_doc.submitted.clear();
         }
     }
 
     /// From `poll`: makes the mark that waits for text once the text is there, or drops it if
     /// the selection changed. True if either happened.
     pub(crate) fn poll_mark(&mut self, tx: &mut Tx) -> bool {
-        let Some(waiting) = self.mark_pending else { return false };
-        if self.sel != Some(waiting.sel) {
-            self.mark_pending = None;
+        let Some(waiting) = self.per_doc.mark_pending else { return false };
+        if self.per_doc.sel != Some(waiting.sel) {
+            self.per_doc.mark_pending = None;
         } else if self.missing_text().is_empty() {
             self.mark_now(waiting, tx);
         } else {
@@ -236,7 +237,7 @@ impl State {
     /// Makes mark `mark` on every page of its selection whose text is there, as one edit, and
     /// clears the selection.
     fn mark_now(&mut self, mark: PendingMark, tx: &mut Tx) {
-        self.mark_pending = None;
+        self.per_doc.mark_pending = None;
         let Some(doc) = &self.doc else { return };
         let sel = mark.sel;
         let (a, b) = sel.ordered();
@@ -253,7 +254,7 @@ impl State {
         let mark =
             TextMark { kind: mark.kind, color: mark.swatch.color(), author: self.author.clone(), time: now(), pages };
         if self.edit(Edit::AddTextMark(mark), tx) {
-            self.sel = None;
+            self.per_doc.sel = None;
         }
     }
 }

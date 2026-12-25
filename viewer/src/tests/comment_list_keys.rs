@@ -71,14 +71,14 @@ fn a_click_on_a_row_gives_the_list_the_keys_and_leaves_the_cards_field_alone() {
     open_comments(&mut rt);
     let note = named(&rt, 0, "Note by Anna");
     choose(&mut rt, note);
-    assert_eq!(rt.state.card, Some(note), "its card opens");
+    assert_eq!(rt.state.per_doc.card, Some(note), "its card opens");
     assert!(list_has_keys(&rt), "the list has the keys: {:?}", focused(&rt));
-    assert!(!rt.state.card_text.focused, "not the card's field");
+    assert!(!rt.state.per_doc.card_text.focused, "not the card's field");
     // From a card opened on the page, its field focused, to a row pressed by assistive
     // technology (which moves no focus itself).
     press_key(&mut rt, Key::Escape);
     click_comment(&mut rt, 0, 0);
-    assert!(rt.state.card_text.focused, "{:?}", rt.state.card);
+    assert!(rt.state.per_doc.card_text.focused, "{:?}", rt.state.per_doc.card);
     rt.update(|s, tx| s.choose_comment(note, tx));
     settle(&mut rt);
     assert!(list_has_keys(&rt), "{:?}", focused(&rt));
@@ -93,7 +93,7 @@ fn up_and_down_choose_the_previous_or_next_comment_home_and_end_the_first_and_la
     press_key(&mut rt, Key::Down);
     assert_eq!(selected(&rt), row_named("Highlight by Ben", 1));
     assert_eq!(active_row(&rt).as_deref(), Some("Highlight by Ben"), "the row assistive technology follows");
-    assert_eq!(rt.state.card, Some(named(&rt, 0, "Highlight by Ben")), "its card opens");
+    assert_eq!(rt.state.per_doc.card, Some(named(&rt, 0, "Highlight by Ben")), "its card opens");
     assert!(list_has_keys(&rt), "the list keeps the keys");
     press_key(&mut rt, Key::Up);
     assert_eq!(selected(&rt), row_named("Note by Anna", 1));
@@ -102,7 +102,7 @@ fn up_and_down_choose_the_previous_or_next_comment_home_and_end_the_first_and_la
     press_key(&mut rt, Key::End);
     let highlight = page_2_highlight(&rt);
     assert_eq!(selected(&rt), row_named("Highlight by Anna", 2));
-    assert_eq!(rt.state.card, Some(highlight));
+    assert_eq!(rt.state.per_doc.card, Some(highlight));
     assert!(entirely_in_view(&rt, highlight), "the view jumped to it");
     assert!(card(&rt).is_some(), "the card shows");
     press_key(&mut rt, Key::Down);
@@ -126,7 +126,7 @@ fn from_nothing_selected_down_or_up_chooses_the_first_comment() {
         rt.update(|_, tx| tx.focus(LIST, false));
         press_key(&mut rt, k.clone());
         assert_eq!(selected(&rt), row_named("Note by Anna", 1), "{k:?}");
-        assert_eq!(rt.state.card, Some(named(&rt, 0, "Note by Anna")), "{k:?}");
+        assert_eq!(rt.state.per_doc.card, Some(named(&rt, 0, "Note by Anna")), "{k:?}");
     }
 }
 
@@ -150,7 +150,7 @@ fn esc_closes_the_card_then_goes_back_to_the_document() {
     open_comments(&mut rt);
     choose_named(&mut rt, 0, "Note by Anna");
     press_key(&mut rt, Key::Escape);
-    assert_eq!(rt.state.card, None, "the card closes");
+    assert_eq!(rt.state.per_doc.card, None, "the card closes");
     assert!(list_has_keys(&rt));
     press_key(&mut rt, Key::Escape);
     assert_eq!(focused(&rt), None, "Esc goes back to the document");
@@ -163,7 +163,7 @@ fn a_held_esc_closes_the_card_and_stays_in_the_list() {
     open_comments(&mut rt);
     choose_named(&mut rt, 0, "Note by Anna");
     hold_key(&mut rt, Key::Escape);
-    assert_eq!(rt.state.card, None, "the card closes");
+    assert_eq!(rt.state.per_doc.card, None, "the card closes");
     assert!(list_has_keys(&rt), "the repeats don't leave the list: {:?}", focused(&rt));
 }
 
@@ -172,11 +172,11 @@ fn deleting_every_comment_leaves_the_empty_tab_and_the_keys_with_the_document() 
     let mut rt = app_on(COMMENTS);
     open_comments(&mut rt);
     choose_named(&mut rt, 0, "Note by Anna");
-    let n = rt.state.comment_list.rows().len();
+    let n = rt.state.per_doc.comment_list.rows().len();
     for _ in 0..n {
         press_key(&mut rt, Key::Delete);
     }
-    assert!(rt.state.comment_list.rows().is_empty());
+    assert!(rt.state.per_doc.comment_list.rows().is_empty());
     assert!(overlay(&rt, "comments-empty").is_some(), "the tab says there are none");
     assert_eq!(focused(&rt), None, "the document has the keys, not the tab switcher");
 }
@@ -186,7 +186,7 @@ fn a_right_click_on_a_row_takes_the_keys_from_a_card_out_of_view() {
     let mut rt = app_on(COMMENTS);
     open_comments(&mut rt);
     click_comment(&mut rt, 0, 0);
-    assert!(rt.state.card_text.focused);
+    assert!(rt.state.per_doc.card_text.focused);
     rt.update(|s, tx| s.go_to_page(1, tx));
     settle(&mut rt);
     assert!(!rt.state.card_shows(), "the card's comment is out of view");
@@ -194,7 +194,7 @@ fn a_right_click_on_a_row_takes_the_keys_from_a_card_out_of_view() {
     right_click_row(&mut rt, highlight);
     press_key(&mut rt, Key::Escape);
     assert!(labels(&rt).is_empty(), "the menu closed");
-    assert!(!rt.state.card_text.focused, "the card's field doesn't take the keys back");
+    assert!(!rt.state.per_doc.card_text.focused, "the card's field doesn't take the keys back");
     rt.update(|s, tx| s.go_to_page(0, tx));
     settle(&mut rt);
     assert!(list_has_keys(&rt), "the list keeps them as the card shows again: {:?}", focused(&rt));
@@ -210,7 +210,7 @@ fn delete_deletes_the_selected_comment_with_its_replies_and_selects_the_next_wit
     press_key(&mut rt, Key::Delete);
     assert_eq!(comments_on(&rt, 0), n - 1, "the note went (with its replies, as the card's Delete takes them)");
     assert_eq!(selected(&rt), row_named("Highlight by Ben", 1), "the next row");
-    assert_eq!(rt.state.card, None, "no card opens");
+    assert_eq!(rt.state.per_doc.card, None, "no card opens");
     assert_eq!(rt.state.scroll.get(), at, "no jump");
     assert!(list_has_keys(&rt));
     undo_key(&mut rt);
@@ -232,7 +232,7 @@ fn a_delete_of_the_last_row_selects_the_one_before_without_a_jump() {
     press_key(&mut rt, Key::Delete);
     assert_eq!(comments_on(&rt, 1), 0);
     assert_eq!(selected(&rt), row_named("Line by Ben", 1), "the row before");
-    assert_eq!(rt.state.card, None);
+    assert_eq!(rt.state.per_doc.card, None);
     assert_eq!(rt.state.scroll.get(), at, "no jump to page 1");
 }
 
@@ -260,8 +260,8 @@ fn a_right_click_on_a_row_opens_its_comments_menu_at_the_pointer_without_a_jump(
     assert!((mx - x).abs() < 16.0, "at the pointer: {mx} for {x}");
     assert!((my - y).abs() < 16.0 || (my + mh - y).abs() < 16.0, "at the pointer: {my}+{mh} for {y}");
     // Read from the state: assistive technology hears only the menu while it's open.
-    assert_eq!(rt.state.comment_list.selected(), Some(underline), "its row is selected");
-    assert_eq!(rt.state.card, None, "no card yet");
+    assert_eq!(rt.state.per_doc.comment_list.selected(), Some(underline), "its row is selected");
+    assert_eq!(rt.state.per_doc.card, None, "no card yet");
     assert_eq!(rt.state.scroll.get(), at, "no jump");
     click_on(&mut rt, "commentrowmenu-swatch-blue");
     settle(&mut rt);
@@ -285,17 +285,17 @@ fn the_rows_menu_deletes_selecting_the_next_row_and_edit_comment_jumps_to_it_and
     settle(&mut rt);
     assert_eq!(comments_on(&rt, 0), n - 1);
     assert_eq!(selected(&rt), row_named("Highlight by Ben", 1), "the next row");
-    assert_eq!(rt.state.card, None);
+    assert_eq!(rt.state.per_doc.card, None);
     assert_eq!(rt.state.scroll.get(), at, "no jump");
     assert!(list_has_keys(&rt), "the keys are back in the list: {:?}", focused(&rt));
     let highlight = page_2_highlight(&rt);
     right_click_row(&mut rt, highlight);
     click_on(&mut rt, "commentrowmenu-edit");
     settle(&mut rt);
-    assert_eq!(rt.state.card, Some(highlight), "its card opens");
+    assert_eq!(rt.state.per_doc.card, Some(highlight), "its card opens");
     assert!(entirely_in_view(&rt, highlight), "after a jump to it");
     assert!(card(&rt).is_some(), "the card shows");
-    assert!(rt.state.card_text.focused && !list_has_keys(&rt), "ready for typing: {:?}", focused(&rt));
+    assert!(rt.state.per_doc.card_text.focused && !list_has_keys(&rt), "ready for typing: {:?}", focused(&rt));
 }
 
 #[test]
@@ -308,7 +308,7 @@ fn on_a_read_only_document_the_rows_menu_only_opens_the_comment() {
     assert_eq!(labels(&rt), ["Open comment"]);
     click_on(&mut rt, "commentrowmenu-edit");
     settle(&mut rt);
-    assert_eq!(rt.state.card, Some(highlight));
+    assert_eq!(rt.state.per_doc.card, Some(highlight));
     assert!(entirely_in_view(&rt, highlight));
     assert!(card(&rt).is_some(), "the card shows");
     assert!(list_has_keys(&rt), "no field to type in: the list keeps the keys: {:?}", focused(&rt));

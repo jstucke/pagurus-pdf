@@ -19,7 +19,7 @@ use crate::view_mode::ViewMode;
 
 /// The comment named `name` in the list (the first of that name on page `page`).
 pub(super) fn named(rt: &Runtime<State>, page: usize, name: &str) -> CommentId {
-    let rows = rt.state.comment_list.rows();
+    let rows = rt.state.per_doc.comment_list.rows();
     rows.iter()
         .find(|r| r.id.page == page && r.texts.name == name)
         .unwrap_or_else(|| panic!("a row {name} on page {}", page + 1))
@@ -33,7 +33,7 @@ pub(super) fn page_2_highlight(rt: &Runtime<State>) -> CommentId {
 
 /// The bounds of comment `id`'s area, in page points, as the list has it.
 fn bounds(rt: &Runtime<State>, id: CommentId) -> pdfcore::Rect {
-    crate::comment_list::bounds(&rt.state.comment_list.row(id).expect("a row").comment).expect("an area")
+    crate::comment_list::bounds(&rt.state.per_doc.comment_list.row(id).expect("a row").comment).expect("an area")
 }
 
 /// Where comment `id`'s area shows in the viewport: its top-left and bottom-right corners.
@@ -75,7 +75,7 @@ pub(super) fn row_named(name: &str, page: usize) -> Option<(String, String)> {
 /// Esc, which closes the card, then Back.
 fn back(rt: &mut Runtime<State>) {
     press_key(rt, Key::Escape);
-    assert_eq!(rt.state.card, None);
+    assert_eq!(rt.state.per_doc.card, None);
     alt(rt, Key::Left);
 }
 
@@ -97,11 +97,11 @@ fn a_click_on_a_row_in_view_selects_it_and_opens_its_card_without_moving_the_vie
     assert!(entirely_in_view(&rt, note));
     let before = rt.state.scroll.get();
     choose(&mut rt, note);
-    assert_eq!(rt.state.card, Some(note), "its card opens");
+    assert_eq!(rt.state.per_doc.card, Some(note), "its card opens");
     assert!(card(&rt).is_some_and(|(_, text)| text == "Please check this sentence."), "{:?}", card(&rt));
     assert_eq!(selected(&rt), row_named("Note by Anna", 1));
     assert_eq!(rt.state.scroll.get(), before, "the view stays put");
-    assert!(!rt.state.history.can_go_back(), "no place in the history");
+    assert!(!rt.state.per_doc.history.can_go_back(), "no place in the history");
 }
 
 #[test]
@@ -112,7 +112,7 @@ fn a_click_on_a_row_out_of_view_brings_its_comment_near_the_top_and_back_returns
     let highlight = page_2_highlight(&rt);
     assert!(!entirely_in_view(&rt, highlight));
     choose(&mut rt, highlight);
-    assert_eq!(rt.state.card, Some(highlight));
+    assert_eq!(rt.state.per_doc.card, Some(highlight));
     assert!(card(&rt).is_some(), "the card shows");
     let ([_, top], _) = in_viewport(&rt, highlight);
     assert!((1.0..=40.0).contains(&top), "near the top, with a small margin: {top}");
@@ -137,7 +137,7 @@ fn a_run_of_jumps_from_the_list_is_one_place_in_the_history() {
     choose(&mut rt, highlight);
     back(&mut rt);
     assert_eq!(rt.state.scroll.get(), start, "one Back undoes the whole run");
-    assert!(!rt.state.history.can_go_back());
+    assert!(!rt.state.per_doc.history.can_go_back());
 }
 
 #[test]
@@ -147,7 +147,8 @@ fn a_comment_out_of_view_sideways_comes_into_view_sideways() {
     rt.update(|s, tx| s.set_zoom(4.0, Some([0.0, 0.0]), tx));
     settle(&mut rt);
     // The comment furthest right on page 1.
-    let ids: Vec<CommentId> = rt.state.comment_list.rows().iter().filter(|r| r.id.page == 0).map(|r| r.id).collect();
+    let ids: Vec<CommentId> =
+        rt.state.per_doc.comment_list.rows().iter().filter(|r| r.id.page == 0).map(|r| r.id).collect();
     let right = ids.into_iter().max_by(|a, b| bounds(&rt, *a).x0.total_cmp(&bounds(&rt, *b).x0)).unwrap();
     assert!(in_viewport(&rt, right).0[0] > rt.state.viewport[0], "out of view to the right");
     choose(&mut rt, right);
@@ -164,12 +165,12 @@ fn in_single_page_a_click_on_a_row_turns_to_its_comments_page() {
     open_comments(&mut rt);
     let highlight = page_2_highlight(&rt);
     choose(&mut rt, highlight);
-    assert_eq!(rt.state.page, 1, "turned to page 2");
-    assert_eq!(rt.state.card, Some(highlight));
+    assert_eq!(rt.state.per_doc.page, 1, "turned to page 2");
+    assert_eq!(rt.state.per_doc.card, Some(highlight));
     assert!(card(&rt).is_some(), "the card shows");
     assert!(entirely_in_view(&rt, highlight));
     back(&mut rt);
-    assert_eq!(rt.state.page, 0, "Back turns back");
+    assert_eq!(rt.state.per_doc.page, 0, "Back turns back");
 }
 
 #[test]
@@ -183,13 +184,13 @@ fn in_single_page_zoomed_in_a_jump_scrolls_within_the_page_and_turns_to_another(
     let oval = named(&rt, 0, "Oval by Ben");
     assert!(!entirely_in_view(&rt, oval));
     choose(&mut rt, oval);
-    assert_eq!(rt.state.page, 0);
+    assert_eq!(rt.state.per_doc.page, 0);
     let ([_, top], _) = in_viewport(&rt, oval);
     assert!((1.0..=40.0).contains(&top), "near the top: {top}");
     // Then page 2's highlight: the page turns, and the highlight is near the top there.
     let highlight = page_2_highlight(&rt);
     choose(&mut rt, highlight);
-    assert_eq!(rt.state.page, 1);
+    assert_eq!(rt.state.per_doc.page, 1);
     assert!(entirely_in_view(&rt, highlight));
     assert!(card(&rt).is_some(), "the card shows");
 }
@@ -204,7 +205,7 @@ fn where_the_card_opens_beside_a_part_right_of_the_areas_left_out_of_view_that_p
     rt.update(|s, tx| s.set_zoom(8.0, Some([0.0, 0.0]), tx));
     settle(&mut rt);
     choose(&mut rt, two_lines);
-    assert_eq!(rt.state.card, Some(two_lines));
+    assert_eq!(rt.state.per_doc.card, Some(two_lines));
     assert!(rt.state.card_shows(), "its card shows");
     assert!(rt.presented("card").is_some());
 }
@@ -216,7 +217,7 @@ fn another_document_starts_with_no_comment_selected() {
     let note = named(&rt, 0, "Note by Anna");
     choose(&mut rt, note);
     open_document(&mut rt, Path::new(COMMENTS));
-    assert_eq!(rt.state.comment_list.selected(), None);
+    assert_eq!(rt.state.per_doc.comment_list.selected(), None);
     assert_eq!(selected(&rt), None);
 }
 
@@ -234,7 +235,7 @@ fn the_card_opens_on_a_page_whose_text_isnt_read_yet() {
         page.comments.clear();
         s.choose_comment(highlight, tx);
     });
-    assert_eq!(rt.state.card, Some(highlight));
+    assert_eq!(rt.state.per_doc.card, Some(highlight));
     settle(&mut rt);
     assert!(rt.state.doc.as_ref().unwrap().pages[1].text.is_none(), "still not read");
     assert_eq!(card(&rt), Some(("Anna · 2026-11-16 14:20".into(), "Sideways, and still here.".into())));
@@ -249,7 +250,7 @@ fn on_the_comments_tab_a_card_opened_on_the_page_selects_its_row_and_scrolls_it_
     rt.update(|s, tx| s.go_to_page(1, tx));
     settle(&mut rt);
     click_comment(&mut rt, 1, 0);
-    assert_eq!(rt.state.card, Some(highlight));
+    assert_eq!(rt.state.per_doc.card, Some(highlight));
     assert_eq!(selected(&rt), row_named("Highlight by Anna", 2));
     assert!(row_in_view(&rt, highlight), "scrolled into view");
 }
@@ -262,7 +263,7 @@ fn on_another_tab_the_list_doesnt_follow_the_card_until_it_switches_to_comments(
     rt.update(|s, tx| s.go_to_page(1, tx));
     settle(&mut rt);
     click_comment(&mut rt, 1, 0);
-    assert!(rt.state.comment_list.selected().is_none(), "the list doesn't follow on the Pages tab");
+    assert!(rt.state.per_doc.comment_list.selected().is_none(), "the list doesn't follow on the Pages tab");
     choose_tab(&mut rt, "Comments");
     assert_eq!(selected(&rt), row_named("Highlight by Anna", 2), "switching to it selects the card's row");
     let highlight = page_2_highlight(&rt);
@@ -280,7 +281,7 @@ fn on_another_tab_the_list_doesnt_follow_the_card_until_it_switches_to_comments(
         s.open_card(highlight, tx);
     });
     settle(&mut rt);
-    assert_eq!(rt.state.comment_list.selected(), Some(note), "the hidden list doesn't follow");
+    assert_eq!(rt.state.per_doc.comment_list.selected(), Some(note), "the hidden list doesn't follow");
     leave_card_text(&mut rt);
     press_key(&mut rt, Key::Function(9));
     assert_eq!(selected(&rt), row_named("Highlight by Anna", 2));
@@ -294,7 +295,7 @@ fn the_selected_comment_stays_selected_after_the_card_closes() {
     let note = named(&rt, 0, "Note by Anna");
     choose(&mut rt, note);
     press_key(&mut rt, Key::Escape);
-    assert_eq!(rt.state.card, None);
+    assert_eq!(rt.state.per_doc.card, None);
     assert_eq!(selected(&rt), row_named("Note by Anna", 1));
 }
 
@@ -342,16 +343,17 @@ fn the_selected_comment_goes_with_a_new_mark_an_undo_takes_away() {
     settle(&mut rt);
     select_on(&mut rt, 1, "Plain words");
     ctrl_h(&mut rt);
-    let mark = rt.state.comment_list.rows().iter().filter(|r| r.id.page == 1).map(|r| r.id).max_by_key(|id| id.order);
+    let mark =
+        rt.state.per_doc.comment_list.rows().iter().filter(|r| r.id.page == 1).map(|r| r.id).max_by_key(|id| id.order);
     let mark = mark.expect("the mark is listed");
     assert_ne!(mark, page_2_highlight(&rt));
     choose(&mut rt, mark);
     press_key(&mut rt, Key::Escape);
     undo_key(&mut rt);
-    assert_eq!(rt.state.comment_list.selected(), None, "the mark is gone, and is no longer selected");
+    assert_eq!(rt.state.per_doc.comment_list.selected(), None, "the mark is gone, and is no longer selected");
     redo_key(&mut rt);
-    assert!(rt.state.comment_list.row(mark).is_some(), "back with a redo");
-    assert_eq!(rt.state.comment_list.selected(), None, "but not selected");
+    assert!(rt.state.per_doc.comment_list.row(mark).is_some(), "back with a redo");
+    assert_eq!(rt.state.per_doc.comment_list.selected(), None, "but not selected");
 }
 
 #[test]
@@ -367,6 +369,6 @@ fn where_the_card_opens_beside_a_part_below_the_areas_top_out_of_view_that_part_
     // Chosen by hand: the list has no room for its rows in a window this short.
     rt.update(|s, tx| s.choose_comment(replaced, tx));
     settle(&mut rt);
-    assert_eq!(rt.state.card, Some(replaced));
+    assert_eq!(rt.state.per_doc.card, Some(replaced));
     assert!(rt.state.card_shows(), "its card shows: viewport {:?}", rt.state.viewport);
 }

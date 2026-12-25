@@ -166,7 +166,7 @@ impl State {
     /// timestamp (as found without a check, until the check says), and the reader didn't
     /// close it since opening it.
     pub(crate) fn signature_bar(&self) -> Option<Bar> {
-        let list = &self.signature_list;
+        let list = &self.per_doc.signature_list;
         if self.doc.is_none() || list.bar_closed() {
             return None;
         }
@@ -197,7 +197,7 @@ impl State {
     /// The bar's close button: hides it until the document is opened again. The keys go back
     /// to the document, not to whatever is next to the button that goes.
     pub(crate) fn close_signature_bar(&mut self, tx: &mut Tx) {
-        self.signature_list.close_bar();
+        self.per_doc.signature_list.close_bar();
         tx.blur();
     }
 }

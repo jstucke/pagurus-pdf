@@ -84,7 +84,7 @@ impl State {
     /// Jumps as `go` does, and remembers the place it left for Back, unless it landed there
     /// again. A new jump drops the places Forward would have gone to.
     pub(crate) fn remember_jump(&mut self, tx: &mut Tx, go: impl FnOnce(&mut State, &mut Tx)) {
-        self.history.tree_run = None;
+        self.per_doc.history.tree_run = None;
         self.jump_and_record(tx, go);
     }
 
@@ -95,7 +95,7 @@ impl State {
         if let (Some(from), Some(landed)) = (from, self.here())
             && !same_place(from, landed)
         {
-            self.history.record(from);
+            self.per_doc.history.record(from);
             return true;
         }
         false
@@ -105,7 +105,8 @@ impl State {
     /// does: remembered as [`State::remember_jump`] does, unless it carries on a run of tree
     /// jumps (the view is still where the last one landed).
     pub(crate) fn remember_tree_jump(&mut self, tx: &mut Tx, go: impl FnOnce(&mut State, &mut Tx)) {
-        let carries_on = self.history.tree_run.zip(self.here()).is_some_and(|(landed, here)| same_place(landed, here));
+        let carries_on =
+            self.per_doc.history.tree_run.zip(self.here()).is_some_and(|(landed, here)| same_place(landed, here));
         // The run's first place is remembered: by this jump, or by the run's first.
         let first_remembered = if carries_on {
             go(self, tx);
@@ -113,7 +114,7 @@ impl State {
         } else {
             self.jump_and_record(tx, go)
         };
-        self.history.tree_run = if first_remembered { self.here() } else { None };
+        self.per_doc.history.tree_run = if first_remembered { self.here() } else { None };
     }
 
     /// Back to the place the last jump left; this place becomes Forward's.
@@ -127,9 +128,9 @@ impl State {
     }
 
     fn step(&mut self, direction: Direction, tx: &mut Tx) {
-        self.history.tree_run = None;
+        self.per_doc.history.tree_run = None;
         let Some(here) = self.here() else { return };
-        if let Some(place) = self.history.take(direction, here) {
+        if let Some(place) = self.per_doc.history.take(direction, here) {
             self.scroll_to_position(place, [0.0, 0.0], tx);
         }
     }

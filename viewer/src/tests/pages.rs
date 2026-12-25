@@ -142,7 +142,7 @@ fn only_thumbnails_in_view_and_a_row_past_them_render_and_far_ones_are_released(
 
 /// The pages selected in the Pages view, 0-based.
 pub(super) fn selected(rt: &Runtime<State>) -> Vec<usize> {
-    rt.state.selected_pages.pages()
+    rt.state.per_doc.selected_pages.pages()
 }
 
 /// Clicks thumbnail `i`, holding `mods`, and lets the view settle.
@@ -228,13 +228,13 @@ fn the_last_thumbnail_stays_selected_where_its_page_cant_scroll_to_the_top() {
     }
     settle(&mut rt);
     click_thumb(&mut rt, 5, Mods::default());
-    assert_ne!(rt.state.page, 5, "the view says the reader is on an earlier page");
+    assert_ne!(rt.state.per_doc.page, 5, "the view says the reader is on an earlier page");
     assert_eq!(selected(&rt), [5]);
     let v = rt.presented("viewport").unwrap().0;
     rt.wheel_event(WheelEvent::new(0.0, 2000.0).at(v[0] + v[2] / 2.0, v[1] + v[3] / 2.0));
     settle(&mut rt);
-    assert!(rt.state.page < 4);
-    assert_eq!(selected(&rt), [rt.state.page], "and follows once the reader scrolls");
+    assert!(rt.state.per_doc.page < 4);
+    assert_eq!(selected(&rt), [rt.state.per_doc.page], "and follows once the reader scrolls");
 }
 
 /// The thumbnail that marks the page the reader is on.
@@ -320,7 +320,7 @@ fn ctrl_a_in_the_pages_view_selects_every_page_and_esc_clears_then_leaves() {
     command(&mut rt, 'a');
     settle(&mut rt);
     assert_eq!(selected(&rt), [0, 1, 2, 3, 4, 5]);
-    assert!(rt.state.sel.is_none(), "the document's text isn't selected");
+    assert!(rt.state.per_doc.sel.is_none(), "the document's text isn't selected");
     press_key(&mut rt, Key::Escape);
     assert_eq!(selected(&rt), [2], "the page the reader is on");
     assert!(list_focused(&rt), "still in the list");
@@ -328,7 +328,7 @@ fn ctrl_a_in_the_pages_view_selects_every_page_and_esc_clears_then_leaves() {
     assert!(!list_focused(&rt), "back to the document");
     command(&mut rt, 'a');
     settle(&mut rt);
-    assert!(rt.state.sel.is_some(), "Ctrl+A selects the text again");
+    assert!(rt.state.per_doc.sel.is_some(), "Ctrl+A selects the text again");
     assert_eq!(selected(&rt), [2]);
 }
 
@@ -392,6 +392,26 @@ fn another_document_starts_its_thumbnails_at_the_top() {
     let t = thumb(&rt, 0).expect("the first thumbnail drawn");
     assert!((t[1] - pane[1]).abs() < 1.0, "at the top: {t:?} in {pane:?}");
     assert_eq!(rendered_thumbs(&rt), [true, true, true]);
+}
+
+#[test]
+fn another_document_with_as_many_rows_of_thumbnails_renders_them() {
+    let mut rt = app();
+    open_sidebar(&mut rt);
+    open_document(&mut rt, Path::new(SAMPLE));
+    assert_eq!(rendered_thumbs(&rt), [true; 3]);
+}
+
+#[test]
+fn arrows_step_by_the_columns_that_show_in_another_document_with_as_many_rows() {
+    let mut rt = app();
+    open_sidebar(&mut rt);
+    drag_grip(&mut rt, 100.0);
+    assert_eq!(columns(&rt, 3), [0, 1, 0], "two columns");
+    open_document(&mut rt, Path::new(SAMPLE));
+    click_thumb(&mut rt, 0, Mods::default());
+    press_key(&mut rt, Key::Down);
+    assert_eq!(selected(&rt), [2], "a row down is two pages on");
 }
 
 #[test]

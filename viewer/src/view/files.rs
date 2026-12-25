@@ -32,11 +32,11 @@ pub(super) fn files_tab(s: &State, k: &Kit, t: &Theme, layer: &mut Vec<El>) -> E
         .grow(1.0)
         .min_h(0.0)
         .gap(space::S1);
-    let files = s.attached_files.files();
+    let files = s.per_doc.attached_files.files();
     if files.is_empty() {
         return tab.child(empty(s, k));
     }
-    let rows = files.iter().enumerate().map(|(i, f)| file_row(f, i, s.attached_files.selected() == Some(i), k));
+    let rows = files.iter().enumerate().map(|(i, f)| file_row(f, i, s.per_doc.attached_files.selected() == Some(i), k));
     let viewport = col()
         .key(SCROLL)
         .w_full()
@@ -47,7 +47,7 @@ pub(super) fn files_tab(s: &State, k: &Kit, t: &Theme, layer: &mut Vec<El>) -> E
     // Focus stays on the list; the selected row is what a screen reader follows.
     let mut list =
         col().key(LIST).role("listbox").label("Attached files").focusable(true).w_full().grow(1.0).min_h(0.0);
-    if let Some(i) = s.attached_files.selected() {
+    if let Some(i) = s.per_doc.attached_files.selected() {
         list = list.active_descendant(row_key(i));
     }
     let list = list.on_key(|s: &mut State, e, tx| s.list_key(e, tx, State::files_key)).child(viewport);
@@ -60,7 +60,7 @@ fn action_strip(s: &State, t: &Theme) -> El {
     let add_blocked = s.files_blocked();
     let add =
         action_icon_button(&FILE_PLUS, "Add file…", "add-file", add_blocked.is_none(), t, |s, tx| s.ask_add_file(tx));
-    let blocked = s.attached_files.save_copy_blocked();
+    let blocked = s.per_doc.attached_files.save_copy_blocked();
     let save =
         action_icon_button(&FILE_ARROW_DOWN, "Save a copy…", "save-file-copy", blocked.is_none(), t, |s, tx| {
             s.save_file_copy(tx)

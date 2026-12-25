@@ -68,15 +68,15 @@ fn a_marks_card_shows_the_five_swatches_none_chosen_off_the_palette() {
 fn a_press_on_a_swatch_recolors_the_mark_as_one_edit_and_the_card_stays_on_it() {
     let mut rt = app_on(COMMENTS);
     click_comment(&mut rt, 0, UNDERLINE);
-    let id = rt.state.card;
+    let id = rt.state.per_doc.card;
     press(&mut rt, "card-swatch-blue");
     assert_eq!(color_of(&rt, UNDERLINE), Some(Swatch::Blue.color()));
     assert_eq!(chosen(&rt).as_deref(), Some("Blue"));
-    assert_eq!((rt.state.card, card(&rt).is_some()), (id, true), "the card stays open on it");
+    assert_eq!((rt.state.per_doc.card, card(&rt).is_some()), (id, true), "the card stays open on it");
     assert!(rt.state.dirty());
     // The chosen one again is no edit.
     press(&mut rt, "card-swatch-blue");
-    assert!(!rt.state.card_text.focused, "the swatch took focus from the field: Ctrl+Z is the document's");
+    assert!(!rt.state.per_doc.card_text.focused, "the swatch took focus from the field: Ctrl+Z is the document's");
     undo_key(&mut rt);
     assert_eq!(color_of(&rt, UNDERLINE), Some(OFF_PALETTE_GREEN), "one undo step");
     assert_eq!(chosen(&rt), None);
@@ -91,7 +91,8 @@ fn typing_in_the_field_is_kept_first_as_an_edit_of_its_own() {
     click_comment(&mut rt, 0, UNDERLINE);
     type_key(&mut rt, " Yes.", Mods::default());
     press(&mut rt, "card-swatch-red");
-    let mark = reopened(&rt).comments(0).into_iter().find(|c| Some(c.order) == rt.state.card.map(|id| id.order));
+    let mark =
+        reopened(&rt).comments(0).into_iter().find(|c| Some(c.order) == rt.state.per_doc.card.map(|id| id.order));
     let mark = mark.expect("the mark");
     assert_eq!((mark.text.as_deref(), mark.color), (Some("Is this the right word? Yes."), Some(Swatch::Red.color())));
     undo_key(&mut rt);

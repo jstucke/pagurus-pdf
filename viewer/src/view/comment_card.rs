@@ -35,7 +35,7 @@ pub(super) fn comment_card(s: &State, k: &Kit, layer: &mut Vec<El>) {
     if !s.card_shows() {
         return;
     }
-    let Some((id, comment)) = s.card.and_then(|id| Some((id, s.comment(id)?))) else { return };
+    let Some((id, comment)) = s.per_doc.card.and_then(|id| Some((id, s.comment(id)?))) else { return };
     let close = IconButton::new(k.glyph.close)
         .variant(IconButtonVariant::Ghost)
         .label("Close")
@@ -149,12 +149,12 @@ const FIELD_MAX_ROWS: usize = 12;
 
 /// The card's text field (see `comments`).
 fn text_field(s: &State, k: &Kit) -> El {
-    TextArea::new(&s.card_text)
+    TextArea::new(&s.per_doc.card_text)
         .label("Comment text")
         .placeholder("Add a comment…")
         .width(None)
         .auto_grow(FIELD_MIN_ROWS, FIELD_MAX_ROWS)
-        .on_edit(|s: &mut State| &mut s.card_text)
+        .on_edit(|s: &mut State| &mut s.per_doc.card_text)
         .on_key(|s: &mut State, e: &KeyEvent, tx: &mut Tx| match e.key {
             Key::Enter if e.mods.cmd => {
                 s.commit_card_text(tx);
@@ -162,7 +162,9 @@ fn text_field(s: &State, k: &Kit) -> El {
             }
             // A line break, as Shift+Enter types one: a field's plain Enter would submit.
             Key::Enter => {
-                s.card_text.key(&KeyEvent { key: Key::Enter, mods: Mods { shift: true, ..Mods::default() } }, None);
+                s.per_doc
+                    .card_text
+                    .key(&KeyEvent { key: Key::Enter, mods: Mods { shift: true, ..Mods::default() } }, None);
                 true
             }
             // Before the field, which would only give up focus; a held Esc's repeats do nothing,

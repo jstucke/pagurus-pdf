@@ -24,7 +24,7 @@ const ZOES_NOTE: usize = 5;
 
 /// The comment the open card is on, as the document's bytes now have it.
 fn carded(rt: &Runtime<State>) -> pdfcore::Comment {
-    comment(rt, rt.state.card.expect("a card open"))
+    comment(rt, rt.state.per_doc.card.expect("a card open"))
 }
 
 /// Comment `id`, as the document's bytes now have it.
@@ -47,7 +47,7 @@ fn ctrl_enter(rt: &mut Runtime<State>) {
 fn editing_annas_note() -> Runtime<State> {
     let mut rt = app_on(COMMENTS);
     click_comment(&mut rt, 0, ANNAS_NOTE);
-    assert!(rt.state.card_text.focused, "the field has focus as the card opens");
+    assert!(rt.state.per_doc.card_text.focused, "the field has focus as the card opens");
     command(&mut rt, 'a');
     rt
 }
@@ -69,7 +69,7 @@ fn ctrl_enter_keeps_the_typing_with_its_line_breaks_as_the_comments_text_by_its_
     assert_eq!(note.replies.len(), 2, "its replies stay");
     // The card stays on it, the field still focused, holding the text.
     assert_eq!(card(&rt).map(|c| c.1).as_deref(), Some("Checked:\nit reads well."));
-    assert!(rt.state.card_text.focused);
+    assert!(rt.state.per_doc.card_text.focused);
     assert!(rt.state.can_undo() && rt.state.dirty(), "one edit");
 }
 
@@ -85,7 +85,7 @@ fn a_press_outside_the_field_commits_on_the_card_or_on_the_page() {
     settle(&mut rt);
     command(&mut rt, 'a');
     type_text(&mut rt, "Pressed on the page.");
-    let id = rt.state.card.unwrap();
+    let id = rt.state.per_doc.card.unwrap();
     let page = over_page(&rt, 0, 450.0, 400.0);
     click(&mut rt, page, 1);
     settle(&mut rt);
@@ -99,8 +99,8 @@ fn a_press_outside_the_field_commits_on_the_card_or_on_the_page() {
     type_text(&mut rt, "Then on another comment.");
     click_comment(&mut rt, 0, ZOES_NOTE);
     let zoes = &rt.state.doc.as_ref().unwrap().pages[0].comments[ZOES_NOTE];
-    assert_eq!(rt.state.card.map(|c| c.order), Some(zoes.order));
-    assert_eq!(Some(rt.state.card_text.text.clone()), zoes.text, "the field has her note's text");
+    assert_eq!(rt.state.per_doc.card.map(|c| c.order), Some(zoes.order));
+    assert_eq!(Some(rt.state.per_doc.card_text.text.clone()), zoes.text, "the field has her note's text");
     let note = comment(&rt, id);
     assert_eq!(note.text.as_deref(), Some("Then on another comment."));
 }
@@ -142,7 +142,7 @@ fn clearing_the_text_leaves_a_comment_without_text_that_asks_for_one() {
     assert_eq!(card_text(&rt).as_deref(), Some(""));
     let field = rt.elements().into_iter().find(|e| e.label.as_deref() == Some("Comment text")).expect("the field");
     assert_eq!(field.role, "textbox");
-    assert_eq!(rt.state.card_text.text, "", "its placeholder shows: Add a comment…");
+    assert_eq!(rt.state.per_doc.card_text.text, "", "its placeholder shows: Add a comment…");
 }
 
 #[test]
@@ -256,7 +256,7 @@ fn on_a_read_only_document_the_card_is_as_before() {
         let mut rt = app_on(COMMENTS);
         rt.state.doc.as_mut().unwrap().restrictions = restrictions;
         click_comment(&mut rt, 0, ANNAS_NOTE);
-        assert!(!rt.state.card_text.focused, "{restrictions:?}");
+        assert!(!rt.state.per_doc.card_text.focused, "{restrictions:?}");
         let elements = rt.elements();
         let text = elements.iter().find(|e| e.key.as_deref() == Some("card-text")).expect("its text");
         assert_eq!((text.role, text.text.as_deref()), ("text", Some(ITS_TEXT)), "{restrictions:?}");
@@ -266,7 +266,7 @@ fn on_a_read_only_document_the_card_is_as_before() {
     let mut rt = app_on(COMMENTS);
     rt.state.doc.as_mut().unwrap().restrictions = pdfcore::EditRestrictions::CertifiedDocMdp { p: 3 };
     click_comment(&mut rt, 0, ANNAS_NOTE);
-    assert!(rt.state.card_text.focused);
+    assert!(rt.state.per_doc.card_text.focused);
 }
 
 #[test]
@@ -277,7 +277,7 @@ fn a_page_turn_without_a_press_commits_the_typing_as_it_closes_the_card() {
     click_comment(&mut rt, 0, ANNAS_NOTE);
     command(&mut rt, 'a');
     type_text(&mut rt, "Kept on the turn.");
-    let id = rt.state.card.unwrap();
+    let id = rt.state.per_doc.card.unwrap();
     // As the wheel turns it: the field keeps its focus until the card goes.
     rt.update(|s, tx| s.turn_page(1, crate::navigation::Landing::Top, tx));
     settle(&mut rt);
@@ -295,10 +295,14 @@ fn esc_throws_the_typing_away_first_while_the_card_is_out_of_view_too() {
     assert!(rt.presented("card").is_none(), "out of view, still open");
     key(&mut rt, Key::Escape);
     settle(&mut rt);
-    assert_eq!((rt.state.card.is_some(), rt.state.card_text.text.as_str()), (true, ITS_TEXT), "reverted");
+    assert_eq!(
+        (rt.state.per_doc.card.is_some(), rt.state.per_doc.card_text.text.as_str()),
+        (true, ITS_TEXT),
+        "reverted"
+    );
     key(&mut rt, Key::Escape);
     settle(&mut rt);
-    assert_eq!(rt.state.card, None, "then closed");
+    assert_eq!(rt.state.per_doc.card, None, "then closed");
     assert!(!rt.state.can_undo());
 }
 
@@ -306,10 +310,10 @@ fn esc_throws_the_typing_away_first_while_the_card_is_out_of_view_too() {
 fn the_close_button_keeps_the_typing() {
     let mut rt = editing_annas_note();
     type_text(&mut rt, "Closed by its button.");
-    let id = rt.state.card.unwrap();
+    let id = rt.state.per_doc.card.unwrap();
     // As assistive tech presses it, without the pointer that would take focus from the field.
     assert!(rt.accessibility_action("card-close", rune::accesskit::Action::Click, None));
     settle(&mut rt);
-    assert_eq!(rt.state.card, None);
+    assert_eq!(rt.state.per_doc.card, None);
     assert_eq!(comment(&rt, id).text.as_deref(), Some("Closed by its button."));
 }

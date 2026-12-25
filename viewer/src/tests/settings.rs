@@ -92,7 +92,7 @@ pub(super) fn files_in(dir: &TempDir, kind: &str) -> Vec<PathBuf> {
 
 /// Is the open document's signature by a verified signer?
 fn verified(rt: &Runtime<State>) -> bool {
-    match rt.state.signature_list.checked() {
+    match rt.state.per_doc.signature_list.checked() {
         CheckState::Done(rows) => is_verified(&rows[0].signature),
         _ => panic!("not checked"),
     }
@@ -147,13 +147,13 @@ fn typing_in_a_comment_card_goes_nowhere_while_the_settings_show() {
     super::comments::click_comment(&mut rt, 0, 0);
     let [x, y, w, h] = rt.presented("card-text").expect("the card's field").0;
     click(&mut rt, (x + w / 2.0, y + h / 2.0), 1);
-    assert!(rt.state.card_text.focused);
-    let before = rt.state.card_text.text.clone();
+    assert!(rt.state.per_doc.card_text.focused);
+    let before = rt.state.per_doc.card_text.text.clone();
     ctrl_comma(&mut rt);
     assert!(settings_shown(&rt));
     type_key(&mut rt, "x", Mods::default());
     settle(&mut rt);
-    assert_eq!(rt.state.card_text.text, before);
+    assert_eq!(rt.state.per_doc.card_text.text, before);
 }
 
 #[test]

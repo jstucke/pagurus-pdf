@@ -94,7 +94,7 @@ fn the_mark_button_highlights_in_yellow_at_first_and_says_so() {
     assert_eq!(description(&rt, "mark").as_deref(), Some("Highlight in yellow"));
     press(&mut rt, "mark");
     assert!(highlighted_in(&rt, 2, SECOND, Swatch::Yellow));
-    assert!(rt.state.sel.is_none(), "the selection cleared");
+    assert!(rt.state.per_doc.sel.is_none(), "the selection cleared");
 }
 
 #[test]
@@ -208,7 +208,7 @@ fn a_right_click_inside_the_selection_over_a_comment_opens_the_mark_menu() {
     assert_eq!(menu_items(&rt), MENU);
     press_key(&mut rt, Key::Escape);
     assert!(menu_items(&rt).is_empty(), "Esc closes it");
-    assert!(rt.state.sel.is_some(), "and leaves the selection");
+    assert!(rt.state.per_doc.sel.is_some(), "and leaves the selection");
 }
 
 #[test]
@@ -262,14 +262,14 @@ fn the_right_click_menu_closes_when_the_selection_goes_and_the_toolbars_stays() 
     right_click(&mut rt, at);
     assert_eq!(menu_items(&rt), MENU);
     // A mark that waited for text lands, or an edit clears the selection, under the open menu.
-    rt.update(|s, _| s.sel = None);
+    rt.update(|s, _| s.per_doc.sel = None);
     settle(&mut rt);
     assert!(menu_items(&rt).is_empty(), "no menu for a selection that's gone");
     assert!(rt.state.overlays.mark_menu.is_none());
 
     select_on(&mut rt, 2, SECOND);
     open_menu(&mut rt);
-    rt.update(|s, _| s.sel = None);
+    rt.update(|s, _| s.per_doc.sel = None);
     settle(&mut rt);
     assert_eq!(menu_items(&rt), MENU, "the toolbar's menu chooses the kind and color without one");
 }
