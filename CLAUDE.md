@@ -5,8 +5,8 @@
 - `pdfcore` is the only crate that depends on hayro; others use only `pdfcore`'s own types.
 - Text-layer changes: compare before/after with the `inspect` example (`pdfcore/README.md`).
 - Cargo isn't on PATH in non-interactive shells: `export PATH="$HOME/.cargo/bin:$PATH"`.
-- American English in UI text, docs and code ("color", "behavior"); older British spellings
-  go in a separate sweep, not alongside other changes.
+- American English in UI text, docs and code ("color", "behavior"). The two British spellings in
+  the fixture PDFs' text ("grey", "colour" in `make_fixture.rs`) stay as they are.
 - Formatting: `cargo fmt` (`rustfmt.toml`, width 120). The `.githooks/pre-commit` hook refuses
   a commit if the code isn't formatted, clippy warns, or a staged `make_fixture.rs` writes
   fixtures that aren't staged. Per clone: `git config core.hooksPath .githooks` and
@@ -24,9 +24,10 @@
   check the main file's page count and full text. Read-only cases:
   `viewer-test-encrypted.pdf`, `-encrypted-no-print.pdf`, `-encrypted-no-id.pdf`,
   `-encrypted-empty-owner.pdf`, `-password.pdf`, `-password-aes256.pdf`, `-password-form.pdf`
-  (passwords `user` and `owner`), `-certified.pdf`, `-certified-comments.pdf`, `-signed.pdf`.
+  (passwords `user` and `owner`), `-certified.pdf`, `-certified-comments.pdf`. Editable but saved
+  incrementally: `-signed.pdf` (approval signature).
   Signatures (`make_fixture` signs with the test-only keys `fixtures/test-signer-*.pem`; the
-  `signatures` example prints what's found): those three intact, `-signed-twice.pdf` (ECDSA,
+  `signatures` example prints what's found): the last three intact, `-signed-twice.pdf` (ECDSA,
   RSA-PSS and a document timestamp in three revisions), `-signed-broken.pdf`,
   `-signed-byterange.pdf`, `-signed-unsupported.pdf` (`adbe.x509.rsa_sha1`), `-signed-encrypted.pdf`.
   Trust (ADR 0011): `-signed-issued.pdf`, by a signer issued under an intermediate, which it
