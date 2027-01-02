@@ -1,6 +1,6 @@
 # Printing through the XDG portal, in our Rune fork
 
-Status: accepted (2026-11-23)
+Status: superseded by ADR 0012 (2027-01-02); accepted 2026-11-23
 
 Rune has no print API. On Linux we print through the XDG desktop portal
 (`org.freedesktop.portal.Print`): the desktop's own print dialog, then the PDF bytes handed to
