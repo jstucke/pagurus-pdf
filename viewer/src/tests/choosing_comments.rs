@@ -5,7 +5,7 @@
 //! the selected comment stays selected after the card closes and follows edits.
 
 use pdfcore::Point;
-use rune::accesskit::Role;
+use rune::a11y::Role;
 
 use super::comment_list::{COMMENTS, open_comments};
 use super::comments::{card, click_comment, leave_card_text};

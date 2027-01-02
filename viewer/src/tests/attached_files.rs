@@ -5,7 +5,7 @@
 
 use std::fs;
 
-use rune::accesskit::{Action, Role};
+use rune::a11y::{Action, Role};
 use rune::{FileDialogKind, ScriptedFileDialog};
 
 use super::comments::click_comment;
@@ -43,13 +43,13 @@ fn rows(rt: &Runtime<State>) -> Vec<(String, String, bool)> {
     let list = tree
         .nodes
         .iter()
-        .find(|(_, n)| n.role() == rune::accesskit::Role::ListBox && n.label() == Some("Attached files"))
+        .find(|(_, n)| n.role() == rune::a11y::Role::ListBox && n.label() == Some("Attached files"))
         .map(|(id, _)| *id);
     let mut out = Vec::new();
     let mut todo: Vec<_> = list.into_iter().collect();
     while let Some(id) = todo.pop() {
         let node = &tree.nodes.iter().find(|(i, _)| *i == id).unwrap().1;
-        if node.role() == rune::accesskit::Role::ListBoxOption {
+        if node.role() == rune::a11y::Role::ListBoxOption {
             out.push((
                 node.label().unwrap_or_default().to_string(),
                 node.description().unwrap_or_default().to_string(),
@@ -181,7 +181,7 @@ fn without_attached_files_the_tab_says_so_and_offers_add_file() {
     assert!(texts.iter().any(|t| t == "No attached files"), "{texts:?}");
     let tree = rt.accessibility_tree();
     let add = &tree.nodes.iter().find(|(_, n)| n.label() == Some("Add file…")).expect("Add file…").1;
-    assert_eq!(add.role(), rune::accesskit::Role::Button);
+    assert_eq!(add.role(), rune::a11y::Role::Button);
     assert!(!add.is_disabled(), "files can be added");
 }
 
@@ -191,7 +191,7 @@ fn the_switcher_always_offers_files_and_the_choice_stays_across_documents() {
     widen_sidebar(&mut rt);
     let tree = rt.accessibility_tree();
     let files =
-        tree.nodes.iter().find(|(_, n)| n.role() == rune::accesskit::Role::RadioButton && n.label() == Some("Files"));
+        tree.nodes.iter().find(|(_, n)| n.role() == rune::a11y::Role::RadioButton && n.label() == Some("Files"));
     assert!(files.is_some_and(|(_, n)| !n.is_disabled()), "enabled with a document");
     assert!(sidebar_shown(&rt), "the document opens the sidebar on Outline");
     choose_tab(&mut rt, "Files");

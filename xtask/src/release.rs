@@ -280,7 +280,7 @@ fn build_in_container(root: &Path, target: &str) -> Result<PathBuf, String> {
     let script = format!(
         "export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends ca-certificates curl gcc libc6-dev libxkbcommon-dev >/dev/null
+apt-get install -y -qq --no-install-recommends ca-certificates curl gcc libc6-dev >/dev/null
 if [ ! -x /root/.cargo/bin/rustup ]; then
     curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal --default-toolchain none
 fi

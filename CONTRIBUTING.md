@@ -10,15 +10,14 @@ Everything we write is Rust, and every library we add is a Rust crate:
   OpenSSL, …). Pure-Rust alternatives are preferred even when less mature.
 - Allowed: the operating system's own platform libraries reached through Rust crates (GPU
   drivers, Wayland/X11, xkbcommon, fontconfig, D-Bus portals), and small C parts deep inside
-  established crates (today: `blake3`'s SIMD, `wayland-backend` and `stacker`'s stack switching:
-  `psm`'s assembly, plus a small C file on Windows; all via Rune).
+  established crates (today there are none: nothing in the tree depends on `cc`).
 - Helper scripts (shell, Python) for development tasks are fine; nothing at runtime depends on
   them.
 - Packaging formats: the AppImage starts with the official C AppImage runtime, a separate
   launcher process that mounts the image we built and never sees a PDF (ADR 0006). The tarball
-  download has no C beyond the above.
+  download has no C at all.
 
-Before adding a crate, check `cargo tree -i cc` for new `-sys` crates.
+Before adding a crate, check `cargo tree -i cc` and look for new `-sys` crates.
 
 ## Layout
 
@@ -47,7 +46,7 @@ Install Rust with rustup (https://rustup.rs), stable channel:
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 ```
 
-The workspace uses edition 2024 (Rust 1.85 or newer); keep stable current with `rustup update`.
+The workspace uses edition 2024, and Rune needs Rust 1.99 or newer; keep stable current with `rustup update`.
 `cargo fmt` and `cargo clippy` come with the default profile.
 
 Cargo lives in `~/.cargo/bin`. Shells that don't read your profile (scripts, the git hook, some
@@ -59,11 +58,11 @@ export PATH="$HOME/.cargo/bin:$PATH"
 
 ### 2. Build dependencies
 
-A C compiler (for small C parts deep inside some crates) and the xkbcommon headers (needed only
-to link; the app loads Wayland, X11, Vulkan and fontconfig at run time):
+The linker Rust uses comes with gcc, and it needs the C library's files. Nothing else is needed: no C is
+compiled, and the app loads Wayland, X11, xkbcommon, Vulkan and fontconfig at run time:
 
 ```sh
-sudo apt install gcc libc6-dev libxkbcommon-dev   # (dnf: gcc libxkbcommon-devel; pacman: base-devel libxkbcommon)
+sudo apt install gcc libc6-dev   # (dnf: gcc; pacman: base-devel)
 ```
 
 To run the app in a window you need a Wayland or X11 desktop and a Vulkan driver (without one it

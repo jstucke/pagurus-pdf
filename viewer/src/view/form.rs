@@ -345,7 +345,7 @@ fn field(c: &Ctx, id: NodeId, look: &Look) -> El {
         let b = if c.fv.presses(id) {
             b.focusable(true)
                 .focus_ring(1.5 * z, 1.0 * z, FOCUS)
-                .on_press_tx(move |s: &mut State, tx| s.press_form_button(id, tx))
+                .on_press(move |s: &mut State, tx: &mut Tx| s.press_form_button(id, tx))
         } else {
             b.disabled(true)
         };
@@ -500,7 +500,7 @@ fn value(c: &Ctx, id: NodeId, look: &Look, control: Control) -> El {
                     .focusable(true)
                     .focus_ring(1.5 * z, 1.0 * z, FOCUS)
                     .label(c.fv.node(id).name.clone().unwrap_or_default())
-                    .on_press_tx(move |s: &mut State, tx| s.press_form_check(id, tx));
+                    .on_press(move |s: &mut State, tx: &mut Tx| s.press_form_check(id, tx));
             }
             if on {
                 mark = mark.child(if round {

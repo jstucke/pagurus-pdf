@@ -312,7 +312,7 @@ fn the_close_button_keeps_the_typing() {
     type_text(&mut rt, "Closed by its button.");
     let id = rt.state.per_doc.card.unwrap();
     // As assistive tech presses it, without the pointer that would take focus from the field.
-    assert!(rt.accessibility_action("card-close", rune::accesskit::Action::Click, None));
+    assert!(rt.accessibility_action("card-close", rune::a11y::Action::Click, None));
     settle(&mut rt);
     assert_eq!(rt.state.per_doc.card, None);
     assert_eq!(comment(&rt, id).text.as_deref(), Some("Closed by its button."));

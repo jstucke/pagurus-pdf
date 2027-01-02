@@ -252,8 +252,7 @@ fn a_comb_field_fills_its_box_full_or_empty() {
 fn a_comb_field_is_a_named_text_box() {
     let rt = app_on(FORM);
     let tree = rt.accessibility_tree();
-    let named =
-        tree.nodes.iter().any(|(_, n)| n.role() == rune::accesskit::Role::TextInput && n.label() == Some("Code"));
+    let named = tree.nodes.iter().any(|(_, n)| n.role() == rune::a11y::Role::TextInput && n.label() == Some("Code"));
     assert!(named, "a text box named Code");
 }
 

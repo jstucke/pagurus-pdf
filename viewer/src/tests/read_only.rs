@@ -2,7 +2,7 @@
 //! thumbnails still browse, while the page actions are disabled, saying why; an approval-signed
 //! PDF stays editable.
 
-use rune::accesskit::{Action, Role};
+use rune::a11y::{Action, Role};
 
 use super::edits::{menu_items, press, right_click_thumb, sizes, toolbar_button};
 use super::pages::{click_thumb, selected};

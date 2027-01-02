@@ -3,7 +3,7 @@
 //! of the pages kept, and where the selection, the view, the history, the outline and the
 //! comment card go.
 
-use rune::accesskit::Role;
+use rune::a11y::Role;
 
 use super::edits::{menu_items, press, right_click_thumb, toolbar_button};
 use super::pages::{SIX_PAGES, click_thumb, list_focused, open_pages, press_with, selected, shift};

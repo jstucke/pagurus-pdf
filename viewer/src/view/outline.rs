@@ -13,10 +13,11 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use pdfcore::Action;
-use rune::{Drag, El, GrowthSpec, ScrollSpec, col, el};
+use rune::{Drag, El, GrowthSpec, ScrollSpec, Tx, col, el};
 use rune_kit::{Kit, TreeItem, TreeStyle};
 
 use super::OPEN_AT_ONCE;
+use super::list::built_ahead;
 use crate::outline::TREE;
 use crate::state::State;
 
@@ -62,7 +63,7 @@ pub(super) fn tree(s: &State, k: &Kit) -> El {
         // A pointer's press comes through both: the drag tells it from assistive technology's.
         let pressed = id.clone();
         e.on_drag(move |s: &mut State, d: &mut Drag, _| s.outline_row_drag(&pressed, d))
-            .on_press_tx(move |s: &mut State, tx| s.press_outline_entry(&id, tx))
+            .on_press(move |s: &mut State, tx: &mut Tx| s.press_outline_entry(&id, tx))
     };
     let rows = col().key("outline-rows").w_full().growth(GrowthSpec::default()).virtual_rows(
         s.per_doc.outline.visible_len(),
@@ -81,7 +82,7 @@ pub(super) fn tree(s: &State, k: &Kit) -> El {
         .on_layout(move |s: &mut State, r| {
             s.outline_page_rows = ((r[3] / style.row_height).floor() as usize).saturating_sub(1).max(1)
         })
-        .child(rows);
+        .child(built_ahead(rows));
     let mut root = col().key(TREE).role("tree").label("Outline").focusable(true).w_full().grow(1.0).min_h(0.0);
     // Focus stays on the tree; the row under the cursor is what a screen reader follows.
     if let Some(id) = s.per_doc.outline.cursor() {

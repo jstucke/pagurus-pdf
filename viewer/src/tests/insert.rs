@@ -51,7 +51,7 @@ fn insert_pages_in_the_action_strip_inserts_after_the_selected_page_selects_them
     let mut rt = app_on(SIX_PAGES);
     open_pages(&mut rt);
     let b = ids(&rt);
-    assert_eq!(toolbar_button(&rt, "insert-pages"), (rune::accesskit::Role::Button, "Insert pages…".into(), false));
+    assert_eq!(toolbar_button(&rt, "insert-pages"), (rune::a11y::Role::Button, "Insert pages…".into(), false));
     click_thumb(&mut rt, 1, Mods::default());
     let kept = |rt: &Runtime<State>| {
         let p = &rt.state.doc.as_ref().unwrap().pages[0];
@@ -223,7 +223,7 @@ fn a_read_only_document_takes_no_insert_and_a_drop_on_its_thumbnails_says_why() 
     let mut rt = app_on(ENCRYPTED);
     open_sidebar(&mut rt);
     let tip = "Can't edit pages of an encrypted PDF yet";
-    assert_eq!(toolbar_button(&rt, "insert-pages"), (rune::accesskit::Role::Button, "Insert pages…".into(), true));
+    assert_eq!(toolbar_button(&rt, "insert-pages"), (rune::a11y::Role::Button, "Insert pages…".into(), true));
     press(&mut rt, "insert-pages");
     assert!(rt.file_dialog().is_none(), "no dialog");
     let at = before_thumb(&rt, 1);

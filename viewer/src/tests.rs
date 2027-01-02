@@ -9,6 +9,7 @@ use std::sync::Arc;
 use super::*;
 use crate::layout::PAD;
 use crate::opener::{OpenFailure, Opener, Report};
+use crate::portal::{EmailComposed, PrintPrepared, PrintSent, Step};
 use pdfcore::{Point, WebAddress};
 use rune::{Cursor, Env, Mods, PointerButton, Runtime, WheelEvent};
 
@@ -106,6 +107,45 @@ fn started_with(path: &str) -> Runtime<State> {
     rt
 }
 
+/// The print dialog, print job or new email the viewer asked for (see `portal`), and answers to
+/// it as the desktop would give them. An answer fails if something else, or nothing, is open.
+trait PortalSteps {
+    fn print_request(&self) -> Option<&Step>;
+    fn resolve_print_dialog(&mut self, prepared: PrintPrepared) -> Result<(), &'static str>;
+    fn resolve_print_job(&mut self, sent: PrintSent) -> Result<(), &'static str>;
+    fn resolve_email(&mut self, composed: EmailComposed) -> Result<(), &'static str>;
+}
+
+impl PortalSteps for Runtime<State> {
+    fn print_request(&self) -> Option<&Step> {
+        self.state.portal_step.as_ref()
+    }
+
+    fn resolve_print_dialog(&mut self, prepared: PrintPrepared) -> Result<(), &'static str> {
+        let Some(Step::Dialog(_, on_answer)) = self.state.portal_step.take() else {
+            return Err("no print dialog is open");
+        };
+        self.update(|s, tx| on_answer(s, prepared, tx));
+        Ok(())
+    }
+
+    fn resolve_print_job(&mut self, sent: PrintSent) -> Result<(), &'static str> {
+        let Some(Step::Job(_, on_answer)) = self.state.portal_step.take() else {
+            return Err("no print job is being sent");
+        };
+        self.update(|s, tx| on_answer(s, sent, tx));
+        Ok(())
+    }
+
+    fn resolve_email(&mut self, composed: EmailComposed) -> Result<(), &'static str> {
+        let Some(Step::Email(_, on_answer)) = self.state.portal_step.take() else {
+            return Err("no email is being composed");
+        };
+        self.update(|s, tx| on_answer(s, composed, tx));
+        Ok(())
+    }
+}
+
 /// The viewer with no document open.
 fn empty_app() -> Runtime<State> {
     let mut rt = Runtime::new(new_state(true), view, WINDOW, Env { system_dark: true, scale: 2.0 });
@@ -165,7 +205,7 @@ fn shown_text(rt: &Runtime<State>, key: &str) -> String {
 fn tool_button(rt: &Runtime<State>, key: &str) -> Option<(String, bool)> {
     let tree = rt.accessibility_tree();
     let (_, n) = tree.nodes.iter().find(|(_, n)| n.author_id() == Some(key))?;
-    Some((n.label().unwrap_or_default().to_string(), n.toggled() == Some(rune::accesskit::Toggled::True)))
+    Some((n.label().unwrap_or_default().to_string(), n.toggled() == Some(rune::a11y::Toggled::True)))
 }
 
 /// Which fit buttons the toolbar shows pressed: (Fit width, Fit height).
@@ -598,7 +638,7 @@ fn sidebar_shown(rt: &Runtime<State>) -> bool {
 fn sidebar_button(rt: &Runtime<State>) -> Option<(bool, bool)> {
     let tree = rt.accessibility_tree();
     let (_, n) = tree.nodes.iter().find(|(_, n)| n.author_id() == Some("sidebar"))?;
-    Some((n.toggled() == Some(rune::accesskit::Toggled::True), n.is_disabled()))
+    Some((n.toggled() == Some(rune::a11y::Toggled::True), n.is_disabled()))
 }
 
 fn open_sidebar(rt: &mut Runtime<State>) {
@@ -642,7 +682,7 @@ fn sidebar_segment(rt: &Runtime<State>, name: &str) -> (bool, Option<String>) {
     let (_, n) = tree
         .nodes
         .iter()
-        .find(|(_, n)| n.role() == rune::accesskit::Role::RadioButton && n.label() == Some(name))
+        .find(|(_, n)| n.role() == rune::a11y::Role::RadioButton && n.label() == Some(name))
         .unwrap_or_else(|| panic!("the {name} segment"));
     (n.is_disabled(), n.description().map(str::to_string))
 }

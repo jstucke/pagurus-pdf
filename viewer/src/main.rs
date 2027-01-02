@@ -32,6 +32,7 @@ mod pages;
 mod pan;
 mod password;
 mod placing;
+mod portal;
 mod position;
 mod print;
 mod read_only;

@@ -13,11 +13,40 @@ path = "src/main.rs"
 pdfcore = { path = "../pdfcore" }
 # Dynamic forms (ADR 0008): the merged form the form view shows.
 xfa = { path = "../xfa" }
-# native-file-dialog: the Open dialog (the XDG portal on Linux). tooling: headless --snap/--script
-# in release builds too, for checking the app without a window.
-rune = { workspace = true, features = ["native-file-dialog", "tooling"] }
+# The Rune features the app uses; one left out mostly makes what it's for do nothing, silently.
+rune = { workspace = true, features = [
+    # Screen readers (AT-SPI on Linux).
+    "accessibility",
+    # Hinted glyphs, as Rune draws them by default.
+    "autohint",
+    "tt-hinting",
+    # Draws the first frame before the GPU is ready, and all of them without one.
+    "cpu-boot",
+    # Inter, the font of the UI.
+    "embedded-fonts",
+    # Shadows, and blurring what's behind a dialog.
+    "layer-effects",
+    # The Open dialog (the XDG portal on Linux); brings desktop-shell and dbus (the desktop's
+    # light or dark setting).
+    "native-file-dialog",
+    # Redraws only what changed.
+    "partial-damage",
+    # The window's icon, and images on the clipboard.
+    "png",
+    # Reuses what was painted before, as when scrolling.
+    "retained-paint",
+    # Typing in fields, and selecting text in the UI.
+    "text-edit",
+    # Headless --snap/--script in release builds too, for checking the app without a window.
+    "tooling",
+    # Lists that only build the rows in view.
+    "virtual-list",
+    # Windows on X11; without it there are only Wayland ones.
+    "x11",
+] }
 # The outline tree, the link dialog and toasts (docs/adr/0001-rune-kit-for-composite-widgets.md).
-rune-kit = { workspace = true }
+# menu: context menus and dropdowns.
+rune-kit = { workspace = true, features = ["menu"] }
 # Decodes the logo PNGs embedded for the empty window (pure Rust; already in the tree via image).
 png = "0.18"
 # The author of new comments: the OS account's real name, else its login name (pure Rust).

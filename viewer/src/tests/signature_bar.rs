@@ -4,7 +4,7 @@
 //! Signatures button; closing it until the document is opened again; and no bar without a
 //! signature or document timestamp, usage rights alone among them.
 
-use rune::accesskit::{Live, Role};
+use rune::a11y::{Live, Role};
 
 use super::comments::click_comment;
 use super::edits::press;

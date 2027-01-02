@@ -1,11 +1,11 @@
-//! App tests for printing (ADR 0005): Print… and Ctrl+P show the desktop's print dialog, answered
-//! here as Rune's scripted print reply would, then send the document as it is in memory, cut to
+//! App tests for printing (ADR 0012): Print… and Ctrl+P show the desktop's print dialog, answered
+//! here as the portal would, then send the document as it is in memory, cut to
 //! the pages chosen.
 
 use std::fs;
 
-use rune::accesskit::{Action, Role};
-use rune::{PageSetup, PageSetupValue, PrintPrepared, PrintRequest, PrintSent, PrintSettings, PrintSetup};
+use crate::portal::{PageSetup, PageSetupValue, PrintPrepared, PrintSent, PrintSettings, PrintSetup, Step};
+use rune::a11y::{Action, Role};
 
 use super::edits::{press, toolbar_button};
 use super::read_only::{ENCRYPTED, description};
@@ -14,16 +14,16 @@ use super::*;
 /// The title and settings the print dialog showing was started with.
 pub(super) fn dialog_shown(rt: &Runtime<State>) -> (String, PrintSettings) {
     match rt.print_request() {
-        Some(PrintRequest::Prepare(options)) => (options.title.clone(), options.settings.clone()),
-        other => panic!("expected the print dialog, got {other:?}"),
+        Some(Step::Dialog(options, _)) => (options.title.clone(), options.settings.clone()),
+        _ => panic!("expected the print dialog"),
     }
 }
 
 /// The title and bytes of the print job being sent.
 pub(super) fn job_sent(rt: &Runtime<State>) -> (String, Vec<u8>) {
     match rt.print_request() {
-        Some(PrintRequest::Send(job)) => (job.title.clone(), job.bytes.clone()),
-        other => panic!("expected a print job, got {other:?}"),
+        Some(Step::Job(job, _)) => (job.title.clone(), job.bytes.clone()),
+        _ => panic!("expected a print job"),
     }
 }
 
@@ -86,7 +86,7 @@ fn dialog_answered(prepared: PrintPrepared) -> Runtime<State> {
 
 #[test]
 fn a_canceled_dialog_does_nothing() {
-    let rt = dialog_answered(PrintPrepared::Cancelled);
+    let rt = dialog_answered(PrintPrepared::Canceled);
     assert!(rt.print_request().is_none(), "nothing sent");
     assert!(rt.state.toast.is_none(), "nothing said");
 }
@@ -151,7 +151,13 @@ fn printing_again_starts_from_the_last_choice_with_all_pages() {
     settle(&mut rt);
     let settings = [("printer", "Office"), ("duplex", "vertical"), ("print-pages", "ranges"), ("page-ranges", "1")];
     let settings = PrintSettings(settings.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect());
-    let page_setup = PageSetup([("Name".to_string(), PageSetupValue::Text("iso_a4".into()))].into());
+    let page_setup = PageSetup(
+        [
+            ("Name".to_string(), PageSetupValue::Text("iso_a4".into())),
+            ("Width".to_string(), PageSetupValue::Number(210.0)),
+        ]
+        .into(),
+    );
     rt.resolve_print_dialog(PrintPrepared::Ready(PrintSetup::new(settings, page_setup.clone()))).unwrap();
     settle(&mut rt);
     rt.resolve_print_job(PrintSent::Sent).unwrap();
@@ -159,7 +165,7 @@ fn printing_again_starts_from_the_last_choice_with_all_pages() {
 
     command(&mut rt, 'p');
     settle(&mut rt);
-    let Some(PrintRequest::Prepare(options)) = rt.print_request() else { panic!("the print dialog") };
+    let Some(Step::Dialog(options, _)) = rt.print_request() else { panic!("the print dialog") };
     let kept: Vec<_> = options.settings.0.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     assert_eq!(kept, [("duplex", "vertical"), ("printer", "Office")], "the printer and duplex, not the pages");
     assert_eq!(options.page_setup, page_setup);

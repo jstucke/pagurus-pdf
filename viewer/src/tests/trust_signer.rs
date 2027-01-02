@@ -185,7 +185,7 @@ fn assistive_technology_and_the_keys_reach_the_button() {
     click_row(&mut rt, RowId::Signature(0), 1);
     let tree = rt.accessibility_tree();
     let button_node = tree.nodes.iter().find(|(_, n)| n.author_id() == Some("signature0-trust")).expect("in the tree");
-    assert_eq!(button_node.1.role(), rune::accesskit::Role::Button);
+    assert_eq!(button_node.1.role(), rune::a11y::Role::Button);
     press_key(&mut rt, Key::Tab);
     assert_eq!(a11y_focused(&rt).as_deref(), Some("signature0-trust"));
     for way in ["Enter", "Space", "assistive technology"] {
@@ -199,7 +199,7 @@ fn assistive_technology_and_the_keys_reach_the_button() {
             _ => {
                 // Right after a click on the row, which it doesn't complete to a double-click.
                 click_row(&mut rt, RowId::Signature(0), 1);
-                assert!(rt.accessibility_action("signature0-trust", rune::accesskit::Action::Click, None));
+                assert!(rt.accessibility_action("signature0-trust", rune::a11y::Action::Click, None));
                 settle(&mut rt);
             }
         }

@@ -4,7 +4,7 @@
 //! tooltip with its signer and result, and a click opening the sidebar on the Signatures tab
 //! with its row expanded, without a jump.
 
-use rune::accesskit::Role;
+use rune::a11y::Role;
 
 use super::comments::{click_comment, tooltip_at};
 use super::edits::press;

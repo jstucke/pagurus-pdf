@@ -11,7 +11,7 @@ use rune::{Color, Cursor, Drag, El, GrowthSpec, ScrollPos, Tx, col, el, row, tex
 use rune_kit::{Kit, MenuItem, context_menu};
 
 use super::icons::{FILE_PLUS, ROTATE_LEFT, ROTATE_RIGHT, TRASH};
-use super::list::{list, row_fill, viewport};
+use super::list::{built_ahead, list, row_fill, viewport};
 use super::theme::{PAGE_SHADOW, Theme};
 use super::toolbar::{action_icon_button, with_reason};
 use crate::edit::Rotation;
@@ -200,7 +200,7 @@ fn thumbnails(s: &State, width: f32, k: &Kit, layer: &mut Vec<El>) -> El {
             changed
         });
     let thumb_scroll = s.thumb_scroll.clone();
-    let mut viewport = viewport(SCROLL, rows)
+    let mut viewport = viewport(SCROLL, built_ahead(rows))
         .on_layout_tx(|s: &mut State, r, tx| {
             s.thumb_viewport = r;
             tx.live_only();
@@ -242,7 +242,7 @@ fn thumbnail(s: &State, i: usize, dimmed: bool, k: &Kit) -> El {
         .role("option")
         .label(format!("Page {} of {}", i + 1, doc.pages.len()))
         .focus_selected(selected)
-        .on_press_tx(move |s: &mut State, tx| s.on_thumb_press(i, tx))
+        .on_press(move |s: &mut State, tx: &mut Tx| s.on_thumb_press(i, tx))
         .on_secondary_press(move |s: &mut State, at, _| s.open_thumb_menu(i, at))
         .w(CELL_W)
         .h(CELL_H)

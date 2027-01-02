@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use rune::accesskit::Role;
+use rune::a11y::Role;
 use rune::{FileDialogKind, FileDialogOptions, ScriptedFileDialog};
 
 use super::edits::{press, toolbar_button};

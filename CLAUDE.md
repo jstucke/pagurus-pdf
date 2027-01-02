@@ -12,7 +12,7 @@
   fixtures that aren't staged. Per clone: `git config core.hooksPath .githooks` and
   `git config blame.ignoreRevsFile .git-blame-ignore-revs`.
 - Rune docs: `crates/rune/README.md` and `examples/` at the rev pinned in Cargo.toml; clone the
-  repo it names (our fork github.com/jstucke/rune while it pins one, for printing and email: ADR 0005).
+  repo it names (upstream since ADR 0012; releases up to 0.7.0 pin our fork github.com/jstucke/rune).
 - Verify UI changes headlessly: `Runtime` tests in `viewer/src/tests/`, a file per topic, with general
   helpers in `viewer/src/tests.rs` (read drawn positions with `rt.presented`, not `rect`), and
   `target/debug/pagurus-pdf FILE --snap out.png --at 1`.

@@ -5,7 +5,7 @@
 //! sign in one, or why the document doesn't allow it.
 
 use pdfcore::SignaturePlace;
-use rune::accesskit::{Node, Role};
+use rune::a11y::{Node, Role};
 
 use super::comments::{click_comment, tooltip_at};
 use super::edits::press;
@@ -396,6 +396,26 @@ fn a_click_on_a_field_that_cant_be_signed_is_the_pages() {
     settle(&mut rt);
     assert!(rt.state.per_doc.sel.is_none(), "it clears the selection, as anywhere on the page");
     assert_eq!(signing(&rt), None);
+}
+
+#[test]
+fn a_field_that_cant_be_signed_is_one_unavailable_button_and_a_drag_from_it_pans() {
+    let mut rt = app_on(FINAL);
+    let tree = rt.accessibility_tree();
+    let why = "The certifying signature doesn't allow more signatures";
+    let about: Vec<_> = tree
+        .nodes
+        .iter()
+        .filter(|(_, n)| n.label().is_some_and(|l| l.contains("Buyer")) || n.label() == Some(why))
+        .map(|(_, n)| (n.role(), n.is_disabled(), n.description()))
+        .collect();
+    assert_eq!(about, [(Role::Button, true, Some(why))]);
+    type_key(&mut rt, "h", Mods::default());
+    let (x, y) = over_spot(&rt, BUYER);
+    let before = rt.presented("page0").expect("drawn").0[1];
+    drag(&mut rt, (x, y), &[(x, y - 40.0), (x, y - 80.0)]);
+    settle(&mut rt);
+    assert!(rt.presented("page0").expect("drawn").0[1] < before, "the page moved up with it");
 }
 
 #[test]

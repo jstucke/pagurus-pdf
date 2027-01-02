@@ -4,7 +4,7 @@
 //! The five tabs fit a sidebar about 527 points wide, so only in a window over 1054 points wide
 //! (the sidebar shows at most half of it).
 
-use rune::accesskit::Role;
+use rune::a11y::Role;
 
 use super::*;
 
@@ -106,7 +106,7 @@ fn entries(rt: &Runtime<State>) -> Vec<(String, bool, bool, Option<String>)> {
         .map(|(_, n)| {
             (
                 n.label().unwrap_or_default().to_string(),
-                n.toggled() == Some(rune::accesskit::Toggled::True),
+                n.toggled() == Some(rune::a11y::Toggled::True),
                 n.is_disabled(),
                 n.description().map(str::to_string),
             )

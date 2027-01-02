@@ -135,7 +135,7 @@ fn assistive_tech_activating_a_web_link_gets_the_dialog_too() {
     let key = format!("link0-{TO_THE_WEB}-0");
     // Even with Ctrl held (while the frame runs the action): activation is a plain click.
     with_ctrl(&mut rt, |rt| {
-        assert!(rt.accessibility_action(&key, rune::accesskit::Action::Click, None));
+        assert!(rt.accessibility_action(&key, rune::a11y::Action::Click, None));
         settle(rt);
     });
     assert!(dialog_open(&rt));
@@ -143,7 +143,7 @@ fn assistive_tech_activating_a_web_link_gets_the_dialog_too() {
     let tree = rt.accessibility_tree();
     let (_, panel) =
         tree.nodes.iter().find(|(_, n)| n.author_id() == Some("openlink-dialog")).expect("the dialog in the tree");
-    assert_eq!((panel.role(), panel.label()), (rune::accesskit::Role::Dialog, Some("Open link?")));
+    assert_eq!((panel.role(), panel.label()), (rune::a11y::Role::Dialog, Some("Open link?")));
 }
 
 // -- Those that fail to open ----------------------------------------------------------------------
@@ -315,7 +315,7 @@ fn assistive_tech_reads_the_toast_as_a_status_with_its_reason() {
     assert_eq!(
         (toast.role(), toast.label(), toast.description()),
         (
-            rune::accesskit::Role::Status,
+            rune::a11y::Role::Status,
             Some("Couldn't open the link"),
             Some("No default web browser is set. Choose one in your system settings under Default Applications.")
         )

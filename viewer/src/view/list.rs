@@ -43,6 +43,12 @@ pub(super) fn viewport(key: &'static str, rows: El) -> El {
     col().key(key).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(rows)
 }
 
+/// `rows`, a list built as it scrolls (`El::virtual_rows`), with two views of rows built above and
+/// below the one showing, more than Rune does by itself: a screen reader finds only built rows.
+pub(super) fn built_ahead(rows: El) -> El {
+    rows.virtual_overscan(2.0, 1.75)
+}
+
 /// The row keyed `key` around `parts`, filled if it's `selected`. Assistive technology hears the
 /// name and description the view gives it, so parts that only repeat them are to be hidden.
 pub(super) fn list_row(key: String, selected: bool, k: &Kit, parts: impl IntoIterator<Item = El>) -> El {
