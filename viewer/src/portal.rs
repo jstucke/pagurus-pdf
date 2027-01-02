@@ -425,6 +425,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_window_wakes_once_a_steps_thread_is_done_however_it_ends() {
+        type Ask = fn() -> Option<Answer>;
+        let asks: [(Ask, Result<Answer, TryRecvError>); 3] = [
+            (|| Some(Answer::Job(PrintSent::Sent)), Ok(Answer::Job(PrintSent::Sent))),
+            (|| None, Err(TryRecvError::Disconnected)),
+            (|| panic!("as the test wants"), Err(TryRecvError::Disconnected)),
+        ];
+        for (ask, expected) in asks {
+            // The waker holds the thread up, so what's there is what the woken window finds.
+            let (wake, woken) = mpsc::channel();
+            let (go_on, held) = mpsc::channel::<()>();
+            let held = std::sync::Mutex::new(held);
+            let waker: Waker = std::sync::Arc::new(move || {
+                let _ = wake.send(());
+                let _ = held.lock().unwrap().recv_timeout(Duration::from_secs(30));
+            });
+            let worker = Worker::spawn(waker, || (), ask).unwrap();
+            woken.recv_timeout(Duration::from_secs(30)).expect("it wakes the window");
+            assert_eq!(worker.answer.try_recv(), expected);
+            let _ = go_on.send(());
+        }
+    }
+
+    #[test]
     fn page_ranges_are_read_only_when_the_reader_chose_ranges() {
         let pages = |pairs: &[(&str, &str)]| {
             PrintPages::from_settings(&PrintSettings(

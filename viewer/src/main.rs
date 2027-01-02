@@ -136,7 +136,6 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         s.overlays.sidebar_menu = false;
         changed = true;
     }
-    changed |= s.poll_toast(tx);
     changed |= s.schedule();
     if s.headless {
         // Headless: finish this frame's work now so snapshots show it.
@@ -154,6 +153,9 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         s.copy_now(tx);
         changed = true;
     }
+    // After what may show a toast, so that it's timed from this poll on: in a covered window no
+    // frame follows to do it.
+    changed |= s.poll_toast(tx);
     // Wake again once a zoom has settled, to re-render sharp.
     let since = now - s.zoom_at;
     if since < SETTLE {

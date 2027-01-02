@@ -355,15 +355,41 @@ fn a_steps_thread_answers_it_and_one_that_stops_without_an_answer_says_so() {
     assert_eq!(overlay_texts(&rt, "printfailed"), ["Couldn't print", "The request to the desktop stopped."]);
 }
 
+#[test]
+fn a_toast_for_an_answer_is_timed_from_the_same_poll() {
+    let mut rt = app();
+    command(&mut rt, 'p');
+    settle(&mut rt);
+    rt.state.portal.run_on_thread(|| (), || Some(Answer::Dialog(PrintPrepared::NoService)));
+    assert!(rt.wake_deadline().is_none(), "nothing timed yet");
+    for _ in 0..1000 {
+        rt.frame(0.0);
+        if rt.state.toast.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(rt.state.toast.is_some());
+    assert!(rt.wake_deadline().is_some(), "no frame may follow in a covered window");
+}
+
 /// The viewer on the test document as `main` sets it up, with its print dialog open. What the dialog's thread did, it writes in the list: `close` is how long
 /// the desktop takes to close the dialog.
 fn with_dialog_open(close: Duration) -> (Runtime<State>, Arc<std::sync::Mutex<Vec<&'static str>>>) {
+    dialog_open_in(|app| app, close)
+}
+
+/// The same with the app changed by `change`.
+fn dialog_open_in(
+    change: fn(App<State>) -> App<State>,
+    close: Duration,
+) -> (Runtime<State>, Arc<std::sync::Mutex<Vec<&'static str>>>) {
     fn init() -> State {
         let mut s = new_state(true);
         s.open(Path::new(SAMPLE), None);
         s
     }
-    let mut rt = viewer(init).headless_runtime(WINDOW, Env { system_dark: true, scale: 2.0 });
+    let mut rt = change(viewer(init)).headless_runtime(WINDOW, Env { system_dark: true, scale: 2.0 });
     settle(&mut rt);
     command(&mut rt, 'p');
     settle(&mut rt);
@@ -391,7 +417,8 @@ fn the_window_closing_ends_the_open_step_and_waits_for_its_dialog_to_close() {
     assert!(rt.portal_step().is_none());
     assert!(rt.state.toast.is_none(), "as canceled");
 
-    let (mut rt, done) = with_dialog_open(Duration::from_millis(100));
+    // Headless, quitting closes the window too; with Ctrl+Q in a real one, only `on_quit` runs.
+    let (mut rt, done) = dialog_open_in(|app| app.on_close(|_, _| ()), Duration::from_millis(100));
     rt.request_quit(rune::QuitReason::User);
     assert_eq!(*done.lock().unwrap(), ["canceled", "closed"], "so does quitting");
     assert!(rt.portal_step().is_none());
