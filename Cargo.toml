@@ -15,6 +15,10 @@ hayro = "0.10.0"
 rune = { git = "https://github.com/anomalyco/rune", rev = "787006d3a06152a4acf47e7eb8f0ced4b542cccc", default-features = false }
 # Rune's composite widgets (tree, dialog, toast), from the same repo and rev; see ADR 0001.
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "787006d3a06152a4acf47e7eb8f0ced4b542cccc", default-features = false }
+# Its D-Bus client and desktop portal requests, for printing and mailing (ADR 0012).
+rune-dbus = { git = "https://github.com/anomalyco/rune", rev = "787006d3a06152a4acf47e7eb8f0ced4b542cccc" }
+rune-host = { git = "https://github.com/anomalyco/rune", rev = "787006d3a06152a4acf47e7eb8f0ced4b542cccc", default-features = false }
+rune-shell = { git = "https://github.com/anomalyco/rune", rev = "787006d3a06152a4acf47e7eb8f0ced4b542cccc", default-features = false }
 
 [patch.crates-io]
 # hayro's main plus our changes (ADR 0002): the fork's branch pagurus, which merges the branches of

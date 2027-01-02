@@ -64,3 +64,12 @@ serde = { version = "1", features = ["derive"] }
 toml = { version = "1", default-features = false, features = ["std", "serde", "parse", "display"] }
 # Cuts long file names between characters as they're read (pure Rust).
 unicode-segmentation = "1"
+
+# The portals' requests (`src/portal/client.rs` alone uses these; ADR 0012). Rune-host's and
+# rune-shell's features are ones `native-file-dialog` above brings already.
+[target.'cfg(target_os = "linux")'.dependencies]
+rune-dbus = { workspace = true }
+rune-host = { workspace = true, features = ["dbus", "native-file-dialog"] }
+rune-shell = { workspace = true, features = ["dbus", "native-file-dialog"] }
+# The memory file a print job goes in (already in the tree via rune).
+libc = "0.2"
