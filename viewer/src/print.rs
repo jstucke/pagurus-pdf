@@ -7,7 +7,7 @@
 
 use rune::Tx;
 
-use crate::portal::{PageSetup, PrintJob, PrintOptions, PrintPages, PrintPrepared, PrintSent, PrintSettings, Step};
+use crate::portal::{PageSetup, PrintJob, PrintOptions, PrintPages, PrintPrepared, PrintSent, PrintSettings};
 use crate::read_only::Action;
 use crate::state::State;
 use crate::toast::ToastContent;
@@ -55,8 +55,7 @@ impl State {
             page_setup: self.print_memory.page_setup.clone(),
         };
         let opened_id = doc.opened_id;
-        let on_answer = move |s: &mut State, prepared, tx: &mut Tx| s.print_prepared(opened_id, prepared, tx);
-        self.start_portal_step(Step::Dialog(options, Box::new(on_answer)), tx);
+        self.show_print_dialog(options, tx, move |s, prepared, tx| s.print_prepared(opened_id, prepared, tx));
     }
 
     /// The print dialog's answer, for the document opened as `opened_id`.
@@ -85,9 +84,8 @@ impl State {
             Ok(bytes) => bytes,
             Err(e) => return self.show_toast(ToastContent::PrintFailed(e.to_string())),
         };
-        let job = PrintJob { title: name.clone(), setup, bytes: bytes.to_vec() };
-        let on_answer = move |s: &mut State, sent, _: &mut Tx| s.print_sent(name, sent);
-        self.start_portal_step(Step::Job(job, Box::new(on_answer)), tx);
+        let job = PrintJob { title: name.clone(), setup, bytes };
+        self.send_print_job(job, tx, move |s, sent, _| s.print_sent(name, sent));
     }
 
     /// How handing document `name` to the print service went.

@@ -2,15 +2,22 @@
 //! email, each a step asked for with a callback for its answer. One step at a time, all three
 //! together: asking while one is open is refused, so a double click opens one dialog.
 //!
-//! Nothing in a window starts a step yet (the XDG desktop portals' Print and Email interfaces
-//! follow): there each is refused at once. Headless, a step stays open, and tests answer it.
-#![cfg_attr(not(test), expect(dead_code, reason = "only the portal client makes most answers, and it follows"))]
+//! In a window on Linux a step goes to the XDG desktop portal (see `client`) on a thread of its
+//! own, whose answer `poll` takes ([`State::poll_portal`]). A step still open as the window closes
+//! ends as canceled, and its dialog with it ([`State::end_portal_step`]). Headless, nothing is
+//! asked and a step stays open: tests answer it.
+
+#[cfg(target_os = "linux")]
+mod client;
 
 use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::Duration;
 
-use rune::Tx;
+use pdfcore::Bytes;
+use rune::{Tx, Waker};
 
 use crate::state::State;
 
@@ -87,12 +94,14 @@ pub(crate) struct PrintSetup {
     pub(crate) page_setup: PageSetup,
     /// Read from `settings`.
     pub(crate) pages: PrintPages,
+    /// What the portal knows this choice by, to print with it without asking again; 0 is none.
+    token: u32,
 }
 
 impl PrintSetup {
     pub(crate) fn new(settings: PrintSettings, page_setup: PageSetup) -> Self {
         let pages = PrintPages::from_settings(&settings);
-        Self { settings, page_setup, pages }
+        Self { settings, page_setup, pages, token: 0 }
     }
 }
 
@@ -114,7 +123,7 @@ pub(crate) enum PrintPrepared {
 pub(crate) struct PrintJob {
     pub(crate) title: String,
     pub(crate) setup: PrintSetup,
-    pub(crate) bytes: Vec<u8>,
+    pub(crate) bytes: Bytes,
 }
 
 /// How handing a job to the print service went; it reports nothing after that.
@@ -127,7 +136,9 @@ pub(crate) enum PrintSent {
     NotConfirmed,
 }
 
-/// What a new email is filled in with.
+/// What a new email is filled in with. Addresses the portal wouldn't take (not valid by HTML's
+/// rule) are left out rather than refusing the message, and so are `cc`, `bcc` and all but the first
+/// address on a portal older than version 3. The subject is cut to one line of 200 characters.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct EmailMessage {
     pub(crate) to: Vec<String>,
@@ -152,51 +163,256 @@ pub(crate) enum EmailComposed {
     Unavailable(String),
 }
 
-/// Runs with a step's answer.
-type OnAnswer<A> = Box<dyn FnOnce(&mut State, A, &mut Tx)>;
-
-/// A step asked for, and what runs with its answer.
+/// A step asked for.
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Step {
     /// The print dialog.
-    Dialog(PrintOptions, OnAnswer<PrintPrepared>),
+    Dialog(PrintOptions),
     /// A job going to the print service.
-    Job(PrintJob, OnAnswer<PrintSent>),
+    Job(PrintJob),
     /// A new email.
-    Email(EmailMessage, OnAnswer<EmailComposed>),
+    Email(EmailMessage),
+}
+
+/// A step's answer.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Answer {
+    Dialog(PrintPrepared),
+    Job(PrintSent),
+    Email(EmailComposed),
 }
 
 impl Step {
     /// Why no other step can start while this one is open.
     fn busy(&self) -> &'static str {
         match self {
-            Step::Dialog(..) => "a print dialog is already open",
-            Step::Job(..) => "a print job is being sent",
-            Step::Email(..) => "an email is being composed",
+            Step::Dialog(_) => "a print dialog is already open",
+            Step::Job(_) => "a print job is being sent",
+            Step::Email(_) => "an email is being composed",
         }
     }
 
-    /// Answers this step, which can't happen: `why` for a dialog or an email, and not confirmed
+    /// The answer when this step can't happen: `why` for a dialog or an email, and not confirmed
     /// for a job.
-    fn refuse(self, why: &str, s: &mut State, tx: &mut Tx) {
+    fn failed(&self, why: impl Into<String>) -> Answer {
         match self {
-            Step::Dialog(_, on_answer) => on_answer(s, PrintPrepared::Unavailable(why.into()), tx),
-            Step::Job(_, on_answer) => on_answer(s, PrintSent::NotConfirmed, tx),
-            Step::Email(_, on_answer) => on_answer(s, EmailComposed::Unavailable(why.into()), tx),
+            Step::Dialog(_) => Answer::Dialog(PrintPrepared::Unavailable(why.into())),
+            Step::Job(_) => Answer::Job(PrintSent::NotConfirmed),
+            Step::Email(_) => Answer::Email(EmailComposed::Unavailable(why.into())),
+        }
+    }
+
+    /// The answer when this step ends before it's done: a job may have gone out.
+    fn canceled(&self) -> Answer {
+        match self {
+            Step::Dialog(_) => Answer::Dialog(PrintPrepared::Canceled),
+            Step::Job(_) => Answer::Job(PrintSent::NotConfirmed),
+            Step::Email(_) => Answer::Email(EmailComposed::Canceled),
+        }
+    }
+
+    /// The answer on a desktop without the service.
+    #[cfg_attr(not(target_os = "linux"), expect(dead_code, reason = "only the portal client asks for one"))]
+    fn no_service(&self) -> Answer {
+        match self {
+            Step::Dialog(_) => Answer::Dialog(PrintPrepared::NoService),
+            Step::Job(_) => Answer::Job(PrintSent::NotConfirmed),
+            Step::Email(_) => Answer::Email(EmailComposed::NoService),
         }
     }
 }
 
+/// Runs with a step's answer, which is of the step's kind.
+type OnAnswer = Box<dyn FnOnce(&mut State, Answer, &mut Tx)>;
+
+/// The one step under way, if any, and what wakes the window for its answer.
+pub(crate) struct Portal {
+    waker: Waker,
+    open: Option<OpenStep>,
+}
+
+struct OpenStep {
+    step: Step,
+    on_answer: OnAnswer,
+    /// None headless.
+    worker: Option<Worker>,
+}
+
+/// A step's thread.
+struct Worker {
+    /// Its answer. The thread hangs up without one if it was canceled, or stopped.
+    answer: Receiver<Answer>,
+    /// Has the thread end the step, and its dialog.
+    cancel: Box<dyn Fn()>,
+}
+
+/// How long a closing window waits for its step's thread to have the desktop close the dialog.
+const CLOSE_WAIT: Duration = Duration::from_secs(1);
+
+impl Worker {
+    /// Runs `ask` on a thread of its own, which `cancel` ends early; `waker` runs once it's done.
+    fn spawn(
+        waker: Waker,
+        cancel: impl Fn() + 'static,
+        ask: impl FnOnce() -> Option<Answer> + Send + 'static,
+    ) -> std::io::Result<Worker> {
+        let (sender, answer) = mpsc::channel();
+        std::thread::Builder::new().name("portal".into()).spawn(move || {
+            // Hung up before the window wakes, also if `ask` panics.
+            let _wake = WakeOnDrop(waker);
+            let sender = sender;
+            if let Some(answer) = ask() {
+                let _ = sender.send(answer);
+            }
+        })?;
+        Ok(Worker { answer, cancel: Box::new(cancel) })
+    }
+
+    /// Ends the step early, and waits until its thread is done, but not for longer than
+    /// [`CLOSE_WAIT`].
+    fn end(self) {
+        (self.cancel)();
+        let _ = self.answer.recv_timeout(CLOSE_WAIT);
+    }
+}
+
+/// Runs the waker as it's dropped.
+struct WakeOnDrop(Waker);
+
+impl Drop for WakeOnDrop {
+    fn drop(&mut self) {
+        (self.0)();
+    }
+}
+
+impl Portal {
+    /// Answers wake the window with `waker`.
+    pub(crate) fn new(waker: Waker) -> Portal {
+        Portal { waker, open: None }
+    }
+
+    /// The step under way.
+    #[cfg(test)]
+    pub(crate) fn step(&self) -> Option<&Step> {
+        self.open.as_ref().map(|o| &o.step)
+    }
+
+    /// Has a thread run `ask` for the open step, as in a window, which `cancel` ends early.
+    #[cfg(test)]
+    pub(crate) fn run_on_thread(
+        &mut self,
+        cancel: impl Fn() + 'static,
+        ask: impl FnOnce() -> Option<Answer> + Send + 'static,
+    ) {
+        let worker = Worker::spawn(self.waker.clone(), cancel, ask).unwrap();
+        self.open.as_mut().expect("a step is open").worker = Some(worker);
+    }
+}
+
+/// Starts `step` with the desktop's portal.
+#[cfg(target_os = "linux")]
+fn start(step: &Step, waker: Waker) -> Result<Worker, String> {
+    client::start(step.clone(), waker).map_err(|e| e.to_string())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn start(_: &Step, _: Waker) -> Result<Worker, String> {
+    Err("this isn't available on this system yet".into())
+}
+
 impl State {
+    /// Shows the desktop's print dialog, started from `options`. To print, hand the choice it
+    /// answers to [`State::send_print_job`].
+    pub(crate) fn show_print_dialog(
+        &mut self,
+        options: PrintOptions,
+        tx: &mut Tx,
+        on_answer: impl FnOnce(&mut State, PrintPrepared, &mut Tx) + 'static,
+    ) {
+        self.start_portal_step(Step::Dialog(options), tx, move |s, answer, tx| {
+            if let Answer::Dialog(prepared) = answer {
+                on_answer(s, prepared, tx);
+            }
+        });
+    }
+
+    /// Hands `job` to the print service the reader chose in the dialog.
+    pub(crate) fn send_print_job(
+        &mut self,
+        job: PrintJob,
+        tx: &mut Tx,
+        on_answer: impl FnOnce(&mut State, PrintSent, &mut Tx) + 'static,
+    ) {
+        self.start_portal_step(Step::Job(job), tx, move |s, answer, tx| {
+            if let Answer::Job(sent) = answer {
+                on_answer(s, sent, tx);
+            }
+        });
+    }
+
+    /// Opens a new email in the desktop's mail program, for the reader to finish and send.
+    pub(crate) fn compose_email(
+        &mut self,
+        message: EmailMessage,
+        tx: &mut Tx,
+        on_answer: impl FnOnce(&mut State, EmailComposed, &mut Tx) + 'static,
+    ) {
+        self.start_portal_step(Step::Email(message), tx, move |s, answer, tx| {
+            if let Answer::Email(composed) = answer {
+                on_answer(s, composed, tx);
+            }
+        });
+    }
+
     /// Starts `step`, or answers it at once with why it can't.
-    pub(crate) fn start_portal_step(&mut self, step: Step, tx: &mut Tx) {
-        if let Some(open) = &self.portal_step {
-            let why = open.busy();
-            return step.refuse(why, self, tx);
+    fn start_portal_step(
+        &mut self,
+        step: Step,
+        tx: &mut Tx,
+        on_answer: impl FnOnce(&mut State, Answer, &mut Tx) + 'static,
+    ) {
+        if let Some(open) = &self.portal.open {
+            let refused = step.failed(open.step.busy());
+            return on_answer(self, refused, tx);
         }
-        if !self.headless {
-            return step.refuse("this build can't reach the desktop's print and email services yet", self, tx);
+        let worker = match self.headless {
+            true => None,
+            false => match start(&step, self.portal.waker.clone()) {
+                Ok(worker) => Some(worker),
+                Err(why) => return on_answer(self, step.failed(why), tx),
+            },
+        };
+        self.portal.open = Some(OpenStep { step, on_answer: Box::new(on_answer), worker });
+    }
+
+    /// Runs the open step's callback once its answer is there. True if it was.
+    pub(crate) fn poll_portal(&mut self, tx: &mut Tx) -> bool {
+        let Some(OpenStep { step, worker: Some(worker), .. }) = &self.portal.open else { return false };
+        let answer = match worker.answer.try_recv() {
+            Ok(answer) => answer,
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Disconnected) => step.failed("the request to the desktop stopped"),
+        };
+        self.answer_portal_step(answer, tx);
+        true
+    }
+
+    /// Ends the open step, if any, with `answer`.
+    pub(crate) fn answer_portal_step(&mut self, answer: Answer, tx: &mut Tx) {
+        if let Some(open) = self.portal.open.take() {
+            (open.on_answer)(self, answer, tx);
         }
-        self.portal_step = Some(step);
+    }
+
+    /// Ends the open step as canceled, and has the desktop close its dialog: for a window that
+    /// closes (`App::on_close`, `App::on_quit`). Waits for that, as Rune ends the process right
+    /// after, without dropping anything.
+    pub(crate) fn end_portal_step(&mut self, tx: &mut Tx) {
+        let Some(OpenStep { step, on_answer, worker }) = self.portal.open.take() else { return };
+        if let Some(worker) = worker {
+            worker.end();
+        }
+        on_answer(self, step.canceled(), tx);
     }
 }
 

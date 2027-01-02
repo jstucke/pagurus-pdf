@@ -175,7 +175,7 @@ fn a_button_asking_for_add_file_where_files_cant_change_says_why() {
 
 /// The new email the form's Send button asked for, and the copy of the form it attaches.
 fn email_asked(rt: &Runtime<State>) -> (EmailMessage, Vec<u8>) {
-    let Some(Step::Email(message, _)) = rt.portal_step() else { panic!("a new email") };
+    let Some(Step::Email(message)) = rt.portal_step() else { panic!("a new email") };
     assert_eq!(message.attachments.len(), 1, "{message:?}");
     let copy = std::fs::read(&message.attachments[0]).expect("the copy is written");
     (message.clone(), copy)

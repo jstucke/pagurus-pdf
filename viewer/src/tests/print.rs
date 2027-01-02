@@ -4,7 +4,7 @@
 
 use std::fs;
 
-use crate::portal::{PageSetup, PageSetupValue, PrintPrepared, PrintSent, PrintSettings, PrintSetup, Step};
+use crate::portal::{Answer, PageSetup, PageSetupValue, PrintPrepared, PrintSent, PrintSettings, PrintSetup, Step};
 use rune::a11y::{Action, Role};
 
 use super::edits::{press, toolbar_button};
@@ -14,7 +14,7 @@ use super::*;
 /// The title and settings the print dialog showing was started with.
 pub(super) fn dialog_shown(rt: &Runtime<State>) -> (String, PrintSettings) {
     match rt.portal_step() {
-        Some(Step::Dialog(options, _)) => (options.title.clone(), options.settings.clone()),
+        Some(Step::Dialog(options)) => (options.title.clone(), options.settings.clone()),
         _ => panic!("expected the print dialog"),
     }
 }
@@ -22,7 +22,7 @@ pub(super) fn dialog_shown(rt: &Runtime<State>) -> (String, PrintSettings) {
 /// The title and bytes of the print job being sent.
 pub(super) fn job_sent(rt: &Runtime<State>) -> (String, Vec<u8>) {
     match rt.portal_step() {
-        Some(Step::Job(job, _)) => (job.title.clone(), job.bytes.clone()),
+        Some(Step::Job(job)) => (job.title.clone(), job.bytes.to_vec()),
         _ => panic!("expected a print job"),
     }
 }
@@ -165,7 +165,7 @@ fn printing_again_starts_from_the_last_choice_with_all_pages() {
 
     command(&mut rt, 'p');
     settle(&mut rt);
-    let Some(Step::Dialog(options, _)) = rt.portal_step() else { panic!("the print dialog") };
+    let Some(Step::Dialog(options)) = rt.portal_step() else { panic!("the print dialog") };
     let kept: Vec<_> = options.settings.0.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     assert_eq!(kept, [("duplex", "vertical"), ("printer", "Office")], "the printer and duplex, not the pages");
     assert_eq!(options.page_setup, page_setup);
@@ -268,4 +268,106 @@ fn a_dialog_answered_after_another_document_opened_prints_nothing() {
         overlay_texts(&rt, "printfailed"),
         ["Couldn't print", "Another document was opened while the print dialog showed."]
     );
+}
+
+/// Draws frames until `done`, which a thread of the viewer's brings about.
+fn wait_until(rt: &mut Runtime<State>, done: impl Fn(&Runtime<State>) -> bool) {
+    for _ in 0..1000 {
+        settle(rt);
+        if done(rt) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("still waiting after 5 s");
+}
+
+#[test]
+fn a_steps_thread_answers_it_and_one_that_stops_without_an_answer_says_so() {
+    let mut rt = app();
+    command(&mut rt, 'p');
+    settle(&mut rt);
+    let (answer, wait) = std::sync::mpsc::channel();
+    rt.state.portal.run_on_thread(|| (), move || wait.recv().ok());
+    settle(&mut rt);
+    assert!(rt.portal_step().is_some(), "open while the reader chooses");
+    answer.send(Answer::Dialog(PrintPrepared::Ready(PrintSetup::new(Default::default(), Default::default())))).unwrap();
+    wait_until(&mut rt, |rt| matches!(rt.portal_step(), Some(Step::Job(_))));
+    rt.resolve_print_job(PrintSent::Sent).unwrap();
+    settle(&mut rt);
+
+    command(&mut rt, 'p');
+    settle(&mut rt);
+    rt.state.portal.run_on_thread(|| (), || None);
+    wait_until(&mut rt, |rt| rt.portal_step().is_none());
+    assert_eq!(overlay_texts(&rt, "printfailed"), ["Couldn't print", "The request to the desktop stopped."]);
+}
+
+/// The viewer on the test document as `main` sets it up, with what runs as its window closes, and
+/// its print dialog open. What the dialog's thread did, it writes in the list: `close` is how long
+/// the desktop takes to close the dialog.
+fn with_dialog_open(close: Duration) -> (Runtime<State>, Arc<std::sync::Mutex<Vec<&'static str>>>) {
+    fn init() -> State {
+        let mut s = new_state(true);
+        s.open(Path::new(SAMPLE), None);
+        s
+    }
+    let spec = AppSpec {
+        setup: Some(setup),
+        poll: Some(poll),
+        on_key: Some(on_key),
+        ..AppSpec::new("Test", WINDOW, init, view)
+    };
+    let mut rt = with_closing(App::new(spec)).headless_runtime(WINDOW, Env { system_dark: true, scale: 2.0 });
+    settle(&mut rt);
+    command(&mut rt, 'p');
+    settle(&mut rt);
+    let done = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (cancel, canceled) = std::sync::mpsc::channel();
+    let in_thread = done.clone();
+    rt.state.portal.run_on_thread(
+        move || cancel.send(()).unwrap(),
+        move || {
+            canceled.recv().ok()?;
+            in_thread.lock().unwrap().push("canceled");
+            std::thread::sleep(close);
+            in_thread.lock().unwrap().push("closed");
+            None
+        },
+    );
+    (rt, done)
+}
+
+#[test]
+fn the_window_closing_ends_the_open_step_and_waits_for_its_dialog_to_close() {
+    let (mut rt, done) = with_dialog_open(Duration::from_millis(100));
+    assert_eq!(rt.request_close(), CloseResponse::Close);
+    assert_eq!(*done.lock().unwrap(), ["canceled", "closed"]);
+    assert!(rt.portal_step().is_none());
+    assert!(rt.state.toast.is_none(), "as canceled");
+
+    let (mut rt, done) = with_dialog_open(Duration::from_millis(100));
+    rt.request_quit(rune::QuitReason::User);
+    assert_eq!(*done.lock().unwrap(), ["canceled", "closed"], "so does quitting");
+    assert!(rt.portal_step().is_none());
+}
+
+#[test]
+fn a_desktop_that_doesnt_close_the_dialog_doesnt_keep_the_window() {
+    let (mut rt, done) = with_dialog_open(Duration::from_secs(20));
+    let start = std::time::Instant::now();
+    assert_eq!(rt.request_close(), CloseResponse::Close);
+    assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
+    assert_eq!(*done.lock().unwrap(), ["canceled"]);
+    assert!(rt.portal_step().is_none());
+}
+
+#[test]
+fn a_close_that_asks_about_unsaved_changes_leaves_the_dialog_open() {
+    let (mut rt, done) = with_dialog_open(Duration::ZERO);
+    rt.update(|s, tx| s.delete_pages(vec![0], tx));
+    settle(&mut rt);
+    assert_eq!(rt.request_close(), CloseResponse::Defer);
+    assert!(done.lock().unwrap().is_empty());
+    assert!(matches!(rt.portal_step(), Some(Step::Dialog(_))));
 }

@@ -63,7 +63,7 @@ mod worker;
 use std::path::Path;
 use std::time::Duration;
 
-use rune::{AppSpec, CloseResponse, Key, KeyEvent, Tx, Waker};
+use rune::{App, AppSpec, CloseResponse, Key, KeyEvent, Tx, Waker};
 
 use navigation::{Direction, Fit, Landing};
 use schedule::SETTLE;
@@ -93,6 +93,7 @@ fn init() -> State {
 
 fn setup(s: &mut State, waker: Waker) {
     s.failed_opens = opener::FailedOpens::new(waker.clone());
+    s.portal = portal::Portal::new(waker.clone());
     let workers = if s.headless {
         Workers::sync(waker)
     } else {
@@ -146,6 +147,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed |= s.apply_signatures();
         changed |= s.apply_identities(tx);
     }
+    changed |= s.poll_portal(tx);
     changed |= s.poll_form_effects(tx);
     s.overlays.forget_late_typing();
     if s.per_doc.copy_pending && s.missing_text().is_empty() {
@@ -292,6 +294,16 @@ fn close_request(s: &mut State, tx: &mut Tx) -> CloseResponse {
     if s.on_close_request(tx) { CloseResponse::Close } else { CloseResponse::Defer }
 }
 
+/// The window closes, or the app quits, with the document saved or its changes discarded.
+fn closing(s: &mut State, tx: &mut Tx) {
+    s.end_portal_step(tx);
+}
+
+/// `app` with what runs as its window closes.
+fn with_closing(app: App<State>) -> App<State> {
+    app.on_close_request(close_request).on_close(closing).on_quit(closing)
+}
+
 fn main() {
     // Keep the MangoHud overlay (a Vulkan layer that `MANGOHUD=1` loads into every Vulkan app)
     // out of the viewer: with NVIDIA's driver, its exit handler closes an X display whose
@@ -304,13 +316,12 @@ fn main() {
     if let Err(e) = rune::set_app_icon(APP_ICON) {
         eprintln!("pagurus-pdf: no window icon: {e}");
     }
-    rune::App::new(AppSpec {
+    with_closing(App::new(AppSpec {
         setup: Some(setup),
         poll: Some(poll),
         on_key: Some(on_key),
         min_size: Some((480.0, 360.0)),
         ..AppSpec::new("Pagurus PDF", WINDOW, init, view)
-    })
-    .on_close_request(close_request)
+    }))
     .run();
 }

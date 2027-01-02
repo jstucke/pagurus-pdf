@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use rune::Tx;
 
-use crate::portal::{EmailComposed, EmailMessage, Step};
+use crate::portal::{EmailComposed, EmailMessage};
 use crate::state::State;
 use crate::toast::ToastContent;
 
@@ -102,8 +102,7 @@ impl State {
             body: mail.body,
             attachments: vec![path.clone()],
         };
-        let on_answer = move |s: &mut State, composed, _: &mut Tx| s.mail_composed(&path, composed);
-        self.start_portal_step(Step::Email(message, Box::new(on_answer)), tx);
+        self.compose_email(message, tx, move |s, composed, _| s.mail_composed(&path, composed));
     }
 
     /// How asking for the email with the copy at `path` went.

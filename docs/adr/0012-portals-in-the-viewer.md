@@ -20,7 +20,9 @@ transient for our window, canceling from our side closes it, the page range, cop
 back, and a PDF sent to "Print to File" arrives unchanged. On Wayland (nested muffin, GTK backend) the
 dialog attaches to our window's exported handle, and canceling closes it. On KDE
 (Plasma 6.3 in a container, X11 and Wayland) the same holds for its own dialog; the page range and a
-PDF printed to a file were checked there on X11.
+PDF printed to a file were checked there on X11. The viewer's own portal module then passed the same
+checks, and its email request reached a stand-in mail program with the form attached on GTK's and
+KDE's backend (X11).
 
 ## Considered Options
 
@@ -35,6 +37,9 @@ PDF printed to a file were checked there on X11.
 - The viewer depends on `rune-dbus`, `rune-host` and `rune-shell` directly, at Rune's rev. The
   parent window and request functions are `#[doc(hidden)]`: a Rune update may change them without
   notice. Only one viewer module calls them.
+- Rune ends the process when the window closes, without dropping the state. So the viewer ends an open
+  step from `App::on_close` and `on_quit`, and waits there for up to a second for the desktop to be
+  told; otherwise the dialog would stay.
 - The viewer needs its own test hooks for the portals, in place of the fork's `Runtime` methods.
 - The fork repository stays, as older commits and releases pin its revs.
 - Windows and macOS still need separate native code.

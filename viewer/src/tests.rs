@@ -9,7 +9,7 @@ use std::sync::Arc;
 use super::*;
 use crate::layout::PAD;
 use crate::opener::{OpenFailure, Opener, Report};
-use crate::portal::{EmailComposed, PrintPrepared, PrintSent, Step};
+use crate::portal::{Answer, EmailComposed, PrintPrepared, PrintSent, Step};
 use pdfcore::{Point, WebAddress};
 use rune::{Cursor, Env, Mods, PointerButton, Runtime, WheelEvent};
 
@@ -118,30 +118,24 @@ trait PortalSteps {
 
 impl PortalSteps for Runtime<State> {
     fn portal_step(&self) -> Option<&Step> {
-        self.state.portal_step.as_ref()
+        self.state.portal.step()
     }
 
     fn resolve_print_dialog(&mut self, prepared: PrintPrepared) -> Result<(), &'static str> {
-        let Some(Step::Dialog(_, on_answer)) = self.state.portal_step.take() else {
-            return Err("no print dialog is open");
-        };
-        self.update(|s, tx| on_answer(s, prepared, tx));
+        let Some(Step::Dialog(_)) = self.portal_step() else { return Err("no print dialog is open") };
+        self.update(|s, tx| s.answer_portal_step(Answer::Dialog(prepared), tx));
         Ok(())
     }
 
     fn resolve_print_job(&mut self, sent: PrintSent) -> Result<(), &'static str> {
-        let Some(Step::Job(_, on_answer)) = self.state.portal_step.take() else {
-            return Err("no print job is being sent");
-        };
-        self.update(|s, tx| on_answer(s, sent, tx));
+        let Some(Step::Job(_)) = self.portal_step() else { return Err("no print job is being sent") };
+        self.update(|s, tx| s.answer_portal_step(Answer::Job(sent), tx));
         Ok(())
     }
 
     fn resolve_email(&mut self, composed: EmailComposed) -> Result<(), &'static str> {
-        let Some(Step::Email(_, on_answer)) = self.state.portal_step.take() else {
-            return Err("no email is being composed");
-        };
-        self.update(|s, tx| on_answer(s, composed, tx));
+        let Some(Step::Email(_)) = self.portal_step() else { return Err("no email is being composed") };
+        self.update(|s, tx| s.answer_portal_step(Answer::Email(composed), tx));
         Ok(())
     }
 }
