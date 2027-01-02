@@ -23,8 +23,10 @@ rune = { workspace = true, features = [
     # Draws the first frame before the GPU is ready, and all of them without one.
     "cpu-boot",
     # Inter, the font of the UI.
-    "embedded-fonts",
-    # Shadows, and blurring what's behind a dialog.
+    "embedded-sans",
+    # The icons of the toolbar, the sidebar and the rest.
+    "icons",
+    # Fading whole elements, such as unavailable buttons; brings uber-shaders (shadows).
     "layer-effects",
     # The Open dialog (the XDG portal on Linux); brings desktop-shell and dbus (the desktop's
     # light or dark setting).
