@@ -73,13 +73,13 @@ pub(super) fn signature_bar(bar: Bar, k: &Kit, t: &Theme) -> El {
         .border_sides([0.0, 0.0, 1.0, 0.0], border);
     let open = Button::new("Signatures")
         .variant(ButtonVariant::Neutral)
-        .on_press_tx(State::open_signatures)
+        .on_press(State::open_signatures)
         .build(k)
         .key("signature-bar-open");
     let close = IconButton::new(k.glyph.close)
         .variant(IconButtonVariant::Ghost)
         .label("Close")
-        .on_press_tx(State::close_signature_bar)
+        .on_press(State::close_signature_bar)
         .build(k)
         .key("signature-bar-close");
     e.child(summary).child(row().gap(space::S2).center_y().child(open).child(close))

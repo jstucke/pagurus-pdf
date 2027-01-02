@@ -62,7 +62,7 @@ fn actions() -> El {
 
 /// What a dialog says: `what`, over as many lines as it takes.
 fn says(key: &str, what: impl Into<String>, k: &Kit) -> El {
-    text(what).key(key).font(k.ty.body).color(k.c.text_base).wrap().w_full()
+    text(what.into()).key(key).font(k.ty.body).color(k.c.text_base).wrap().w_full()
 }
 
 fn cancel_button(key: &str, on_press: fn(&mut State), k: &Kit) -> El {
@@ -79,7 +79,7 @@ fn submit_look(enabled: bool) -> ButtonVariant {
 fn primary_button(label: &str, key: &str, on_press: impl Fn(&mut State, &mut Tx) + 'static, k: &Kit) -> El {
     Button::new(label)
         .variant(ButtonVariant::Submit)
-        .on_press_tx(on_press)
+        .on_press(on_press)
         .build(k)
         .key(key)
         .default_button()
@@ -176,7 +176,7 @@ pub(super) fn password_dialog(dialog: &PasswordDialog, k: &Kit, layer: &mut Vec<
         Button::new(prompt.submit_label())
             .variant(submit_look(ready))
             .disabled(!ready)
-            .on_press_tx(State::submit_password)
+            .on_press(State::submit_password)
             .build(k)
             .key("password-submit")
             // Enter in the field presses it.
@@ -229,7 +229,7 @@ pub(super) fn save_dialog(prompt: &SavePrompt, name: &str, edits_remove_content:
             .child(
                 Button::new("Save As…")
                     .variant(ButtonVariant::Neutral)
-                    .on_press_tx(State::ask_save_as)
+                    .on_press(State::ask_save_as)
                     .build(k)
                     .key("saveprompt-save-as"),
             )
@@ -238,7 +238,7 @@ pub(super) fn save_dialog(prompt: &SavePrompt, name: &str, edits_remove_content:
             .child(
                 Button::new("Discard")
                     .variant(ButtonVariant::Danger)
-                    .on_press_tx(State::discard_save_prompt)
+                    .on_press(State::discard_save_prompt)
                     .build(k)
                     .key("saveprompt-discard"),
             )
@@ -302,7 +302,7 @@ pub(super) fn sign_dialog(dialog: &SignDialog, k: &Kit, layer: &mut Vec<El>) {
     };
     let mut choose = Button::new("Choose…")
         .variant(ButtonVariant::Neutral)
-        .on_press_tx(State::ask_identity_file)
+        .on_press(State::ask_identity_file)
         .build(k)
         .key("sign-choose")
         .label("Choose the file with the signing identity…")
@@ -382,7 +382,7 @@ pub(super) fn sign_dialog(dialog: &SignDialog, k: &Kit, layer: &mut Vec<El>) {
         .label_with(|font, ink| text(sign_label).font(font).color(ink).truncate())
         .variant(submit_look(open))
         .disabled(!open)
-        .on_press_tx(State::request_signature)
+        .on_press(State::request_signature)
         .build(k)
         .key("sign-submit")
         .shrink()
@@ -480,7 +480,7 @@ fn trust_dialog(
         .child(
             Button::new("Trust")
                 .variant(ButtonVariant::Neutral)
-                .on_press_tx(trust)
+                .on_press(trust)
                 .build(k)
                 .key("trust-confirm")
                 .press_on_return(),

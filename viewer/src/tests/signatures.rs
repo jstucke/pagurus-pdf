@@ -4,7 +4,7 @@
 //! signature's spot; the list's keys; the check under way, repeated after a save; and documents
 //! without signatures, the form view's among them.
 
-use rune::accesskit::Role;
+use rune::a11y::Role;
 
 use super::edits::press;
 use super::save::{TempDir, ctrl_s};

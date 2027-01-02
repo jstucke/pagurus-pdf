@@ -1,16 +1,15 @@
 //! Mailing the form, as a form's script asks (`event.target.mailDoc`, see `form`): once the
-//! script has run and no dialog shows, a new email opens in the desktop's mail program (Rune's
-//! `Tx::compose_email`, the XDG desktop portal's Email interface) with the script's addresses,
-//! subject and body, and a copy of the form as it is now attached: the bytes Save would write
-//! (`State::prepare_save`), encrypted as the document is, unsaved changes included and the
-//! document left unsaved, as Acrobat does. The reader always sees the message before it's sent
-//! (`bUI: false` is no different).
+//! script has run and no dialog shows, a new email opens in the desktop's mail program (see
+//! `portal`) with the script's addresses, subject and body, and a copy of the form as it is now
+//! attached: the bytes Save would write (`State::prepare_save`), encrypted as the document is,
+//! unsaved changes included and the document left unsaved, as Acrobat does. The reader always sees
+//! the message before it's sent (`bUI: false` is no different).
 //!
 //! The portal hands the mail program the copy's path, which it reads as late as sending, so
 //! the copy stays: in a folder of its own, named as the document, under
 //! `$XDG_RUNTIME_DIR/pagurus-pdf/mail` (which only the reader can read, and which goes at
 //! logout; without it, a folder of the reader's own in the temporary folder). A copy no mail
-//! program can have got (no email service, or none opened) is removed at once; a cancelled one
+//! program can have got (no email service, or none opened) is removed at once; a canceled one
 //! stays, as the window closing mid-request answers so too, after the mail program may have it.
 
 use std::fs::{self, DirBuilder};
@@ -19,8 +18,9 @@ use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rune::{EmailComposed, EmailMessage, Tx};
+use rune::Tx;
 
+use crate::portal::{EmailComposed, EmailMessage, Step};
 use crate::state::State;
 use crate::toast::ToastContent;
 
@@ -102,13 +102,14 @@ impl State {
             body: mail.body,
             attachments: vec![path.clone()],
         };
-        tx.compose_email(message, move |s: &mut State, composed, _| s.mail_composed(&path, composed));
+        let on_answer = move |s: &mut State, composed, _: &mut Tx| s.mail_composed(&path, composed);
+        self.start_portal_step(Step::Email(message, Box::new(on_answer)), tx);
     }
 
     /// How asking for the email with the copy at `path` went.
     fn mail_composed(&mut self, path: &Path, composed: EmailComposed) {
         let why = match composed {
-            EmailComposed::Opened | EmailComposed::Cancelled => return,
+            EmailComposed::Opened | EmailComposed::Canceled => return,
             EmailComposed::NoService => "No email service found (xdg-desktop-portal).".to_string(),
             EmailComposed::Unavailable(why) => crate::print::sentence(&why),
         };

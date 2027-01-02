@@ -18,7 +18,7 @@
 
 use pdfcore::{EmptySignatureField, Signature, SignatureOutcome};
 use rune::tok::{radius, space};
-use rune::{Color, El, Icon, col, icon, row, text};
+use rune::{Color, El, Icon, Tx, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
 use super::icons::{CHECK, QUESTION, SEAL, SEAL_CHECK, SIGNATURE, WARNING, X_CIRCLE};
@@ -53,7 +53,7 @@ pub(super) fn signatures_tab(s: &State, k: &Kit, t: &Theme) -> El {
     let rows = status.map(|status| note(status, k)).into_iter().chain(signatures).chain(empty);
     let viewport = viewport(SCROLL, col().w_full().children(rows))
         // Not on the list itself, which couldn't have the keys then.
-        .on_background_press_tx(|s: &mut State, tx| s.press_beside_signature_rows(tx))
+        .on_background_press(|s: &mut State, tx: &mut Tx| s.press_beside_signature_rows(tx))
         .on_wheel(|s: &mut State, _, _| {
             s.per_doc.signature_list.forget_click();
             false
@@ -124,7 +124,7 @@ fn signature_row(r: &Row, i: usize, selected: bool, k: &Kit, ink: Color) -> El {
     if selected && r.signature.to_trust.is_some() {
         let button = Button::new("Trust this certificate…")
             .variant(ButtonVariant::Neutral)
-            .on_press_tx(move |s: &mut State, tx| s.press_trust_button(i, tx))
+            .on_press(move |s: &mut State, tx: &mut Tx| s.press_trust_button(i, tx))
             .build(k)
             .key(format!("{key}-trust"))
             // Before the list, whose Enter jumps.
@@ -158,7 +158,7 @@ fn empty_field_row(
         let mut button = Button::new("Sign…")
             .variant(ButtonVariant::Neutral)
             .disabled(blocked.is_some())
-            .on_press_tx(move |s: &mut State, tx| s.press_sign_button(i, tx));
+            .on_press(move |s: &mut State, tx: &mut Tx| s.press_sign_button(i, tx));
         // The kit's button gives assistive technology its own help, not the element's.
         if let Some(why) = blocked {
             button = button.help(why);
@@ -194,8 +194,8 @@ fn signatures_row(id: RowId, selected: bool, k: &Kit, parts: impl IntoIterator<I
     list_row(row_key(id), selected, k, parts)
         .expanded(selected)
         .pb(space::S1)
-        .on_press_tx(move |s: &mut State, tx| s.press_signature_row(id, tx))
-        .on_double_press_tx(move |s: &mut State, tx| s.jump_to_signature_row(id, tx))
+        .on_press(move |s: &mut State, tx: &mut Tx| s.press_signature_row(id, tx))
+        .on_double_press(move |s: &mut State, tx: &mut Tx| s.jump_to_signature_row(id, tx))
 }
 
 /// The icon standing for `s` as a whole, and its color: a green seal with a check mark for one

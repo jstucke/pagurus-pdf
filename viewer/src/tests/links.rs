@@ -293,7 +293,7 @@ fn assistive_tech_sees_links_named_by_their_page_and_can_follow_them() {
     let links: Vec<_> = tree
         .nodes
         .iter()
-        .filter(|(_, n)| n.role() == rune::accesskit::Role::Link)
+        .filter(|(_, n)| n.role() == rune::a11y::Role::Link)
         .map(|(_, n)| n.label().unwrap_or_default().to_string())
         .collect();
     // The link across two lines once; the links the viewer doesn't follow not at all; web
@@ -309,7 +309,7 @@ fn assistive_tech_sees_links_named_by_their_page_and_can_follow_them() {
         "Link to page 1",
     ];
     assert_eq!(links, want, "page 1's, then page 3's");
-    assert!(rt.accessibility_action("link0-0-0", rune::accesskit::Action::Click, None));
+    assert!(rt.accessibility_action("link0-0-0", rune::a11y::Action::Click, None));
     settle(&mut rt);
     assert!(below_view_top(&rt, 1, 0.0).abs() < 1.0, "followed: {}", below_view_top(&rt, 1, 0.0));
 }
@@ -334,7 +334,7 @@ fn a_press_on_a_link_canceled_with_esc_follows_nothing_and_assistive_tech_still_
     rt.pointer_up(at.0, at.1);
     settle(&mut rt);
     assert_eq!(rt.state.scroll.get(), scroll, "canceled: no jump");
-    assert!(rt.accessibility_action("link0-0-0", rune::accesskit::Action::Click, None));
+    assert!(rt.accessibility_action("link0-0-0", rune::a11y::Action::Click, None));
     settle(&mut rt);
     assert!(below_view_top(&rt, 1, 0.0).abs() < 1.0, "assistive tech follows it: {}", below_view_top(&rt, 1, 0.0));
 }

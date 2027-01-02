@@ -39,7 +39,7 @@ pub(super) fn comment_card(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let close = IconButton::new(k.glyph.close)
         .variant(IconButtonVariant::Ghost)
         .label("Close")
-        .on_press_tx(State::commit_and_close_card)
+        .on_press(State::commit_and_close_card)
         .build(k)
         .key("card-close");
     // Who wrote it and when, where the document says; the close button stays on the right.
@@ -83,7 +83,7 @@ pub(super) fn comment_card(s: &State, k: &Kit, layer: &mut Vec<El>) {
         let button = Button::new(comments::delete_label(comment))
             .variant(ButtonVariant::Ghost)
             .icon(&TRASH)
-            .on_press_tx(State::delete_card_comment)
+            .on_press(State::delete_card_comment)
             .build(&deleting_kit(k))
             .key("card-delete")
             .label(comments::delete_name(comment))
@@ -133,7 +133,7 @@ fn swatches(chosen: Option<Swatch>, k: &Kit) -> El {
             .focusable(true)
             .focus_selected(on)
             .checked(on)
-            .on_press_tx(move |s: &mut State, tx| s.set_card_color(swatch, tx));
+            .on_press(move |s: &mut State, tx: &mut Tx| s.set_card_color(swatch, tx));
         if on {
             e = e.outline(2.0, 2.0, k.c.text_base);
         }
@@ -184,16 +184,16 @@ fn text_field(s: &State, k: &Kit) -> El {
 
 /// Who wrote something in the card and when (see [`comments::byline`]).
 fn byline_el(k: &Kit, byline: String, key: impl Into<String>) -> El {
-    text(byline).key(key).font(k.ty.body_medium).color(k.c.text_strong).wrap()
+    text(byline).key(key.into()).font(k.ty.body_medium).color(k.c.text_strong).wrap()
 }
 
 /// A line in the card about the comment, as the file it carries or a review state: quieter than
 /// its text, and selectable with it.
 fn line_el(k: &Kit, line: String, key: impl Into<String>) -> El {
-    text(line).key(key).font(k.ty.body_medium).color(k.c.text_muted).wrap().w_full().selectable(true)
+    text(line).key(key.into()).font(k.ty.body_medium).color(k.c.text_muted).wrap().w_full().selectable(true)
 }
 
 /// A comment's or a reply's text in the card: wrapped, and selectable to copy.
 fn text_el(k: &Kit, content: String, key: impl Into<String>) -> El {
-    text(content).key(key).font(k.ty.body).color(k.c.text_base).wrap().w_full().selectable(true)
+    text(content).key(key.into()).font(k.ty.body).color(k.c.text_base).wrap().w_full().selectable(true)
 }

@@ -5,7 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use pdfcore::SignaturePlace;
-use rune::accesskit::{Live, Role};
+use rune::a11y::{Live, Role};
 use rune::{FileDialogKind, FileDialogOptions, ScriptedFileDialog};
 
 use super::comments::click_comment;
@@ -101,7 +101,7 @@ fn wrong(rt: &Runtime<State>) -> Option<String> {
 /// has no key and changes each time, so that the same words are heard again.
 pub(super) fn announced(rt: &Runtime<State>) -> String {
     let tree = rt.accessibility_tree();
-    let own = |n: &&rune::accesskit::Node| n.author_id().is_none() && n.live().is_some_and(|l| l != Live::Off);
+    let own = |n: &&rune::a11y::Node| n.author_id().is_none() && n.live().is_some_and(|l| l != Live::Off);
     let said = tree.nodes.iter().map(|(_, n)| n).find(own).and_then(|n| n.label().or(n.value()));
     said.unwrap_or_default().to_string()
 }

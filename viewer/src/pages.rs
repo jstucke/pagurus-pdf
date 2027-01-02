@@ -238,14 +238,17 @@ impl State {
         }
     }
 
-    /// A press on page `page`'s thumbnail from `on_press_tx`: from assistive technology, or
+    /// A press on page `page`'s thumbnail from `on_press`: from assistive technology, or
     /// right after a pointer release that [`State::on_thumb_drag`] has already handled.
     pub(crate) fn on_thumb_press(&mut self, page: usize, tx: &mut Tx) {
         if matches!(self.per_doc.thumb_gesture, Some(ThumbGesture::Released)) {
             self.per_doc.thumb_gesture = None;
             return;
         }
-        self.press_thumbnail(page, tx);
+        // Only a pointer press has a point; assistive technology's is a plain click, whatever keys
+        // are held.
+        let mods = if tx.press_point().is_some() { tx.mods() } else { Mods::default() };
+        self.press_thumbnail(page, mods, tx);
     }
 
     /// A pointer gesture on page `page`'s thumbnail: a short primary press clicks it; moving past
@@ -293,7 +296,7 @@ impl State {
                 let gesture = self.per_doc.thumb_gesture.take();
                 let released = inside && !d.cancelled();
                 match gesture {
-                    Some(ThumbGesture::Pressed { page }) if released => self.press_thumbnail(page, tx),
+                    Some(ThumbGesture::Pressed { page }) if released => self.press_thumbnail(page, tx.mods(), tx),
                     // Commit the last shown target (always `None` when outside the viewport).
                     Some(ThumbGesture::Dragging { moving, target: Some(target) }) if !d.cancelled() => {
                         if let Some(new_order) = reorder_to_slot(self.page_count(), &moving, target.slot) {
@@ -337,8 +340,7 @@ impl State {
 
     /// A press on page `page`'s thumbnail: selects as the keys held say (see the module's
     /// doc) and jumps there. Assistive technology's press is a plain click.
-    pub(crate) fn press_thumbnail(&mut self, page: usize, tx: &mut Tx) {
-        let mods = tx.mods();
+    pub(crate) fn press_thumbnail(&mut self, page: usize, mods: Mods, tx: &mut Tx) {
         self.per_doc.selected_pages.click(page, mods);
         self.jump_from_thumbnails(page, false, tx);
         self.focus_list(LIST, false, tx);

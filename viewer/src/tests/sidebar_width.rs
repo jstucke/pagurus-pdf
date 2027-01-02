@@ -146,16 +146,16 @@ fn assistive_tech_reads_the_grip_as_a_separator_with_the_width_and_steps_it() {
     };
     assert_eq!(
         grip(&rt),
-        (rune::accesskit::Role::Splitter, Some("Resize sidebar".into()), Some(240.0), Some(160.0), Some(500.0)),
+        (rune::a11y::Role::Splitter, Some("Resize sidebar".into()), Some(240.0), Some(160.0), Some(500.0)),
         "at most half the window"
     );
-    assert!(rt.accessibility_action("sidebar-grip", rune::accesskit::Action::Increment, None));
+    assert!(rt.accessibility_action("sidebar-grip", rune::a11y::Action::Increment, None));
     settle(&mut rt);
     assert_eq!(sidebar_width(&rt), 248.0);
     assert_eq!(grip(&rt).2, Some(248.0));
     resize(&mut rt, 500.0, WINDOW.1);
     assert_eq!(grip(&rt).4, Some(250.0), "at most half the window");
-    assert!(rt.accessibility_action("sidebar-grip", rune::accesskit::Action::Increment, None));
+    assert!(rt.accessibility_action("sidebar-grip", rune::a11y::Action::Increment, None));
     settle(&mut rt);
     resize(&mut rt, WINDOW.0, WINDOW.1);
     assert_eq!(sidebar_width(&rt), 250.0, "a step stops at half the window too");

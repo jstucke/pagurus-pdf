@@ -131,7 +131,7 @@ cd pagurus-pdf
 cargo run --release -- file.pdf
 ```
 
-It needs Rust 1.85 or newer, a C compiler and the xkbcommon headers. [CONTRIBUTING.md](CONTRIBUTING.md)
+It needs Rust 1.99 or newer and gcc, which links it. [CONTRIBUTING.md](CONTRIBUTING.md)
 has the details, the tests, and how the code is laid out.
 
 ## Known limitations

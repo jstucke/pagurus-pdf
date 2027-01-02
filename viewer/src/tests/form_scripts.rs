@@ -5,6 +5,7 @@
 
 use super::form_fill::{type_text, typing_over};
 use super::*;
+use crate::portal::EmailMessage;
 
 const FORM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/viewer-test-form.pdf");
 
@@ -173,8 +174,8 @@ fn a_button_asking_for_add_file_where_files_cant_change_says_why() {
 }
 
 /// The new email the form's Send button asked for, and the copy of the form it attaches.
-fn email_asked(rt: &Runtime<State>) -> (rune::EmailMessage, Vec<u8>) {
-    let Some(rune::PrintRequest::Email(message)) = rt.print_request() else { panic!("a new email") };
+fn email_asked(rt: &Runtime<State>) -> (EmailMessage, Vec<u8>) {
+    let Some(Step::Email(message, _)) = rt.print_request() else { panic!("a new email") };
     assert_eq!(message.attachments.len(), 1, "{message:?}");
     let copy = std::fs::read(&message.attachments[0]).expect("the copy is written");
     (message.clone(), copy)
@@ -201,7 +202,7 @@ fn a_button_mailing_the_form_opens_a_new_email_with_a_copy_of_it_as_it_is_now() 
     assert_eq!(copy, doc.bytes.to_vec(), "what Save would write: the incremental bytes, with the name typed");
     assert!(super::form_fill::data_of(&copy, "").contains("Grace"));
     assert!(rt.state.dirty(), "the document stays unsaved");
-    rt.resolve_email(rune::EmailComposed::Opened).unwrap();
+    rt.resolve_email(EmailComposed::Opened).unwrap();
     settle(&mut rt);
     assert!(path.exists(), "the copy stays for the mail program to read");
     assert!(rt.state.toast.is_none(), "no toast");
@@ -214,7 +215,7 @@ fn without_an_email_service_a_toast_says_so_and_the_copy_goes() {
     rt.state.mail_root = dir.path("mail");
     click_key(&mut rt, "xfa:Form1.Send");
     let (message, _) = email_asked(&rt);
-    rt.resolve_email(rune::EmailComposed::NoService).unwrap();
+    rt.resolve_email(EmailComposed::NoService).unwrap();
     settle(&mut rt);
     assert_eq!(
         overlay_texts(&rt, "mailfailed"),
@@ -222,7 +223,7 @@ fn without_an_email_service_a_toast_says_so_and_the_copy_goes() {
     );
     assert!(!message.attachments[0].exists(), "removed: no mail program has it");
     click_key(&mut rt, "xfa:Form1.Send");
-    rt.resolve_email(rune::EmailComposed::Unavailable("an email is being composed".into())).unwrap();
+    rt.resolve_email(EmailComposed::Unavailable("an email is being composed".into())).unwrap();
     settle(&mut rt);
     assert_eq!(overlay_texts(&rt, "mailfailed"), ["Couldn't email the form", "An email is being composed."]);
 }
@@ -256,7 +257,7 @@ fn mailing_waits_for_the_scripts_messages_to_close() {
     click_key(&mut rt, "formmessage-ok");
     let (message, _) = email_asked(&rt);
     assert_eq!(message.subject, "Trip");
-    rt.resolve_email(rune::EmailComposed::Opened).unwrap();
+    rt.resolve_email(EmailComposed::Opened).unwrap();
     settle(&mut rt);
     assert!(rt.print_request().is_none(), "asked once");
 }
@@ -268,7 +269,7 @@ fn a_cancelled_email_keeps_its_copy_as_the_mail_program_may_have_it() {
     rt.state.mail_root = dir.path("mail");
     click_key(&mut rt, "xfa:Form1.Send");
     let (message, _) = email_asked(&rt);
-    rt.resolve_email(rune::EmailComposed::Cancelled).unwrap();
+    rt.resolve_email(EmailComposed::Canceled).unwrap();
     settle(&mut rt);
     assert!(message.attachments[0].exists(), "a window closing mid-request answers so too");
     assert!(rt.state.toast.is_none());

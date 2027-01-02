@@ -3,7 +3,7 @@
 //! landed.
 
 use pdfcore::TextMarkKind;
-use rune::{Color, El, Icon, el, icon, row};
+use rune::{Color, El, Icon, Tx, el, icon, row};
 use rune_kit::{Kit, Menu, MenuItem, context_menu};
 
 use super::icons::{CARET_DOWN, HIGHLIGHTER, TEXT_STRIKETHROUGH, TEXT_UNDERLINE, WAVE_SINE};
@@ -73,7 +73,7 @@ pub(super) fn mark_buttons(s: &State, t: &Theme, k: &Kit, layer: &mut Vec<El>) -
         content,
         t,
     );
-    let mark = if enabled { mark.on_press_tx(|s: &mut State, tx| s.mark_again(tx)) } else { mark };
+    let mark = if enabled { mark.on_press(|s: &mut State, tx: &mut Tx| s.mark_again(tx)) } else { mark };
     let caret = icon(&CARET_DOWN, 12.0).color(t.text).a11y_hidden();
     let options = mark_button(
         "mark-options",

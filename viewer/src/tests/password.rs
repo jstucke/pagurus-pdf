@@ -3,8 +3,9 @@
 
 use std::fs;
 
-use rune::accesskit::Role;
-use rune::{FileDialogKind, PrintPrepared, PrintSent, ScriptedFileDialog};
+use crate::portal::{PrintPrepared, PrintSent};
+use rune::a11y::Role;
+use rune::{FileDialogKind, ScriptedFileDialog};
 
 use super::attached_files::{names, open_files};
 use super::edits::{press, toolbar_button};
@@ -532,7 +533,7 @@ fn after_cancel_or_esc_or_opening_the_file_again_print_asks_again() {
         ask_to_unlock(&mut rt);
         assert_eq!(typed(&rt), "", "what was typed is gone");
         enter(&mut rt, "owner");
-        rt.resolve_print_dialog(PrintPrepared::Cancelled).unwrap();
+        rt.resolve_print_dialog(PrintPrepared::Canceled).unwrap();
         settle(&mut rt);
         rt.drop_files(vec![NO_PRINT.into()], Some((500.0, 400.0)));
         settle(&mut rt);

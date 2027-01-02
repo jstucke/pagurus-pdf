@@ -2,7 +2,7 @@
 //! and rows, top to bottom on each page, what a row says, the empty tab and its hint, the list
 //! following edits, and the tab grayed out where no pages show.
 
-use rune::accesskit::Role;
+use rune::a11y::Role;
 
 use super::comments::click_comment;
 use super::edits::{press, undo_key};

@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rune::accesskit::{Action, Role};
+use rune::a11y::{Action, Role};
 use rune::{FileDialogKind, ScriptedFileDialog, Shell};
 
 use super::comments::click_comment;

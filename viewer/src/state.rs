@@ -31,6 +31,7 @@ use crate::overlays::Overlays;
 use crate::pages::{DropTarget, SelectedPages, ThumbGesture, ThumbsInView};
 use crate::password::Password;
 use crate::placing::Placing;
+use crate::portal::Step;
 use crate::print::PrintMemory;
 use crate::save::file_name;
 use crate::selection::{DragMode, Selection};
@@ -391,6 +392,8 @@ pub(crate) struct State {
     pub(crate) toast: Option<Toast>,
     /// The last print dialog's choice this session, without the pages (see `print`).
     pub(crate) print_memory: PrintMemory,
+    /// The print dialog, print job or new email under way (see `portal`).
+    pub(crate) portal_step: Option<Step>,
     /// Whether this system can print (only Linux, through the XDG desktop portal, so far).
     pub(crate) print_supported: bool,
     pub(crate) title: Option<String>,
@@ -459,6 +462,7 @@ pub(crate) fn new_state(headless: bool) -> State {
         failed_opens: FailedOpens::new(Arc::new(|| {})),
         toast: None,
         print_memory: PrintMemory::default(),
+        portal_step: None,
         print_supported: cfg!(target_os = "linux"),
         title: None,
         mail_root: crate::mail::default_root(),

@@ -3,7 +3,7 @@
 //! pages do meanwhile; and why it can't be, where it can't.
 
 use pdfcore::SignaturePlace;
-use rune::accesskit::Role;
+use rune::a11y::Role;
 
 use super::comments::{click_comment, over_comment, tooltip_at};
 use super::edits::{press, toolbar_button, undo_key};
@@ -165,7 +165,7 @@ fn sign_takes_the_keys_from_a_list() {
     super::signatures::click_row(&mut rt, RowId::EmptyField(0), 1);
     assert!(list_has_keys(&rt));
     // Pressed by assistive technology, which leaves the focus where it is.
-    rt.accessibility_action("sign", rune::accesskit::Action::Click, None);
+    rt.accessibility_action("sign", rune::a11y::Action::Click, None);
     settle(&mut rt);
     assert!(rt.state.is_placing() && !list_has_keys(&rt));
 }

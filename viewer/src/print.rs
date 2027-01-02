@@ -1,12 +1,13 @@
-//! Printing (ADR 0005): Print… (`Ctrl+P`) shows the desktop's print dialog through Rune's print
-//! portal client, then sends the document as it is in memory (unsaved edits included, the dirty
-//! mark left alone), cut to the pages chosen there (`pdfcore::pages_to_print`): the portals
-//! ignore the page range themselves. Of an encrypted document the print service couldn't print,
-//! that's a decrypted copy. The dialog's settings and page setup start the next print of the
-//! session, without the page choice.
+//! Printing (ADR 0012): Print… (`Ctrl+P`) shows the desktop's print dialog (see `portal`), then
+//! sends the document as it is in memory (unsaved edits included, the dirty mark left alone), cut
+//! to the pages chosen there (`pdfcore::pages_to_print`): the portals ignore the page range
+//! themselves. Of an encrypted document the print service couldn't print, that's a decrypted
+//! copy. The dialog's settings and page setup start the next print of the session, without the
+//! page choice.
 
-use rune::{PageSetup, PrintJob, PrintOptions, PrintPages, PrintPrepared, PrintSent, PrintSettings, Tx};
+use rune::Tx;
 
+use crate::portal::{PageSetup, PrintJob, PrintOptions, PrintPages, PrintPrepared, PrintSent, PrintSettings, Step};
 use crate::read_only::Action;
 use crate::state::State;
 use crate::toast::ToastContent;
@@ -54,14 +55,15 @@ impl State {
             page_setup: self.print_memory.page_setup.clone(),
         };
         let opened_id = doc.opened_id;
-        tx.prepare_print(options, move |s: &mut State, prepared, tx| s.print_prepared(opened_id, prepared, tx));
+        let on_answer = move |s: &mut State, prepared, tx: &mut Tx| s.print_prepared(opened_id, prepared, tx);
+        self.start_portal_step(Step::Dialog(options, Box::new(on_answer)), tx);
     }
 
     /// The print dialog's answer, for the document opened as `opened_id`.
     fn print_prepared(&mut self, opened_id: u64, prepared: PrintPrepared, tx: &mut Tx) {
         let setup = match prepared {
             PrintPrepared::Ready(setup) => setup,
-            PrintPrepared::Cancelled => return,
+            PrintPrepared::Canceled => return,
             PrintPrepared::NoService => {
                 return self
                     .show_toast(ToastContent::PrintFailed("No print service found (xdg-desktop-portal).".into()));
@@ -84,7 +86,8 @@ impl State {
             Err(e) => return self.show_toast(ToastContent::PrintFailed(e.to_string())),
         };
         let job = PrintJob { title: name.clone(), setup, bytes: bytes.to_vec() };
-        tx.print_pdf(job, move |s: &mut State, sent, _| s.print_sent(name, sent));
+        let on_answer = move |s: &mut State, sent, _: &mut Tx| s.print_sent(name, sent);
+        self.start_portal_step(Step::Job(job, Box::new(on_answer)), tx);
     }
 
     /// How handing document `name` to the print service went.
@@ -96,7 +99,7 @@ impl State {
     }
 }
 
-/// Rune's reason `why` (`a print dialog is already open`) as a sentence, as the other toasts say
+/// `portal`'s reason `why` (`a print dialog is already open`) as a sentence, as the other toasts say
 /// theirs.
 pub(crate) fn sentence(why: &str) -> String {
     let mut chars = why.trim().chars();

@@ -67,7 +67,7 @@ pub(super) fn action_icon_button(
     press: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
     if enabled {
-        with_icon(button_base(key, t), icon_, name, t.text).on_press_tx(press)
+        with_icon(button_base(key, t), icon_, name, t.text).on_press(press)
     } else {
         with_icon(button_shape(key), icon_, name, t.text).role("button").disabled(true).layer_opacity(DISABLED_OPACITY)
     }
@@ -97,13 +97,13 @@ fn print_button(s: &State, t: &Theme) -> El {
 fn sign_button(s: &State, t: &Theme) -> El {
     match s.sign_blocked() {
         Some(why) => with_reason(action_icon_button(&SIGNATURE, "Sign…", "sign", false, t, |_, _| {}), Some(why)),
-        None => icon_button(&SIGNATURE, "Sign…", "sign", s.is_placing(), t).on_press_tx(State::press_sign),
+        None => icon_button(&SIGNATURE, "Sign…", "sign", s.is_placing(), t).on_press(State::press_sign),
     }
 }
 
 /// Settings: there with or without a document.
 fn settings_button(t: &Theme) -> El {
-    with_icon(button_base("settings", t), &GEAR, "Settings (Ctrl+,)", t.text).on_press_tx(State::show_settings)
+    with_icon(button_base("settings", t), &GEAR, "Settings (Ctrl+,)", t.text).on_press(State::show_settings)
 }
 
 /// An icon button that chooses `tool`, drawn pressed while it's the current tool; disabled
@@ -133,7 +133,7 @@ fn view_mode_button(
         return no_pages(icon_, name, key, t);
     }
     icon_button(icon_, name, key, s.view_mode == view_mode, t)
-        .on_press_tx(move |s: &mut State, tx| s.set_view_mode(view_mode, tx))
+        .on_press(move |s: &mut State, tx: &mut Tx| s.set_view_mode(view_mode, tx))
 }
 
 /// An icon button that turns on the automatic zoom `fit`, drawn pressed while it's on.
@@ -278,12 +278,12 @@ pub(super) fn toolbar(s: &State, width: f32, t: &Theme, k: &Kit, layer: &mut Vec
     if s.doc.is_some() {
         // Pressed while the sidebar shows.
         let sidebar = icon_button(&SIDEBAR, "Sidebar (F9)", "sidebar", s.sidebar_shown(), t)
-            .on_press_tx(|s: &mut State, tx| s.toggle_sidebar(tx));
+            .on_press(|s: &mut State, tx: &mut Tx| s.toggle_sidebar(tx));
         bar = bar.child(sidebar).child(separator(t));
     }
     bar = bar.child(
         with_icon(button_base("open", t), &FOLDER_OPEN, "Open… (Ctrl+O)", t.text)
-            .on_press_tx(|s: &mut State, tx| s.request_open_dialog(tx)),
+            .on_press(|s: &mut State, tx: &mut Tx| s.request_open_dialog(tx)),
     );
     let Some(doc) = &s.doc else {
         s.more_shown.set(false);
@@ -522,7 +522,7 @@ fn more_menu(s: &State, moved: &[Group], pages: usize, t: &Theme, k: &Kit, layer
 
 #[cfg(test)]
 mod tests {
-    use rune::accesskit::Node;
+    use rune::a11y::Node;
     use rune::{Cx, Env, Runtime};
 
     use super::super::theme::theme;

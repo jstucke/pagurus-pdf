@@ -34,7 +34,7 @@ pub(super) fn menu_items(rt: &Runtime<State>) -> Vec<String> {
     let tree = rt.accessibility_tree();
     tree.nodes
         .iter()
-        .filter(|(_, n)| n.role() == rune::accesskit::Role::MenuItem)
+        .filter(|(_, n)| n.role() == rune::a11y::Role::MenuItem)
         .filter_map(|(_, n)| n.label().map(str::to_string))
         .collect()
 }
@@ -180,7 +180,7 @@ fn while_a_thumbnails_context_menu_is_open_the_window_keys_do_nothing() {
 
 /// Toolbar button `key` as assistive technology reads it: its role, name, and whether it's
 /// disabled.
-pub(super) fn toolbar_button(rt: &Runtime<State>, key: &str) -> (rune::accesskit::Role, String, bool) {
+pub(super) fn toolbar_button(rt: &Runtime<State>, key: &str) -> (rune::a11y::Role, String, bool) {
     let tree = rt.accessibility_tree();
     let (_, n) =
         tree.nodes.iter().find(|(_, n)| n.author_id() == Some(key)).unwrap_or_else(|| panic!("{key} in the tree"));
@@ -197,8 +197,8 @@ fn toolbar_undo_and_redo_buttons_step_an_edit_update_the_title_and_toggle_disabl
         box_of(&rt, "open")[0] < box_of(&rt, "undo")[0] && box_of(&rt, "undo")[0] < box_of(&rt, "redo")[0],
         "Open, Undo, then Redo"
     );
-    assert_eq!(toolbar_button(&rt, "undo"), (rune::accesskit::Role::Button, "Undo (Ctrl+Z)".to_string(), true));
-    assert_eq!(toolbar_button(&rt, "redo"), (rune::accesskit::Role::Button, "Redo (Ctrl+Shift+Z)".to_string(), true));
+    assert_eq!(toolbar_button(&rt, "undo"), (rune::a11y::Role::Button, "Undo (Ctrl+Z)".to_string(), true));
+    assert_eq!(toolbar_button(&rt, "redo"), (rune::a11y::Role::Button, "Redo (Ctrl+Shift+Z)".to_string(), true));
     // Disabled buttons do nothing and still expose their tooltips.
     for (key, tip) in [("undo", "Undo (Ctrl+Z)"), ("redo", "Redo (Ctrl+Shift+Z)")] {
         let r = box_of(&rt, key);
@@ -228,10 +228,10 @@ fn toolbar_undo_and_redo_buttons_step_an_edit_update_the_title_and_toggle_disabl
     assert_eq!(rt.state.window_title().as_deref(), Some("• viewer-test-comments.pdf – Pagurus PDF"));
 
     // Assistive technology can operate Undo and Redo directly.
-    assert!(rt.accessibility_action("undo", rune::accesskit::Action::Click, None));
+    assert!(rt.accessibility_action("undo", rune::a11y::Action::Click, None));
     settle(&mut rt);
     assert_eq!(sizes(&rt), before, "a11y Click on Undo");
-    assert!(rt.accessibility_action("redo", rune::accesskit::Action::Click, None));
+    assert!(rt.accessibility_action("redo", rune::a11y::Action::Click, None));
     settle(&mut rt);
     assert_eq!(sizes(&rt)[0], turned(before[0]), "a11y Click on Redo");
 }

@@ -271,7 +271,7 @@ fn assistive_tech_finds_comments_by_kind_and_author_and_opens_their_cards() {
     let buttons: Vec<(String, String)> = tree
         .nodes
         .iter()
-        .filter(|(_, n)| n.role() == rune::accesskit::Role::Button && n.description().is_some())
+        .filter(|(_, n)| n.role() == rune::a11y::Role::Button && n.description().is_some())
         .filter(|(_, n)| n.author_id().is_some_and(|k| k.starts_with("comment")))
         .map(|(_, n)| (n.label().unwrap_or_default().to_string(), n.description().unwrap_or_default().to_string()))
         .collect();
@@ -305,12 +305,12 @@ fn assistive_tech_finds_comments_by_kind_and_author_and_opens_their_cards() {
     assert_eq!(names, want);
     assert_eq!(buttons[0].1, "Please check this sentence.");
 
-    assert!(rt.accessibility_action(&comment_key(&rt, 0, ANNAS_NOTE, 0), rune::accesskit::Action::Click, None));
+    assert!(rt.accessibility_action(&comment_key(&rt, 0, ANNAS_NOTE, 0), rune::a11y::Action::Click, None));
     settle(&mut rt);
     assert_eq!(card(&rt), Some(("Anna · 2026-11-16 14:03".into(), "Please check this sentence.".into())));
     let tree = rt.accessibility_tree();
     assert!(card_group(&tree, "Note by Anna").is_some(), "the card is a group named after its comment");
-    let close = tree.nodes.iter().any(|(_, n)| n.role() == rune::accesskit::Role::Button && n.label() == Some("Close"));
+    let close = tree.nodes.iter().any(|(_, n)| n.role() == rune::a11y::Role::Button && n.label() == Some("Close"));
     assert!(close, "with its close button");
 }
 
@@ -379,11 +379,8 @@ fn card_beside(rt: &Runtime<State>, k: usize, when: &str) -> ([f32; 4], [f32; 4]
 
 /// The comment card's group in the accessibility tree `tree`, if it's named `name` (after its
 /// comment: "Note by Anna").
-fn card_group<'a>(
-    tree: &'a rune::accesskit::TreeUpdate,
-    name: &str,
-) -> Option<&'a (rune::accesskit::NodeId, rune::accesskit::Node)> {
-    tree.nodes.iter().find(|(_, n)| n.role() == rune::accesskit::Role::Group && n.label() == Some(name))
+fn card_group<'a>(tree: &'a rune::a11y::TreeUpdate, name: &str) -> Option<&'a (rune::a11y::NodeId, rune::a11y::Node)> {
+    tree.nodes.iter().find(|(_, n)| n.role() == rune::a11y::Role::Group && n.label() == Some(name))
 }
 
 /// Whether window point `at` is on the open card.
@@ -739,7 +736,7 @@ fn a_comment_without_text_reacts_its_tooltip_saying_who_made_it_and_when() {
     let tree = rt.accessibility_tree();
     let key = comment_key(&rt, 0, PLAIN_HIGHLIGHT, 0);
     let (_, node) = tree.nodes.iter().find(|(_, n)| n.author_id() == Some(key.as_str())).expect("in the tree");
-    assert_eq!((node.role(), node.label()), (rune::accesskit::Role::Button, Some("Highlight by Anna")));
+    assert_eq!((node.role(), node.label()), (rune::a11y::Role::Button, Some("Highlight by Anna")));
     click_comment(&mut rt, 0, PLAIN_HIGHLIGHT);
     assert_eq!(card_lines(&rt), ["Anna · 2026-11-16 14:15"], "a card with just its byline");
 }
@@ -789,7 +786,7 @@ fn grouped_comments_act_as_the_groups_first() {
 #[test]
 fn assistive_tech_reads_the_review_states_and_replies_in_the_card() {
     let mut rt = comments_app();
-    assert!(rt.accessibility_action(&comment_key(&rt, 0, ANNAS_NOTE, 0), rune::accesskit::Action::Click, None));
+    assert!(rt.accessibility_action(&comment_key(&rt, 0, ANNAS_NOTE, 0), rune::a11y::Action::Click, None));
     settle(&mut rt);
     let tree = rt.accessibility_tree();
     let (group, _) = card_group(&tree, "Note by Anna").expect("the card");
@@ -925,7 +922,7 @@ fn assistive_tech_names_the_file_an_attachment_carries() {
     let tree = rt.accessibility_tree();
     let description = |name: &str| {
         let mut buttons =
-            tree.nodes.iter().filter(|(_, n)| n.role() == rune::accesskit::Role::Button && n.label() == Some(name));
+            tree.nodes.iter().filter(|(_, n)| n.role() == rune::a11y::Role::Button && n.label() == Some(name));
         buttons.next().and_then(|(_, n)| n.description()).map(str::to_string)
     };
     assert_eq!(
@@ -1123,7 +1120,7 @@ fn assistive_techs_press_in_a_sidebar_list_takes_the_keys_from_a_card_out_of_vie
     let mut rt = comments_app();
     pages::open_pages(&mut rt);
     leave_a_card_behind(&mut rt);
-    assert!(rt.accessibility_action("thumb4", rune::accesskit::Action::Click, None));
+    assert!(rt.accessibility_action("thumb4", rune::a11y::Action::Click, None));
     settle(&mut rt);
     assert_eq!(back_at_the_card(&mut rt).as_deref(), Some("thumbnails"));
 
@@ -1131,7 +1128,7 @@ fn assistive_techs_press_in_a_sidebar_list_takes_the_keys_from_a_card_out_of_vie
     open_outline(&mut rt);
     leave_a_card_behind(&mut rt);
     let row = tree_row(&rt, "Comments").key.expect("a key");
-    assert!(rt.accessibility_action(&row, rune::accesskit::Action::Click, None));
+    assert!(rt.accessibility_action(&row, rune::a11y::Action::Click, None));
     settle(&mut rt);
     assert_eq!(back_at_the_card(&mut rt).as_deref(), Some("outline"));
 }

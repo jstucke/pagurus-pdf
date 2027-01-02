@@ -12,7 +12,7 @@ use std::time::SystemTime;
 
 use pdfcore::{TrustedCertificate, TrustedKind};
 use rune::tok::{radius, space};
-use rune::{Color, El, ScrollSpec, col, row, text};
+use rune::{Color, El, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
 use super::list::list_row;
@@ -70,21 +70,21 @@ fn trusted_certificates(dialog: &SettingsDialog, now: SystemTime, k: &Kit) -> El
         .on_key(|s: &mut State, e, tx| s.trusted_key(e, tx));
     let import = Button::new("Import…")
         .variant(ButtonVariant::Neutral)
-        .on_press_tx(State::ask_certificate_file)
+        .on_press(State::ask_certificate_file)
         .build(k)
         .key("trusted-import")
         .label("Import a certificate…")
         .press_on_return();
     let import_system = Button::new("Import from the system…")
         .variant(ButtonVariant::Neutral)
-        .on_press_tx(State::show_system_certificates)
+        .on_press(State::show_system_certificates)
         .build(k)
         .key("trusted-import-system")
         .press_on_return();
     let remove = Button::new("Remove")
         .variant(ButtonVariant::Neutral)
         .disabled(!dialog.can_remove())
-        .on_press_tx(State::remove_trusted)
+        .on_press(State::remove_trusted)
         .build(k)
         .key("trusted-remove")
         .press_on_return();
@@ -160,7 +160,7 @@ pub(super) fn system_certificates(list: &SystemList, now: SystemTime, k: &Kit) -
             let about = about(certificate, trusted.then_some("Already trusted"), now);
             let selected = list.selected() == Some(i);
             certificate_row(system_row_key(i), certificate.name(), (about, k.c.text_muted), selected, k)
-                .on_press_tx(move |s: &mut State, tx| s.choose_system_certificate(i, tx))
+                .on_press(move |s: &mut State, tx: &mut Tx| s.choose_system_certificate(i, tx))
         }));
     let intro = "Issuers' certificates added to this computer, without those that came with the system. They're there \
                  for secure connections: import only one whose issuer you trust to say who signed.";
@@ -212,7 +212,7 @@ fn trusted_row(file: &TrustedFile, i: usize, selected: bool, now: SystemTime, k:
     };
     certificate_row(row_key(i), title, (about, color), selected, k)
         .help(file.path.display().to_string())
-        .on_press_tx(move |s: &mut State, tx| s.choose_trusted(i, tx))
+        .on_press(move |s: &mut State, tx: &mut Tx| s.choose_trusted(i, tx))
 }
 
 /// The row keyed `key` of a list of certificates: `title`, and under it what there is to say

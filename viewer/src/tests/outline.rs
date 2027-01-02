@@ -378,11 +378,11 @@ fn assistive_tech_reads_the_outline_as_a_tree_with_levels_and_open_entries() {
     open_outline(&mut rt);
     let tree = rt.accessibility_tree();
     let (_, outline) = tree.nodes.iter().find(|(_, n)| n.author_id() == Some("outline")).expect("the tree");
-    assert_eq!((outline.role(), outline.label()), (rune::accesskit::Role::Tree, Some("Outline")));
+    assert_eq!((outline.role(), outline.label()), (rune::a11y::Role::Tree, Some("Outline")));
     let items: Vec<(String, usize, Option<bool>)> = tree
         .nodes
         .iter()
-        .filter(|(_, n)| n.role() == rune::accesskit::Role::TreeItem)
+        .filter(|(_, n)| n.role() == rune::a11y::Role::TreeItem)
         .map(|(_, n)| (n.label().unwrap_or_default().to_string(), n.level().unwrap_or(0), n.is_expanded()))
         .collect();
     assert_eq!(
@@ -493,7 +493,7 @@ fn assistive_tech_activating_a_web_address_entry_asks_even_with_ctrl_held() {
     let id = tree_row(&rt, WEB_ENTRY).key.expect("the row's key");
     // Ctrl stays held while the frame runs the action.
     with_ctrl(&mut rt, |rt| {
-        assert!(rt.accessibility_action(&id, rune::accesskit::Action::Click, None));
+        assert!(rt.accessibility_action(&id, rune::a11y::Action::Click, None));
         settle(rt);
     });
     assert!(dialog_open(&rt), "it asks");

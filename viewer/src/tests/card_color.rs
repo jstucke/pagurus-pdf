@@ -2,7 +2,7 @@
 //! its header, the chosen one, a press recoloring the mark as one edit, and the cards without
 //! swatches.
 
-use rune::accesskit::{Role, Toggled};
+use rune::a11y::{Role, Toggled};
 
 use super::comments::{card, click_comment};
 use super::edits::{press, redo_key, undo_key};

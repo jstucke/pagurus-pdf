@@ -1,7 +1,7 @@
 //! App tests for the toolbar's overflow: in a window too narrow for every button, groups of them
 //! move, the least needed first, into the More menu at the toolbar's end, which does what they do.
 
-use rune::accesskit::Role;
+use rune::a11y::Role;
 
 use super::edits::press;
 use super::read_only::menu_entries;
@@ -55,7 +55,7 @@ pub(super) fn entry(rt: &Runtime<State>, label: &str) -> Option<(Role, Option<bo
     tree.nodes
         .iter()
         .find(|(_, n)| n.label() == Some(label) && n.role() != Role::Button)
-        .map(|(_, n)| (n.role(), n.toggled().map(|t| t == rune::accesskit::Toggled::True)))
+        .map(|(_, n)| (n.role(), n.toggled().map(|t| t == rune::a11y::Toggled::True)))
 }
 
 #[test]

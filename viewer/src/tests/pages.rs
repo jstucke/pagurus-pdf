@@ -11,15 +11,9 @@ fn switcher(rt: &Runtime<State>) -> Vec<(String, bool, bool)> {
     let tree = rt.accessibility_tree();
     tree.nodes
         .iter()
-        .filter(|(_, n)| {
-            n.role() == rune::accesskit::Role::RadioButton && matches!(n.label(), Some("Pages" | "Outline"))
-        })
+        .filter(|(_, n)| n.role() == rune::a11y::Role::RadioButton && matches!(n.label(), Some("Pages" | "Outline")))
         .map(|(_, n)| {
-            (
-                n.label().unwrap_or_default().to_string(),
-                n.toggled() == Some(rune::accesskit::Toggled::True),
-                n.is_disabled(),
-            )
+            (n.label().unwrap_or_default().to_string(), n.toggled() == Some(rune::a11y::Toggled::True), n.is_disabled())
         })
         .collect()
 }
@@ -265,18 +259,17 @@ fn assistive_tech_reads_the_thumbnails_as_a_list_of_pages_with_their_selected_st
     click_thumb(&mut rt, 2, shift());
     let tree = rt.accessibility_tree();
     let (_, list) = tree.nodes.iter().find(|(_, n)| n.author_id() == Some("thumbnails")).expect("the list");
-    assert_eq!((list.role(), list.label()), (rune::accesskit::Role::ListBox, Some("Pages")));
+    assert_eq!((list.role(), list.label()), (rune::a11y::Role::ListBox, Some("Pages")));
     let options: Vec<(String, bool)> = tree
         .nodes
         .iter()
-        .filter(|(_, n)| n.role() == rune::accesskit::Role::ListBoxOption)
+        .filter(|(_, n)| n.role() == rune::a11y::Role::ListBoxOption)
         .map(|(_, n)| (n.label().unwrap_or_default().to_string(), n.is_selected() == Some(true)))
         .collect();
     let expected: Vec<(String, bool)> = (0..6).map(|i| (format!("Page {} of 6", i + 1), i == 1 || i == 2)).collect();
     assert_eq!(options, expected);
     // The default sidebar is too narrow for the tabs: the switcher is a dropdown.
-    let (_, switcher) =
-        tree.nodes.iter().find(|(_, n)| n.role() == rune::accesskit::Role::ComboBox).expect("the switcher");
+    let (_, switcher) = tree.nodes.iter().find(|(_, n)| n.role() == rune::a11y::Role::ComboBox).expect("the switcher");
     assert_eq!(switcher.label(), Some("Sidebar"));
 }
 
@@ -407,7 +400,7 @@ fn assistive_tech_pressing_a_thumbnail_is_a_plain_click_whatever_keys_are_held()
     open_pages(&mut rt);
     click_thumb(&mut rt, 1, Mods::default());
     rt.physical_input(rune::PhysicalInput::Modifiers(shift()));
-    assert!(rt.accessibility_action("thumb3", rune::accesskit::Action::Click, None));
+    assert!(rt.accessibility_action("thumb3", rune::a11y::Action::Click, None));
     rt.physical_input(rune::PhysicalInput::Modifiers(Mods::default()));
     settle(&mut rt);
     assert_eq!(selected(&rt), [3]);

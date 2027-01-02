@@ -2,7 +2,7 @@
 //! sections instead of its pages (filling it in: `form_fill`); its pages, comments and attached
 //! files can't change, and printing, view modes, the tools and page navigation are disabled.
 
-use rune::accesskit::Role;
+use rune::a11y::Role;
 use rune::{FileDialogKind, ScriptedFileDialog};
 
 use super::attached_files::{files_shown, names, open_files};

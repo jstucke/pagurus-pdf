@@ -4,7 +4,7 @@
 //! reasons and names. Marks are checked as a fresh render of the document's bytes shows them.
 
 use pdfcore::Rect;
-use rune::accesskit::Role;
+use rune::a11y::Role;
 
 use super::edits::{press, toolbar_button};
 use super::marks::{ctrl_h, glyphs, reopened, select_on};
@@ -128,7 +128,7 @@ fn the_chosen_color_is_checked_in_the_menu() {
         tree.nodes
             .iter()
             .filter(|(_, n)| matches!(n.role(), Role::MenuItemRadio | Role::MenuItemCheckBox))
-            .filter(|(_, n)| n.toggled() == Some(rune::accesskit::Toggled::True))
+            .filter(|(_, n)| n.toggled() == Some(rune::a11y::Toggled::True))
             .filter_map(|(_, n)| n.label().map(str::to_string))
             .collect()
     };

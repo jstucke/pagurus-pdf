@@ -8,7 +8,7 @@
 
 use pdfcore::AttachedFile;
 use rune::tok::space;
-use rune::{El, col, row, text};
+use rune::{El, Tx, col, row, text};
 use rune_kit::{Button, Kit, MenuItem, context_menu};
 
 use super::icons::{FILE_ARROW_DOWN, FILE_PLUS, TRASH};
@@ -128,7 +128,7 @@ fn file_row(f: &AttachedFile, i: usize, selected: bool, k: &Kit) -> El {
         // Not the tooltip, which a description would otherwise default to.
         .description(f.description.clone().unwrap_or_default())
         .help(f.name.clone())
-        .on_press_tx(move |s: &mut State, tx| s.press_file(i, tx))
+        .on_press(move |s: &mut State, tx: &mut Tx| s.press_file(i, tx))
         .on_secondary_press(move |s: &mut State, at, tx| s.open_file_menu(i, at, tx));
     match f.modified {
         Some(date) => e.help_row(format!("Modified {date}")),
@@ -141,7 +141,7 @@ fn file_row(f: &AttachedFile, i: usize, selected: bool, k: &Kit) -> El {
 fn empty(s: &State, k: &Kit) -> El {
     let blocked = s.files_blocked();
     let mut add =
-        Button::new("Add file…").disabled(blocked.is_some()).on_press_tx(|s: &mut State, tx| s.ask_add_file(tx));
+        Button::new("Add file…").disabled(blocked.is_some()).on_press(|s: &mut State, tx: &mut Tx| s.ask_add_file(tx));
     // The kit's button gives assistive technology its own help, not the element's.
     if let Some(why) = blocked {
         add = add.help(why);

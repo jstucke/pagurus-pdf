@@ -14,7 +14,7 @@ use std::rc::Rc;
 
 use pdfcore::CommentKind;
 use rune::tok::space;
-use rune::{Color, El, GrowthSpec, Icon, col, el, icon, row, text};
+use rune::{Color, El, GrowthSpec, Icon, Tx, col, el, icon, row, text};
 use rune_kit::Kit;
 
 use super::comment_menu::comment_context_menu;
@@ -22,7 +22,7 @@ use super::icons::{
     CARET_UP, CIRCLE, HIGHLIGHTER, LINE_SEGMENT, LINE_SEGMENTS, NOTE, PAPERCLIP, POLYGON, SCRIBBLE, SQUARE, STAMP,
     SWAP, TEXT_STRIKETHROUGH, TEXT_UNDERLINE, TEXTBOX, WAVE_SINE,
 };
-use super::list::{list, list_row, viewport};
+use super::list::{built_ahead, list, list_row, viewport};
 use super::theme::Theme;
 use crate::comment_list::{LIST, Line, Row, SCROLL, page_key, row_key};
 use crate::comments::MenuFrom;
@@ -61,7 +61,7 @@ pub(super) fn comments_tab(s: &State, k: &Kit, t: &Theme, layer: &mut Vec<El>) -
         line,
     );
     let active = s.per_doc.comment_list.selected().map(row_key);
-    let list = list(LIST, "Comments", active, State::comment_list_key, viewport(SCROLL, lines));
+    let list = list(LIST, "Comments", active, State::comment_list_key, viewport(SCROLL, built_ahead(lines)));
     tab.child(comment_context_menu(s, list, MenuFrom::List, k, layer))
 }
 
@@ -110,7 +110,7 @@ fn comment_row(r: &Row, selected: bool, k: &Kit, ink: Color) -> El {
         .label(texts.name.clone())
         .description(texts.description.clone())
         .pb(space::S1)
-        .on_press_tx(move |s: &mut State, tx| s.choose_comment(id, tx))
+        .on_press(move |s: &mut State, tx: &mut Tx| s.choose_comment(id, tx))
         .on_secondary_press(move |s: &mut State, at, tx| s.open_comment_row_menu(id, at, tx))
 }
 

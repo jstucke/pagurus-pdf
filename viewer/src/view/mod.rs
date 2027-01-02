@@ -28,7 +28,7 @@ mod toast;
 mod toolbar;
 
 use rune::tok::{space, type_};
-use rune::{Align, Cx, El, PointerButton, col, row, text};
+use rune::{Align, Cx, El, PointerButton, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
 use crate::overlays::Modal;
@@ -130,7 +130,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(body)
         // The mouse's back and forward buttons, anywhere: nothing else takes them.
         .pointer_buttons([PointerButton::Back, PointerButton::Forward])
-        .on_background_press_tx(|s: &mut State, tx| match tx.button() {
+        .on_background_press(|s: &mut State, tx: &mut Tx| match tx.button() {
             PointerButton::Back => s.go_back(tx),
             PointerButton::Forward => s.go_forward(tx),
             _ => {}
@@ -211,7 +211,7 @@ fn empty(s: &State, k: &Kit, t: &Theme) -> El {
         .child(
             Button::new("Open…")
                 .variant(ButtonVariant::Submit)
-                .on_press_tx(State::request_open_dialog)
+                .on_press(State::request_open_dialog)
                 .build(k)
                 .key("empty-open")
                 .help("Open… (Ctrl+O)")

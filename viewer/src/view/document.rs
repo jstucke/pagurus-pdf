@@ -123,7 +123,7 @@ pub(super) fn document(s: &State, doc: &Doc, k: &Kit, layer: &mut Vec<El>) -> El
         }
         for spot in s.per_doc.signature_list.spots_on(i) {
             if reacts(AnnotationId::SignatureField(spot.id)) {
-                annots.push((spot.order, vec![signature_field_el(s, spot)]));
+                annots.push((spot.order, signature_field_els(s, spot)));
             }
         }
         // Stable: spots the page doesn't list stay in the list's order.
@@ -213,25 +213,33 @@ fn comment_el(s: &State, id: CommentId, comment: &Comment, k: usize, bounds: Rec
 /// A signature field's spot `spot` over its page (see [`annotation_el`]), with its tooltip: who
 /// signed and the result, or on an empty one that a click signs or why it can't. Assistive tech
 /// reads it as a button named by who signed, or by the empty field, the rest its description.
-fn signature_field_el(s: &State, spot: PageSpot) -> El {
-    let e =
-        annotation_el(s, AnnotationId::SignatureField(spot.id), spot.rect).key(signature_spots::element_key(spot.id));
+fn signature_field_els(s: &State, spot: PageSpot) -> Vec<El> {
+    let key = signature_spots::element_key(spot.id);
+    let e = annotation_el(s, AnnotationId::SignatureField(spot.id), spot.rect);
     let i = match spot.id.row {
         RowId::Signature(i) => i,
         RowId::EmptyField(i) => {
-            let Some(field) = s.per_doc.signature_list.empty_fields().get(i) else { return e };
+            let Some(field) = s.per_doc.signature_list.empty_fields().get(i) else { return vec![e.key(key)] };
             let blocked = s.field_signing_blocked();
-            return e
-                .role("button")
-                .label(empty_fields::spot_name(&field.spot))
-                .description(blocked.unwrap_or(empty_fields::CLICK_TO_SIGN))
-                .aria_disabled(blocked.is_some())
-                .help(empty_fields::tooltip(blocked));
+            let named = |e: El| {
+                e.role("button")
+                    .label(empty_fields::spot_name(&field.spot))
+                    .description(blocked.unwrap_or(empty_fields::CLICK_TO_SIGN))
+            };
+            let help = empty_fields::tooltip(blocked);
+            if blocked.is_none() {
+                return vec![named(e).key(key).help(help)];
+            }
+            // Rune gives an unavailable element no clicks or drags, and these are the page's: they
+            // go to one of its own over the button, which assistive tech doesn't see.
+            let button = named(over_page(s, spot.rect)).key(format!("{key}-button")).aria_disabled(true);
+            return vec![button, e.key(key).help(help).a11y_hidden()];
         }
     };
-    let Some(row) = s.per_doc.signature_list.rows().get(i) else { return e };
+    let e = e.key(key);
+    let Some(row) = s.per_doc.signature_list.rows().get(i) else { return vec![e] };
     let e = e.role("button").label(signed_by(&row.signature)).description(signature_spots::description(row));
-    with_tooltip(e, signature_spots::tooltip_rows(row))
+    vec![with_tooltip(e, signature_spots::tooltip_rows(row))]
 }
 
 /// `e` with a tooltip of `rows`, if there are any: the first, then the others under it.
@@ -247,21 +255,18 @@ fn with_tooltip(e: El, rows: Vec<String>) -> El {
 /// nothing, so that the comment's own elements can be stretches of a drawing (see
 /// [`comments::card_anchor`]).
 fn card_anchor_el(s: &State, id: CommentId, area: Rect) -> El {
-    let [x, y] = [area.x0 as f32 * s.zoom, area.y0 as f32 * s.zoom];
-    el().key(comments::card_anchor_key(id))
-        .absolute(x, y)
+    over_page(s, area).key(comments::card_anchor_key(id)).a11y_hidden()
+}
+
+/// An element over `area` of its page (page points).
+fn over_page(s: &State, area: Rect) -> El {
+    el().absolute(area.x0 as f32 * s.zoom, area.y0 as f32 * s.zoom)
         .size(area.width() as f32 * s.zoom, area.height() as f32 * s.zoom)
-        .a11y_hidden()
 }
 
 /// The box being dragged for a visible signature, over `area` of its page (page points).
 fn box_el(s: &State, area: Rect) -> El {
-    el().key("placing-box")
-        .absolute(area.x0 as f32 * s.zoom, area.y0 as f32 * s.zoom)
-        .size(area.width() as f32 * s.zoom, area.height() as f32 * s.zoom)
-        .fill(BOX_FILL)
-        .border(1.0, BOX_BORDER)
-        .a11y_hidden()
+    over_page(s, area).key("placing-box").fill(BOX_FILL).border(1.0, BOX_BORDER).a11y_hidden()
 }
 
 /// An element of annotation `id` over its page, covering `area` (page points): it takes presses
@@ -273,7 +278,7 @@ fn annotation_el(s: &State, id: AnnotationId, area: Rect) -> El {
     el().absolute(x, y)
         .size((area.x1 - area.x0) as f32 * s.zoom, (area.y1 - area.y0) as f32 * s.zoom)
         .pointer_buttons([PointerButton::Middle])
-        .on_background_press_tx(move |s: &mut State, tx| s.press_annotation(id, tx))
+        .on_background_press(move |s: &mut State, tx: &mut Tx| s.press_annotation(id, tx))
         .on_drag(move |s: &mut State, d: &mut Drag, tx: &mut Tx| {
             let inside = (0.0..=d.w).contains(&d.x) && (0.0..=d.h).contains(&d.y);
             // From the element's points to the doc element's.

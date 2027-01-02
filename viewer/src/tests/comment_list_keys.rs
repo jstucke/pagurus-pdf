@@ -5,7 +5,7 @@
 //! a row opens its comment's menu at the pointer.
 
 use pdfcore::EditRestrictions;
-use rune::accesskit::Role;
+use rune::a11y::Role;
 
 use super::choosing_comments::{choose, entirely_in_view, named, page_2_highlight, row_named, selected};
 use super::comment_list::{COMMENTS, open_comments};

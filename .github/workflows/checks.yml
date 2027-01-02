@@ -28,8 +28,6 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - name: Build dependencies (CONTRIBUTING.md)
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev
       - name: Rust
         run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
       - uses: Swatinem/rust-cache@v2
@@ -41,10 +39,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       # qpdf and desktop-file-utils: tests that skip without them.
-      - name: Build dependencies (CONTRIBUTING.md)
-        run: >-
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends
-          libxkbcommon-dev qpdf desktop-file-utils
+      - name: Tools for the tests (CONTRIBUTING.md)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qpdf desktop-file-utils
       - name: Rust
         run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: Swatinem/rust-cache@v2
