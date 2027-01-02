@@ -9,7 +9,7 @@ use std::fs::File;
 use std::io::{self, Seek as _, SeekFrom, Write as _};
 use std::os::fd::{FromRawFd as _, OwnedFd};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rune::Waker;
 use rune_dbus::{Connection, EncodeBody, Signature, Value, VarDict};
@@ -31,6 +31,8 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 /// empty file on the "Print to File" printer and still answers success; 50 ms later it writes the
 /// file. Five times that, as it costs the reader nothing.
 const PRINT_AFTER_DIALOG: Duration = Duration::from_millis(250);
+/// How often that wait looks whether the step was canceled.
+const CANCEL_CHECK: Duration = Duration::from_millis(10);
 /// The most characters of a subject the portal takes.
 const SUBJECT_LIMIT: usize = 200;
 
@@ -57,6 +59,9 @@ fn ask(step: &Step, parent: &str, cancel: &CancelToken) -> Option<Answer> {
         Step::Dialog(_) | Step::Job(_) => (PRINT, "the print portal"),
         Step::Email(_) => (EMAIL, "the email portal"),
     };
+    if cancel.is_cancelled() {
+        return None;
+    }
     let conn = match Connection::session_timeout(CALL_TIMEOUT) {
         Ok(conn) => conn,
         Err(rune_dbus::Error::TimedOut) => return Some(step.failed(format!("{name} timed out"))),
@@ -64,8 +69,9 @@ fn ask(step: &Step, parent: &str, cancel: &CancelToken) -> Option<Answer> {
         Err(_) => return Some(step.no_service()),
     };
     portal::register_app_id(&conn);
-    let version = match conn.get_property(portal::DEST, portal::PATH, interface, "version", CALL_TIMEOUT) {
+    let version = match version(&conn, interface, cancel) {
         Ok(version) => version,
+        Err(rune_dbus::Error::Cancelled) => return None,
         // Not taken as an old one, which would get only the first of an email's addresses.
         Err(rune_dbus::Error::TimedOut) => return Some(step.failed(format!("{name} timed out"))),
         // One that isn't there fails the call below too, which says so.
@@ -81,7 +87,9 @@ fn ask(step: &Step, parent: &str, cancel: &CancelToken) -> Option<Answer> {
             request.send("PreparePrint", &token, &body)
         }
         Step::Job(job) => {
-            std::thread::sleep(PRINT_AFTER_DIALOG);
+            if !wait(PRINT_AFTER_DIALOG, cancel) {
+                return None;
+            }
             let file = match memory_file(&job.bytes) {
                 Ok(file) => file,
                 Err(e) => return Some(step.failed(format!("couldn't put the PDF in a memory file: {e}"))),
@@ -113,6 +121,34 @@ fn ask(step: &Step, parent: &str, cancel: &CancelToken) -> Option<Answer> {
         (Err(RequestError::TimedOut), _) => step.failed(format!("{name} timed out")),
         (Err(RequestError::Disconnected), _) => step.failed(format!("{name} disconnected")),
     })
+}
+
+/// The version of the portal's `interface`. `Connection::get_property` can't be canceled.
+fn version(conn: &Connection, interface: &str, cancel: &CancelToken) -> rune_dbus::Result<u32> {
+    let version: Value = conn.call_with_options(
+        Some(portal::DEST),
+        portal::PATH,
+        Some("org.freedesktop.DBus.Properties"),
+        "Get",
+        &(interface, "version"),
+        CALL_TIMEOUT,
+        Some(cancel.as_fd()),
+        false,
+    )?;
+    Ok(version.unwrap_variants().as_u32().unwrap_or(1))
+}
+
+/// Waits for `time`. False, at once, if `cancel` ends the step.
+fn wait(time: Duration, cancel: &CancelToken) -> bool {
+    let until = Instant::now() + time;
+    while !cancel.is_cancelled() {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return true;
+        }
+        std::thread::sleep(left.min(CANCEL_CHECK));
+    }
+    false
 }
 
 /// Where a step's request goes, and what ends it early.
@@ -294,6 +330,17 @@ mod tests {
 
     fn dict(pairs: Vec<(&str, Value)>) -> Value {
         Value::from(pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect::<VarDict>())
+    }
+
+    #[test]
+    fn a_canceled_step_asks_nothing_and_stops_waiting() {
+        let cancel = CancelToken::new().unwrap();
+        assert!(wait(Duration::from_millis(20), &cancel));
+        cancel.cancel();
+        let start = Instant::now();
+        assert!(!wait(Duration::from_secs(20), &cancel));
+        assert!(start.elapsed() < Duration::from_secs(10));
+        assert_eq!(ask(&Step::Email(email()), "", &cancel), None);
     }
 
     #[test]
