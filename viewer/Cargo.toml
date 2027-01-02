@@ -51,14 +51,14 @@ rune-kit = { workspace = true, features = ["menu"] }
 png = "0.18"
 # The author of new comments: the OS account's real name, else its login name (pure Rust).
 whoami = { version = "2", default-features = false, features = ["std"] }
-# Wipes a document's password from memory as it closes (pure Rust; already in the tree via rune).
+# Wipes a document's password from memory as it closes (pure Rust; already in the tree via pdfcore).
 zeroize = "1.8"
 # The local time zone, for when new comments were made (pure Rust; reads the system's tzdb).
 jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
-# Decodes the images dynamic forms embed (GIF, JPEG, PNG; pure Rust; already in the tree via rune).
+# Decodes the images dynamic forms embed (GIF, JPEG, PNG; pure Rust).
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png"] }
-# The settings file (pure Rust; serde and toml's parser are already in the tree via rune).
+# The settings file (pure Rust; serde is already in the tree via xfa).
 serde = { version = "1", features = ["derive"] }
 toml = { version = "1", default-features = false, features = ["std", "serde", "parse", "display"] }
-# Cuts long file names between characters as they're read (pure Rust; already in the tree via rune).
+# Cuts long file names between characters as they're read (pure Rust).
 unicode-segmentation = "1"

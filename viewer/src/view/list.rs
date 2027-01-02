@@ -45,6 +45,7 @@ pub(super) fn viewport(key: &'static str, rows: El) -> El {
 
 /// `rows`, a list built as it scrolls (`El::virtual_rows`), with two views of rows built above and
 /// below the one showing, more than Rune does by itself: a screen reader finds only built rows.
+/// More are built once fewer than 1.75 views are left on a side.
 pub(super) fn built_ahead(rows: El) -> El {
     rows.virtual_overscan(2.0, 1.75)
 }

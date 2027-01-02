@@ -338,8 +338,8 @@ impl State {
         drop_target(wx - vx, wy - vy + sy, vw, cols, self.page_count())
     }
 
-    /// A press on page `page`'s thumbnail: selects as the keys held say (see the module's
-    /// doc) and jumps there. Assistive technology's press is a plain click.
+    /// A press on page `page`'s thumbnail: selects as the keys `mods` say (see the
+    /// module's doc) and jumps there.
     pub(crate) fn press_thumbnail(&mut self, page: usize, mods: Mods, tx: &mut Tx) {
         self.per_doc.selected_pages.click(page, mods);
         self.jump_from_thumbnails(page, false, tx);

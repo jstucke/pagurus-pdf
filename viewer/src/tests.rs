@@ -110,14 +110,14 @@ fn started_with(path: &str) -> Runtime<State> {
 /// The print dialog, print job or new email the viewer asked for (see `portal`), and answers to
 /// it as the desktop would give them. An answer fails if something else, or nothing, is open.
 trait PortalSteps {
-    fn print_request(&self) -> Option<&Step>;
+    fn portal_step(&self) -> Option<&Step>;
     fn resolve_print_dialog(&mut self, prepared: PrintPrepared) -> Result<(), &'static str>;
     fn resolve_print_job(&mut self, sent: PrintSent) -> Result<(), &'static str>;
     fn resolve_email(&mut self, composed: EmailComposed) -> Result<(), &'static str>;
 }
 
 impl PortalSteps for Runtime<State> {
-    fn print_request(&self) -> Option<&Step> {
+    fn portal_step(&self) -> Option<&Step> {
         self.state.portal_step.as_ref()
     }
 

@@ -213,6 +213,8 @@ fn comment_el(s: &State, id: CommentId, comment: &Comment, k: usize, bounds: Rec
 /// A signature field's spot `spot` over its page (see [`annotation_el`]), with its tooltip: who
 /// signed and the result, or on an empty one that a click signs or why it can't. Assistive tech
 /// reads it as a button named by who signed, or by the empty field, the rest its description.
+/// One that can't be signed takes two elements: Rune gives an unavailable button no clicks or drags,
+/// so a second one, hidden from assistive tech, has them for the page.
 fn signature_field_els(s: &State, spot: PageSpot) -> Vec<El> {
     let key = signature_spots::element_key(spot.id);
     let e = annotation_el(s, AnnotationId::SignatureField(spot.id), spot.rect);
@@ -230,8 +232,6 @@ fn signature_field_els(s: &State, spot: PageSpot) -> Vec<El> {
             if blocked.is_none() {
                 return vec![named(e).key(key).help(help)];
             }
-            // Rune gives an unavailable element no clicks or drags, and these are the page's: they
-            // go to one of its own over the button, which assistive tech doesn't see.
             let button = named(over_page(s, spot.rect)).key(format!("{key}-button")).aria_disabled(true);
             return vec![button, e.key(key).help(help).a11y_hidden()];
         }

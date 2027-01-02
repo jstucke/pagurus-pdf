@@ -175,7 +175,7 @@ fn a_button_asking_for_add_file_where_files_cant_change_says_why() {
 
 /// The new email the form's Send button asked for, and the copy of the form it attaches.
 fn email_asked(rt: &Runtime<State>) -> (EmailMessage, Vec<u8>) {
-    let Some(Step::Email(message, _)) = rt.print_request() else { panic!("a new email") };
+    let Some(Step::Email(message, _)) = rt.portal_step() else { panic!("a new email") };
     assert_eq!(message.attachments.len(), 1, "{message:?}");
     let copy = std::fs::read(&message.attachments[0]).expect("the copy is written");
     (message.clone(), copy)
@@ -253,17 +253,17 @@ fn mailing_waits_for_the_scripts_messages_to_close() {
         );
     });
     settle(&mut rt);
-    assert!(rt.print_request().is_none(), "not over the message");
+    assert!(rt.portal_step().is_none(), "not over the message");
     click_key(&mut rt, "formmessage-ok");
     let (message, _) = email_asked(&rt);
     assert_eq!(message.subject, "Trip");
     rt.resolve_email(EmailComposed::Opened).unwrap();
     settle(&mut rt);
-    assert!(rt.print_request().is_none(), "asked once");
+    assert!(rt.portal_step().is_none(), "asked once");
 }
 
 #[test]
-fn a_cancelled_email_keeps_its_copy_as_the_mail_program_may_have_it() {
+fn a_canceled_email_keeps_its_copy_as_the_mail_program_may_have_it() {
     let dir = super::save::TempDir::new("mail-doc-cancel");
     let mut rt = app_on(FORM);
     rt.state.mail_root = dir.path("mail");
@@ -292,7 +292,7 @@ fn mailing_waits_for_an_add_file_the_script_asked_for_too() {
         );
     });
     settle(&mut rt);
-    assert!(rt.print_request().is_none(), "not while the Add file dialog shows");
+    assert!(rt.portal_step().is_none(), "not while the Add file dialog shows");
     answer_add_file(&mut rt, Some(receipt));
     settle(&mut rt);
     let (_, copy) = email_asked(&rt);
@@ -314,7 +314,7 @@ fn opening_another_document_drops_an_email_still_waiting() {
     rt.update(|s, _| s.open(std::path::Path::new(SAMPLE), None));
     settle(&mut rt);
     assert!(rt.state.per_doc.form_effects.current_message().is_none(), "its message went with it");
-    assert!(rt.print_request().is_none(), "nothing mailed for the new one");
+    assert!(rt.portal_step().is_none(), "nothing mailed for the new one");
 }
 
 #[test]
@@ -333,7 +333,7 @@ fn an_add_file_answer_for_a_document_since_closed_doesnt_let_the_new_ones_email_
         s.poll_form_effects(tx);
     });
     settle(&mut rt);
-    assert!(rt.print_request().is_none(), "not while the new document's Add file dialog shows");
+    assert!(rt.portal_step().is_none(), "not while the new document's Add file dialog shows");
     answer_add_file(&mut rt, None);
     let (message, _) = email_asked(&rt);
     assert_eq!(message.subject, "Trip");
@@ -371,7 +371,7 @@ fn mailing_waits_for_the_reader_to_agree_to_attach_a_big_file_the_script_asked_f
     settle(&mut rt);
     answer_add_file(&mut rt, Some(big));
     assert!(overlay(&rt, "attachprompt-dialog").is_some(), "Attach files? asks");
-    assert!(rt.print_request().is_none(), "not before the reader answers");
+    assert!(rt.portal_step().is_none(), "not before the reader answers");
     super::edits::press(&mut rt, "attachprompt-attach");
     let (_, copy) = email_asked(&rt);
     let doc = pdfcore::Document::open(Arc::new(copy)).unwrap();
