@@ -4,7 +4,10 @@
 
 use std::fs;
 
-use crate::portal::{Answer, PageSetup, PageSetupValue, PrintPrepared, PrintSent, PrintSettings, PrintSetup, Step};
+use crate::portal::{
+    Answer, EmailComposed, EmailMessage, PageSetup, PageSetupValue, PrintJob, PrintPrepared, PrintSent, PrintSettings,
+    PrintSetup, Step,
+};
 use rune::a11y::{Action, Role};
 
 use super::edits::{press, toolbar_button};
@@ -107,6 +110,55 @@ fn a_dialog_that_couldnt_show_says_why_in_a_sentence() {
     settle(&mut rt);
     assert_eq!(dialog_shown(&rt).0, "viewer-test.pdf", "the first dialog still shows");
     assert_eq!(overlay_texts(&rt, "printfailed"), ["Couldn't print", "A print dialog is already open."]);
+}
+
+/// Asks for a new email, whose answer goes in the list.
+fn compose_email(rt: &mut Runtime<State>) -> Arc<std::sync::Mutex<Vec<EmailComposed>>> {
+    let answers = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let list = answers.clone();
+    rt.update(|s, tx| s.compose_email(EmailMessage::default(), tx, move |_, a, _| list.lock().unwrap().push(a)));
+    answers
+}
+
+#[test]
+fn printing_and_mailing_take_turns() {
+    let mut rt = app();
+    let refused = |why: &str| vec![EmailComposed::Unavailable(why.into())];
+    command(&mut rt, 'p');
+    settle(&mut rt);
+    assert_eq!(*compose_email(&mut rt).lock().unwrap(), refused("a print dialog is already open"));
+    let setup = PrintSetup::new(Default::default(), Default::default());
+    rt.resolve_print_dialog(PrintPrepared::Ready(setup)).unwrap();
+    settle(&mut rt);
+    job_sent(&rt);
+    assert_eq!(*compose_email(&mut rt).lock().unwrap(), refused("a print job is being sent"));
+    command(&mut rt, 'p');
+    settle(&mut rt);
+    assert_eq!(overlay_texts(&rt, "printfailed"), ["Couldn't print", "A print job is being sent."]);
+    rt.resolve_print_job(PrintSent::Sent).unwrap();
+
+    let first = compose_email(&mut rt);
+    assert_eq!(*compose_email(&mut rt).lock().unwrap(), refused("an email is being composed"));
+    command(&mut rt, 'p');
+    settle(&mut rt);
+    assert_eq!(overlay_texts(&rt, "printfailed"), ["Couldn't print", "An email is being composed."]);
+    assert!(first.lock().unwrap().is_empty(), "still open");
+}
+
+#[test]
+fn a_closing_window_answers_a_job_as_not_confirmed_and_an_email_as_canceled() {
+    let mut rt = app();
+    let setup = PrintSetup::new(Default::default(), Default::default());
+    let job = PrintJob { title: "a.pdf".into(), setup, bytes: Default::default() };
+    let answers = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let list = answers.clone();
+    rt.update(|s, tx| s.send_print_job(job, tx, move |_, sent, _| list.lock().unwrap().push(sent)));
+    rt.update(|s, tx| s.end_portal_step(tx));
+    assert_eq!(*answers.lock().unwrap(), [PrintSent::NotConfirmed], "it may have gone out");
+
+    let answers = compose_email(&mut rt);
+    rt.update(|s, tx| s.end_portal_step(tx));
+    assert_eq!(*answers.lock().unwrap(), [EmailComposed::Canceled]);
 }
 
 /// Each page's text in PDF `bytes`, to tell pages apart.
@@ -303,8 +355,7 @@ fn a_steps_thread_answers_it_and_one_that_stops_without_an_answer_says_so() {
     assert_eq!(overlay_texts(&rt, "printfailed"), ["Couldn't print", "The request to the desktop stopped."]);
 }
 
-/// The viewer on the test document as `main` sets it up, with what runs as its window closes, and
-/// its print dialog open. What the dialog's thread did, it writes in the list: `close` is how long
+/// The viewer on the test document as `main` sets it up, with its print dialog open. What the dialog's thread did, it writes in the list: `close` is how long
 /// the desktop takes to close the dialog.
 fn with_dialog_open(close: Duration) -> (Runtime<State>, Arc<std::sync::Mutex<Vec<&'static str>>>) {
     fn init() -> State {
@@ -312,13 +363,7 @@ fn with_dialog_open(close: Duration) -> (Runtime<State>, Arc<std::sync::Mutex<Ve
         s.open(Path::new(SAMPLE), None);
         s
     }
-    let spec = AppSpec {
-        setup: Some(setup),
-        poll: Some(poll),
-        on_key: Some(on_key),
-        ..AppSpec::new("Test", WINDOW, init, view)
-    };
-    let mut rt = with_closing(App::new(spec)).headless_runtime(WINDOW, Env { system_dark: true, scale: 2.0 });
+    let mut rt = viewer(init).headless_runtime(WINDOW, Env { system_dark: true, scale: 2.0 });
     settle(&mut rt);
     command(&mut rt, 'p');
     settle(&mut rt);
@@ -326,7 +371,7 @@ fn with_dialog_open(close: Duration) -> (Runtime<State>, Arc<std::sync::Mutex<Ve
     let (cancel, canceled) = std::sync::mpsc::channel();
     let in_thread = done.clone();
     rt.state.portal.run_on_thread(
-        move || cancel.send(()).unwrap(),
+        move || _ = cancel.send(()),
         move || {
             canceled.recv().ok()?;
             in_thread.lock().unwrap().push("canceled");
@@ -350,6 +395,19 @@ fn the_window_closing_ends_the_open_step_and_waits_for_its_dialog_to_close() {
     rt.request_quit(rune::QuitReason::User);
     assert_eq!(*done.lock().unwrap(), ["canceled", "closed"], "so does quitting");
     assert!(rt.portal_step().is_none());
+}
+
+#[test]
+fn a_dropped_step_ends_too() {
+    let (rt, done) = with_dialog_open(Duration::ZERO);
+    drop(rt);
+    for _ in 0..1000 {
+        if *done.lock().unwrap() == ["canceled", "closed"] {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("still open after 5 s");
 }
 
 #[test]

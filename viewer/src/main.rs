@@ -299,9 +299,18 @@ fn closing(s: &mut State, tx: &mut Tx) {
     s.end_portal_step(tx);
 }
 
-/// `app` with what runs as its window closes.
-fn with_closing(app: App<State>) -> App<State> {
-    app.on_close_request(close_request).on_close(closing).on_quit(closing)
+/// The app, starting from what `init` makes.
+fn viewer(init: fn() -> State) -> App<State> {
+    App::new(AppSpec {
+        setup: Some(setup),
+        poll: Some(poll),
+        on_key: Some(on_key),
+        min_size: Some((480.0, 360.0)),
+        ..AppSpec::new("Pagurus PDF", WINDOW, init, view)
+    })
+    .on_close_request(close_request)
+    .on_close(closing)
+    .on_quit(closing)
 }
 
 fn main() {
@@ -316,12 +325,5 @@ fn main() {
     if let Err(e) = rune::set_app_icon(APP_ICON) {
         eprintln!("pagurus-pdf: no window icon: {e}");
     }
-    with_closing(App::new(AppSpec {
-        setup: Some(setup),
-        poll: Some(poll),
-        on_key: Some(on_key),
-        min_size: Some((480.0, 360.0)),
-        ..AppSpec::new("Pagurus PDF", WINDOW, init, view)
-    }))
-    .run();
+    viewer(init).run();
 }
