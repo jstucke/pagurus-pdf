@@ -31,6 +31,8 @@ const CERTIFIED: &str = "The certifying signature doesn't allow more signatures"
 const BUYER: RowId = RowId::EmptyField(0);
 const WITNESS: RowId = RowId::EmptyField(1);
 const APPROVER: RowId = RowId::EmptyField(2);
+/// `Seller` in [`UNSIGNED`] and [`FINAL`], where the others come one row later.
+const SELLER: RowId = RowId::EmptyField(0);
 
 /// The field signing was asked for, if it was.
 fn signing(rt: &Runtime<State>) -> Option<(&str, usize)> {
@@ -391,7 +393,7 @@ fn a_click_on_a_field_that_cant_be_signed_is_the_pages() {
     let mut rt = app_on(FINAL);
     select_on(&mut rt, 0, "Signature fields");
     assert!(rt.state.per_doc.sel.is_some());
-    let at = over_spot(&rt, BUYER);
+    let at = over_spot(&rt, SELLER);
     click(&mut rt, at, 1);
     settle(&mut rt);
     assert!(rt.state.per_doc.sel.is_none(), "it clears the selection, as anywhere on the page");
@@ -406,12 +408,12 @@ fn a_field_that_cant_be_signed_is_one_unavailable_button_and_a_drag_from_it_pans
     let about: Vec<_> = tree
         .nodes
         .iter()
-        .filter(|(_, n)| n.label().is_some_and(|l| l.contains("Buyer")) || n.label() == Some(why))
+        .filter(|(_, n)| n.label().is_some_and(|l| l.contains("Seller")) || n.label() == Some(why))
         .map(|(_, n)| (n.role(), n.is_disabled(), n.description()))
         .collect();
     assert_eq!(about, [(Role::Button, true, Some(why))]);
     type_key(&mut rt, "h", Mods::default());
-    let (x, y) = over_spot(&rt, BUYER);
+    let (x, y) = over_spot(&rt, SELLER);
     let before = rt.presented("page0").expect("drawn").0[1];
     drag(&mut rt, (x, y), &[(x, y - 40.0), (x, y - 80.0)]);
     settle(&mut rt);
