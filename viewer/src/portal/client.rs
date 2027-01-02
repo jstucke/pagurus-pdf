@@ -1,7 +1,7 @@
 //! The XDG desktop portal's Print and Email interfaces: how a [`Step`] is asked there, and what
 //! its responses mean. The only module that calls Rune's own portal code (ADR 0012), whose
 //! functions are `#[doc(hidden)]`, so look here first when a Rune update doesn't build:
-//! `rune_host::platform::portal`, and the two functions in [`parent`] that say which window a
+//! `rune_host::platform::portal`, and the three functions in [`parent`] that say which window a
 //! dialog belongs to.
 
 use std::collections::HashMap;
@@ -22,11 +22,10 @@ use super::{
 
 const PRINT: &str = "org.freedesktop.portal.Print";
 const EMAIL: &str = "org.freedesktop.portal.Email";
-/// Connecting, the portal starting, and each call. The reader's choice, and the print service
+/// Connecting, and each call, the portal's start included (registering the app has Rune's own, shorter
+/// limit). The reader's choice, and the print service
 /// taking the job, have no limit.
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
-/// Reading the portal's version.
-const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long `Print` waits, so that it doesn't follow `PreparePrint`'s answer at once. GTK's
 /// backend (xdg-desktop-portal-gtk 1.15.1), given a `Print` 2 ms after that answer, writes an
 /// empty file on the "Print to File" printer and still answers success; 50 ms later it writes the
@@ -65,16 +64,20 @@ fn ask(step: &Step, parent: &str, cancel: &CancelToken) -> Option<Answer> {
         Err(_) => return Some(step.no_service()),
     };
     portal::register_app_id(&conn);
-    // A portal that doesn't say is older than version 2. One that isn't there fails the call
-    // below, which says so.
-    let version = conn.get_property(portal::DEST, portal::PATH, interface, "version", VERSION_TIMEOUT).unwrap_or(1);
+    let version = match conn.get_property(portal::DEST, portal::PATH, interface, "version", CALL_TIMEOUT) {
+        Ok(version) => version,
+        // Not taken as an old one, which would get only the first of an email's addresses.
+        Err(rune_dbus::Error::TimedOut) => return Some(step.failed(format!("{name} timed out"))),
+        // One that isn't there fails the call below too, which says so.
+        Err(_) => 1,
+    };
     let request = Request { conn: &conn, interface, cancel };
     let response = match step {
         Step::Dialog(options) => {
             let token = portal::next_token("print");
             let settings = settings_map(&options.settings);
             let page_setup = page_setup_map(&options.page_setup);
-            let body = (parent, options.title.as_str(), settings, page_setup, print_options(&token, 0, version));
+            let body = (parent, options.title.as_str(), settings, page_setup, print_options(&token, None, version));
             request.send("PreparePrint", &token, &body)
         }
         Step::Job(job) => {
@@ -137,11 +140,11 @@ fn strings<'a>(items: impl IntoIterator<Item = &'a str>) -> Value {
     Value::Array(Signature::from_static("s"), items.into_iter().map(Value::from).collect())
 }
 
-/// The options for `PreparePrint` (`print_token` 0) or `Print`. From version 3 on they say that
+/// The options for `PreparePrint` (no `print_token`) or `Print`. From version 3 on they say that
 /// it's PDF, for a Print to File that offers other formats (GTK's 1.15.1 offers them anyway).
-fn print_options(token: &str, print_token: u32, version: u32) -> HashMap<&'static str, Value> {
+fn print_options(token: &str, print_token: Option<u32>, version: u32) -> HashMap<&'static str, Value> {
     let mut map = HashMap::from([("handle_token", Value::from(token)), ("modal", Value::from(true))]);
-    if print_token != 0 {
+    if let Some(print_token) = print_token {
         map.insert("token", Value::from(print_token));
     }
     if version >= 3 {
@@ -191,7 +194,7 @@ fn prepared(status: u32, results: &VarDict) -> PrintPrepared {
             let settings = entries(results, "settings").filter_map(|(k, v)| Some((k, v.as_str()?.to_string())));
             let page_setup = entries(results, "page-setup").filter_map(|(k, v)| Some((k, page_setup_value(v)?)));
             let mut setup = PrintSetup::new(PrintSettings(settings.collect()), PageSetup(page_setup.collect()));
-            setup.token = results.get("token").and_then(|v| v.unwrap_variants().as_u32()).unwrap_or(0);
+            setup.token = results.get("token").and_then(|v| v.unwrap_variants().as_u32());
             PrintPrepared::Ready(setup)
         }
         1 | 2 => PrintPrepared::Canceled,
@@ -295,12 +298,12 @@ mod tests {
 
     #[test]
     fn options_carry_the_token_and_ask_for_pdf_from_version_3() {
-        let dialog = print_options("t1", 0, 3);
+        let dialog = print_options("t1", None, 3);
         assert_eq!(dialog.get("handle_token"), Some(&Value::from("t1")));
         assert_eq!(dialog.get("modal"), Some(&Value::from(true)));
         assert_eq!(dialog.get("supported_output_file_formats"), Some(&strings(["pdf"])));
         assert!(!dialog.contains_key("token"), "PreparePrint takes none");
-        let old = print_options("t2", 7, 2);
+        let old = print_options("t2", Some(7), 2);
         assert!(!old.contains_key("supported_output_file_formats"), "version 2 doesn't know it");
         assert_eq!(old.get("token"), Some(&Value::from(7u32)));
     }
@@ -336,7 +339,7 @@ mod tests {
             ("token".to_string(), Value::from(41u32)),
         ]);
         let PrintPrepared::Ready(setup) = prepared(0, &results) else { panic!("a choice") };
-        assert_eq!(setup.token, 41);
+        assert_eq!(setup.token, Some(41));
         assert_eq!(setup.pages, PrintPages::Ranges(vec![0..=1, 4..=4]));
         assert_eq!(setup.settings.0.get("n-copies").map(String::as_str), Some("2"));
         assert!(!setup.settings.0.contains_key("odd"), "settings are strings");

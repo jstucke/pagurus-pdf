@@ -7,6 +7,8 @@
 //! ends as canceled, and its dialog with it ([`State::end_portal_step`]). Headless, nothing is
 //! asked and a step stays open: tests answer it.
 
+#![cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only the portal client uses some of it"))]
+
 #[cfg(target_os = "linux")]
 mod client;
 
@@ -94,14 +96,14 @@ pub(crate) struct PrintSetup {
     pub(crate) page_setup: PageSetup,
     /// Read from `settings`.
     pub(crate) pages: PrintPages,
-    /// What the portal knows this choice by, to print with it without asking again; 0 is none.
-    token: u32,
+    /// What the portal knows this choice by, to print with it without asking again.
+    token: Option<u32>,
 }
 
 impl PrintSetup {
     pub(crate) fn new(settings: PrintSettings, page_setup: PageSetup) -> Self {
         let pages = PrintPages::from_settings(&settings);
-        Self { settings, page_setup, pages, token: 0 }
+        Self { settings, page_setup, pages, token: None }
     }
 }
 
@@ -212,7 +214,6 @@ impl Step {
     }
 
     /// The answer on a desktop without the service.
-    #[cfg_attr(not(target_os = "linux"), expect(dead_code, reason = "only the portal client asks for one"))]
     fn no_service(&self) -> Answer {
         match self {
             Step::Dialog(_) => Answer::Dialog(PrintPrepared::NoService),
@@ -238,11 +239,11 @@ struct OpenStep {
     worker: Option<Worker>,
 }
 
-/// A step's thread.
+/// A step's thread. Dropping it ends the step, without waiting.
 struct Worker {
     /// Its answer. The thread hangs up without one if it was canceled, or stopped.
     answer: Receiver<Answer>,
-    /// Has the thread end the step, and its dialog.
+    /// Has the thread end the step, and its dialog; nothing once it's done.
     cancel: Box<dyn Fn()>,
 }
 
@@ -273,6 +274,12 @@ impl Worker {
     fn end(self) {
         (self.cancel)();
         let _ = self.answer.recv_timeout(CLOSE_WAIT);
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        (self.cancel)();
     }
 }
 
@@ -330,9 +337,8 @@ impl State {
         on_answer: impl FnOnce(&mut State, PrintPrepared, &mut Tx) + 'static,
     ) {
         self.start_portal_step(Step::Dialog(options), tx, move |s, answer, tx| {
-            if let Answer::Dialog(prepared) = answer {
-                on_answer(s, prepared, tx);
-            }
+            let Answer::Dialog(prepared) = answer else { unreachable!("a step is answered in its kind") };
+            on_answer(s, prepared, tx);
         });
     }
 
@@ -344,9 +350,8 @@ impl State {
         on_answer: impl FnOnce(&mut State, PrintSent, &mut Tx) + 'static,
     ) {
         self.start_portal_step(Step::Job(job), tx, move |s, answer, tx| {
-            if let Answer::Job(sent) = answer {
-                on_answer(s, sent, tx);
-            }
+            let Answer::Job(sent) = answer else { unreachable!("a step is answered in its kind") };
+            on_answer(s, sent, tx);
         });
     }
 
@@ -358,9 +363,8 @@ impl State {
         on_answer: impl FnOnce(&mut State, EmailComposed, &mut Tx) + 'static,
     ) {
         self.start_portal_step(Step::Email(message), tx, move |s, answer, tx| {
-            if let Answer::Email(composed) = answer {
-                on_answer(s, composed, tx);
-            }
+            let Answer::Email(composed) = answer else { unreachable!("a step is answered in its kind") };
+            on_answer(s, composed, tx);
         });
     }
 
