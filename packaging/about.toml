@@ -2,8 +2,8 @@
 # `cargo xtask release`). Only GPL-3.0-compatible licenses are accepted, so a dependency under
 # any other license fails the build; for "A OR B" the first accepted one in this order is used.
 # Parts that cargo-about can't see (hayro's Foxit fonts and Adobe CMaps, Rune's Chromium cursors,
-# the code Rune adapted from other projects, the Phosphor icons, the Rust standard library) are
-# added by hand in about.hbs.
+# the code and Unicode data in Rune crates that don't declare them, the Phosphor icons, the Rust
+# standard library) are added by hand in about.hbs.
 accepted = [
     "MIT",
     "Apache-2.0",

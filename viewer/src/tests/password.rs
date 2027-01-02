@@ -318,7 +318,7 @@ fn one_too_damaged_to_decrypt_for_printing_says_so_and_sends_nothing() {
     command(&mut rt, 'p');
     settle(&mut rt);
     choose(&mut rt, &[]);
-    assert!(rt.print_request().is_none(), "nothing sent");
+    assert!(rt.portal_step().is_none(), "nothing sent");
     assert_eq!(overlay_texts(&rt, "printfailed"), ["Couldn't print", "This encrypted PDF is too damaged to print."]);
 }
 
@@ -376,7 +376,7 @@ fn it_is_read_only_whichever_password_opened_it() {
 fn ask_to_unlock(rt: &mut Runtime<State>) {
     command(rt, 'p');
     settle(rt);
-    assert!(asking(rt) && rt.print_request().is_none(), "asked first");
+    assert!(asking(rt) && rt.portal_step().is_none(), "asked first");
 }
 
 #[test]
@@ -455,7 +455,7 @@ fn a_password_that_isnt_the_owner_password_empties_the_field_says_so_and_can_be_
     assert!(!overlay_texts(&rt, "password-dialog").contains(&MISS.to_string()));
     for wrong in ["nope", "user"] {
         enter(&mut rt, wrong);
-        assert!(asking(&rt) && rt.print_request().is_none(), "{wrong}");
+        assert!(asking(&rt) && rt.portal_step().is_none(), "{wrong}");
         assert!(overlay_texts(&rt, "password-dialog").contains(&MISS.to_string()));
         assert_eq!(typed(&rt), "");
     }
@@ -477,7 +477,7 @@ fn a_document_with_an_empty_owner_password_cant_be_unlocked() {
     let mut rt = started_with(EMPTY_OWNER);
     ask_to_unlock(&mut rt);
     enter(&mut rt, "owner");
-    assert!(asking(&rt) && rt.print_request().is_none());
+    assert!(asking(&rt) && rt.portal_step().is_none());
 }
 
 #[test]
@@ -527,7 +527,7 @@ fn after_cancel_or_esc_or_opening_the_file_again_print_asks_again() {
         } else {
             press(&mut rt, "password-cancel");
         }
-        assert!(!asking(&rt) && rt.print_request().is_none(), "esc {esc}");
+        assert!(!asking(&rt) && rt.portal_step().is_none(), "esc {esc}");
         assert_eq!(rt.state.page_count(), 2);
 
         ask_to_unlock(&mut rt);

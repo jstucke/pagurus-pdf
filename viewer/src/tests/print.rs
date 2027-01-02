@@ -13,7 +13,7 @@ use super::*;
 
 /// The title and settings the print dialog showing was started with.
 pub(super) fn dialog_shown(rt: &Runtime<State>) -> (String, PrintSettings) {
-    match rt.print_request() {
+    match rt.portal_step() {
         Some(Step::Dialog(options, _)) => (options.title.clone(), options.settings.clone()),
         _ => panic!("expected the print dialog"),
     }
@@ -21,7 +21,7 @@ pub(super) fn dialog_shown(rt: &Runtime<State>) -> (String, PrintSettings) {
 
 /// The title and bytes of the print job being sent.
 pub(super) fn job_sent(rt: &Runtime<State>) -> (String, Vec<u8>) {
-    match rt.print_request() {
+    match rt.portal_step() {
         Some(Step::Job(job, _)) => (job.title.clone(), job.bytes.clone()),
         _ => panic!("expected a print job"),
     }
@@ -87,14 +87,14 @@ fn dialog_answered(prepared: PrintPrepared) -> Runtime<State> {
 #[test]
 fn a_canceled_dialog_does_nothing() {
     let rt = dialog_answered(PrintPrepared::Canceled);
-    assert!(rt.print_request().is_none(), "nothing sent");
+    assert!(rt.portal_step().is_none(), "nothing sent");
     assert!(rt.state.toast.is_none(), "nothing said");
 }
 
 #[test]
 fn without_a_print_service_a_toast_says_none_was_found() {
     let rt = dialog_answered(PrintPrepared::NoService);
-    assert!(rt.print_request().is_none());
+    assert!(rt.portal_step().is_none());
     assert_eq!(overlay_texts(&rt, "printfailed"), ["Couldn't print", "No print service found (xdg-desktop-portal)."]);
 }
 
@@ -140,7 +140,7 @@ fn pages_typed_all_past_the_end_send_nothing_and_say_how_many_there_are() {
     command(&mut rt, 'p');
     settle(&mut rt);
     choose(&mut rt, &[("print-pages", "ranges"), ("page-ranges", "49-59")]);
-    assert!(rt.print_request().is_none(), "nothing sent");
+    assert!(rt.portal_step().is_none(), "nothing sent");
     assert_eq!(overlay_texts(&rt, "printfailed"), ["Couldn't print", "Nothing to print: the document has 3 pages"]);
 }
 
@@ -165,7 +165,7 @@ fn printing_again_starts_from_the_last_choice_with_all_pages() {
 
     command(&mut rt, 'p');
     settle(&mut rt);
-    let Some(Step::Dialog(options, _)) = rt.print_request() else { panic!("the print dialog") };
+    let Some(Step::Dialog(options, _)) = rt.portal_step() else { panic!("the print dialog") };
     let kept: Vec<_> = options.settings.0.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     assert_eq!(kept, [("duplex", "vertical"), ("printer", "Office")], "the printer and duplex, not the pages");
     assert_eq!(options.page_setup, page_setup);
@@ -217,7 +217,7 @@ fn with_no_document_print_is_disabled_and_ctrl_p_does_nothing() {
     assert_eq!(toolbar_button(&rt, "print"), (Role::Button, PRINT.to_string(), true));
     command(&mut rt, 'p');
     settle(&mut rt);
-    assert!(rt.print_request().is_none());
+    assert!(rt.portal_step().is_none());
     assert!(rt.state.toast.is_none());
 }
 
@@ -234,12 +234,12 @@ fn off_linux_print_is_disabled_saying_it_isnt_available_yet() {
         press(&mut rt, "print");
         rt.accessibility_action("print", Action::Click, None);
         settle(&mut rt);
-        assert!(rt.print_request().is_none(), "no dialog");
+        assert!(rt.portal_step().is_none(), "no dialog");
         assert!(rt.state.toast.is_none());
 
         command(&mut rt, 'p');
         settle(&mut rt);
-        assert!(rt.print_request().is_none(), "no dialog");
+        assert!(rt.portal_step().is_none(), "no dialog");
         assert_eq!(overlay_texts(&rt, "printfailed"), ["Couldn't print", UNSUPPORTED_TIP]);
     }
 }
@@ -263,7 +263,7 @@ fn a_dialog_answered_after_another_document_opened_prints_nothing() {
     rt.update(|s, _| s.open(Path::new(ENCRYPTED), None));
     settle(&mut rt);
     choose(&mut rt, &[]);
-    assert!(rt.print_request().is_none(), "the dialog was for the document no longer open");
+    assert!(rt.portal_step().is_none(), "the dialog was for the document no longer open");
     assert_eq!(
         overlay_texts(&rt, "printfailed"),
         ["Couldn't print", "Another document was opened while the print dialog showed."]
